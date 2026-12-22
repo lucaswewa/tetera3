@@ -1,6 +1,8 @@
 //! The probe's steps, run in order on one simulator. Each notes what it found in the session,
-//! and waits for what it waits for: a line, or a report that says so, never a set time. Its
-//! deadlines are safety nets, and the times it records are measurements, never asserted.
+//! and waits for what it waits for: a line, or a report that says so, never a set time, but
+//! once: a reset partway through homing comes half a measured cycle in, as grblHAL answers no
+//! `?` while it homes. Its deadlines are safety nets, and the times it records are
+//! measurements, never asserted.
 
 use crate::link::Link;
 use crate::parse::{AxisSettings, BuildInfo, Line, Report, Settings};
@@ -109,10 +111,13 @@ pub struct Probe {
     /// Which way X moves away from its home switch, by `$23`: -1 or 1. Motions go that way
     /// first from where the simulator starts, so soft limits, if on, don't refuse them.
     pub away: f64,
+    /// How long the homing step's cycle took, from `$H` to the `ok` or `ALARM:N` ending it.
+    pub cycle: Option<Duration>,
     rec: Arc<Recorder>,
     exe: PathBuf,
     work: PathBuf,
-    sim: Sim,
+    /// The simulator, if the probe started it.
+    sim: Option<Sim>,
     /// X's settings, grbl's defaults until `$$` is read.
     x: AxisSettings,
 }
@@ -127,31 +132,39 @@ impl Probe {
         );
         let a = Link::connect('a', local(port), &rec, LISTEN)?;
         a.note(&format!("listening {} after the start", ms(a.now())));
+        let mut probe = Probe::over(rec, a);
+        (probe.exe, probe.work, probe.second_port) = (exe.into(), work.into(), port + 1);
+        probe.sim = Some(sim);
+        Ok(probe)
+    }
+
+    /// A probe over `a`, with no simulator of its own to restart: [`Probe::start`] gives it
+    /// one, and the tests give it a fake.
+    pub fn over(rec: Arc<Recorder>, a: Link) -> Probe {
         let x = AxisSettings {
             steps_per_mm: 250.0,
             max_rate: 500.0,
             acceleration: 10.0,
             travel: 200.0,
         };
-        let (exe, work, second_port) = (exe.into(), work.into(), port + 1);
-        let settings = Settings::default();
-        Ok(Probe {
+        Probe {
             found: Vec::new(),
             a,
-            settings,
-            second_port,
-            rec,
-            exe,
-            work,
-            sim,
-            x,
+            settings: Settings::default(),
+            second_port: 0,
             away: -1.0,
-        })
+            cycle: None,
+            rec,
+            exe: PathBuf::new(),
+            work: PathBuf::new(),
+            sim: None,
+            x,
+        }
     }
 
     /// Runs every step in order, noting any that stops, and why.
     pub fn run(&mut self) {
-        let steps: [Named; 12] = [
+        let steps: [Named; 13] = [
             ("the welcome", Probe::greet),
             ("the build", Probe::build),
             ("the settings", Probe::read_settings),
@@ -162,6 +175,7 @@ impl Probe {
             ("feed holds", Probe::holds),
             ("an alarm", Probe::alarm),
             ("homing", Probe::homing),
+            ("a reset while homing", Probe::reset_homing),
             ("reconnecting", Probe::reconnect),
             ("sharing", Probe::sharing),
         ];
@@ -441,7 +455,7 @@ impl Probe {
     }
 
     /// Whether the five reports after `idle`, one that says the stage is still, say the same.
-    fn still(&mut self, idle: &Report, after: &str) -> Step {
+    fn unchanged(&mut self, idle: &Report) -> Step<String> {
         let (mut seen, mut n) = (Vec::new(), 0);
         self.a.until(ANSWER, PACE, &mut seen, |_| {
             n += 1;
@@ -455,12 +469,55 @@ impl Probe {
         } else {
             "the same".into()
         };
-        self.found(format!(
-            "{after}: {} reports after {}: {what}",
-            seen.len(),
-            idle.state_text()
-        ));
+        let n = seen.len();
+        Ok(format!("{n} reports after {}: {what}", idle.state_text()))
+    }
+
+    /// [`Probe::unchanged`], noted as found `after` what.
+    fn still(&mut self, idle: &Report, after: &str) -> Step {
+        let text = self.unchanged(idle)?;
+        self.found(format!("{after}: {text}"));
         Ok(())
+    }
+
+    /// Asks for a report every `PACE` until a line ends what was sent, `ok`, `error:N` or
+    /// `ALARM:N`, which it gives with when it came, or until `deadline`: then None. Gives
+    /// too how many `?` it sent.
+    fn over_by(&mut self, deadline: Duration) -> Step<(Option<(Duration, Line)>, usize)> {
+        let over = |l: &Line| matches!(l, Line::Ok | Line::Error(_) | Line::Alarm(_));
+        let (mut asked, mut end) = (0, None);
+        while end.is_none() && self.a.now() < deadline && self.a.closed.is_none() {
+            self.a.real_time(b'?')?;
+            asked += 1;
+            end = self.a.take_until((self.a.now() + PACE).min(deadline), over);
+        }
+        let at = self.a.log.last().map(|(at, _)| *at);
+        Ok((end.zip(at).map(|(line, at)| (at, line)), asked))
+    }
+
+    /// The reports received since `from`, each with when it came.
+    fn reports_since(&self, from: Duration) -> Seen {
+        let lines = self.a.log.iter().filter(|(at, _)| *at >= from);
+        let reports = lines.filter_map(|(at, l)| match l {
+            Line::Report(r) => Some((*at, r.clone())),
+            _ => None,
+        });
+        reports.collect()
+    }
+
+    /// A 1 mm move away from X's home switch, `G53 G1`: whether it was taken, and what came,
+    /// to where the stage was still again.
+    fn try_move(&mut self) -> Step<(bool, String)> {
+        let (feed, x) = (self.feed(), self.here()?.pos[0] + self.away);
+        let cmd = format!("G53 G1 X{x:.3} F{feed:.0}");
+        let sent = self.a.send(&cmd)?;
+        let ok = self.answered(sent)?;
+        if !ok.starts_with("ok") {
+            return Ok((false, format!("'{cmd}' {ok}")));
+        }
+        let end = self.arrived(self.time_for(1.0, feed), &mut Vec::new())?;
+        let (state, x) = (end.state_text(), end.pos[0]);
+        Ok((true, format!("'{cmd}' {ok}; then {state}, X {x:.3}")))
     }
 
     /// A 1 mm jog to its end; a long one cancelled by 0x85 once 1 mm along; and a long one
@@ -579,21 +636,13 @@ impl Probe {
         let search: f64 = axes.map(|a| 1.5 * a.travel.max(1.0) / seek * 60.0).sum();
         let sent = self.a.send("$H")?;
         let deadline = sent + Duration::from_secs_f64(search * 2.0 + 10.0);
-        let (mut asked, mut end) = (0, None);
-        let over = |l: &Line| matches!(l, Line::Ok | Line::Error(_) | Line::Alarm(_));
-        while end.is_none() && self.a.now() < deadline && self.a.closed.is_none() {
-            self.a.real_time(b'?')?;
-            asked += 1;
-            end = self.a.take_until(self.a.now() + PACE, over);
+        let (end, asked) = self.over_by(deadline)?;
+        if let Some((at, Line::Ok | Line::Alarm(_))) = &end {
+            self.cycle = Some(*at - sent);
         }
-        let reports = self.a.log.iter().filter(|(at, _)| *at >= sent);
-        let reports = reports.filter_map(|(at, l)| match l {
-            Line::Report(r) => Some((*at, r.clone())),
-            _ => None,
-        });
-        let reports: Seen = reports.collect();
+        let reports = self.reports_since(sent);
         let (end, took, n) = (
-            end.as_ref().map_or("nothing".into(), show),
+            end.as_ref().map_or("nothing".into(), |(_, l)| show(l)),
             ms(self.a.now() - sent),
             reports.len(),
         );
@@ -614,11 +663,95 @@ impl Probe {
         Ok(())
     }
 
+    /// A soft reset partway through `$H`, which grblHAL's documentation says alarms,
+    /// `ALARM:6`: the alarm, the state and position the reports give after it, and whether a
+    /// move then needs `$X` or a new `$H`. grblHAL answers no `?` while it homes, so how far
+    /// along a cycle is can't be seen: the reset comes once half the homing step's cycle has
+    /// passed. If this cycle ends first, it is timed, and tried once more by its time.
+    pub fn reset_homing(&mut self) -> Step {
+        let mut cycle = self
+            .cycle
+            .ok_or("no whole homing cycle to time a reset by")?;
+        for _ in 0..2 {
+            let from = self.here()?;
+            let sent = self.a.send("$H")?;
+            let Some((at, end)) = self.over_by(sent + cycle / 2)?.0 else {
+                return self.after_reset(sent, cycle, &from);
+            };
+            cycle = at - sent;
+            let text = format!(
+                "$H ended before the reset: {} after {}",
+                show(&end),
+                ms(cycle)
+            );
+            self.found(text);
+            if matches!(end, Line::Error(_)) {
+                break;
+            }
+        }
+        Ok(())
+    }
+
+    /// Resets the homing that `$H`, sent at `sent`, started, and notes what follows; then
+    /// tries a move as the stage is, after `$X`, and after a new `$H`, until one is taken.
+    fn after_reset(&mut self, sent: Duration, cycle: Duration, from: &Report) -> Step {
+        let reset = self.a.real_time(0x18)?;
+        // Every reset ends with the welcome, and lines come in order: reports after it were
+        // made after the reset, not left over from the `?` sent while it homed.
+        let welcome = |l: &Line| matches!(l, Line::Welcome(_));
+        self.a.take_until(reset + ANSWER, welcome);
+        let mut after = Vec::new();
+        let end = self.settle(ANSWER, &mut after)?;
+        let unchanged = self.unchanged(&end)?;
+        let alarm = self.a.since(reset).find_map(|l| match l {
+            Line::Alarm(n) => Some(format!("ALARM:{n}")),
+            _ => None,
+        });
+        let alarm = alarm.unwrap_or_else(|| "no alarm".into());
+        let which = if end.get("MPos").is_some() {
+            "MPos"
+        } else {
+            "WPos"
+        };
+        let (into, said) = (ms(reset - sent), self.said(reset));
+        self.found(format!(
+            "0x18 {into} into $H, half a cycle of {}: {alarm}; {}; at {which} {:?}, from {:?}; \
+             {unchanged}; said {said:?}",
+            ms(cycle),
+            states(&after),
+            end.pos,
+            from.pos
+        ));
+        let (mut taken, text) = self.try_move()?;
+        let mut tried = vec![text];
+        for unlock in ["$X", "$H"] {
+            if taken {
+                break;
+            }
+            let at = self.a.send(unlock)?;
+            let within = if unlock == "$H" {
+                cycle * 3
+            } else {
+                Duration::ZERO
+            };
+            self.over_by(at + within + ANSWER)?;
+            tried.push(format!("{unlock}: {:?}", self.said(at)));
+            let (ok, text) = self.try_move()?;
+            tried.push(text);
+            taken = ok;
+        }
+        self.found(format!("a move after it: {}", tried.join("; ")));
+        Ok(())
+    }
+
     /// Kills the simulator, sees the link close, starts it again on the same port and in the
     /// same folder, and connects: what comes, the state, and homing's setting.
     pub fn reconnect(&mut self) -> Step {
+        let port = self.sim.as_ref().ok_or("no simulator to kill")?.port;
         let killed = self.a.now();
-        self.sim.kill()?;
+        if let Some(sim) = self.sim.as_mut() {
+            sim.kill()?;
+        }
         self.a.note("killed the simulator's process");
         self.a.take_until(killed + ANSWER, |_| false);
         let text = match &self.a.closed {
@@ -628,8 +761,8 @@ impl Probe {
             None => "the link didn't close within 5 s of the kill".into(),
         };
         self.found(text);
-        let (port, axes) = (self.sim.port, self.a.axes);
-        self.sim = Sim::start(&self.exe, port, &self.work.join("a"))?;
+        let axes = self.a.axes;
+        self.sim = Some(Sim::start(&self.exe, port, &self.work.join("a"))?);
         self.a = Link::connect('a', local(port), &self.rec, LISTEN)?;
         self.a.axes = axes;
         self.listen('a')?;
@@ -649,7 +782,7 @@ impl Probe {
 
     /// A second client on the same simulator, and a second simulator beside the first.
     pub fn sharing(&mut self) -> Step {
-        let port = self.sim.port;
+        let port = self.sim.as_ref().ok_or("no simulator to share")?.port;
         match Link::connect('b', local(port), &self.rec, Duration::from_secs(2)) {
             Ok(mut b) => {
                 let from = b.now();
@@ -687,6 +820,58 @@ impl Probe {
 mod tests {
     use super::*;
     use crate::parse;
+    use crate::record::SystemClock;
+
+    /// A probe of the tests' fake, whose `$H`s end at once or home until a reset, as `ends`
+    /// says for each in turn.
+    fn fake(ends: &[bool]) -> Probe {
+        let rec = Recorder::new(Arc::new(SystemClock::default()));
+        let a = crate::fake::start(&rec, ends).unwrap();
+        Probe::over(rec, a)
+    }
+
+    #[test]
+    fn a_reset_while_homing_is_noted_with_its_alarm_and_what_a_move_then_needs() {
+        let mut p = fake(&[false]);
+        p.cycle = Some(Duration::from_millis(20));
+        p.reset_homing().unwrap();
+        let [reset, moved] = &p.found[..] else {
+            panic!("{:?}", p.found)
+        };
+        let alarmed = "into $H, half a cycle of 20 ms: ALARM:6; Alarm; at MPos [0.0, 0.0, 0.0], \
+                       from [0.0, 0.0, 0.0]; 5 reports after Alarm: the same; said \"ALARM:6 | ";
+        assert!(
+            reset.starts_with("0x18 ") && reset.contains(alarmed),
+            "{reset}"
+        );
+        assert!(reset.ends_with("| [MSG:'$H'|'$X' to unlock]\""), "{reset}");
+        let mv = "'G53 G1 X-1.000 F250'";
+        let refused = format!("a move after it: {mv} error:9 after ");
+        let unlocked = format!("; $X: \"[MSG:Caution: Unlocked] | ok\"; {mv} ok after ");
+        assert!(
+            moved.starts_with(&refused) && moved.contains(&unlocked),
+            "{moved}"
+        );
+        assert!(moved.ends_with("; then Idle, X -1.000"), "{moved}");
+    }
+
+    #[test]
+    fn a_cycle_that_ends_before_its_reset_times_the_next() {
+        let mut p = fake(&[true, false]);
+        p.cycle = Some(Duration::from_secs(60));
+        p.reset_homing().unwrap();
+        let found = p.found.join("\n");
+        assert!(
+            found.starts_with("$H ended before the reset: ok after "),
+            "{found}"
+        );
+        assert!(p.found[1].contains(": ALARM:6; Alarm; at MPos "), "{found}");
+        // The second try is timed by the first, not by the 60 s it was given.
+        assert!(!p.found[1].contains("half a cycle of 60000 ms"), "{found}");
+        assert_eq!(p.found.len(), 3, "{found}");
+        p.cycle = None;
+        assert!(p.reset_homing().is_err());
+    }
 
     #[test]
     fn states_name_each_run_of_one_once() {

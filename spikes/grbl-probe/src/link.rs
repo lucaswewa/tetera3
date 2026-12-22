@@ -4,7 +4,7 @@
 use crate::parse::{self, Line, Report};
 use crate::record::{Mark, Recorder};
 use std::io::{self, Read, Write};
-use std::net::{SocketAddr, TcpStream};
+use std::net::{Shutdown, SocketAddr, TcpStream};
 use std::sync::Arc;
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::thread;
@@ -26,7 +26,9 @@ pub struct Link {
     pub log: Vec<(Duration, Line)>,
     /// When the connection closed, and how, once it has.
     pub closed: Option<(Duration, String)>,
-    out: TcpStream,
+    out: Box<dyn Write + Send>,
+    /// Over TCP, the socket, shut when the link is dropped: the reader's copy keeps it open.
+    tcp: Option<TcpStream>,
     got: Receiver<Got>,
     rec: Arc<Recorder>,
 }
@@ -50,19 +52,32 @@ impl Link {
         };
         out.set_nodelay(true)?;
         rec.note(name, &format!("connected to {addr}"));
+        let mut link = Link::over(name, out.try_clone()?, out.try_clone()?, rec);
+        link.tcp = Some(out);
+        Ok(link)
+    }
+
+    /// A link over any stream of bytes: `input` from the controller, `out` to it. TCP for a
+    /// simulator; pipes for the tests' fake.
+    pub fn over(
+        name: char,
+        input: impl Read + Send + 'static,
+        out: impl Write + Send + 'static,
+        rec: &Arc<Recorder>,
+    ) -> Link {
         let (tx, got) = mpsc::channel();
-        let (input, reader) = (out.try_clone()?, rec.clone());
+        let reader = rec.clone();
         thread::spawn(move || read(name, input, &reader, &tx));
-        let rec = rec.clone();
-        Ok(Link {
+        Link {
             name,
             axes: 3,
             log: Vec::new(),
             closed: None,
-            out,
+            out: Box::new(out),
+            tcp: None,
             got,
-            rec,
-        })
+            rec: rec.clone(),
+        }
     }
 
     /// Records a note on this link.
@@ -135,17 +150,17 @@ impl Link {
     }
 
     /// Asks for a status report with `byte`, `?` or grblHAL's 0x87, and gives the first that
-    /// comes within `within`.
+    /// comes within `within`. A report received before it asked answered an earlier request:
+    /// it is kept in the log, but passed over.
     pub fn report_by(&mut self, byte: u8, within: Duration) -> io::Result<Option<Report>> {
-        let deadline = self.real_time(byte)? + within;
-        let line = self.take_until(deadline, |l| matches!(l, Line::Report(_)));
-        Ok(line.and_then(|l| {
-            if let Line::Report(r) = l {
-                Some(r)
-            } else {
-                None
+        let asked = self.real_time(byte)?;
+        let report = |l: &Line| matches!(l, Line::Report(_));
+        while let Some(Line::Report(r)) = self.take_until(asked + within, report) {
+            if self.log.last().is_some_and(|(at, _)| *at >= asked) {
+                return Ok(Some(r));
             }
-        }))
+        }
+        Ok(None)
     }
 
     /// Asks for a report every `pace` until one satisfies `done`, which it gives, or until
@@ -182,8 +197,16 @@ impl Link {
     }
 }
 
+impl Drop for Link {
+    fn drop(&mut self) {
+        if let Some(tcp) = &self.tcp {
+            let _ = tcp.shutdown(Shutdown::Both);
+        }
+    }
+}
+
 /// Reads lines from `input` until it closes, recording each and passing it on.
-fn read(name: char, mut input: TcpStream, rec: &Recorder, tx: &Sender<Got>) {
+fn read(name: char, mut input: impl Read, rec: &Recorder, tx: &Sender<Got>) {
     let (mut buf, mut line) = ([0u8; 4096], Vec::new());
     let why = loop {
         let n = match input.read(&mut buf) {
