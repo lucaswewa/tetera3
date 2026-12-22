@@ -56,7 +56,7 @@ Each gate writes `target/gates/<time>-<gate>/summary.md`; paste it into the pull
 
 ## Dependencies
 
-- A new crate version must be **at least two weeks old**, checked against crates.io's release date (`https://crates.io/api/v1/crates/<name>/<version>`), for every crate it adds to `Cargo.lock`. Pin an older one with `cargo update -p <name> --precise <version>` if needed.
+- A new crate version must be **at least two weeks old**, to the hour, checked against crates.io's release time (`created_at` at `https://crates.io/api/v1/crates/<name>/<version>`), for every crate it adds to `Cargo.lock`. A release dated two weeks ago may still be hours short. Pin an older one with `cargo update -p <name> --precise <version>` if needed.
 - Its licence must be in `deny.toml`'s list. Anything else, and any ignored advisory, goes to the owner first.
 - **npm packages** follow the same two rules. Resolve them with `npm install --before=<date two weeks ago>`, and check every package in the lock against the registry's `time`. Their licences come in two tiers (ADR-0007): what ships follows `deny.toml`'s list, with 0BSD and MIT-0 read as public domain; the tools may also be MPL-2.0, unmodified, BlueOak-1.0.0 or Python-2.0.
 - **A new kind of dependency goes to the owner first.**

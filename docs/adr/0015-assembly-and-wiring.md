@@ -1,6 +1,6 @@
 # ADR-0015: Assembly and wiring
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2026-12-22
 - **Phase:** P1.00
 

@@ -16,12 +16,13 @@ Only for decisions that are hard to undo (ADR-0001). Each number is assigned to 
 | [0010](0010-datasets-and-the-gallerys-model.md) | Datasets and the Gallery's model | P0.10 | Accepted |
 | [0011](0011-server-described-ui-and-settings.md) | Server-described UI and settings | P0.11 | Accepted; amended by P0.14 |
 | [0012](0012-jobs-and-the-instrument-lock.md) | Jobs and the instrument lock | P0.12 | Accepted |
-| [0013](0013-the-extension-api-and-its-registries.md) | The extension API and its registries | P0.13 | Accepted |
-| [0014](0014-workflows.md) | Workflows | P0.13 | Accepted |
+| [0013](0013-the-extension-api-and-its-registries.md) | The extension API and its registries | P0.13 | Accepted; amended for P0.14 |
+| [0014](0014-workflows.md) | Workflows | P0.13 | Accepted; amended for P0.14 |
+| [0015](0015-assembly-and-wiring.md) | Assembly and wiring | P1.00 | Accepted |
 | [0024](0024-the-stage-illumination-and-objective-in-the-hal.md) | The stage, illumination and objective in the HAL | P0.08b | Accepted; amended by P0.14 |
 
 Assigned, not yet written:
 
 | ADR | Decision | Phase |
 |---|---|---|
-| 0015–0023 | M1's, as [phases/m1.md](../phases/m1.md) assigns them | M1 |
+| 0016–0023 | M1's, as [phases/m1.md](../phases/m1.md) assigns them | M1 |
