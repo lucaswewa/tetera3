@@ -23,7 +23,7 @@ You were started for one phase, on its branch, in a worktree of your own (plan �
 7. **Write your notes** (below), and **commit on your branch. Never push.**
 8. **When you finish,** say what you built, what the gates said, and anything the orchestrator must do.
 
-If something in the spec looks wrong, or a decision is the owner's, stop and ask rather than guess.
+If something in the spec looks wrong, or a decision is the owner's, stop and ask rather than guess. Send the question to the orchestrator and end your turn: a message reaches a session only between its turns. If the phase heads past 7,500 changed lines of code and tests, where plan §6.1 splits one, tell the orchestrator early.
 
 ## Gates
 
@@ -34,7 +34,7 @@ If something in the spec looks wrong, or a decision is the owner's, stop and ask
 | `cargo xtask layers`, `clock`, `owners` | One check alone |
 | `cargo xtask doctor` | What this machine lacks |
 
-Each gate writes `target/gates/<time>-<gate>/summary.md`; paste it into the pull request. Run builds with `CARGO_BUILD_JOBS=4` when other sessions are building (plan §7.4).
+Each gate writes `target/gates/<time>-<gate>/summary.md`; paste it into the pull request. Run builds with `CARGO_BUILD_JOBS=4` when other sessions are building, or `2` while `cargo xtask doctor` shows under 4 GB of memory free. Never put off a build to wait for memory (plan §7.4).
 
 ## Code
 
@@ -64,7 +64,8 @@ Each gate writes `target/gates/<time>-<gate>/summary.md`; paste it into the pull
 
 ## Porting
 
-- **Tetera,** `D:\repos\Tetera` at `407aeb6`, and **microscope,** `D:\repos\microscope` at its `main`: both MIT and the owner's. Port what the phase needs, bring its tests, adapt it to this plan, and name each file's source in the notes. Rework what assumed WSL: `/dev/shm`, Unix sockets, journald, systemd, `.so`.
+- **Tetera,** `D:\repos\Tetera` at `407aeb6`; **microscope,** `D:\repos\microscope` at its `main`; and **teta-wot,** `D:\repos\teta-wot` at `v0.2.0`, the version the workspace depends on: all MIT and the owner's. Port what the phase needs, bring its tests, adapt it to this plan, and name each file's source in the notes. Rework what assumed WSL: `/dev/shm`, Unix sockets, journald, systemd, `.so`.
+- **teta-wot is ported from, not depended on,** outside the `tetera-api-*` crates and the server, as P0.12 ported its lock.
 - **The OpenFlexure Microscope is GPL-3.0: never copy, translate or open its code.** Spec-first phases write the behaviour in our own words, in their notes, before any code.
 
 ## Notes

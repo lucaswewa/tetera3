@@ -1,6 +1,6 @@
 # ADR-0009: Nodes, ports and recipes
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2026-12-22
 - **Phase:** P0.09
 

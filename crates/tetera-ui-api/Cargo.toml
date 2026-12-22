@@ -11,10 +11,8 @@ publish.workspace = true
 tetera-core.workspace = true
 schemars.workspace = true
 serde.workspace = true
-# Floats read back exactly as they were written: off by default in serde_json, which parses
-# some, such as 9.847734256070459e26, one unit in the last place off. The next kickoff
-# moves this to the root, as Cargo turns a feature on for every crate in a build.
-serde_json = { workspace = true, features = ["float_roundtrip"] }
+# Floats read back exactly as they were written: the root turns on `float_roundtrip`.
+serde_json.workspace = true
 
 [dev-dependencies]
 proptest.workspace = true
