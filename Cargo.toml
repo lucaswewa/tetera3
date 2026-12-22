@@ -32,13 +32,16 @@ tetera-ext-api = { path = "crates/tetera-ext-api" }
 # reads every float back exactly as it was written: the default parser reads some, such as
 # 9.847734256070459e26, one unit in the last place off (P0.11). It is on here so that every
 # build parses floats alike, as Cargo turns a feature on for every crate built beside one
-# that asks for it.
-serde_json = { version = "1.0.157", features = ["float_roundtrip"] }
+# that asks for it. `preserve_order` keeps an object's keys in the order they were written,
+# where serde_json would sort them: teta-wot turns it on for serde_json and schemars, so it
+# is on here too, and every crate builds alike, alone or beside the server (P1.00).
+serde_json = { version = "1.0.157", features = ["float_roundtrip", "preserve_order"] }
 # Tetera's 1.0.229 has since been yanked, and 1.0.230 came out on 2026-12-08, too new on
 # 2026-12-21; 1.0.228 is 2025-09-27's. P1.00 may move to 1.0.230.
 serde = { version = "1.0.228", features = ["derive"] }
-# `uuid1` gives `Uuid` its schema, for what a crate names by its UUID (P0.12).
-schemars = { version = "1.2.3", features = ["uuid1"] }
+# `uuid1` gives `Uuid` its schema, for what a crate names by its UUID (P0.12), and
+# `preserve_order` keeps a schema's keys in declaration order, as teta-wot has it (P1.00).
+schemars = { version = "1.2.3", features = ["uuid1", "preserve_order"] }
 semver = "1.0.28"
 # New in Tetera3; 2026-09-23.
 thiserror = "2.0.21"

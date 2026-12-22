@@ -1,387 +1,194 @@
 {
+  "type": "object",
+  "properties": {
+    "elements": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/Element"
+      },
+      "description": "Its elements, from the top."
+    }
+  },
+  "required": [
+    "elements"
+  ],
+  "description": "A panel: its elements, from the top.",
+  "title": "Panel",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$defs": {
-    "Button": {
-      "description": "A button that invokes an action by name, with its input.",
-      "properties": {
-        "action": {
-          "description": "The action's name, such as `move_to_origin`.",
-          "type": "string"
-        },
-        "broken": {
-          "description": "Whether its Thing lacks the action, so it is drawn as broken.",
-          "type": "boolean"
-        },
-        "cancellable": {
-          "description": "Whether it can be cancelled while it runs.",
-          "type": "boolean"
-        },
-        "confirm": {
-          "description": "A question to answer before it runs.",
-          "type": [
-            "string",
-            "null"
-          ]
-        },
-        "input": {
-          "description": "The action's input: its arguments by name, or any value its schema takes."
-        },
-        "label": {
-          "description": "What the button says.",
-          "type": "string"
-        },
-        "progress": {
-          "$ref": "#/$defs/ProgressPlace",
-          "description": "Where its progress shows."
-        },
-        "refresh": {
-          "description": "Whether the panel is described again once it succeeds, because the action changes\nwhat it shows.",
-          "type": "boolean"
-        },
-        "secondary": {
-          "description": "Shown as a secondary button, rather than a primary one.",
-          "type": "boolean"
-        },
-        "stream": {
-          "description": "The camera whose small live stream its progress dialog shows, by its Thing's name.",
-          "type": [
-            "string",
-            "null"
-          ]
-        },
-        "success": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/Success"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "description": "What to say when it succeeds: nothing, unless set."
-        },
-        "thing": {
-          "description": "The Thing whose action it is, such as `stage`: the panel's own, unless named.",
-          "type": [
-            "string",
-            "null"
-          ]
-        }
-      },
-      "required": [
-        "action",
-        "label"
-      ],
-      "type": "object"
-    },
-    "Choice": {
-      "description": "A value to choose, and its label.",
-      "properties": {
-        "label": {
-          "description": "What it's called.",
-          "type": "string"
-        },
-        "value": {
-          "description": "The value."
-        }
-      },
-      "required": [
-        "label",
-        "value"
-      ],
-      "type": "object"
-    },
-    "Condition": {
-      "description": "When an element shows: a test of properties' values, which the app makes again each time\none of them changes. A property whose value isn't known yet reads as `null`. Numbers\ncompare by value, so `1` equals `1.0`.",
-      "oneOf": [
-        {
-          "additionalProperties": false,
-          "description": "The property has this value.",
-          "properties": {
-            "equals": {
-              "description": "A property, by name: of the panel's own Thing, unless another is named.",
-              "properties": {
-                "property": {
-                  "description": "The property's name, such as `exposure_ms`.",
-                  "type": "string"
-                },
-                "thing": {
-                  "description": "The Thing whose property it is, such as `camera`: the panel's own, unless named.",
-                  "type": [
-                    "string",
-                    "null"
-                  ]
-                },
-                "value": {
-                  "description": "The value."
-                }
-              },
-              "required": [
-                "property",
-                "value"
-              ],
-              "type": "object"
-            }
-          },
-          "required": [
-            "equals"
-          ],
-          "type": "object"
-        },
-        {
-          "additionalProperties": false,
-          "description": "The property has one of these values.",
-          "properties": {
-            "one_of": {
-              "description": "A property, by name: of the panel's own Thing, unless another is named.",
-              "properties": {
-                "property": {
-                  "description": "The property's name, such as `exposure_ms`.",
-                  "type": "string"
-                },
-                "thing": {
-                  "description": "The Thing whose property it is, such as `camera`: the panel's own, unless named.",
-                  "type": [
-                    "string",
-                    "null"
-                  ]
-                },
-                "values": {
-                  "description": "The values, at least one.",
-                  "items": true,
-                  "type": "array"
-                }
-              },
-              "required": [
-                "property",
-                "values"
-              ],
-              "type": "object"
-            }
-          },
-          "required": [
-            "one_of"
-          ],
-          "type": "object"
-        },
-        {
-          "additionalProperties": false,
-          "description": "Every one of these holds: at least one.",
-          "properties": {
-            "all": {
-              "items": {
-                "$ref": "#/$defs/Condition"
-              },
-              "type": "array"
-            }
-          },
-          "required": [
-            "all"
-          ],
-          "type": "object"
-        },
-        {
-          "additionalProperties": false,
-          "description": "At least one of these holds: at least one.",
-          "properties": {
-            "any": {
-              "items": {
-                "$ref": "#/$defs/Condition"
-              },
-              "type": "array"
-            }
-          },
-          "required": [
-            "any"
-          ],
-          "type": "object"
-        },
-        {
-          "additionalProperties": false,
-          "description": "This doesn't hold.",
-          "properties": {
-            "not": {
-              "$ref": "#/$defs/Condition"
-            }
-          },
-          "required": [
-            "not"
-          ],
-          "type": "object"
-        }
-      ]
-    },
     "Element": {
-      "description": "One element of a panel: what it is, and when it shows.",
+      "type": "object",
       "oneOf": [
         {
           "$ref": "#/$defs/Group",
-          "description": "Elements together, in a column or a row, perhaps titled and folding.",
+          "type": "object",
           "properties": {
             "kind": {
-              "const": "group",
-              "type": "string"
+              "type": "string",
+              "const": "group"
             }
           },
           "required": [
             "kind"
           ],
-          "type": "object"
+          "description": "Elements together, in a column or a row, perhaps titled and folding."
         },
         {
           "$ref": "#/$defs/Number",
-          "description": "A number with a unit, limits and a step.",
+          "type": "object",
           "properties": {
             "kind": {
-              "const": "number",
-              "type": "string"
+              "type": "string",
+              "const": "number"
             }
           },
           "required": [
             "kind"
           ],
-          "type": "object"
+          "description": "A number with a unit, limits and a step."
         },
         {
           "$ref": "#/$defs/Integer",
-          "description": "A whole number.",
+          "type": "object",
           "properties": {
             "kind": {
-              "const": "integer",
-              "type": "string"
+              "type": "string",
+              "const": "integer"
             }
           },
           "required": [
             "kind"
           ],
-          "type": "object"
+          "description": "A whole number."
         },
         {
           "$ref": "#/$defs/TextField",
-          "description": "Text entered.",
+          "type": "object",
           "properties": {
             "kind": {
-              "const": "text",
-              "type": "string"
+              "type": "string",
+              "const": "text"
             }
           },
           "required": [
             "kind"
           ],
-          "type": "object"
+          "description": "Text entered."
         },
         {
           "$ref": "#/$defs/Toggle",
-          "description": "On or off.",
+          "type": "object",
           "properties": {
             "kind": {
-              "const": "toggle",
-              "type": "string"
+              "type": "string",
+              "const": "toggle"
             }
           },
           "required": [
             "kind"
           ],
-          "type": "object"
+          "description": "On or off."
         },
         {
           "$ref": "#/$defs/Select",
-          "description": "One of a list.",
+          "type": "object",
           "properties": {
             "kind": {
-              "const": "select",
-              "type": "string"
+              "type": "string",
+              "const": "select"
             }
           },
           "required": [
             "kind"
           ],
-          "type": "object"
+          "description": "One of a list."
         },
         {
           "$ref": "#/$defs/Slider",
-          "description": "A number between two limits, dragged.",
+          "type": "object",
           "properties": {
             "kind": {
-              "const": "slider",
-              "type": "string"
+              "type": "string",
+              "const": "slider"
             }
           },
           "required": [
             "kind"
           ],
-          "type": "object"
+          "description": "A number between two limits, dragged."
         },
         {
           "$ref": "#/$defs/Button",
-          "description": "A button that invokes an action.",
+          "type": "object",
           "properties": {
             "kind": {
-              "const": "button",
-              "type": "string"
+              "type": "string",
+              "const": "button"
             }
           },
           "required": [
             "kind"
           ],
-          "type": "object"
+          "description": "A button that invokes an action."
         },
         {
           "$ref": "#/$defs/ProgressBar",
-          "description": "How far something has come.",
+          "type": "object",
           "properties": {
             "kind": {
-              "const": "progress",
-              "type": "string"
+              "type": "string",
+              "const": "progress"
             }
           },
           "required": [
             "kind"
           ],
-          "type": "object"
+          "description": "How far something has come."
         },
         {
           "$ref": "#/$defs/ReadOnly",
-          "description": "A property's value, read only.",
+          "type": "object",
           "properties": {
             "kind": {
-              "const": "value",
-              "type": "string"
+              "type": "string",
+              "const": "value"
             }
           },
           "required": [
             "kind"
           ],
-          "type": "object"
+          "description": "A property's value, read only."
         },
         {
           "$ref": "#/$defs/Help",
-          "description": "A paragraph of help, with bullets.",
+          "type": "object",
           "properties": {
             "kind": {
-              "const": "help",
-              "type": "string"
+              "type": "string",
+              "const": "help"
             }
           },
           "required": [
             "kind"
           ],
-          "type": "object"
+          "description": "A paragraph of help, with bullets."
         },
         {
           "$ref": "#/$defs/Stream",
-          "description": "A camera's small live stream.",
+          "type": "object",
           "properties": {
             "kind": {
-              "const": "stream",
-              "type": "string"
+              "type": "string",
+              "const": "stream"
             }
           },
           "required": [
             "kind"
           ],
-          "type": "object"
+          "description": "A camera's small live stream."
         }
       ],
+      "description": "One element of a panel: what it is, and when it shows.",
       "properties": {
         "when": {
           "anyOf": [
@@ -394,422 +201,409 @@
           ],
           "description": "When it shows: always, unless set."
         }
-      },
-      "type": "object"
+      }
     },
-    "Fold": {
-      "description": "Whether a group folds away under its title.",
+    "Layout": {
       "oneOf": [
         {
-          "const": "fixed",
-          "description": "It doesn't fold.",
-          "type": "string"
+          "type": "string",
+          "const": "column",
+          "description": "One below another."
         },
         {
-          "const": "open",
-          "description": "It folds, and is open at first.",
-          "type": "string"
-        },
-        {
-          "const": "closed",
-          "description": "It folds, and is closed at first.",
-          "type": "string"
+          "type": "string",
+          "const": "row",
+          "description": "Side by side, wrapping when there's no room."
         }
-      ]
+      ],
+      "description": "How a group lays out its elements."
+    },
+    "Fold": {
+      "oneOf": [
+        {
+          "type": "string",
+          "const": "fixed",
+          "description": "It doesn't fold."
+        },
+        {
+          "type": "string",
+          "const": "open",
+          "description": "It folds, and is open at first."
+        },
+        {
+          "type": "string",
+          "const": "closed",
+          "description": "It folds, and is closed at first."
+        }
+      ],
+      "description": "Whether a group folds away under its title."
     },
     "Group": {
-      "description": "Elements together: a section of a panel, or a row within one.",
+      "type": "object",
       "properties": {
-        "elements": {
-          "description": "What it holds, at least one element. Groups nest at most four deep.",
-          "items": {
-            "$ref": "#/$defs/Element"
-          },
-          "type": "array"
-        },
-        "fold": {
-          "$ref": "#/$defs/Fold",
-          "description": "Whether it folds."
+        "title": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Its title, shown above it: needed if it folds, which opens and closes it."
         },
         "layout": {
           "$ref": "#/$defs/Layout",
           "description": "How it lays out its elements."
         },
-        "title": {
-          "description": "Its title, shown above it: needed if it folds, which opens and closes it.",
-          "type": [
-            "string",
-            "null"
-          ]
+        "fold": {
+          "$ref": "#/$defs/Fold",
+          "description": "Whether it folds."
+        },
+        "elements": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Element"
+          },
+          "description": "What it holds, at least one element. Groups nest at most four deep."
         }
       },
       "required": [
         "elements"
       ],
-      "type": "object"
-    },
-    "Help": {
-      "description": "A paragraph of help, with bullets after it.",
-      "properties": {
-        "bullets": {
-          "description": "Bullets after it.",
-          "items": {
-            "$ref": "#/$defs/RichText"
-          },
-          "type": "array"
-        },
-        "text": {
-          "$ref": "#/$defs/RichText",
-          "description": "The paragraph."
-        }
-      },
-      "required": [
-        "text"
-      ],
-      "type": "object"
+      "description": "Elements together: a section of a panel, or a row within one."
     },
     "InputStyle": {
-      "description": "How a number is entered.",
       "oneOf": [
         {
+          "type": "string",
           "const": "default",
-          "description": "As a number.",
-          "type": "string"
+          "description": "As a number."
         },
         {
+          "type": "string",
           "const": "duration_hms",
-          "description": "A number of seconds, as hours, minutes and seconds.",
-          "type": "string"
+          "description": "A number of seconds, as hours, minutes and seconds."
         }
-      ]
-    },
-    "Integer": {
-      "description": "A whole number.",
-      "properties": {
-        "broken": {
-          "description": "Whether its Thing lacks the property, so it is drawn as broken.",
-          "type": "boolean"
-        },
-        "help": {
-          "description": "A sentence of help, shown with it.",
-          "type": [
-            "string",
-            "null"
-          ]
-        },
-        "label": {
-          "description": "What it is labelled.",
-          "type": "string"
-        },
-        "max": {
-          "description": "The most it takes.",
-          "format": "int64",
-          "type": [
-            "integer",
-            "null"
-          ]
-        },
-        "min": {
-          "description": "The least it takes.",
-          "format": "int64",
-          "type": [
-            "integer",
-            "null"
-          ]
-        },
-        "property": {
-          "description": "The property's name, such as `exposure_ms`.",
-          "type": "string"
-        },
-        "read_back_ms": {
-          "description": "Read the property again this many ms after writing it, for hardware that adjusts\nwhat it's given.",
-          "format": "uint32",
-          "minimum": 0,
-          "type": [
-            "integer",
-            "null"
-          ]
-        },
-        "step": {
-          "description": "The step its input moves by, 1 or more.",
-          "format": "int64",
-          "type": [
-            "integer",
-            "null"
-          ]
-        },
-        "thing": {
-          "description": "The Thing whose property it is, such as `camera`: the panel's own, unless named.",
-          "type": [
-            "string",
-            "null"
-          ]
-        },
-        "unit": {
-          "description": "Its unit, for people, such as `frames`.",
-          "type": [
-            "string",
-            "null"
-          ]
-        }
-      },
-      "required": [
-        "property",
-        "label"
       ],
-      "type": "object"
-    },
-    "Layout": {
-      "description": "How a group lays out its elements.",
-      "oneOf": [
-        {
-          "const": "column",
-          "description": "One below another.",
-          "type": "string"
-        },
-        {
-          "const": "row",
-          "description": "Side by side, wrapping when there's no room.",
-          "type": "string"
-        }
-      ]
+      "description": "How a number is entered."
     },
     "Number": {
-      "description": "A number with a unit, limits and a step.",
+      "type": "object",
       "properties": {
-        "broken": {
-          "description": "Whether its Thing lacks the property, so it is drawn as broken.",
-          "type": "boolean"
-        },
-        "help": {
-          "description": "A sentence of help, shown with it.",
+        "thing": {
           "type": [
             "string",
             "null"
-          ]
+          ],
+          "description": "The Thing whose property it is, such as `camera`: the panel's own, unless named."
+        },
+        "property": {
+          "type": "string",
+          "description": "The property's name, such as `exposure_ms`."
+        },
+        "label": {
+          "type": "string",
+          "description": "What it is labelled."
+        },
+        "help": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "A sentence of help, shown with it."
+        },
+        "read_back_ms": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint32",
+          "minimum": 0,
+          "description": "Read the property again this many ms after writing it, for hardware that adjusts\nwhat it's given."
+        },
+        "broken": {
+          "type": "boolean",
+          "description": "Whether its Thing lacks the property, so it is drawn as broken."
+        },
+        "unit": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Its unit, for people, such as `ms` or `µm`."
+        },
+        "min": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double",
+          "description": "The least it takes."
+        },
+        "max": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double",
+          "description": "The most it takes."
+        },
+        "step": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double",
+          "description": "The step its input moves by, more than 0."
         },
         "input": {
           "$ref": "#/$defs/InputStyle",
           "description": "How it is entered."
-        },
-        "label": {
-          "description": "What it is labelled.",
-          "type": "string"
-        },
-        "max": {
-          "description": "The most it takes.",
-          "format": "double",
+        }
+      },
+      "required": [
+        "property",
+        "label"
+      ],
+      "description": "A number with a unit, limits and a step."
+    },
+    "Integer": {
+      "type": "object",
+      "properties": {
+        "thing": {
           "type": [
-            "number",
+            "string",
             "null"
-          ]
-        },
-        "min": {
-          "description": "The least it takes.",
-          "format": "double",
-          "type": [
-            "number",
-            "null"
-          ]
+          ],
+          "description": "The Thing whose property it is, such as `camera`: the panel's own, unless named."
         },
         "property": {
-          "description": "The property's name, such as `exposure_ms`.",
-          "type": "string"
+          "type": "string",
+          "description": "The property's name, such as `exposure_ms`."
+        },
+        "label": {
+          "type": "string",
+          "description": "What it is labelled."
+        },
+        "help": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "A sentence of help, shown with it."
         },
         "read_back_ms": {
-          "description": "Read the property again this many ms after writing it, for hardware that adjusts\nwhat it's given.",
+          "type": [
+            "integer",
+            "null"
+          ],
           "format": "uint32",
           "minimum": 0,
+          "description": "Read the property again this many ms after writing it, for hardware that adjusts\nwhat it's given."
+        },
+        "broken": {
+          "type": "boolean",
+          "description": "Whether its Thing lacks the property, so it is drawn as broken."
+        },
+        "unit": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Its unit, for people, such as `frames`."
+        },
+        "min": {
           "type": [
             "integer",
             "null"
-          ]
-        },
-        "step": {
-          "description": "The step its input moves by, more than 0.",
-          "format": "double",
-          "type": [
-            "number",
-            "null"
-          ]
-        },
-        "thing": {
-          "description": "The Thing whose property it is, such as `camera`: the panel's own, unless named.",
-          "type": [
-            "string",
-            "null"
-          ]
-        },
-        "unit": {
-          "description": "Its unit, for people, such as `ms` or `µm`.",
-          "type": [
-            "string",
-            "null"
-          ]
-        }
-      },
-      "required": [
-        "property",
-        "label"
-      ],
-      "type": "object"
-    },
-    "ProgressBar": {
-      "description": "How far something has come: its property's value out of `max`.",
-      "properties": {
-        "broken": {
-          "description": "Whether its Thing lacks the property, so it is drawn as broken.",
-          "type": "boolean"
-        },
-        "label": {
-          "description": "What it is labelled.",
-          "type": "string"
+          ],
+          "format": "int64",
+          "description": "The least it takes."
         },
         "max": {
-          "description": "The value when it is done, more than 0: 1, unless set, for a fraction.",
-          "format": "double",
-          "type": [
-            "number",
-            "null"
-          ]
-        },
-        "property": {
-          "description": "The property's name, such as `exposure_ms`.",
-          "type": "string"
-        },
-        "thing": {
-          "description": "The Thing whose property it is, such as `camera`: the panel's own, unless named.",
-          "type": [
-            "string",
-            "null"
-          ]
-        }
-      },
-      "required": [
-        "property",
-        "label"
-      ],
-      "type": "object"
-    },
-    "ProgressPlace": {
-      "description": "Where an action's progress shows.",
-      "oneOf": [
-        {
-          "const": "inline",
-          "description": "Beside the button.",
-          "type": "string"
-        },
-        {
-          "const": "dialog",
-          "description": "In a dialog, for a long action to watch.",
-          "type": "string"
-        }
-      ]
-    },
-    "ReadOnly": {
-      "description": "A property's value, read only.",
-      "properties": {
-        "broken": {
-          "description": "Whether its Thing lacks the property, so it is drawn as broken.",
-          "type": "boolean"
-        },
-        "decimals": {
-          "description": "How many decimal places a number shows: as it comes, unless set.",
-          "format": "uint8",
-          "maximum": 255,
-          "minimum": 0,
           "type": [
             "integer",
             "null"
-          ]
+          ],
+          "format": "int64",
+          "description": "The most it takes."
         },
-        "help": {
-          "description": "A sentence of help, shown with it.",
+        "step": {
           "type": [
-            "string",
+            "integer",
             "null"
-          ]
-        },
-        "label": {
-          "description": "What it is labelled.",
-          "type": "string"
-        },
-        "property": {
-          "description": "The property's name, such as `exposure_ms`.",
-          "type": "string"
-        },
-        "thing": {
-          "description": "The Thing whose property it is, such as `camera`: the panel's own, unless named.",
-          "type": [
-            "string",
-            "null"
-          ]
-        },
-        "unit": {
-          "description": "Its unit, for people, such as `°C`.",
-          "type": [
-            "string",
-            "null"
-          ]
+          ],
+          "format": "int64",
+          "description": "The step its input moves by, 1 or more."
         }
       },
       "required": [
         "property",
         "label"
       ],
-      "type": "object"
+      "description": "A whole number."
     },
-    "RichText": {
-      "description": "Text with a little emphasis, and links: a list of spans. `&str` converts to plain text,\nand the methods add to it. Its builders drop control characters, and links that aren't\nto the web; [`Panel::problems`](crate::Panel::problems) finds them in text read from JSON.",
-      "items": {
-        "$ref": "#/$defs/Span"
-      },
-      "type": "array"
-    },
-    "Select": {
-      "description": "One of a list.",
+    "TextField": {
+      "type": "object",
       "properties": {
-        "broken": {
-          "description": "Whether its Thing lacks the property, so it is drawn as broken.",
-          "type": "boolean"
-        },
-        "help": {
-          "description": "A sentence of help, shown with it.",
+        "thing": {
           "type": [
             "string",
             "null"
-          ]
+          ],
+          "description": "The Thing whose property it is, such as `camera`: the panel's own, unless named."
+        },
+        "property": {
+          "type": "string",
+          "description": "The property's name, such as `exposure_ms`."
         },
         "label": {
-          "description": "What it is labelled.",
-          "type": "string"
+          "type": "string",
+          "description": "What it is labelled."
+        },
+        "help": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "A sentence of help, shown with it."
+        },
+        "read_back_ms": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint32",
+          "minimum": 0,
+          "description": "Read the property again this many ms after writing it, for hardware that adjusts\nwhat it's given."
+        },
+        "broken": {
+          "type": "boolean",
+          "description": "Whether its Thing lacks the property, so it is drawn as broken."
+        },
+        "max_length": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint32",
+          "minimum": 0,
+          "description": "The most characters it takes, 1 or more."
+        },
+        "multiline": {
+          "type": "boolean",
+          "description": "Whether it takes several lines."
+        }
+      },
+      "required": [
+        "property",
+        "label"
+      ],
+      "description": "Text entered."
+    },
+    "Toggle": {
+      "type": "object",
+      "properties": {
+        "thing": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "The Thing whose property it is, such as `camera`: the panel's own, unless named."
+        },
+        "property": {
+          "type": "string",
+          "description": "The property's name, such as `exposure_ms`."
+        },
+        "label": {
+          "type": "string",
+          "description": "What it is labelled."
+        },
+        "help": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "A sentence of help, shown with it."
+        },
+        "read_back_ms": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint32",
+          "minimum": 0,
+          "description": "Read the property again this many ms after writing it, for hardware that adjusts\nwhat it's given."
+        },
+        "broken": {
+          "type": "boolean",
+          "description": "Whether its Thing lacks the property, so it is drawn as broken."
+        }
+      },
+      "required": [
+        "property",
+        "label"
+      ],
+      "description": "On or off."
+    },
+    "Choice": {
+      "type": "object",
+      "properties": {
+        "label": {
+          "type": "string",
+          "description": "What it's called."
+        },
+        "value": {
+          "description": "The value."
+        }
+      },
+      "required": [
+        "label",
+        "value"
+      ],
+      "description": "A value to choose, and its label."
+    },
+    "Select": {
+      "type": "object",
+      "properties": {
+        "thing": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "The Thing whose property it is, such as `camera`: the panel's own, unless named."
+        },
+        "property": {
+          "type": "string",
+          "description": "The property's name, such as `exposure_ms`."
+        },
+        "label": {
+          "type": "string",
+          "description": "What it is labelled."
+        },
+        "help": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "A sentence of help, shown with it."
+        },
+        "read_back_ms": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint32",
+          "minimum": 0,
+          "description": "Read the property again this many ms after writing it, for hardware that adjusts\nwhat it's given."
+        },
+        "broken": {
+          "type": "boolean",
+          "description": "Whether its Thing lacks the property, so it is drawn as broken."
         },
         "options": {
-          "description": "The values to choose from, in this order: at least one, each value once.",
+          "type": "array",
           "items": {
             "$ref": "#/$defs/Choice"
           },
-          "type": "array"
-        },
-        "property": {
-          "description": "The property's name, such as `exposure_ms`.",
-          "type": "string"
-        },
-        "read_back_ms": {
-          "description": "Read the property again this many ms after writing it, for hardware that adjusts\nwhat it's given.",
-          "format": "uint32",
-          "minimum": 0,
-          "type": [
-            "integer",
-            "null"
-          ]
-        },
-        "thing": {
-          "description": "The Thing whose property it is, such as `camera`: the panel's own, unless named.",
-          "type": [
-            "string",
-            "null"
-          ]
+          "description": "The values to choose from, in this order: at least one, each value once."
         }
       },
       "required": [
@@ -817,70 +611,70 @@
         "label",
         "options"
       ],
-      "type": "object"
+      "description": "One of a list."
     },
     "Slider": {
-      "description": "A number between two limits, dragged.",
+      "type": "object",
       "properties": {
-        "broken": {
-          "description": "Whether its Thing lacks the property, so it is drawn as broken.",
-          "type": "boolean"
-        },
-        "help": {
-          "description": "A sentence of help, shown with it.",
+        "thing": {
           "type": [
             "string",
             "null"
-          ]
-        },
-        "label": {
-          "description": "What it is labelled.",
-          "type": "string"
-        },
-        "max": {
-          "description": "Its right end, more than `min`.",
-          "format": "double",
-          "type": "number"
-        },
-        "min": {
-          "description": "Its left end.",
-          "format": "double",
-          "type": "number"
+          ],
+          "description": "The Thing whose property it is, such as `camera`: the panel's own, unless named."
         },
         "property": {
-          "description": "The property's name, such as `exposure_ms`.",
-          "type": "string"
+          "type": "string",
+          "description": "The property's name, such as `exposure_ms`."
+        },
+        "label": {
+          "type": "string",
+          "description": "What it is labelled."
+        },
+        "help": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "A sentence of help, shown with it."
         },
         "read_back_ms": {
-          "description": "Read the property again this many ms after writing it, for hardware that adjusts\nwhat it's given.",
-          "format": "uint32",
-          "minimum": 0,
           "type": [
             "integer",
             "null"
-          ]
+          ],
+          "format": "uint32",
+          "minimum": 0,
+          "description": "Read the property again this many ms after writing it, for hardware that adjusts\nwhat it's given."
+        },
+        "broken": {
+          "type": "boolean",
+          "description": "Whether its Thing lacks the property, so it is drawn as broken."
+        },
+        "unit": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Its unit, for people, such as `%`."
+        },
+        "min": {
+          "type": "number",
+          "format": "double",
+          "description": "Its left end."
+        },
+        "max": {
+          "type": "number",
+          "format": "double",
+          "description": "Its right end, more than `min`."
         },
         "step": {
-          "description": "The step it moves by, more than 0: continuous, unless set.",
-          "format": "double",
           "type": [
             "number",
             "null"
-          ]
-        },
-        "thing": {
-          "description": "The Thing whose property it is, such as `camera`: the panel's own, unless named.",
-          "type": [
-            "string",
-            "null"
-          ]
-        },
-        "unit": {
-          "description": "Its unit, for people, such as `%`.",
-          "type": [
-            "string",
-            "null"
-          ]
+          ],
+          "format": "double",
+          "description": "The step it moves by, more than 0: continuous, unless set."
         }
       },
       "required": [
@@ -889,62 +683,27 @@
         "min",
         "max"
       ],
-      "type": "object"
+      "description": "A number between two limits, dragged."
     },
-    "Span": {
-      "description": "A run of text, and how it is shown.",
-      "properties": {
-        "bold": {
-          "description": "Shown bold.",
-          "type": "boolean"
-        },
-        "href": {
-          "description": "A link, opened outside the app: only an `http` or `https` URL with a host.",
-          "type": [
-            "string",
-            "null"
-          ]
-        },
-        "italic": {
-          "description": "Shown in italics.",
-          "type": "boolean"
-        },
-        "text": {
-          "description": "The text, without control characters.",
-          "type": "string"
-        }
-      },
-      "required": [
-        "text"
-      ],
-      "type": "object"
-    },
-    "Stream": {
-      "description": "A camera's small live stream.",
-      "properties": {
-        "camera": {
-          "description": "The camera's Thing: the instrument's camera, `camera`, unless named.",
-          "type": [
-            "string",
-            "null"
-          ]
-        },
-        "label": {
-          "description": "What it shows, in words, for those who can't see it.",
-          "type": [
-            "string",
-            "null"
-          ]
-        }
-      },
-      "type": "object"
-    },
-    "Success": {
-      "description": "What a button says when its action succeeds.",
+    "ProgressPlace": {
       "oneOf": [
         {
-          "additionalProperties": false,
-          "description": "This message.",
+          "type": "string",
+          "const": "inline",
+          "description": "Beside the button."
+        },
+        {
+          "type": "string",
+          "const": "dialog",
+          "description": "In a dialog, for a long action to watch."
+        }
+      ],
+      "description": "Where an action's progress shows."
+    },
+    "Success": {
+      "oneOf": [
+        {
+          "type": "object",
           "properties": {
             "message": {
               "type": "string"
@@ -953,133 +712,374 @@
           "required": [
             "message"
           ],
-          "type": "object"
+          "additionalProperties": false,
+          "description": "This message."
         },
         {
+          "type": "string",
           "const": "output",
-          "description": "The action's output.",
-          "type": "string"
+          "description": "The action's output."
         }
-      ]
+      ],
+      "description": "What a button says when its action succeeds."
     },
-    "TextField": {
-      "description": "Text entered.",
+    "Button": {
+      "type": "object",
       "properties": {
-        "broken": {
-          "description": "Whether its Thing lacks the property, so it is drawn as broken.",
-          "type": "boolean"
-        },
-        "help": {
-          "description": "A sentence of help, shown with it.",
+        "thing": {
           "type": [
             "string",
             "null"
-          ]
+          ],
+          "description": "The Thing whose action it is, such as `stage`: the panel's own, unless named."
+        },
+        "action": {
+          "type": "string",
+          "description": "The action's name, such as `move_to_origin`."
         },
         "label": {
-          "description": "What it is labelled.",
-          "type": "string"
+          "type": "string",
+          "description": "What the button says."
         },
-        "max_length": {
-          "description": "The most characters it takes, 1 or more.",
-          "format": "uint32",
-          "minimum": 0,
-          "type": [
-            "integer",
-            "null"
-          ]
+        "input": {
+          "description": "The action's input: its arguments by name, or any value its schema takes."
         },
-        "multiline": {
-          "description": "Whether it takes several lines.",
-          "type": "boolean"
-        },
-        "property": {
-          "description": "The property's name, such as `exposure_ms`.",
-          "type": "string"
-        },
-        "read_back_ms": {
-          "description": "Read the property again this many ms after writing it, for hardware that adjusts\nwhat it's given.",
-          "format": "uint32",
-          "minimum": 0,
-          "type": [
-            "integer",
-            "null"
-          ]
-        },
-        "thing": {
-          "description": "The Thing whose property it is, such as `camera`: the panel's own, unless named.",
+        "confirm": {
           "type": [
             "string",
             "null"
-          ]
+          ],
+          "description": "A question to answer before it runs."
+        },
+        "progress": {
+          "$ref": "#/$defs/ProgressPlace",
+          "description": "Where its progress shows."
+        },
+        "stream": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "The camera whose small live stream its progress dialog shows, by its Thing's name."
+        },
+        "cancellable": {
+          "type": "boolean",
+          "description": "Whether it can be cancelled while it runs."
+        },
+        "success": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Success"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "What to say when it succeeds: nothing, unless set."
+        },
+        "refresh": {
+          "type": "boolean",
+          "description": "Whether the panel is described again once it succeeds, because the action changes\nwhat it shows."
+        },
+        "secondary": {
+          "type": "boolean",
+          "description": "Shown as a secondary button, rather than a primary one."
+        },
+        "broken": {
+          "type": "boolean",
+          "description": "Whether its Thing lacks the action, so it is drawn as broken."
+        }
+      },
+      "required": [
+        "action",
+        "label"
+      ],
+      "description": "A button that invokes an action by name, with its input."
+    },
+    "ProgressBar": {
+      "type": "object",
+      "properties": {
+        "thing": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "The Thing whose property it is, such as `camera`: the panel's own, unless named."
+        },
+        "property": {
+          "type": "string",
+          "description": "The property's name, such as `exposure_ms`."
+        },
+        "label": {
+          "type": "string",
+          "description": "What it is labelled."
+        },
+        "max": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double",
+          "description": "The value when it is done, more than 0: 1, unless set, for a fraction."
+        },
+        "broken": {
+          "type": "boolean",
+          "description": "Whether its Thing lacks the property, so it is drawn as broken."
         }
       },
       "required": [
         "property",
         "label"
       ],
-      "type": "object"
+      "description": "How far something has come: its property's value out of `max`."
     },
-    "Toggle": {
-      "description": "On or off.",
+    "ReadOnly": {
+      "type": "object",
       "properties": {
-        "broken": {
-          "description": "Whether its Thing lacks the property, so it is drawn as broken.",
-          "type": "boolean"
-        },
-        "help": {
-          "description": "A sentence of help, shown with it.",
+        "thing": {
           "type": [
             "string",
             "null"
-          ]
-        },
-        "label": {
-          "description": "What it is labelled.",
-          "type": "string"
+          ],
+          "description": "The Thing whose property it is, such as `camera`: the panel's own, unless named."
         },
         "property": {
-          "description": "The property's name, such as `exposure_ms`.",
-          "type": "string"
+          "type": "string",
+          "description": "The property's name, such as `exposure_ms`."
         },
-        "read_back_ms": {
-          "description": "Read the property again this many ms after writing it, for hardware that adjusts\nwhat it's given.",
-          "format": "uint32",
-          "minimum": 0,
+        "label": {
+          "type": "string",
+          "description": "What it is labelled."
+        },
+        "unit": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Its unit, for people, such as `°C`."
+        },
+        "decimals": {
           "type": [
             "integer",
             "null"
-          ]
+          ],
+          "format": "uint8",
+          "minimum": 0,
+          "maximum": 255,
+          "description": "How many decimal places a number shows: as it comes, unless set."
         },
-        "thing": {
-          "description": "The Thing whose property it is, such as `camera`: the panel's own, unless named.",
+        "help": {
           "type": [
             "string",
             "null"
-          ]
+          ],
+          "description": "A sentence of help, shown with it."
+        },
+        "broken": {
+          "type": "boolean",
+          "description": "Whether its Thing lacks the property, so it is drawn as broken."
         }
       },
       "required": [
         "property",
         "label"
       ],
-      "type": "object"
-    }
-  },
-  "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "description": "A panel: its elements, from the top.",
-  "properties": {
-    "elements": {
-      "description": "Its elements, from the top.",
+      "description": "A property's value, read only."
+    },
+    "RichText": {
+      "type": "array",
       "items": {
-        "$ref": "#/$defs/Element"
+        "$ref": "#/$defs/Span"
       },
-      "type": "array"
+      "description": "Text with a little emphasis, and links: a list of spans. `&str` converts to plain text,\nand the methods add to it. Its builders drop control characters, and links that aren't\nto the web; [`Panel::problems`](crate::Panel::problems) finds them in text read from JSON."
+    },
+    "Span": {
+      "type": "object",
+      "properties": {
+        "text": {
+          "type": "string",
+          "description": "The text, without control characters."
+        },
+        "bold": {
+          "type": "boolean",
+          "description": "Shown bold."
+        },
+        "italic": {
+          "type": "boolean",
+          "description": "Shown in italics."
+        },
+        "href": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "A link, opened outside the app: only an `http` or `https` URL with a host."
+        }
+      },
+      "required": [
+        "text"
+      ],
+      "description": "A run of text, and how it is shown."
+    },
+    "Help": {
+      "type": "object",
+      "properties": {
+        "text": {
+          "$ref": "#/$defs/RichText",
+          "description": "The paragraph."
+        },
+        "bullets": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/RichText"
+          },
+          "description": "Bullets after it."
+        }
+      },
+      "required": [
+        "text"
+      ],
+      "description": "A paragraph of help, with bullets after it."
+    },
+    "Stream": {
+      "type": "object",
+      "properties": {
+        "camera": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "The camera's Thing: the instrument's camera, `camera`, unless named."
+        },
+        "label": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "What it shows, in words, for those who can't see it."
+        }
+      },
+      "description": "A camera's small live stream."
+    },
+    "Condition": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "equals": {
+              "description": "A property, by name: of the panel's own Thing, unless another is named.",
+              "type": "object",
+              "properties": {
+                "thing": {
+                  "description": "The Thing whose property it is, such as `camera`: the panel's own, unless named.",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "property": {
+                  "description": "The property's name, such as `exposure_ms`.",
+                  "type": "string"
+                },
+                "value": {
+                  "description": "The value."
+                }
+              },
+              "required": [
+                "property",
+                "value"
+              ]
+            }
+          },
+          "required": [
+            "equals"
+          ],
+          "additionalProperties": false,
+          "description": "The property has this value."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "one_of": {
+              "description": "A property, by name: of the panel's own Thing, unless another is named.",
+              "type": "object",
+              "properties": {
+                "thing": {
+                  "description": "The Thing whose property it is, such as `camera`: the panel's own, unless named.",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "property": {
+                  "description": "The property's name, such as `exposure_ms`.",
+                  "type": "string"
+                },
+                "values": {
+                  "description": "The values, at least one.",
+                  "type": "array",
+                  "items": true
+                }
+              },
+              "required": [
+                "property",
+                "values"
+              ]
+            }
+          },
+          "required": [
+            "one_of"
+          ],
+          "additionalProperties": false,
+          "description": "The property has one of these values."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "all": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/Condition"
+              }
+            }
+          },
+          "required": [
+            "all"
+          ],
+          "additionalProperties": false,
+          "description": "Every one of these holds: at least one."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "any": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/Condition"
+              }
+            }
+          },
+          "required": [
+            "any"
+          ],
+          "additionalProperties": false,
+          "description": "At least one of these holds: at least one."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "not": {
+              "$ref": "#/$defs/Condition"
+            }
+          },
+          "required": [
+            "not"
+          ],
+          "additionalProperties": false,
+          "description": "This doesn't hold."
+        }
+      ],
+      "description": "When an element shows: a test of properties' values, which the app makes again each time\none of them changes. A property whose value isn't known yet reads as `null`. Numbers\ncompare by value, so `1` equals `1.0`."
     }
-  },
-  "required": [
-    "elements"
-  ],
-  "title": "Panel",
-  "type": "object"
+  }
 }
