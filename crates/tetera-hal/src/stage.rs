@@ -1,3 +1,652 @@
-//! The stage: its axes and their limits, its position, moves and states, and its events.
+//! The stage: its axes and their limits, its position, moves and states, backlash
+//! compensation, and its events; and the trait every stage implements, a driver, the virtual
+//! stage, a fake, or a bridge to another process.
 //!
-//! P0.08b fills this module, as `docs/phases/m0.md` specifies.
+//! Moves, jogs and homing start and return; [`Stage::wait`] waits until the stage is still,
+//! and its events say what it is doing. Positions are in µm, speeds in µm/s (ADR-0005). The
+//! states are grblHAL's (ADR-0024).
+
+use crate::span::Span;
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
+use std::sync::mpsc::Receiver;
+use std::time::Duration;
+use tetera_core::{Error, ErrorKind, Result, StagePos, Timestamp, Um};
+
+/// One of the stage's axes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum Axis {
+    /// Across the sample.
+    X,
+    /// Along the sample.
+    Y,
+    /// Focus.
+    Z,
+}
+
+impl Axis {
+    /// All three, in order.
+    pub const ALL: [Axis; 3] = [Axis::X, Axis::Y, Axis::Z];
+
+    /// Its coordinate in `pos`.
+    pub fn of(self, pos: &StagePos) -> Um {
+        match self {
+            Axis::X => pos.x,
+            Axis::Y => pos.y,
+            Axis::Z => pos.z,
+        }
+    }
+
+    /// `pos` with its coordinate set to `to`.
+    pub fn with(self, pos: StagePos, to: Um) -> StagePos {
+        match self {
+            Axis::X => StagePos { x: to, ..pos },
+            Axis::Y => StagePos { y: to, ..pos },
+            Axis::Z => StagePos { z: to, ..pos },
+        }
+    }
+}
+
+/// A velocity, in µm/s along each axis: a jog's.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct Velocity {
+    /// Along x.
+    pub x: f64,
+    /// Along y.
+    pub y: f64,
+    /// Along z.
+    pub z: f64,
+}
+
+impl Velocity {
+    /// `speed` µm/s along `axis` alone, below zero to go back.
+    pub fn along(axis: Axis, speed: f64) -> Self {
+        let mut v = Self::default();
+        match axis {
+            Axis::X => v.x = speed,
+            Axis::Y => v.y = speed,
+            Axis::Z => v.z = speed,
+        }
+        v
+    }
+
+    /// Its part along `axis`.
+    pub fn of(&self, axis: Axis) -> f64 {
+        match axis {
+            Axis::X => self.x,
+            Axis::Y => self.y,
+            Axis::Z => self.z,
+        }
+    }
+
+    /// Its speed, along its direction.
+    pub fn speed(&self) -> f64 {
+        (self.x * self.x + self.y * self.y + self.z * self.z).sqrt()
+    }
+}
+
+/// What one axis can do.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct AxisCapabilities {
+    /// Which axis.
+    pub axis: Axis,
+    /// Its travel, in µm: its limits.
+    pub travel: Span,
+    /// Its fastest speed, in µm/s.
+    pub max_speed: f64,
+    /// How fast it speeds up and slows down, in µm/s²: with the speed, how long a move
+    /// takes.
+    pub acceleration: f64,
+}
+
+/// What a stage can do.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct StageCapabilities {
+    /// Its maker and model.
+    pub model: String,
+    /// Its axes.
+    pub axes: Vec<AxisCapabilities>,
+    /// Its smallest step, in µm: a move ends within this of its target.
+    pub resolution: Um,
+    /// Where homing takes it, if it homes.
+    pub home: Option<StagePos>,
+}
+
+impl StageCapabilities {
+    /// What `axis` can do.
+    pub fn axis(&self, axis: Axis) -> Result<&AxisCapabilities> {
+        self.axes
+            .iter()
+            .find(|a| a.axis == axis)
+            .ok_or_else(|| Error::invalid_argument(format!("the stage has no {axis:?} axis")))
+    }
+
+    /// Whether `target` is within the travel of every axis, saying which coordinate isn't.
+    pub fn check_target(&self, target: &StagePos) -> Result<()> {
+        for axis in Axis::ALL {
+            let to = axis.of(target).um();
+            let travel = self.axis(axis)?.travel;
+            if !travel.holds(to) {
+                return Err(Error::invalid_argument(format!(
+                    "{axis:?} {to} µm is beyond the stage's travel, {} to {} µm",
+                    travel.min, travel.max
+                )));
+            }
+        }
+        Ok(())
+    }
+
+    /// Whether `speed`, in µm/s, is one a move can take: finite and above zero. The stage
+    /// keeps each axis to its own fastest.
+    pub fn check_speed(speed: f64) -> Result<()> {
+        if speed.is_finite() && speed > 0.0 {
+            Ok(())
+        } else {
+            Err(Error::invalid_argument(format!(
+                "a speed of {speed} µm/s; a speed is above zero"
+            )))
+        }
+    }
+
+    /// Whether `v` is one a jog can take: finite, and not still.
+    pub fn check_velocity(v: &Velocity) -> Result<()> {
+        if Axis::ALL.iter().all(|&a| v.of(a).is_finite()) && v.speed() > 0.0 {
+            Ok(())
+        } else {
+            Err(Error::invalid_argument(format!(
+                "a jog at ({}, {}, {}) µm/s; a jog moves, at a finite speed",
+                v.x, v.y, v.z
+            )))
+        }
+    }
+
+    /// `v`, slowed so that no axis goes faster than its own fastest, in the same direction.
+    pub fn limit(&self, v: &Velocity) -> Velocity {
+        let k = self.axes.iter().fold(1.0_f64, |k, a| {
+            let along = v.of(a.axis).abs();
+            if along > 0.0 {
+                k.min(a.max_speed / along)
+            } else {
+                k
+            }
+        });
+        Velocity {
+            x: v.x * k,
+            y: v.y * k,
+            z: v.z * k,
+        }
+    }
+
+    /// Where a jog from `from` at `v` ends: where it first reaches the end of an axis's
+    /// travel, on its line. `from` is within the travel, and `v` checked.
+    pub fn jog_end(&self, from: &StagePos, v: &Velocity) -> StagePos {
+        // How long, at `v`, until the first axis reaches the end of its travel.
+        let t = self.axes.iter().fold(f64::INFINITY, |t, a| {
+            let along = v.of(a.axis);
+            let to = if along > 0.0 {
+                a.travel.max
+            } else {
+                a.travel.min
+            };
+            if along == 0.0 {
+                t
+            } else {
+                t.min(((to - a.axis.of(from).um()) / along).max(0.0))
+            }
+        });
+        self.axes.iter().fold(*from, |pos, a| {
+            let to = a.axis.of(from).um() + v.of(a.axis) * t;
+            a.axis.with(pos, Um(to.clamp(a.travel.min, a.travel.max)))
+        })
+    }
+}
+
+/// Backlash compensation: each axis reaches its targets from one side, so that the slack in
+/// its drive is always taken up the same way, and where it stops doesn't depend on where it
+/// came from. A move that would end against that side, or with less than the backlash of
+/// travel the right way, first goes the backlash past its target, then back to it
+/// ([`Backlash::path`]). Jogs and homing aren't compensated.
+///
+/// Each axis's value is signed: above zero, its targets are reached moving up, from below;
+/// below zero, moving down; zero, it isn't compensated.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct Backlash {
+    /// For x, in µm.
+    pub x: Um,
+    /// For y, in µm.
+    pub y: Um,
+    /// For z, in µm.
+    pub z: Um,
+}
+
+impl Backlash {
+    /// None on any axis.
+    pub const NONE: Self = Self {
+        x: Um::ZERO,
+        y: Um::ZERO,
+        z: Um::ZERO,
+    };
+
+    /// Its value for `axis`.
+    pub fn of(&self, axis: Axis) -> Um {
+        match axis {
+            Axis::X => self.x,
+            Axis::Y => self.y,
+            Axis::Z => self.z,
+        }
+    }
+
+    /// Whether a stage with `caps` can take it: each value finite, and no longer than its
+    /// axis's travel.
+    pub fn check(&self, caps: &StageCapabilities) -> Result<()> {
+        for axis in Axis::ALL {
+            let b = self.of(axis).um();
+            let travel = caps.axis(axis)?.travel;
+            let length = travel.max - travel.min;
+            if !(b.is_finite() && b.abs() <= length) {
+                return Err(Error::invalid_argument(format!(
+                    "a {axis:?} backlash of {b} µm; it is finite, and no longer than the \
+                     axis's travel, {length} µm"
+                )));
+            }
+        }
+        Ok(())
+    }
+
+    /// The points a compensated move from `from` to `to` passes through, `to` last: just
+    /// `to`, or first a point the backlash past it along each axis that needs it, kept
+    /// within the travel. An axis that doesn't move, or isn't compensated, goes straight to
+    /// its target. Both ends are within the travel, and the backlash checked.
+    pub fn path(&self, caps: &StageCapabilities, from: &StagePos, to: &StagePos) -> Vec<StagePos> {
+        let mut via = *to;
+        for axis in Axis::ALL {
+            let b = self.of(axis).um();
+            let delta = (axis.of(to) - axis.of(from)).um();
+            let Ok(a) = caps.axis(axis) else { continue };
+            if b == 0.0 || delta == 0.0 || delta * b.signum() >= b.abs() {
+                continue;
+            }
+            let past = (axis.of(to).um() - b).clamp(a.travel.min, a.travel.max);
+            via = axis.with(via, Um(past));
+        }
+        if via == *to {
+            vec![*to]
+        } else {
+            vec![via, *to]
+        }
+    }
+}
+
+/// What a stage is doing.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum StageState {
+    /// Still, and ready.
+    Idle,
+    /// Moving to a target.
+    Moving,
+    /// Jogging.
+    Jogging,
+    /// Homing.
+    Homing,
+    /// Still, after a fault or a limit: it must be homed before it moves again.
+    Alarm,
+    /// Gone. When it comes back, it is in alarm, since it can't vouch for where it is.
+    Disconnected,
+}
+
+impl StageState {
+    /// Whether it is still: idle, or in alarm.
+    pub fn is_still(self) -> bool {
+        matches!(self, StageState::Idle | StageState::Alarm)
+    }
+}
+
+/// Where a stage is, what it is doing, and when it was read.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct StageReading {
+    /// Its position: where it was last known to be, if it is disconnected.
+    pub position: StagePos,
+    /// Its state.
+    pub state: StageState,
+    /// When it was read, by the stage's clock.
+    pub at: Timestamp,
+}
+
+/// What a stage tells its subscribers.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "event", rename_all = "snake_case")]
+pub enum StageEvent {
+    /// Its state changed, at this position.
+    State {
+        /// The new state.
+        state: StageState,
+        /// Where it was.
+        position: StagePos,
+    },
+    /// Its backlash compensation was set.
+    Backlash {
+        /// How it is set now.
+        backlash: Backlash,
+    },
+    /// It failed.
+    Error {
+        /// The kind of failure.
+        kind: ErrorKind,
+        /// What went wrong.
+        message: String,
+    },
+}
+
+/// A stage. Its methods block only as long as the stage takes to answer, except `wait`, and
+/// it is shared by every thread that uses it. Disconnected, it fails every call but
+/// [`Stage::reading`] as a `Hardware` error.
+pub trait Stage: Send + Sync {
+    /// What it can do.
+    fn capabilities(&self) -> StageCapabilities;
+
+    /// Where it is, what it is doing, and when.
+    fn reading(&self) -> Result<StageReading>;
+
+    /// Starts a move to `target`, at `speed` µm/s along its path or as fast as it goes,
+    /// compensated for backlash. A target beyond its travel is refused, as is a move while
+    /// it moves (`Busy`) or in alarm (`Hardware`).
+    fn move_to(&self, target: StagePos, speed: Option<f64>) -> Result<()>;
+
+    /// Starts a move by `delta` from where it is, as [`Stage::move_to`].
+    fn move_by(&self, delta: StagePos, speed: Option<f64>) -> Result<()> {
+        let here = self.reading()?.position;
+        let target = StagePos::new(here.x + delta.x, here.y + delta.y, here.z + delta.z);
+        self.move_to(target, speed)
+    }
+
+    /// Starts jogging at `velocity`, each axis kept to its fastest, until
+    /// [`Stage::stop_jog`], [`Stage::halt`], or the end of its travel.
+    fn jog(&self, velocity: Velocity) -> Result<()>;
+
+    /// Ends a jog. Nothing, if it isn't jogging.
+    fn stop_jog(&self) -> Result<()>;
+
+    /// Stops whatever it is doing. Once it returns, the stage is still. Nothing, if it is
+    /// still already.
+    fn halt(&self) -> Result<()>;
+
+    /// Starts homing, the one way out of alarm. A stage that doesn't home refuses.
+    fn home(&self) -> Result<()>;
+
+    /// Waits until it is still, and gives its reading then: an error if it is in alarm, or
+    /// if `timeout` passes first, by the stage's clock.
+    fn wait(&self, timeout: Duration) -> Result<StageReading>;
+
+    /// Its backlash compensation.
+    fn backlash(&self) -> Backlash;
+
+    /// Sets its backlash compensation, for the moves that start from now on.
+    fn set_backlash(&self, backlash: Backlash) -> Result<()>;
+
+    /// A channel of its events from now on.
+    fn subscribe(&self) -> Receiver<StageEvent>;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn caps() -> StageCapabilities {
+        let axis = |axis, max: f64, max_speed| AxisCapabilities {
+            axis,
+            travel: Span { min: 0.0, max },
+            max_speed,
+            acceleration: 10.0 * max_speed,
+        };
+        StageCapabilities {
+            model: "a stage".into(),
+            axes: vec![
+                axis(Axis::X, 100.0, 10.0),
+                axis(Axis::Y, 50.0, 10.0),
+                axis(Axis::Z, 10.0, 1.0),
+            ],
+            resolution: Um(0.1),
+            home: Some(StagePos::default()),
+        }
+    }
+
+    fn at(x: f64, y: f64, z: f64) -> StagePos {
+        StagePos::new(Um(x), Um(y), Um(z))
+    }
+
+    #[test]
+    fn each_axis_reads_and_sets_its_own_coordinate() {
+        let pos = at(1.0, 2.0, 3.0);
+        let read: Vec<f64> = Axis::ALL.iter().map(|a| a.of(&pos).um()).collect();
+        assert_eq!(read, [1.0, 2.0, 3.0]);
+        assert_eq!(Axis::X.with(pos, Um(9.0)), at(9.0, 2.0, 3.0));
+        assert_eq!(Axis::Y.with(pos, Um(9.0)), at(1.0, 9.0, 3.0));
+        assert_eq!(Axis::Z.with(pos, Um(9.0)), at(1.0, 2.0, 9.0));
+        let v = Velocity::along(Axis::Y, -3.0);
+        assert_eq!(
+            (v.of(Axis::X), v.of(Axis::Y), v.of(Axis::Z)),
+            (0.0, -3.0, 0.0)
+        );
+        let b = Backlash {
+            z: Um(-2.0),
+            ..Backlash::NONE
+        };
+        assert_eq!((b.of(Axis::X), b.of(Axis::Z)), (Um(0.0), Um(-2.0)));
+    }
+
+    #[test]
+    fn targets_beyond_the_travel_speeds_at_or_below_zero_and_still_jogs_are_refused() {
+        let caps = caps();
+        caps.check_target(&at(0.0, 0.0, 0.0)).unwrap();
+        caps.check_target(&at(100.0, 50.0, 10.0)).unwrap();
+        for (target, says) in [
+            (
+                at(100.5, 0.0, 0.0),
+                "X 100.5 µm is beyond the stage's travel, 0 to 100 µm",
+            ),
+            (at(0.0, -1.0, 0.0), "Y -1 µm"),
+            (at(0.0, 0.0, 10.5), "Z 10.5 µm"),
+            (at(f64::NAN, 0.0, 0.0), "X NaN µm"),
+        ] {
+            let e = caps.check_target(&target).unwrap_err();
+            assert_eq!(e.kind(), ErrorKind::InvalidArgument);
+            assert!(e.message().contains(says), "{e}");
+        }
+        let without_z = StageCapabilities {
+            axes: caps.axes[..2].to_vec(),
+            ..caps.clone()
+        };
+        let e = without_z.check_target(&at(0.0, 0.0, 0.0)).unwrap_err();
+        assert!(e.message().contains("no Z axis"), "{e}");
+        StageCapabilities::check_speed(0.001).unwrap();
+        for speed in [0.0, -1.0, f64::NAN, f64::INFINITY] {
+            assert_eq!(
+                StageCapabilities::check_speed(speed).unwrap_err().kind(),
+                ErrorKind::InvalidArgument
+            );
+        }
+        StageCapabilities::check_velocity(&Velocity::along(Axis::Z, -0.5)).unwrap();
+        for v in [
+            Velocity::default(),
+            Velocity::along(Axis::X, f64::NAN),
+            Velocity::along(Axis::Y, f64::INFINITY),
+        ] {
+            let e = StageCapabilities::check_velocity(&v).unwrap_err();
+            assert!(e.message().contains("a jog moves"), "{e}");
+        }
+    }
+
+    #[test]
+    fn a_jog_is_kept_to_each_axis_fastest_and_ends_at_the_first_end_of_travel() {
+        let caps = caps();
+        let v = caps.limit(&Velocity {
+            x: 40.0,
+            y: 0.0,
+            z: -2.0,
+        });
+        assert_eq!((v.x, v.y, v.z), (10.0, 0.0, -0.5), "z is the slower");
+        let v = caps.limit(&Velocity::along(Axis::X, 5.0));
+        assert_eq!(v.x, 5.0, "slow enough already");
+        let from = at(10.0, 10.0, 5.0);
+        let end = caps.jog_end(
+            &from,
+            &Velocity {
+                x: 1.0,
+                y: 1.0,
+                z: 0.0,
+            },
+        );
+        assert_eq!(end, at(50.0, 50.0, 5.0), "y reaches its end first");
+        let end = caps.jog_end(&from, &Velocity::along(Axis::Z, -3.0));
+        assert_eq!(end, at(10.0, 10.0, 0.0));
+        let edge = at(100.0, 10.0, 5.0);
+        assert_eq!(caps.jog_end(&edge, &Velocity::along(Axis::X, 1.0)), edge);
+    }
+
+    #[test]
+    fn a_compensated_move_goes_past_its_target_only_when_it_must() {
+        let caps = caps();
+        let b = Backlash {
+            x: Um(2.0),
+            y: Um(0.0),
+            z: Um(-1.0),
+        };
+        let path = |from, to| b.path(&caps, &from, &to);
+        // Up in x and down in z, by more than their backlash: straight there.
+        assert_eq!(
+            path(at(10.0, 0.0, 5.0), at(20.0, 0.0, 3.0)),
+            [at(20.0, 0.0, 3.0)]
+        );
+        // Down in x: 2 µm below, then up to it. Up in z: 1 µm above, then down.
+        assert_eq!(
+            path(at(20.0, 0.0, 3.0), at(10.0, 0.0, 4.0)),
+            [at(8.0, 0.0, 5.0), at(10.0, 0.0, 4.0)]
+        );
+        // Up in x, but by less than its backlash: back past it first.
+        assert_eq!(
+            path(at(10.0, 0.0, 5.0), at(11.0, 0.0, 5.0)),
+            [at(9.0, 0.0, 5.0), at(11.0, 0.0, 5.0)]
+        );
+        // y isn't compensated, and an axis that doesn't move stays put.
+        assert_eq!(
+            path(at(10.0, 30.0, 5.0), at(10.0, 20.0, 5.0)),
+            [at(10.0, 20.0, 5.0)]
+        );
+        // At the bottom of its travel, x can't go below it.
+        assert_eq!(
+            path(at(20.0, 0.0, 5.0), at(1.0, 0.0, 5.0)),
+            [at(0.0, 0.0, 5.0), at(1.0, 0.0, 5.0)]
+        );
+        assert_eq!(
+            path(at(20.0, 0.0, 5.0), at(0.0, 0.0, 5.0)),
+            [at(0.0, 0.0, 5.0)]
+        );
+        assert_eq!(
+            Backlash::NONE.path(&caps, &at(20.0, 0.0, 5.0), &at(1.0, 0.0, 5.0)),
+            [at(1.0, 0.0, 5.0)]
+        );
+    }
+
+    #[test]
+    fn a_backlash_longer_than_the_travel_or_not_finite_is_refused() {
+        let caps = caps();
+        Backlash::NONE.check(&caps).unwrap();
+        Backlash {
+            x: Um(-100.0),
+            y: Um(50.0),
+            z: Um(10.0),
+        }
+        .check(&caps)
+        .unwrap();
+        for (b, says) in [
+            (
+                Backlash {
+                    z: Um(10.5),
+                    ..Backlash::NONE
+                },
+                "a Z backlash of 10.5 µm; it is finite, and no longer than the axis's travel, 10 µm",
+            ),
+            (
+                Backlash {
+                    x: Um(-100.5),
+                    ..Backlash::NONE
+                },
+                "a X backlash of -100.5",
+            ),
+            (
+                Backlash {
+                    y: Um(f64::NAN),
+                    ..Backlash::NONE
+                },
+                "a Y backlash of NaN",
+            ),
+        ] {
+            let e = b.check(&caps).unwrap_err();
+            assert_eq!(e.kind(), ErrorKind::InvalidArgument);
+            assert!(e.message().contains(says), "{e}");
+        }
+    }
+
+    #[test]
+    fn only_idle_and_alarm_are_still() {
+        use StageState::*;
+        let still: Vec<bool> = [Idle, Moving, Jogging, Homing, Alarm, Disconnected]
+            .iter()
+            .map(|s| s.is_still())
+            .collect();
+        assert_eq!(still, [true, false, false, false, true, false]);
+    }
+
+    #[test]
+    fn capabilities_readings_and_events_round_trip_through_json() {
+        let caps = caps();
+        let json = serde_json::to_string(&caps).unwrap();
+        assert!(json.contains(r#""axis":"z""#) && json.contains(r#""resolution":0.1"#));
+        assert_eq!(
+            serde_json::from_str::<StageCapabilities>(&json).unwrap(),
+            caps
+        );
+        let reading = StageReading {
+            position: at(1.0, 2.0, 3.0),
+            state: StageState::Disconnected,
+            at: Timestamp::default(),
+        };
+        let json = serde_json::to_string(&reading).unwrap();
+        assert!(json.contains(r#""state":"disconnected""#), "{json}");
+        assert_eq!(
+            serde_json::from_str::<StageReading>(&json).unwrap(),
+            reading
+        );
+        for event in [
+            StageEvent::State {
+                state: StageState::Alarm,
+                position: at(1.0, 2.0, 3.0),
+            },
+            StageEvent::Backlash {
+                backlash: Backlash {
+                    z: Um(2.0),
+                    ..Backlash::NONE
+                },
+            },
+            StageEvent::Error {
+                kind: ErrorKind::Hardware,
+                message: "stalled".into(),
+            },
+        ] {
+            let json = serde_json::to_string(&event).unwrap();
+            assert_eq!(serde_json::from_str::<StageEvent>(&json).unwrap(), event);
+        }
+        assert_eq!(
+            serde_json::to_string(&StageEvent::Error {
+                kind: ErrorKind::Hardware,
+                message: "x".into()
+            })
+            .unwrap(),
+            r#"{"event":"error","kind":"hardware","message":"x"}"#
+        );
+        let schema = serde_json::to_string(&schemars::schema_for!(StageCapabilities)).unwrap();
+        assert!(schema.contains("max_speed"), "{schema}");
+    }
+}
