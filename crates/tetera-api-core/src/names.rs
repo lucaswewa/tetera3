@@ -7,9 +7,10 @@
 //!   scan `smart_scan`, is served where OpenFlexure serves its own.
 //! - **The names the API crates' own Things are served under are given here, in one list,**
 //!   [`GIVEN`], and no workflow may take one: [`workflow_name_problem`].
-//! - **The server keeps some names for its own routes:** teta-wot's
-//!   [`RESERVED_THING_NAMES`], the names a configuration file can't give, and the app's
-//!   `assets` ([`reserved`]).
+//! - **The server keeps some names for its own routes,** as teta-wot does: its
+//!   [`RESERVED_THING_NAMES`], and the names a configuration file can't give
+//!   ([`reserved`]). The Things are under `/api/v1` and the app at the root (ADR-0015), so
+//!   none is kept for the app's files.
 //!
 //! ```
 //! use tetera_api_core::names;
@@ -54,9 +55,6 @@ pub const SIMULATION: &str = "simulation";
 /// The panels extensions add to the app (P1.09, [`crate::panels`]).
 pub const PANELS: &str = "panels";
 
-/// The app's files, which the server serves at `/assets/` (ADR-0015).
-pub const ASSETS: &str = "assets";
-
 /// A name an API crate's own Thing is served under.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Given {
@@ -95,12 +93,10 @@ pub fn given_by(name: &str) -> Option<&'static str> {
     GIVEN.iter().find(|g| g.name == name).map(|g| g.by)
 }
 
-/// The names the server keeps for its own routes, which no Thing may have: teta-wot's
-/// routes', those a configuration file can't give, and the app's [`ASSETS`].
+/// The names the server keeps for its own routes, which no Thing may have, as teta-wot
+/// refuses them: its routes', and those a configuration file can't give.
 pub fn reserved() -> impl Iterator<Item = &'static str> {
-    (RESERVED_THING_NAMES.iter().copied())
-        .chain(RESERVED_CONFIG_THING_NAMES.iter().copied())
-        .chain([ASSETS])
+    (RESERVED_THING_NAMES.iter().copied()).chain(RESERVED_CONFIG_THING_NAMES.iter().copied())
 }
 
 /// Why `name` can't be a Thing's, if it can't: it is empty, has a character other than an
@@ -179,13 +175,15 @@ mod tests {
         for good in ["smart_scan", "autofocus", "stage", "camera-2", "Z9"] {
             assert_eq!(thing_name_problem(good), None, "{good}");
         }
+        // The app's files are at the root, and the Things under the API's prefix.
+        assert_eq!(thing_name_problem("assets"), None);
         assert!(thing_name_problem("").is_some());
         for bad in ["smart scan", "a/b", "über", "x.y"] {
             let problem = thing_name_problem(bad).unwrap();
             assert!(problem.contains("ASCII"), "{bad}: {problem}");
         }
-        // teta-wot's routes, a configuration file's own keys, and the app's.
-        for kept in ["things", "docs", "action_invocations", "cls", "assets"] {
+        // teta-wot's routes, and a configuration file's own keys.
+        for kept in ["things", "docs", "action_invocations", "cls"] {
             let problem = thing_name_problem(kept).unwrap();
             assert!(problem.contains("keeps it"), "{kept}: {problem}");
         }

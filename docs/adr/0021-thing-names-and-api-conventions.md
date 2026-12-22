@@ -13,10 +13,17 @@ What there was to start from:
 - **microscope's ADR-0006** ran teta-wot's server lifecycle itself, because teta-wot v0.1.0 had no way to add routes beside the Things.
 - **microscope's ADR-0024 and ADR-0029** served a workflow's panel as `settings_ui`, and made a Thing of each workflow.
 - **Tetera's `tetera-api`** had one `workflows` Thing, with a `catalogue` and `run(workflow, parameters)`. Its `error.rs` answered `InvalidArgument` with 422, `NotFound` 404, `Busy` 409 and the rest 500; its `forward.rs` passed a service's events on from a thread.
-- **teta-wot v0.2.0** names a Thing with one segment of a URL, and keeps some names for its own routes. It asks a Thing's type for its definition, with no instance to ask. It inlines every `$ref` of a schema into the Thing Description, so a recursive one can't be described. It answers properties and actions with its own problem details, in its `tetathing` profile. Its global lock waits 50 ms. It adds routes beside the Things itself (`ThingServerBuilder::routes`), which P1.00's server uses.
-- **ADR-0011** has panels and settings; **ADR-0012** the jobs and the instrument lock, which says P1.09 maps a workflow's events, `Busy` and `LockUse` to its Thing, and that an action outside a job takes the lock for itself, as briefly as teta-wot's 50 ms; **ADR-0013** the registries, which the host holds; **ADR-0014** a Thing for each workflow; **ADR-0015** the `Host`, the `ThingSet`, and the app's three routes beside the Things.
+- **teta-wot v0.2.0** names a Thing with one segment of a URL, and keeps some names for its own routes. It asks a Thing's type for its definition, with no instance to ask. It inlines every `$ref` of a schema into the Thing Description, so a recursive one can't be described. It answers properties and actions with its own problem details, in its `tetathing` profile. Its global lock waits 50 ms. It adds routes beside the Things itself (`ThingServerBuilder::routes`), which P1.00's server uses. Given an `api_prefix`, it serves the Things and its own API routes (`action_invocations`, `thing_descriptions`, …) under it, and its pages (`/docs`, `/redoc`), the OpenAPI document (`/openapi.json`) and discovery (`/.well-known/wot`) at the root.
+- **ADR-0011** has panels and settings; **ADR-0012** the jobs and the instrument lock, which says P1.09 maps a workflow's events, `Busy` and `LockUse` to its Thing, and that an action outside a job takes the lock for itself, as briefly as teta-wot's 50 ms; **ADR-0013** the registries, which the host holds; **ADR-0014** a Thing for each workflow; **ADR-0015** the `Host`, the `ThingSet`, the API under `/api/v1`, and the app's three routes at the root.
 
 ## Decision
+
+### The prefix
+
+- **The API is under `/api/v1`,** as microscope's ADR-0007 put it, to keep the API clear of the app at `/`. Every Thing, and every route a crate adds, is under `tetera_api_core::API_PREFIX` (ADR-0015), so `http://127.0.0.1:5000/api/v1/stage/position` is the stage's position. teta-wot's own API routes, such as `action_invocations`, are under it too.
+- **teta-wot's pages, its OpenAPI document and its discovery are at the root,** as is the app: `/`, `/index.html` and `/assets/…`.
+- **A crate writes its routes without the prefix,** as `captures/{id}`, and `ThingSet::add_to` puts them under it.
+- **Vite's dev server then needs one proxy rule,** `/api` to the service, whatever Things are served.
 
 ### Thing names
 
@@ -36,13 +43,13 @@ What there was to start from:
   Plan §4.4 moves `extensions` to `tetera-api-ext` in M2.
 - **A workflow's Thing is named by its ID** (ADR-0014). A workflow that does what one of OpenFlexure's does takes OpenFlexure's name, so `autofocus` and `smart_scan` are served where OpenFlexure users look for them.
 - **A Thing's name is one segment of a URL:** ASCII letters, digits, `-` and `_`, as teta-wot checks it. Ours are lower-case snake_case.
-- **The server keeps some names,** which no Thing may have (`names::reserved`):
+- **The server keeps some names,** which no Thing may have, as teta-wot refuses them (`names::reserved`):
   - teta-wot's routes: `things`, `thing_descriptions`, `action_invocations`, `blob`, `docs`, `redoc` and `directory`;
-  - the keys of teta-wot's configuration file: `things` and `cls`;
-  - the app's `assets` (ADR-0015).
+  - the keys of teta-wot's configuration file: `things` and `cls`.
+
+  None is kept for the app's files, which are at the root, with the Things under the prefix (above).
 - **No workflow takes a name in `GIVEN`** or one the server keeps. One that would is left out, and the server logs why and starts all the same.
 - **A crate that serves a new Thing adds its name to `GIVEN` first.** From P1.09's merge, that is an edit to `tetera-api-core`, through the orchestrator.
-- **No API prefix.** The Things are at the server's root, beside the app's three routes and teta-wot's own (ADR-0015), so `http://127.0.0.1:5000/stage/position` is the stage's position. microscope's `/api/v1` kept its API clear of its app at `/`; here ADR-0015 does that by refusing a Thing named `assets`, and the app's routes are fixed. A prefix would be the server's `api_prefix`, and the app's client would follow it.
 
 ### Affordance names
 
@@ -149,17 +156,17 @@ The `type` of a route's problem is this document, `#`, and the kind's name.
 
 - **P1.17:** `stage`, `camera`, `illumination` and `objective`; positions in µm, exposures in ms; each device's panel as `settings_ui`; moves take the lock with `lock::hold`, jogs and halts opt out; errors through `error::action` and `error::property`.
 - **P1.18:** `system`, `status`, `settings`, `logs` and `extensions`; routes answer `error::Problem`.
-- **P1.19:** `gallery`; the routes `captures/{id}` (`DELETE`) and `captures/{id}/zip` answer `error::Problem`.
+- **P1.19:** `gallery`; the routes `captures/{id}` (`DELETE`) and `captures/{id}/zip`, written without the prefix, answer `error::Problem`.
 - **P1.23:** `preview`, with `mjpeg_stream` and `lores_mjpeg_stream`.
 - **P1.25:** `simulation`.
-- **Every crate:** names from `names`, never a string of its own for another crate's Thing; nothing that waits on the async threads, as `ctx.blocking` and `spawn_blocking` keep it off them.
+- **Every crate:** names from `names`, never a string of its own for another crate's Thing; its routes without the prefix; nothing that waits on the async threads, as `ctx.blocking` and `spawn_blocking` keep it off them.
 
 ## Consequences
 
 - **The app and scripts read one API,** with OpenFlexure's names, micrometres and milliseconds, and problems by kind.
 - **The API's description follows the workflows registered,** so the OpenAPI document and the app's types (ADR-0015) change when an extension adds one, and a workflow left out is missing from them.
 - **A workflow refused doesn't stop the server.** The log says why.
-- **An invocation's log is empty unless the server keeps invocations' logs,** with teta-wot's `logging::invocation_log_layer`. P1.00's logging doesn't install it yet.
+- **An invocation's log is kept only where teta-wot's `logging::invocation_log_layer` is installed.** P1.00's server installs it; a test that serves a workflow's Thing installs it itself, as `tests/workflows.rs` does.
 - **A server's builder that fails before it makes a workflow's Thing** leaves that Thing waiting under its token until the process ends: its memory, and nothing else.
 - **Two settings that must agree** are checked together only when a run starts.
 - **microscope's own lifecycle (ADR-0006) isn't ported:** teta-wot v0.2.0 adds routes beside the Things, and starts and stops them, itself.
@@ -172,5 +179,5 @@ The `type` of a route's problem is this document, `#`, and the kind's name.
 - **A `progress` property on each workflow's Thing.** ADR-0014 refuses a panel bound to it, and teta-wot doesn't observe a functional property. The invocation's log and the job service say the same.
 - **The workflow's own check on every write.** A panel changes one setting at a time, and two that must agree would be refused in between.
 - **A status of our own for an action's failure,** such as 422 for a refused argument. teta-wot gives an action's failure no status of its own, so the kind leads the detail instead.
-- **`/api/v1`, as microscope.** Above: the server's routes are fixed, and ADR-0015 keeps them apart from the Things.
+- **No prefix,** with the Things at the root beside the app. Their URLs would be shorter, but the API would share `/` with the app: the server would have to keep the app's names from the Things, and Vite's dev proxy would need a rule for each Thing.
 - **Problems of our own for properties and actions,** in place of teta-wot's. The app's client reads teta-wot's, as microscope's did (its ADR-0014), and teta-wot writes them.
