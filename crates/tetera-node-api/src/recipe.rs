@@ -304,7 +304,7 @@ mod tests {
             ["crop-and-measure.json", "preview.json", "saturation.json"]
         );
         for (name, json) in found {
-            assert_eq!(crate::schema::validate(&schema, &json), [], "{name}");
+            assert_eq!(tetera_core::schema::validate(&schema, &json), [], "{name}");
             let recipe = Recipe::from_json(&json.to_string()).unwrap();
             let again: serde_json::Value = serde_json::from_str(&recipe.to_json()).unwrap();
             assert_eq!(again, json, "{name} reads and writes back as it was");
@@ -394,7 +394,7 @@ mod tests {
         ];
         for (what, json) in refused {
             assert_ne!(
-                crate::schema::validate(&schema, &json),
+                tetera_core::schema::validate(&schema, &json),
                 [],
                 "the schema takes {what}"
             );
@@ -407,7 +407,7 @@ mod tests {
 
     #[test]
     fn the_schema_keeps_to_the_subset_its_check_supports() {
-        assert_eq!(crate::schema::unsupported(&Recipe::schema()), []);
+        assert_eq!(tetera_core::schema::unsupported(&Recipe::schema()), []);
     }
 
     fn port_type() -> impl Strategy<Value = PortType> {
@@ -496,7 +496,7 @@ mod tests {
             let json = recipe.to_json();
             prop_assert_eq!(&Recipe::from_json(&json).unwrap(), &recipe);
             let value: serde_json::Value = serde_json::from_str(&json).unwrap();
-            prop_assert_eq!(crate::schema::validate(&Recipe::schema(), &value), []);
+            prop_assert_eq!(tetera_core::schema::validate(&Recipe::schema(), &value), []);
         }
     }
 

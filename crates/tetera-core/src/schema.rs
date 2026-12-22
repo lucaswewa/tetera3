@@ -1,6 +1,7 @@
-//! A value checked against a JSON Schema, so that a recipe's check can say where in a node's
-//! parameters each problem is. It checks a subset of draft 2020-12: what `schemars` writes
-//! for Rust types, and no more.
+//! A value checked against a JSON Schema, saying where in the value each problem is. A
+//! recipe's check checks a node's parameters with it (ADR-0009), and settings given as a
+//! schema alone have their values checked with it (ADR-0011). It checks a subset of draft
+//! 2020-12: what `schemars` writes for Rust types, and no more.
 //!
 //! - **Checked:** `$ref` within the schema, `type`, `enum`, `const`, the numbers' bounds,
 //!   strings' lengths, arrays' `items`, `prefixItems`, sizes and `uniqueItems`, objects'
@@ -9,22 +10,51 @@
 //! - **Read as annotations,** which constrain nothing: `$schema`, `$defs`, `$comment`,
 //!   `title`, `description`, `default`, `examples`, `deprecated`, `readOnly`, `writeOnly`
 //!   and `format`, which draft 2020-12 reads as an annotation too. What a format means is
-//!   checked by the node's own reading of its parameters.
+//!   left to whatever reads the value, such as a node's own reading of its parameters.
 //! - **Refused:** every other keyword, a keyword whose value has the wrong shape, and a
 //!   `$ref` that leads outside the schema or nowhere. A schema with any of these is refused
 //!   whole by [`unsupported`], and [`validate`] passes no value against it, so no schema
 //!   is ever checked in part.
 //! - **An integer** is one JSON wrote without a fraction or an exponent, as serde reads
 //!   one: `1.0` isn't.
+//!
+//! ```
+//! use serde_json::json;
+//! use tetera_core::schema;
+//!
+//! let gain = json!({"type": "object", "properties": {"gain": {"type": "number", "maximum": 8}}});
+//! let faults = schema::validate(&gain, &json!({"gain": 9}));
+//! assert_eq!(faults[0].to_string(), "/gain: it is 9, more than its most, 8");
+//! assert!(schema::validate(&gain, &json!({"gain": 2.5})).is_empty());
+//!
+//! // A keyword outside the subset refuses the schema whole.
+//! let named = json!({"type": "string", "pattern": "^a"});
+//! assert_eq!(schema::unsupported(&named)[0].pointer, "/pattern");
+//! assert!(!schema::validate(&named, &json!("a")).is_empty());
+//! ```
 
 use serde_json::{Map, Value};
+use std::fmt;
 
 /// One way a value fails its schema, or a schema steps outside the subset: where in it, a
-/// JSON Pointer, and what, in words.
+/// JSON Pointer, and what, in words. It shows as `<pointer>: <message>`, or the message
+/// alone where the pointer is to the whole.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct Fault {
-    pub(crate) pointer: String,
-    pub(crate) message: String,
+#[non_exhaustive]
+pub struct Fault {
+    /// Where, as a JSON Pointer: `/levels/0/black`, or empty for the whole.
+    pub pointer: String,
+    /// What, in words, of the thing at the pointer: `it is a string, not an integer`.
+    pub message: String,
+}
+
+impl fmt::Display for Fault {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self.pointer.as_str() {
+            "" => f.write_str(&self.message),
+            at => write!(f, "{at}: {}", self.message),
+        }
+    }
 }
 
 /// What a keyword's value must be.
@@ -107,7 +137,7 @@ const TYPES: [&str; 7] = [
 /// Where `schema` steps outside the subset [`validate`] checks: each keyword it doesn't
 /// support, each keyword's value of the wrong shape, and each `$ref` that leads outside the
 /// schema or nowhere. Each fault's pointer is into the schema.
-pub(crate) fn unsupported(schema: &Value) -> Vec<Fault> {
+pub fn unsupported(schema: &Value) -> Vec<Fault> {
     let mut faults = Vec::new();
     walk(schema, schema, "", &mut faults);
     faults
@@ -197,7 +227,7 @@ fn walk(root: &Value, schema: &Value, at: &str, out: &mut Vec<Fault>) {
 
 /// Every way `value` fails `schema`; none if it passes. A schema outside the subset fails
 /// every value, with what [`unsupported`] found.
-pub(crate) fn validate(schema: &Value, value: &Value) -> Vec<Fault> {
+pub fn validate(schema: &Value, value: &Value) -> Vec<Fault> {
     let refused = unsupported(schema);
     if !refused.is_empty() {
         let refused = refused.into_iter();
@@ -839,5 +869,19 @@ mod tests {
             let why = format!("its schema can't be checked: {message}");
             assert_eq!(validate(&schema, &json!({})), [fault("", why)], "{schema}");
         }
+    }
+
+    #[test]
+    fn a_fault_shows_where_it_is_unless_it_is_the_whole() {
+        let schema = json!({"type": "object", "properties": {"gain": {"maximum": 8}}});
+        let shown = |value: Value| -> Vec<String> {
+            let faults = validate(&schema, &value);
+            faults.iter().map(ToString::to_string).collect()
+        };
+        assert_eq!(
+            shown(json!({"gain": 9})),
+            ["/gain: it is 9, more than its most, 8"]
+        );
+        assert_eq!(shown(json!([])), ["it is an array, not an object"]);
     }
 }

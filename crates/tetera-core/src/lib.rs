@@ -10,10 +10,12 @@
 //! - [`time`]: monotonic time, UTC, and a timestamp pairing both;
 //! - [`clock`]: the [`Clock`] all time comes from: the system's, and a manual one for tests;
 //! - [`frame`]: pixel formats, layouts with their stride, metadata, the pool, and views;
-//! - [`digest`]: SHA-256, for provenance.
+//! - [`digest`]: SHA-256, for provenance;
+//! - [`schema`]: a value checked against a JSON Schema, within the subset `schemars` writes,
+//!   saying where each problem is: a node's parameters, and settings given as a schema alone.
 //!
 //! The decisions behind them are ADR-0005 (units, coordinates and the clock) and ADR-0006
-//! (the frame model and its pool).
+//! (the frame model and its pool). The schema subset is ADR-0009's.
 
 pub mod clock;
 pub mod digest;
@@ -21,6 +23,7 @@ pub mod error;
 pub mod frame;
 pub mod geometry;
 pub mod id;
+pub mod schema;
 pub mod time;
 pub mod units;
 

@@ -20,11 +20,11 @@
 use crate::node::{Descriptor, Node, Step, pointer_of};
 use crate::port::PortType;
 use crate::recipe::{Recipe, Reference};
-use crate::schema;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use std::fmt;
 use std::sync::Arc;
+use tetera_core::schema;
 
 /// What a check finds nodes in: the registry, for the engine; a list, in tests.
 pub trait Catalog {
