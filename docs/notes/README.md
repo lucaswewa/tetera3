@@ -14,3 +14,4 @@ One file per phase, `<id>.md`, in the shape [CLAUDE.md](../../CLAUDE.md) gives: 
 | P0.10 | [Datasets and the Gallery's model](P0.10.md) |
 | P0.11 | [Server-described UI and settings](P0.11.md) |
 | P0.12 | [Jobs and the instrument lock](P0.12.md) |
+| P0.13 | [Workflows and the extension API](P0.13.md) |

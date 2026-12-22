@@ -1,7 +1,7 @@
 # ADR-0024: The stage, illumination and objective in the HAL
 
 - **Status:** Accepted
-- **Date:** 2026-12-22
+- **Date:** 2026-12-21
 - **Phase:** P0.08b
 
 ## Context
@@ -32,7 +32,7 @@ Tetera's P1.09b had the stage, a catalogue of objectives and a manual light, wit
 
 ### How this half applies ADR-0008
 
-ADR-0008's rules were written while both halves were, and this half reads them so. The orchestrator agreed all five on 2026-12-22, and after the wave amended ADR-0008's rules 2, 3, 7 and 8 to match. The parentheses say what each rule said before.
+ADR-0008's rules were written while both halves were, and this half reads them so. The orchestrator agreed all five on 2026-12-21, and after the wave amended ADR-0008's rules 2, 3, 7 and 8 to match. The parentheses say what each rule said before.
 
 1. **A stage that has gone is no state of its own** (rule 8 says it has a state `Disconnected`). Under rule 2, as for the camera, every call that needs it answers `Hardware`, its `reading` too, while `capabilities` and `backlash` still answer. The events `Disconnected` and `Reconnected`, each with `at`, say when it went and came back, and a `State` event says it is in alarm.
 2. **The promise is wider than rule 7's.** `halt` and `stop_jog` start the stage stopping. Once any `wait` has returned a reading, not only after a halt, its events have been sent, a fresh reading equals it, and nothing says the stage moves after the event that says it stopped. A refused call, or a halt of a still stage, sends no event at all. The light's and the turret's `wait` promise the same.

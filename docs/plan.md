@@ -1,6 +1,6 @@
 # Tetera3: the plan
 
-A draft for the owner's review, revised on 2026-12-21 after the owner's first review, then with the owner's answers to Q1, Q2, Q11, Q12 and Q15. It sets out the architecture, the crates, how several agents work at once, and every milestone's phases. The detailed phase specs for the first two milestones are in [phases/m0.md](phases/m0.md) and [phases/m1.md](phases/m1.md). Each later milestone's specs are written at its kickoff, from its table here and from what the milestone before it found.
+A draft for the owner's review, revised on 2026-12-21 after the owner's first review, then with the owner's answers to Q1, Q2, Q8, Q11, Q12 and Q15. It sets out the architecture, the crates, how several agents work at once, and every milestone's phases. The detailed phase specs for the first two milestones are in [phases/m0.md](phases/m0.md) and [phases/m1.md](phases/m1.md). Each later milestone's specs are written at its kickoff, from its table here and from what the milestone before it found.
 
 Read [goal.md](goal.md) and [lessons-learned.md](lessons-learned.md) first: this plan follows from them.
 
@@ -167,21 +167,22 @@ Vue 3, TypeScript, Vite, Pinia, Vue Router, reka-ui, Material Symbols, Vitest an
 |---|---|---|
 | Tetera, `D:\repos\Tetera` at `407aeb6` (2026-12-20) | Core types, the frame model, the HAL, the simulator, compute and imaging, the pipeline, jobs, the store, acquisition, the Tucsen driver, the extension ABI and the Python worker, the app's tokens and components | Rework what assumed WSL: `/dev/shm`, Unix sockets, journald, systemd, `.so` |
 | microscope, `D:\repos\microscope` at its `main` | OpenFlexure-inspired workflows and their specs, Things and names, the client transports, server-described UI, the simulator's specimens and faults, pylon and Vimba X loading, the GenICam camera core | Already Windows-native |
-| teta-wot, `D:\repos\teta-wot` at `v0.2.0`, the version the workspace depends on | The Web of Things runtime's pieces a lower crate needs, such as its global lock, which P0.12 ported | Only the `tetera-api-*` crates and the server depend on it; other crates port from it (the owner's word, 2026-12-22) |
+| teta-wot, `D:\repos\teta-wot` at `v0.2.0`, the version the workspace depends on | The Web of Things runtime's pieces a lower crate needs, such as its global lock, which P0.12 ported | Only the `tetera-api-*` crates and the server depend on it; other crates port from it (the owner's word, 2026-12-21) |
 | OpenFlexure Microscope | **Nothing.** Behaviour only, from specs in our own words | GPL-3.0 (lessons-learned, principle 3) |
 
 - **Port what a phase needs,** bring its tests, adapt it to this plan, and list each file's source in the phase's notes.
 - **Not ported:** Tetera's `xtask`, its WSL-only code, and its estimate and notes process.
-- **Licences:** Tetera, microscope and teta-wot are MIT and the owner's. Third-party notices carry over with the dependencies that need them.
+- **Licences:** Tetera, microscope and teta-wot are MIT and the owner's, and Tetera3 is MIT too, by the owner's choice on 2026-12-21 (`LICENSE`). Third-party notices carry over with the dependencies that need them, in `THIRD_PARTY_NOTICES.md`: libjpeg-turbo's first, for P1.05's JPEG (Q3).
 
 ## 6. How work is delivered
 
 ### 6.1 Milestones, waves and phases
 
 - **A milestone** ends in a checkpoint the owner runs. It starts with a kickoff phase, `Pn.00`, that writes its specs, creates its crates' skeletons and wiring, and assigns ownership.
+  - For M0's rest, M1 and M2, by the owner's word on 2026-12-21, the orchestrator runs each checkpoint's demo script, records what it saw in the milestone's notes, and goes on into the next milestone. The owner runs the checkpoints later, and what they find comes back as fixes.
 - **A wave** is the set of phases whose dependencies have all merged. Every phase in a wave can run at once.
-- **A phase** is one pull request on one branch, owning a fixed set of paths. Its size class bounds it: **S** up to 1,500 changed lines, **M** up to 3,000, **L** up to 5,000, counting code and tests but not generated or lock files. A phase that outgrows its class by half, past 7,500 for an L, is split before its pull request, unless the owner allows it whole.
-  - The owner recalibrated the classes on 2026-12-22, after M0's wave 2. Under the old ones, 800, 1,600 and 2,500 lines with a split past 3,750, the owner allowed P0.02, P0.03, P0.08, P0.08b and P0.09 whole.
+- **A phase** is one pull request on one branch, owning a fixed set of paths. Its size class bounds it: **S** up to 1,500 changed lines, **M** up to 3,000, **L** up to 5,000, counting code and tests but not generated or lock files. A phase that outgrows its class by half, past 7,500 for an L, is split before its pull request, unless the owner allows it whole. Under the standing approval (Q8), the orchestrator allows a phase whole up to 7,500 lines, and splits one only past that.
+  - The owner recalibrated the classes on 2026-12-21, after M0's wave 2. Under the old ones, 800, 1,600 and 2,500 lines with a split past 3,750, the owner allowed P0.02, P0.03, P0.08, P0.08b and P0.09 whole.
 - **Sizing a phase by what similar phases landed at,** not by its port alone:
   - **A port** lands at about 1.1 times its source's lines, tests included. Wave 1 measured it: P0.02 ported 3,881 lines and landed at 4,187; P0.07 ported 1,087 and landed at 1,192.
   - **A contract phase** also writes what its sources lacked: the fakes, the suites, a device flawed on purpose for every check, and the property tests. Wave 2's six contract crates landed at 1.3 to 3.4 times their specs' estimates, and all between 3,600 and 5,300 lines: P0.08 at 3,886, P0.08b at 5,010, P0.09 at 5,267, P0.10 at 3,623, P0.11 at 3,706 and P0.12 at 3,686.
@@ -234,10 +235,10 @@ One Claude Code session in the desktop app is the **orchestrator**, and each pha
 2. For each, it starts a session with a fresh context, in a git worktree of its own cut from `main`, on the phase's branch. Its brief is short, because `CLAUDE.md` holds the rules and the spec holds the rest: build the phase as its spec says, pass `gate quick` and `gate pr`, write the notes, commit on the branch, and never push.
 3. Each session builds its phase. The owner can open any of them to watch or steer it. A session that needs a decision asks the orchestrator and ends its turn: a message reaches a session only between its turns, so one that waits inside a turn never hears the answer.
 4. When a session finishes, the orchestrator is notified. It reviews the branch against its spec and its ownership, with a subagent for an independent read where that helps, and runs `gate pr` in its worktree. Then, with the owner's word or a standing approval (Q8), it pushes the branch and opens the pull request with `gh`.
-5. The owner reviews and merges, in any order within the wave, or tells the orchestrator to merge.
+5. The owner reviews and merges, in any order within the wave, or tells the orchestrator to merge. Under the standing approval for M0's rest, M1 and M2 (Q8), the orchestrator merges each pull request itself, one at a time, as `CLAUDE.md`'s "Commits and pull requests" says, and then archives its session.
 6. As phases merge, the orchestrator pulls `main` and starts the phases they unblock, without waiting for the whole wave.
 
-Hardware phases (H) run on this laptop with the device connected (Q1), one at a time.
+Hardware phases (H) run on this laptop with the device connected (Q1), one at a time. The MIChrome 20 isn't attached for now, so its phases, P0.04, P2.01 and P2.02, wait until it is (the owner's word, 2026-12-21).
 
 ### 7.2 Ownership
 
@@ -266,7 +267,7 @@ The files many phases would otherwise touch are settled at each kickoff:
   - Each builds with `CARGO_BUILD_JOBS=4`, or `2` while the doctor shows under 4 GB of memory free.
   - No session puts off a build to wait for memory. In M0's wave 2 the laptop sat at 2.5 to 3.2 GB free with nothing building, and four sessions built side by side at 2 jobs.
   - Once a phase's pull request has merged, the orchestrator offers to archive its session, which frees its memory.
-- **Cold builds:** each worktree builds its dependencies from scratch. From M1, whose dependencies are heavy, a compiler cache (sccache) shared by every worktree cuts that; the doctor checks for it.
+- **Cold builds:** each worktree builds its dependencies from scratch. From M1, whose dependencies are heavy, a compiler cache (sccache) shared by every worktree cuts that; the doctor checks for it. The orchestrator installed sccache 0.22.0 on 2026-12-21 and set `RUSTC_WRAPPER=sccache` for the user. A session started before a tool was installed doesn't see it until the Claude app restarts, as the app keeps the environment it started with.
 - **Hardware:** one H phase at a time. Before it measures rates or runs `gate hw`, the orchestrator lets the running builds finish and starts nothing new until it is done, so builds neither disturb the measurement nor take the memory the camera's buffers need.
 - **The stand-ins** are ordinary L phases. Tests that open an SDK's simulated camera, or grblHAL's simulator, run one at a time if P0.05 or P0.06 finds that they can't be shared.
 
@@ -278,9 +279,9 @@ A contract crate (L1) changes only in a phase of its own, run while no phase tha
 
 | Milestone | Goal | Phases | Most at once | Checkpoint, where |
 |---|---|---|---|---|
-| **M0** Foundations and contracts | The workspace and gates; every interface frozen; the SDKs and stand-ins measured | 15 | 6 | 0: the doctor, the gates, the measurements, the frozen APIs, the app's components. With the camera |
+| **M0** Foundations and contracts | The workspace and gates; every interface frozen; the SDKs and stand-ins measured | 15 | 6 | 0: the doctor, the gates, the measurements, the frozen APIs, the app's components. Without the camera, which isn't attached yet: its measurements join once it is (P0.04) |
 | **M1** The virtual microscope | OpenFlexure's View, Control, Gallery, Settings, Logging and About on the simulator, through the extension API | 31 | 12 | A: live view, jogging, capture, the Gallery. On the simulator |
-| **M2** Real devices, extensions and the service | The four drivers; Rust and Python extensions; the Windows service | 21 | 8 | B: the MIChrome 20 live, and Basler's and Allied Vision's simulated cameras; the stage jogged on grblHAL's simulator; a Python node in the live view; the service at boot. With the camera |
+| **M2** Real devices, extensions and the service | The four drivers; Rust and Python extensions; the Windows service | 21 | 8 | B: Basler's and Allied Vision's simulated cameras live; the stage jogged on grblHAL's simulator; a Python node in the live view; the service at boot. The MIChrome 20 joins once it is attached (P2.01, P2.02) |
 | **M3** Calibration and focus | Camera–stage mapping, autofocus, camera and stage calibration, the wizard, darks and flats, the ISP | 12 | 5 | C: calibrated from the wizard; double-click to move; autofocus. On the simulator, and the camera's own calibration on the camera; everything again once the stage is connected |
 | **M4** Slide scanning, stitching and sequences | OpenFlexure's Slide Scan and Sequence tabs; stitching to deep zoom | 11 | 3 | D: a histo scan stitched and viewed in deep zoom; a timelapse. On the simulator, and on the instrument once the stage is connected |
 | **M5** Analysis and the Workspace | The goal's extension nodes and workflows; the Workspace | 11 | 8 | E: a z-stack to depth and 3D; nuclei counted; a report. With the camera |
@@ -297,15 +298,17 @@ graph LR
   P001[P0.01 workspace] --> P002[P0.02 core] & P003[P0.03 web design system] & P004[P0.04 Tucsen spike] & P005[P0.05 GenICam spike] & P006[P0.06 grblHAL spike] & P007[P0.07 doctor]
   P002 --> P008[P0.08 HAL: camera] & P008b[P0.08b HAL: stage, light, objective] & P009[P0.09 node API] & P010[P0.10 data API] & P011[P0.11 UI API] & P012[P0.12 job API]
   P008 & P008b & P009 & P010 & P011 & P012 --> P013[P0.13 workflow and ext API]
-  P004 & P005 & P006 & P013 --> P014[P0.14 HAL review, Checkpoint 0]
+  P005 & P006 & P013 --> P014[P0.14 HAL review, Checkpoint 0]
 ```
+
+P0.04 waits for the MIChrome 20 to be attached (the owner's word, 2026-12-21), and runs before P2.01 at the latest. P0.14 and Checkpoint 0 go ahead without it, and what it finds reaches the HAL through §7.5.
 
 | ID | Phase | Owns | Needs | Size | Wave | Where |
 |---|---|---|---|---|---|---|
 | P0.01 | The workspace, its rules and its gates | Root files, `xtask/`, crate skeletons, `CLAUDE.md`, ADRs 0001–0004 | — | L | 0 | L |
 | P0.02 | Core types, the clock and frames | `tetera-core` | P0.01 | L | 1 | L |
 | P0.03 | The app's workspace and design system | `web/` set-up, `web/src/theme`, `web/src/ui` | P0.01 | L | 1 | L |
-| P0.04 | Spike: the MIChrome 20 on Tucsen's Windows SDK | `spikes/tucsen-probe`, `docs/hardware/{tucsen,host}.md` | P0.01 | M | 1 | H |
+| P0.04 | Spike: the MIChrome 20 on Tucsen's Windows SDK | `spikes/tucsen-probe`, `docs/hardware/{tucsen,host}.md` | P0.01, and the camera attached | M | When the camera is attached | H |
 | P0.05 | Spike: pylon and Vimba X, on their simulated cameras | `spikes/genicam-probe`, `docs/hardware/{basler,allied-vision}.md` | P0.01 | M | 1 | L |
 | P0.06 | Spike: grblHAL, on its simulator | `spikes/grbl-probe`, `docs/hardware/grblhal.md` | P0.01 | S | 1 | L |
 | P0.07 | The doctor | `xtask/src/doctor/` | P0.01 | S | 1 | L |
@@ -316,7 +319,7 @@ graph LR
 | P0.11 | Server-described UI and settings | `tetera-ui-api` | P0.02 | L | 2 | L |
 | P0.12 | Jobs and the instrument lock | `tetera-job-api` | P0.02 | L | 2 | L |
 | P0.13 | Workflows and the extension API | `tetera-workflow-api`, `tetera-ext-api` | P0.08, P0.08b, P0.09–P0.12 | L | 3 | L |
-| P0.14 | The HAL against the spikes, and Checkpoint 0 | `tetera-hal` (amendments), `docs/hardware/README.md`, M0's indexes | P0.04–P0.06, P0.13 | M | 4 | L |
+| P0.14 | The HAL against the spikes, and Checkpoint 0 | `tetera-hal` (amendments), `docs/hardware/README.md`, M0's indexes | P0.05, P0.06, P0.13 | M | 4 | L |
 
 ### M1: The virtual microscope
 
@@ -367,13 +370,13 @@ graph LR
 
 ### M2: Real devices, extensions and the service
 
-Three independent lanes: devices, extensions and the service. P2.20 waits for the stage and doesn't hold up Checkpoint B.
+Three independent lanes: devices, extensions and the service. P2.20 waits for the stage, and P2.01 and P2.02 for the camera, after P0.04; none of them holds up Checkpoint B.
 
 | ID | Phase | Owns | Needs | Size | Wave | Where |
 |---|---|---|---|---|---|---|
 | P2.00 | Kickoff: M2's specs, skeletons and entry points | `docs/phases/m2.md`, skeletons, stubs, `owners.toml` | M1 | M | 0 | L |
-| P2.01 | Tucsen I: the SDK, sessions, opening and capabilities | `tetera-tucsen` | P2.00 | L | 1 | H |
-| P2.02 | Tucsen II: streaming, unplugging, the stall watchdog | `tetera-tucsen` | P2.01 | L | 2 | H |
+| P2.01 | Tucsen I: the SDK, sessions, opening and capabilities | `tetera-tucsen` | P2.00, P0.04 | L | When the camera is attached | H |
+| P2.02 | Tucsen II: streaming, unplugging, the stall watchdog | `tetera-tucsen` | P2.01 | L | After P2.01 | H |
 | P2.03 | The GenICam camera core | `tetera-genicam` | P2.00 | M | 1 | L |
 | P2.04 | Basler cameras through pylon, on its emulator | `tetera-pylon` | P2.03 | M | 2 | L |
 | P2.05 | Allied Vision cameras through Vimba X, on its simulator | `tetera-vimba` | P2.03 | M | 2 | L |
@@ -390,7 +393,7 @@ Three independent lanes: devices, extensions and the service. P2.20 waits for th
 | P2.16 | Power and device health on Windows | `tetera-api-system` | P2.00 | M | 1 | L |
 | P2.17 | The app: extensions, and a package uploaded | `web/src/features/extensions` | P2.14 | M | 3 | L |
 | P2.18 | The app: Power, and device health | `web/src/features/{power,status}` | P2.16 | M | 2 | L |
-| P2.19 | Checkpoint B | `configs/`, device listing, the indexes, the demo | P2.01–P2.18 | M | 5 | H |
+| P2.19 | Checkpoint B | `configs/`, device listing, the indexes, the demo | P2.03–P2.18 | M | 5 | L |
 | P2.20 | grblHAL on the real stage: a session recorded, the contract suite, the moves checked | `tetera-grbl` (fixes), `docs/hardware/grblhal.md` | P2.07, and the stage connected (Q2) | S | When the stage is connected | H |
 
 ### M3: Calibration and focus
@@ -502,18 +505,18 @@ Beyond OpenFlexure, from goal.md: the Workspace (M5), the status indicator (P1.2
 
 ## 11. Open questions
 
-The owner decided Q1, Q2, Q11, Q12 and Q15 on 2026-12-21. Each of the others has the answer this plan assumes until the owner says otherwise.
+The owner decided Q1, Q2, Q8, Q11, Q12 and Q15 on 2026-12-21. Each of the others has the answer this plan assumes until the owner says otherwise.
 
 | ID | Question | Answer |
 |---|---|---|
-| Q1 | Where do the hardware phases and checkpoints run? | **Decided:** on this laptop. The owner moves the MIChrome 20, and later the stage, to it (§3) |
+| Q1 | Where do the hardware phases and checkpoints run? | **Decided:** on this laptop. The owner moves the MIChrome 20, and later the stage, to it (§3). The camera isn't attached yet, so its phases wait for it (§7.1) |
 | Q2 | Is the grblHAL stage connected now? | **Decided:** not yet; it comes later. Until then grblHAL's simulator stands in, and P2.20 checks the driver on the stage (R5) |
-| Q3 | JPEG: libjpeg-turbo, as Tetera used, needs CMake (inside Visual Studio) and NASM; nvJPEG ships with CUDA but needs its own FFI | libjpeg-turbo; the owner installs NASM. nvJPEG is measured later if the preview falls short |
+| Q3 | JPEG: libjpeg-turbo, as Tetera used, needs CMake (inside Visual Studio) and NASM; nvJPEG ships with CUDA but needs its own FFI | libjpeg-turbo, with NASM 3.02 and Visual Studio's CMake, both on the laptop since 2026-12-21. Its IJG licence is allowed for `turbojpeg-sys` alone, as in Tetera (the owner's word, 2026-12-21), and acknowledged in `THIRD_PARTY_NOTICES.md`. nvJPEG is measured later if the preview falls short |
 | Q4 | Is the app served on loopback only, or on the lab's network? | Loopback in M1. The lab's network, with teta-wot's bearer authentication, from M2 |
 | Q5 | Which account does the service run as? | LocalSystem, as teta-wot's installer makes it. A narrower account later |
 | Q6 | The dataset format | OME-Zarr v3, as Tetera, through `zarrs` |
 | Q7 | Dependency rules | As Tetera: licences from `deny.toml`'s list; versions at least two weeks old; a new kind of dependency goes to the owner first. Advisories whose fix is too new are brought to the owner when found |
-| Q8 | Approvals | The owner merges every pull request. For speed, a standing approval per wave to push its branches and open their pull requests |
+| Q8 | Approvals | **Decided:** a standing approval for M0's rest, M1 and M2, the Tucsen camera's phases aside (2026-12-21). The orchestrator pushes each phase's branch, opens its pull request, and merges it by rebase after rerunning `gate pr`, one at a time; it starts up to four phase sessions at once, and archives each once its pull request has merged. It runs each checkpoint's demo script and goes on (§6.1). It decides within the rules: a phase allowed whole up to 7,500 lines, and crates and npm packages at least two weeks old under `deny.toml`'s licences. A new kind of dependency, a licence outside the list, or an ignored advisory still goes to the owner, gathered at a kickoff where it can be. It installs tools and sets the user's own settings; the administrator's steps, such as Windows' long paths, installing the service and the firewall's rules, are the owner's |
 | Q9 | The app's languages | English only, with its strings kept in one place so translations can come later |
 | Q10 | The lights | Set by hand until chosen; the `illumination` Thing drives the simulator's light from M1 |
 | Q11 | Which Basler and Allied Vision cameras? | **Decided:** their SDKs' simulated cameras, pylon's camera emulator and Vimba X's camera simulator. A real camera's check becomes a phase of its own once the owner has one (R10) |

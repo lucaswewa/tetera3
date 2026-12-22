@@ -1,6 +1,6 @@
 # ADR-0014: Workflows
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2026-12-21
 - **Phase:** P0.13
 
