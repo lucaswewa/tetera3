@@ -14,7 +14,7 @@ fn the_store_on_disk_keeps_the_stores_contract() {
 #[test]
 fn it_keeps_it_past_260_characters_too() {
     contract::all(|clock| {
-        let (scratch, root) = Scratch::long("contract");
+        let (scratch, root) = Scratch::long("contract", 300);
         assert!(root.as_os_str().len() > 300);
         OnDisk::at(scratch, root, clock)
     });

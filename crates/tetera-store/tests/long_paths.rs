@@ -1,10 +1,13 @@
 //! Paths past 260 characters, whether or not Windows' long paths are on (on the instrument's
 //! laptop they are off): a dataset is written and read back, its index is kept there too, and
-//! both are there after a restart.
+//! both are there after a restart. SQLite's own VFS for Windows holds a path of up to 1,040
+//! bytes, even through `\\?\`; the store's index is opened through its `win32-longpath` VFS,
+//! which holds any, and the longest path here is past what the other holds.
 
 mod common;
 
 use common::{OnDisk, Scratch};
+use std::path::PathBuf;
 use std::sync::Arc;
 use tetera_core::ManualClock;
 use tetera_data_api::contract::{ORIGIN, frame, record, shape};
@@ -12,9 +15,10 @@ use tetera_data_api::{DatasetKind, DatasetSpec, NewArtifact, Place, Query, Store
 use zarrs::array::Array;
 use zarrs::filesystem::FilesystemStore;
 
-#[test]
-fn a_dataset_past_260_characters_is_written_and_read_back_with_its_index() {
-    let (scratch, root) = Scratch::long("long");
+/// Writes a dataset in a store whose folder's path is past `past` characters, and reads it
+/// back, before and after a restart; deleting it after.
+fn written_and_read_back(past: usize) {
+    let (scratch, root) = Scratch::long("long", past);
     let clock = ManualClock::new(ORIGIN);
     let store = OnDisk::at(scratch, root.clone(), clock.clone());
     let name = "A project named with the most characters a name may have - 64 of";
@@ -26,27 +30,21 @@ fn a_dataset_past_260_characters_is_written_and_read_back_with_its_index() {
     for (n, f) in (0..).zip(&frames) {
         writer.write(f, record(Place::burst(n))).unwrap();
     }
-    writer
-        .attach(NewArtifact::thumbnail_jpeg(), b"jpeg")
-        .unwrap();
+    let thumbnail = NewArtifact::thumbnail_jpeg();
+    writer.attach(thumbnail, b"jpeg").unwrap();
     let done = writer.finish().unwrap();
     drop(writer);
 
     let index = root.join(".tetera").join("index.db");
     let folder = store.folder(name, done.id);
     let image = folder.join("image.ome.zarr");
-    let chunk = image
-        .join("0")
-        .join("c")
-        .join("1")
-        .join("0")
-        .join("0")
-        .join("0");
-    for path in [&index, &chunk, &folder.join("frames.jsonl")] {
-        assert!(path.as_os_str().len() > 260, "{}", path.display());
+    let chunk = ["0", "c", "1", "0", "0", "0"];
+    let chunk = chunk.iter().fold(image.clone(), |p, c| p.join(c));
+    let paths: [PathBuf; 3] = [index, chunk, folder.join("frames.jsonl")];
+    for path in &paths {
+        assert!(path.as_os_str().len() > past, "{}", path.display());
         assert!(path.is_file(), "{}", path.display());
     }
-    assert!(chunk.as_os_str().len() > 400, "{}", chunk.as_os_str().len());
     let check = |store: &dyn Store| {
         let reader = store.read(done.id).unwrap();
         assert_eq!(reader.dataset(), &done);
@@ -54,14 +52,10 @@ fn a_dataset_past_260_characters_is_written_and_read_back_with_its_index() {
         for (n, f) in (0..).zip(&frames) {
             assert_eq!(reader.pixels(n).unwrap(), shape().pack(f).unwrap());
         }
-        assert_eq!(
-            reader.artifact_bytes(done.thumbnail.unwrap()).unwrap(),
-            b"jpeg"
-        );
-        assert_eq!(
-            store.list(&Query::default()).unwrap().datasets,
-            vec![done.clone()]
-        );
+        let thumbnail = done.thumbnail.unwrap();
+        assert_eq!(reader.artifact_bytes(thumbnail).unwrap(), b"jpeg");
+        let listed = store.list(&Query::default()).unwrap().datasets;
+        assert_eq!(listed, std::slice::from_ref(&done));
     };
     check(&store);
     // zarrs, on its own, at the long path.
@@ -73,4 +67,14 @@ fn a_dataset_past_260_characters_is_written_and_read_back_with_its_index() {
     check(&again);
     again.delete(done.id).unwrap();
     assert!(!folder.exists());
+}
+
+#[test]
+fn a_dataset_past_260_characters_is_written_and_read_back_with_its_index() {
+    written_and_read_back(260);
+}
+
+#[test]
+fn and_past_what_sqlites_own_vfs_holds() {
+    written_and_read_back(1_100);
 }

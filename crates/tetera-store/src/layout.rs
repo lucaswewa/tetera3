@@ -78,9 +78,9 @@ impl Layout {
         self.own().join(LOCK)
     }
 
-    /// The index's file, as SQLite takes it: see [`verbatim`].
+    /// The index's file.
     pub(crate) fn index(&self) -> PathBuf {
-        verbatim(&self.own().join(INDEX))
+        self.own().join(INDEX)
     }
 
     /// The trash's folder.
@@ -218,9 +218,6 @@ mod tests {
         let id = Id::new();
         let dataset = layout.dataset("Slides", id);
         assert!(dataset.ends_with(Path::new("Slides").join(id.to_string())));
-        if cfg!(windows) {
-            assert!(layout.index().to_string_lossy().starts_with(r"\\?\"));
-        }
     }
 
     #[test]

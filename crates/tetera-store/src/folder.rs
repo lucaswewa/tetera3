@@ -264,7 +264,34 @@ pub(crate) fn write_new(path: &Path, bytes: &[u8]) -> Result<()> {
 mod tests {
     use super::*;
     use crate::tests::Scratch;
+    use proptest::prelude::*;
     use serde_json::{Value, json};
+
+    proptest! {
+        /// What recovering a dataset rests on: wherever the service stopped in writing a
+        /// line, the lines whole before it are taken, and nothing after.
+        #[test]
+        fn lines_cut_anywhere_keep_those_whole_before_the_cut(
+            values in proptest::collection::vec(any::<u32>(), 0..12),
+            cut in any::<proptest::sample::Index>(),
+        ) {
+            let scratch = Scratch::new();
+            let path = scratch.path().join("frames.jsonl");
+            let (mut text, mut ends) = (Vec::new(), vec![0u64]);
+            for v in &values {
+                text.extend_from_slice(format!("{{\"n\":{v}}}\n").as_bytes());
+                ends.push(text.len() as u64);
+            }
+            let at = cut.index(text.len() + 1);
+            std::fs::write(&path, &text[..at]).unwrap();
+            let whole = ends.iter().rposition(|&e| e <= at as u64).unwrap();
+            let (taken, end) = scan(&path, |_, _: Value| true).unwrap();
+            prop_assert_eq!(taken as usize, whole);
+            prop_assert_eq!(end, ends[whole]);
+            let starts = offsets(&path, values.len() as u64).unwrap();
+            prop_assert_eq!(&starts[..], &ends[..=whole]);
+        }
+    }
 
     #[test]
     fn a_file_replaced_holds_the_old_or_the_new_whole() {
@@ -342,6 +369,9 @@ mod tests {
         assert_eq!(scan(&path, |_, _: Value| true).unwrap(), (1, 8));
         let refused = scan(&path, |i, _: Value| i < 1).unwrap();
         assert_eq!(refused, (1, 8), "nor past one its caller refuses");
+        // A line cut short may still be a record, as "34" is of "345": it is not taken.
+        std::fs::write(&path, b"1\n2\n34").unwrap();
+        assert_eq!(scan(&path, |_, _: u64| true).unwrap(), (2, 4));
     }
 
     #[test]

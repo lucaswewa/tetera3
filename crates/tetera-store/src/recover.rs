@@ -5,15 +5,16 @@
 //! A dataset's folder is the truth. A frame is kept if its entry is a whole line, in its place,
 //! and its chunk is there; the first that isn't ends what is kept, and what comes after it is
 //! taken away: a line cut short, a chunk without its line. An artifact is kept if its record is
-//! a whole line and its file is there, of the size it records. The dataset's record is made
+//! a whole line and its file is there, of the size it records, each on its own, as none depends
+//! on another; a file without its record is taken away. The dataset's record is made
 //! again from what is kept: the index's may have missed the last of it, as its last commits
 //! before a power cut may be lost, while each frame was synced to the folder before the writer
 //! returned.
 
-use crate::folder::{Lines, Metadata, read_json, scan, write_json};
+use crate::folder::{Lines, Metadata, read_json, replace, scan, write_json};
 use crate::image::Image;
 use crate::index::Entry;
-use crate::layout::{ARTIFACTS, FILES, FORMAT, FRAMES, IMAGE, METADATA, io};
+use crate::layout::{ARTIFACTS, FILES, FORMAT, FRAMES, IMAGE, METADATA, io, json};
 use crate::store::Shared;
 use std::path::Path;
 use tetera_core::Result;
@@ -157,8 +158,9 @@ fn settle_frames(
 }
 
 /// The artifacts kept: each whose record is a whole line, of this dataset, of a frame kept if
-/// of one, and whose file is there of its size, up to the first that isn't. The lines after are
-/// taken away, and every file not kept.
+/// of one, and whose file is there of its size. Each is kept or not on its own, as none
+/// depends on another; the records are written again if any is not, and every file not kept is
+/// taken away.
 fn settle_artifacts(
     folder: &Path,
     dataset: tetera_core::Id<Dataset>,
@@ -167,6 +169,7 @@ fn settle_artifacts(
     let lines = folder.join(ARTIFACTS);
     let files = folder.join(FILES);
     let mut kept: Vec<Artifact> = Vec::new();
+    let mut dropped = false;
     let (_, end) = scan(&lines, |_, artifact: Artifact| {
         let file = files.join(&artifact.name);
         let whole = artifact.dataset == dataset
@@ -176,10 +179,21 @@ fn settle_artifacts(
             && std::fs::metadata(&file).is_ok_and(|m| m.is_file() && m.len() == artifact.bytes);
         if whole {
             kept.push(artifact);
+        } else {
+            dropped = true;
         }
-        whole
+        true
     })?;
-    if std::fs::metadata(&lines).is_ok_and(|m| m.len() > end) {
+    if dropped {
+        let mut records = String::new();
+        for artifact in &kept {
+            let line =
+                serde_json::to_string(artifact).map_err(|e| json(e, "an artifact's record"))?;
+            records.push_str(&line);
+            records.push('\n');
+        }
+        replace(&lines, records.as_bytes())?;
+    } else if std::fs::metadata(&lines).is_ok_and(|m| m.len() > end) {
         Lines::open(&lines)?.cut(end)?;
     }
     if let Ok(entries) = std::fs::read_dir(&files) {
@@ -375,6 +389,28 @@ mod tests {
         let records = std::fs::read(left.folder().join(ARTIFACTS)).unwrap();
         assert!(records.is_empty(), "its record is taken away");
         assert!(store.read(left.id).unwrap().artifacts().unwrap().is_empty());
+    }
+
+    #[test]
+    fn an_artifact_after_one_dropped_is_kept() {
+        let left = left(1);
+        // A second artifact, its record after the first's.
+        let new = NewArtifact::new("focus.csv", ArtifactKind::Table, "text/csv");
+        let second = Artifact::of(&new, left.id, b"z,f\n", left.last);
+        let mut records = std::fs::read_to_string(left.folder().join(ARTIFACTS)).unwrap();
+        records.push_str(&serde_json::to_string(&second).unwrap());
+        records.push('\n');
+        std::fs::write(left.folder().join(ARTIFACTS), records).unwrap();
+        std::fs::write(left.folder().join(FILES).join("focus.csv"), b"z,f\n").unwrap();
+        std::fs::remove_file(left.folder().join(FILES).join("notes.csv")).unwrap();
+        let store = left.reopen();
+        let got = store.get(left.id).unwrap();
+        assert_eq!(got.artifacts, 1);
+        assert_eq!(got.bytes, shape().bytes() as u64 + 4);
+        let reader = store.read(left.id).unwrap();
+        let artifacts = reader.artifacts().unwrap();
+        assert_eq!(artifacts, std::slice::from_ref(&second));
+        assert_eq!(reader.artifact_bytes(second.id).unwrap(), b"z,f\n");
     }
 
     #[test]
