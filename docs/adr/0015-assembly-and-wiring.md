@@ -67,6 +67,16 @@ A host is built with `Host::builder(registrar, instrument, jobs, clock)`, then `
 - **Routes are merged in front of the Things',** as teta-wot's `merge` has it. Two crates' routes must not answer the same path and method: axum refuses the merge at start.
 - **The OpenAPI document covers the Things alone.** teta-wot leaves the merged routes out of it, so the app's types for them are written by hand.
 
+### The API's prefix
+
+- **Every Thing, and every route a crate's set gives, is under `/api/v1`,** as microscope's API was (its ADR-0007). `tetera_api_core::API_PREFIX` names it.
+  - The server's builder takes `.api_prefix(API_PREFIX)`, so a Thing named `camera` is at `/api/v1/camera/`.
+  - `ThingSet::add_to` nests the set's routes under it, so a crate writes `/captures/{id}/zip`, and the server serves `/api/v1/captures/{id}/zip`. A handler sees its path without the prefix, as axum's `nest` gives it; its `OriginalUri` has the whole.
+  - teta-wot puts its own lists and records under it too: `things/`, `thing_descriptions/`, `action_invocations`, `blob/{id}` and `directory/things`.
+- **teta-wot's pages stay at the root:** `/openapi.json`, `/docs` and `/redoc`, with their assets under `/docs/` and `/redoc/`, and `/.well-known/wot`, which discovery asks for there. So does the app (below).
+- **The OpenAPI document's paths are the ones served.** `assembly::http_options()` carries the prefix to the server and to `--emit-api` alike. The document has no `servers` entry, so a client takes each path as it is.
+- **Vite's dev server forwards `/api`, and teta-wot's pages at the root,** to the server, and serves the rest itself. The app on 5080 then reaches the API as it does on 5000, from the same paths.
+
 ### The assembly
 
 Once, at start, off the runtime's threads:
@@ -136,15 +146,16 @@ It is logged as an error, and its `Slot` says why. The server serves on: it show
 - **The same filter applies to each.**
 - **Their times come from the clock,** in UTC, as RFC 3339.
 - **A run's log entries are records of the target `tetera::run`,** with their job and workflow.
+- **Each invocation keeps its own log too,** which its client reads with the invocation. teta-wot's layer, `invocation_log_layer(false)`, copies into it what is logged while the action runs, at INFO and over. Its filter is its own, so `[log] filter` and `RUST_LOG` don't thin it. A run's progress lines reach it so, with their job, and so do its outputs.
 - **`--emit-api` logs warnings and errors alone,** to standard error.
 
 ### The app, on the API's origin
 
-- **The server serves the built app,** as OpenFlexure's serves its app on its port: at Checkpoint A the app is at `http://127.0.0.1:5000/`, and it reaches the API without crossing origins. Vite's dev server, on 5080, still proxies to the server for development. The routes are Tetera's (its ADR-0036), in the server's `web` module:
+- **The server serves the built app,** as OpenFlexure's serves its app on its port: at Checkpoint A the app is at `http://127.0.0.1:5000/`, and it reaches the API without crossing origins. Vite's dev server, on 5080, still forwards the API to the server for development (above). The routes are Tetera's (its ADR-0036), in the server's `web` module, at the root:
   - `/` and `/index.html` answer the page, with `Cache-Control: no-cache`, so a new build is seen at once;
   - `/assets/{*path}` answers the build's other files, with `Cache-Control: max-age=31536000, immutable`, as each name holds a hash of what it holds;
   - GET and HEAD alone, each file's type from its extension, with `X-Content-Type-Options: nosniff`. Nothing lists a folder.
-- **These three routes are all the app needs.** Vite puts everything but `index.html` under `assets/`, and the app has no public folder; P1.11's router routes by hash. teta-wot answers none of them, and a Thing named `assets` is refused at start, so none hides a Thing. A route a crate adds must not be `/`, `/index.html` or under `/assets/`.
+- **These three routes are all the app needs.** Vite puts everything but `index.html` under `assets/`, and the app has no public folder; P1.11's router routes by hash. teta-wot's pages are none of them, and the API is under `/api/v1`, so none hides a Thing, and no name is kept from the Things for them.
 - **A path that could leave the folder is refused before the disk is asked,** read from the request's own URI, not the router's decoded capture. Windows asks for more than Tetera's Linux did. These are refused:
   - a part that is empty, begins with a dot, as `..` does, or ends with a dot or a space, which Windows drops;
   - a backslash, which Windows reads as a separator, and a colon, which it reads as a drive or a stream;
@@ -157,7 +168,7 @@ It is logged as an error, and its `Slot` says why. The server serves on: it show
 
 ### The app's types
 
-- **`--emit-api` assembles the instrument as serving would,** from the configuration, but with a data root of its own in the temporary folder, removed after. It writes teta-wot's OpenAPI document of the Things, as pretty JSON. The document depends only on the code and the devices configured, so it is the same each time, on every computer.
+- **`--emit-api` assembles the instrument as serving would,** from the configuration, but with a data root of its own in the temporary folder, removed after. It writes teta-wot's OpenAPI document of the Things, with the paths served, as pretty JSON. The document depends only on the code and the devices configured, so it is the same each time, on every computer.
 - **`npm run gen` in `web/`:**
   1. runs `tetera-server --config ../configs/simulated.toml --emit-api src/api/generated/openapi.json`;
   2. makes `schema.d.ts` from it with `openapi-typescript`;
@@ -180,6 +191,8 @@ It is logged as an error, and its `Slot` says why. The server serves on: it show
 - **The app's types follow the devices configured.** A device Thing whose device fails at start is missing from the document, and from the types made from it.
 - **`/docs` and `/redoc` load everything from the server,** without the internet. teta-wot's `docs-offline` feature, turned on in the workspace's dependency, compiles Swagger UI 5.33.0 and ReDoc 2.5.4 into the server: about 2.9 MB. Their licences and the notices of what they bundle are in `THIRD_PARTY_NOTICES.md` and `licenses/`.
 - **The app served is whatever `npm run build` last made.** The server doesn't build it, and a build left from an older branch is served as it is.
+- **A breaking change to the API has `/api/v2` to go to,** beside `/api/v1`, while the app moves.
+- **The server's tests keep off the GPU.** Each run of the binary has `TETERA_FORCE_CPU=1`, unless `TETERA_CUDA=1` asks for the GPU, as CLAUDE.md has hardware touched only when its variable is set. A test that assembles the instrument in its own process runs again, alone, in a process that has it. P1.03's `Compute::detect` then makes no CUDA context, and loads none of CUDA's DLLs.
 - **A crate that needs a device's own type downcasts it.** The host holds each device as the HAL's trait. P0.14 adds `as_any(&self) -> Option<&dyn Any>` to the HAL's device traits, `None` unless a device says otherwise, so a crate that knows a device's kind, as P1.25's simulation Thing or P1.13's camera reaching the simulated stage, can reach its own type.
 
 ## Alternatives considered
@@ -188,6 +201,7 @@ It is logged as an error, and its `Slot` says why. The server serves on: it show
 - **A host that names the implementations' types,** such as the acquisition and the backend. `tetera-api-core` would depend on crates its Uses row doesn't name, and every API crate would build them.
 - **Registration by link-time collection,** as the `inventory` and `linkme` crates do it. That is a new kind of dependency, its order is the linker's, and it hides which crates join.
 - **A device that can't be made failing the start.** A server that won't start can't show what is wrong, and through wave 1 it wouldn't start at all.
+- **No prefix,** which P1.09 took at first. Every Thing's name would share the root with the app's files and with Vite's own paths in development, so the dev server's proxy would need each Thing's name. A change that breaks the API would have nowhere to go.
 - **The API's description written by hand,** which drifts; or made in a build script, which would build the server inside the app's build.
 - **`--emit-api` without the configuration,** as Tetera's `--openapi` was. The Things now follow the devices configured, so it would miss them.
 - **The server refusing to start without the app's build,** as Tetera's did. Most phases never build the app, and the orchestrator decided the server serves the API alone, and says so.
