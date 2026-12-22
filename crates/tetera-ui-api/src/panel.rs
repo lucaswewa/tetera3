@@ -175,8 +175,13 @@ pub struct Group {
 impl Group {
     /// A section titled `title`: `elements` one below another.
     pub fn section(title: &str, elements: Vec<Element>) -> Self {
+        Self::column(elements).title(title)
+    }
+
+    /// `elements` one below another, untitled, as one of the columns of a row.
+    pub fn column(elements: Vec<Element>) -> Self {
         Self {
-            title: Some(title.to_owned()),
+            title: None,
             layout: Layout::Column,
             fold: Fold::Fixed,
             elements,
@@ -186,11 +191,15 @@ impl Group {
     /// `elements` side by side, untitled.
     pub fn row(elements: Vec<Element>) -> Self {
         Self {
-            title: None,
             layout: Layout::Row,
-            fold: Fold::Fixed,
-            elements,
+            ..Self::column(elements)
         }
+    }
+
+    /// Titles it `title`.
+    pub fn title(mut self, title: &str) -> Self {
+        self.title = Some(title.to_owned());
+        self
     }
 
     /// Folds it under its title, open or closed at first.
@@ -233,7 +242,8 @@ impl Field {
     }
 }
 
-/// The setters every input shares.
+/// The setters every input shares: import it to call them, as in
+/// `Number::new("gain", "Gain").help("…")`.
 pub trait Input: Sized {
     /// Its field.
     fn field(&mut self) -> &mut Field;

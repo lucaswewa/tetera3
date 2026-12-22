@@ -406,6 +406,12 @@ mod tests {
 
     #[test]
     fn a_good_panel_has_no_problems() {
+        let columns = Group::row(vec![
+            Group::column(vec![Help::new("Left").into()]).into(),
+            Group::column(vec![Help::new("Right").into()]).into(),
+        ])
+        .title("Two columns")
+        .fold(Fold::Closed);
         let panel = Panel::new(vec![
             Group::section(
                 "Camera",
@@ -418,10 +424,14 @@ mod tests {
             )
             .fold(Fold::Open)
             .into(),
+            columns.into(),
             Stream::new().of("camera.2").into(),
         ]);
         assert_eq!(panel.problems(), []);
         assert!(panel.check().is_ok());
+        let json = serde_json::to_value(&panel).unwrap();
+        assert_eq!(json["elements"][1]["layout"], "row");
+        assert_eq!(json["elements"][1]["elements"][0].get("layout"), None);
     }
 
     #[test]
