@@ -22,3 +22,11 @@ rustc-ice-*.txt
 #  and can be added to the global gitignore or merged into this file.  For a more nuclear
 #  option (not recommended) you can uncomment the following to ignore the entire idea folder.
 #.idea/
+
+# Tetera3
+# The app's dependencies.
+node_modules/
+# Worktrees that phase sessions run in, if made inside the checkout.
+/.claude/worktrees/
+# Claude Code's settings for this machine alone.
+.claude/settings.local.json

@@ -1,0 +1,100 @@
+# Each crate's layer (plan §4.1, ADR-0004), read by `cargo xtask layers` and the gates.
+#
+#   0 core · 1 contracts · 2 implementations and devices · 3 providers and the extension
+#   host · 4 Things · 5 the server · 6 tools
+#
+# A crate may depend only on crates in lower layers, and within its own layer only along
+# the edges under [allow]. Dev-dependencies are exempt: tests may use anything.
+#
+# Rows for every crate the plan names through M2. Each milestone's kickoff adds its own;
+# a crate with no row fails the check.
+
+# The crates allowed unsafe code (plan §4.6). Only these may set their own `[lints]`
+# instead of taking the workspace's, which forbid it.
+unsafe-code = [
+    "tetera-compute",
+    "tetera-tucsen",
+    "tetera-pylon",
+    "tetera-vimba",
+    "tetera-shm",
+    "tetera-ext-abi",
+]
+
+[crates]
+tetera-core = 0
+
+tetera-hal = 1
+tetera-node-api = 1
+tetera-data-api = 1
+tetera-ui-api = 1
+tetera-job-api = 1
+tetera-workflow-api = 1
+tetera-ext-api = 1
+
+# Implementations.
+tetera-compute = 2
+tetera-imaging = 2
+tetera-jpeg = 2
+tetera-jobs = 2
+tetera-store = 2
+tetera-pipeline = 2
+tetera-acquire = 2
+tetera-shm = 2
+tetera-ext-abi = 2
+tetera-ext-python = 2
+# Devices.
+tetera-sim-stage = 2
+tetera-sim-sample = 2
+tetera-sim-camera = 2
+tetera-tucsen = 2
+tetera-genicam = 2
+tetera-pylon = 2
+tetera-vimba = 2
+tetera-grbl = 2
+
+# What fills the registries: first-party providers, and the host that loads packages.
+tetera-nodes-stock = 3
+tetera-wf-capture = 3
+tetera-ext-host = 3
+tetera-ext-sdk = 3
+
+tetera-api-core = 4
+tetera-api-devices = 4
+tetera-api-media = 4
+tetera-api-data = 4
+tetera-api-system = 4
+tetera-api-sim = 4
+tetera-api-ext = 4
+
+tetera-server = 5
+
+tetera-client = 6
+tetera-testkit = 6
+tetera-kit = 6
+xtask = 6
+
+# Edges within a layer. The contracts that M0's wave 2 writes side by side (hal, node-api,
+# data-api, ui-api, job-api) depend on none of each other; only the two written after them
+# may use them.
+[allow]
+tetera-workflow-api = ["tetera-hal", "tetera-node-api", "tetera-data-api", "tetera-ui-api", "tetera-job-api"]
+tetera-ext-api = ["tetera-hal", "tetera-node-api", "tetera-data-api", "tetera-ui-api", "tetera-job-api", "tetera-workflow-api"]
+tetera-pipeline = ["tetera-compute"]
+tetera-acquire = ["tetera-pipeline", "tetera-compute"]
+tetera-sim-sample = ["tetera-compute"]
+tetera-sim-camera = ["tetera-sim-sample", "tetera-compute"]
+tetera-pylon = ["tetera-genicam"]
+tetera-vimba = ["tetera-genicam"]
+tetera-ext-python = ["tetera-shm"]
+tetera-api-devices = ["tetera-api-core"]
+tetera-api-media = ["tetera-api-core"]
+tetera-api-data = ["tetera-api-core"]
+tetera-api-system = ["tetera-api-core"]
+tetera-api-sim = ["tetera-api-core"]
+tetera-api-ext = ["tetera-api-core"]
+tetera-testkit = ["tetera-client"]
+
+# Third-party crates only some may depend on.
+[restricted]
+# Tetera's HTTP interface: the Things, and the server that serves them (plan §4.1).
+teta-wot = ["tetera-api-*", "tetera-server"]

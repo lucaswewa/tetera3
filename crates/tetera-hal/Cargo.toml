@@ -1,0 +1,13 @@
+[package]
+name = "tetera-hal"
+description = "The hardware abstraction layer: cameras, stages, illumination and objectives."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+
+[lints]
+workspace = true

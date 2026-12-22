@@ -65,17 +65,18 @@ Every driver is built and tested against a stand-in first: recorded sessions for
 ```
                          Browser: the Vue 3 app (OpenFlexure's layout)
                                          │  HTTP · SSE · WebSocket · MJPEG
- L6  tetera-server ─ the Windows service: configuration, assembly, logs
- L5  tetera-ext-host · tetera-ext-abi · tetera-ext-python ─ third-party extensions, from M2
+ L6  tools ─ tetera-client · tetera-testkit · tetera-kit · xtask
+ L5  tetera-server ─ the Windows service: configuration, assembly, logs
  L4  tetera-api-* ─ Things (teta-wot): devices · media · data · system · sim · ext
- L3  first-party providers ─ nodes-stock · nodes-isp · wf-capture · wf-autofocus · wf-calibration · wf-scan · wf-sequence · stitch
- L2  implementations ─ compute · imaging · jpeg · jobs · store · pipeline · acquire · calibration · shm
+ L3  what fills the registries ─ first-party providers: nodes-stock · nodes-isp · wf-capture · wf-autofocus · wf-calibration · wf-scan · wf-sequence · stitch
+                                 third-party, from M2: ext-host (packages) · ext-sdk
+ L2  implementations ─ compute · imaging · jpeg · jobs · store · pipeline · acquire · calibration · shm · ext-abi · ext-python
      devices ─ sim-stage · sim-sample · sim-camera · tucsen · genicam · pylon · vimba · grbl
  L1  contracts ─ hal · node-api · data-api · ui-api · job-api · workflow-api · ext-api
  L0  tetera-core ─ units, geometry, IDs, errors, the clock, frames
 ```
 
-A crate may depend only on crates in lower layers, plus the edges within a layer that `xtask`'s table allows. Only the `tetera-api-*` crates depend on teta-wot.
+A crate may depend only on crates in lower layers, plus the edges within a layer that `xtask/layers.toml` allows (ADR-0004). Only the `tetera-api-*` crates and the server depend on teta-wot.
 
 ### 4.2 The extension API is the host's only door
 
@@ -221,14 +222,14 @@ In `docs/adr/`, numbered from 0001, each number assigned to its phase in the spe
 
 ### 7.1 How a wave runs
 
-The main session is the **orchestrator**. For each wave:
+One Claude Code session in the desktop app is the **orchestrator**, and each phase runs in a **session of its own** (decided 2026-12-21). For each wave:
 
-1. It lists the phases whose dependencies have merged, up to the concurrency limit (§7.4).
-2. For each, it starts a subagent in a worktree of its own, briefed with the phase's spec, the paths it owns, the interfaces it may use, the rules in `CLAUDE.md`, and the gate to pass.
-3. Each subagent builds its phase, runs `gate quick` and `gate pr` in its worktree, writes its notes, and commits on its branch. It never pushes.
-4. The orchestrator reviews each branch against its spec and its ownership, then pushes it and opens its pull request, with the owner's word or a standing approval.
-5. The owner reviews and merges, in any order within the wave.
-6. As phases merge, the orchestrator starts the phases they unblock, without waiting for the whole wave.
+1. The orchestrator pulls `main` and lists the phases whose dependencies have merged, up to the concurrency limit (§7.4).
+2. For each, it starts a session with a fresh context, in a git worktree of its own cut from `main`, on the phase's branch. Its brief is short, because `CLAUDE.md` holds the rules and the spec holds the rest: build the phase as its spec says, pass `gate quick` and `gate pr`, write the notes, commit on the branch, and never push.
+3. Each session builds its phase. The owner can open any of them to watch or steer it, and a session that needs a decision asks and waits.
+4. When a session finishes, the orchestrator is notified. It reviews the branch against its spec and its ownership, with a subagent for an independent read where that helps, and runs `gate pr` in its worktree. Then, with the owner's word or a standing approval (Q8), it pushes the branch and opens the pull request with `gh`.
+5. The owner reviews and merges, in any order within the wave, or tells the orchestrator to merge.
+6. As phases merge, the orchestrator pulls `main` and starts the phases they unblock, without waiting for the whole wave.
 
 Hardware phases (H) run on this laptop with the device connected (Q1), one at a time.
 
@@ -242,7 +243,7 @@ The files many phases would otherwise touch are settled at each kickoff:
 
 | File | Rule |
 |---|---|
-| Root `Cargo.toml` | Members by glob (`crates/*`, `extensions/*/*`). The kickoff adds the milestone's dependencies to `[workspace.dependencies]`, each checked for age and licence. A phase that needs another adds it to its own crate's `Cargo.toml` and says so; the next kickoff moves it |
+| Root `Cargo.toml` | Members by glob (`crates/*`, `xtask`, and from P1.00 `extensions/*/*`). The kickoff adds the milestone's dependencies to `[workspace.dependencies]`, each checked for age and licence. A phase that needs another adds it to its own crate's `Cargo.toml` and says so; the next kickoff moves it |
 | `Cargo.lock` | On a conflict, take `main`'s and build again |
 | `xtask`'s layer table | Rows for every crate of the milestone, at the kickoff |
 | A crate that several phases share | The kickoff declares its modules, each one empty, and each phase owns only its module's folder. `tetera-compute`'s kernels, `tetera-stitch` and `tetera-nodes-isp` are examples |
@@ -255,7 +256,8 @@ The files many phases would otherwise touch are settled at each kickoff:
 
 ### 7.4 Concurrency
 
-- **On the laptop:** up to four building agents at once, each with `CARGO_BUILD_JOBS=4` and its own target folder on D:. The doctor reports free memory, and the orchestrator holds back when it runs low (Q14).
+- **On the laptop:** up to four phase sessions at once, each with `CARGO_BUILD_JOBS=4` and its own worktree and target folder on D:. The doctor reports free memory, and the orchestrator holds back when it runs low (Q14).
+- **Cold builds:** each worktree builds its dependencies from scratch. From M1, whose dependencies are heavy, a compiler cache (sccache) shared by every worktree cuts that; the doctor checks for it.
 - **Hardware:** one H phase at a time. Before it measures rates or runs `gate hw`, the orchestrator lets the running builds finish and starts nothing new until it is done, so builds neither disturb the measurement nor take the memory the camera's buffers need.
 - **The stand-ins** are ordinary L phases. Tests that open an SDK's simulated camera, or grblHAL's simulator, run one at a time if P0.05 or P0.06 finds that they can't be shared.
 
@@ -507,5 +509,5 @@ The owner decided Q1, Q2, Q11, Q12 and Q15 on 2026-12-21. Each of the others has
 | Q11 | Which Basler and Allied Vision cameras? | **Decided:** their SDKs' simulated cameras, pylon's camera emulator and Vimba X's camera simulator. A real camera's check becomes a phase of its own once the owner has one (R10) |
 | Q12 | The rail: goal.md's tabs (Control and Live View, Scan workflow, …) or OpenFlexure's (View, Control, Slide Scan, Sequence, Gallery)? | **Decided:** OpenFlexure's, plus Workspace: View, Control, Slide Scan, Sequence, Gallery and Workspace; Settings, Logging, About and Power; the status indicator at the rail's foot. Control holds the camera and stage controls beside the live view. goal.md now says the same |
 | Q13 | Themes and accent: goal.md asks for OScope's; OpenFlexure's accent is magenta | OScope's tokens, with an accent the user may choose, magenta among them (as microscope's ADR-0047) |
-| Q14 | How many agents at once? | Four on the laptop, with hardware measurements run alone (§7.4) |
+| Q14 | How many phase sessions at once? | Four on the laptop, with hardware measurements run alone (§7.4) |
 | Q15 | Port 5000 and OpenFlexure's Thing names | **Decided:** port 5000, with OpenFlexure's Thing names, as microscope did: familiar to OpenFlexure users, with no promise of compatibility |

@@ -1,0 +1,13 @@
+[package]
+name = "tetera-core"
+description = "The types every Tetera crate shares: units, geometry, IDs, errors, the clock and frames."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+
+[lints]
+workspace = true

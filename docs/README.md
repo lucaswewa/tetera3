@@ -1,0 +1,14 @@
+# Tetera3's documents
+
+| Document | What |
+|---|---|
+| [goal.md](goal.md) | The owner's build spec |
+| [lessons-learned.md](lessons-learned.md) | What the four earlier attempts taught, and the owner's decisions for Tetera3 |
+| [plan.md](plan.md) | The architecture, the crates, how sessions work in parallel, and every milestone's phases |
+| [phases/](phases/) | Each milestone's phase specs (`m0.md`, `m1.md`, …), and each phase's paths (`owners.toml`) |
+| [adr/](adr/README.md) | Decision records |
+| [notes/](notes/README.md) | Each phase's notes |
+| `hardware/` | What each device and its SDK were measured to do, from M0's spikes |
+| `demos/` | Each checkpoint's demo script |
+
+The working rules for every session are in [CLAUDE.md](../CLAUDE.md) at the repository's root.

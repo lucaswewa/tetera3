@@ -1,0 +1,397 @@
+//! The layer check (plan §4.1, ADR-0004).
+//!
+//! Each crate has a layer in `xtask/layers.toml`. A crate may depend only on crates in lower
+//! layers, and within its own layer only along the edges the table allows. Dev-dependencies
+//! are exempt, as tests may use anything. The same check keeps restricted dependencies such
+//! as teta-wot to the crates allowed them, makes every crate take the workspace's lints
+//! unless it may write unsafe code, and names each crate's folder after it.
+
+use crate::{Findings, glob, workspace};
+use serde::Deserialize;
+use std::collections::BTreeMap;
+use std::path::Path;
+
+const TABLE: &str = "xtask/layers.toml";
+
+const LAYERS: [&str; 7] = [
+    "core",
+    "contracts",
+    "implementations and devices",
+    "providers and the extension host",
+    "Things",
+    "the server",
+    "tools",
+];
+
+/// The layer table, `xtask/layers.toml`.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Table {
+    crates: BTreeMap<String, usize>,
+    #[serde(default)]
+    allow: BTreeMap<String, Vec<String>>,
+    #[serde(default)]
+    restricted: BTreeMap<String, Vec<String>>,
+    #[serde(default, rename = "unsafe-code")]
+    unsafe_code: Vec<String>,
+}
+
+impl Table {
+    /// Reads the table's text.
+    pub fn parse(text: &str) -> Result<Self, String> {
+        toml::from_str(text).map_err(|e| format!("{TABLE}: {e}"))
+    }
+
+    /// Problems in the table itself.
+    pub fn validate(&self) -> Vec<String> {
+        let mut problems = Vec::new();
+        for (name, &layer) in &self.crates {
+            if layer >= LAYERS.len() {
+                problems.push(format!(
+                    "{TABLE}: `{name}` is in layer {layer}, but the layers go from 0 to {}",
+                    LAYERS.len() - 1
+                ));
+            }
+        }
+        for (from, tos) in &self.allow {
+            for to in tos {
+                match (self.crates.get(from), self.crates.get(to)) {
+                    (Some(a), Some(b)) if a == b => {}
+                    (Some(_), Some(_)) => problems.push(format!(
+                        "{TABLE}: [allow] has `{from}` → `{to}`, which joins two layers; \
+                         [allow] is for edges within one"
+                    )),
+                    _ => problems.push(format!(
+                        "{TABLE}: [allow] has `{from}` → `{to}`, which names a crate with no row"
+                    )),
+                }
+            }
+        }
+        for name in &self.unsafe_code {
+            if !self.crates.contains_key(name) {
+                problems.push(format!(
+                    "{TABLE}: `{name}` is under unsafe-code but has no row"
+                ));
+            }
+        }
+        problems
+    }
+
+    fn allows(&self, from: &str, to: &str) -> bool {
+        self.allow
+            .get(from)
+            .is_some_and(|tos| tos.iter().any(|t| t == to))
+    }
+}
+
+/// What the check needs from a crate's `Cargo.toml`.
+#[derive(Debug)]
+pub struct Manifest {
+    dir: String,
+    name: String,
+    deps: Vec<Dep>,
+    workspace_lints: bool,
+}
+
+#[derive(Debug)]
+struct Dep {
+    /// The package depended on, through any renaming.
+    name: String,
+    dev: bool,
+}
+
+/// Reads a member's `Cargo.toml`, found in `dir`.
+pub fn parse_manifest(dir: &str, text: &str) -> Result<Manifest, String> {
+    let table: toml::Table = text.parse().map_err(|e| format!("{dir}/Cargo.toml: {e}"))?;
+    let name = table
+        .get("package")
+        .and_then(|p| p.get("name"))
+        .and_then(|n| n.as_str())
+        .ok_or_else(|| format!("{dir}/Cargo.toml has no package name"))?
+        .to_string();
+    let mut deps = Vec::new();
+    collect(&table, &mut deps);
+    if let Some(targets) = table.get("target").and_then(|t| t.as_table()) {
+        for target in targets.values().filter_map(|t| t.as_table()) {
+            collect(target, &mut deps);
+        }
+    }
+    let workspace_lints = table
+        .get("lints")
+        .and_then(|l| l.get("workspace"))
+        .and_then(|w| w.as_bool())
+        == Some(true);
+    Ok(Manifest {
+        dir: dir.to_string(),
+        name,
+        deps,
+        workspace_lints,
+    })
+}
+
+fn collect(table: &toml::Table, deps: &mut Vec<Dep>) {
+    let sections = [
+        ("dependencies", false),
+        ("build-dependencies", false),
+        ("dev-dependencies", true),
+    ];
+    for (section, dev) in sections {
+        let Some(entries) = table.get(section).and_then(|s| s.as_table()) else {
+            continue;
+        };
+        for (key, spec) in entries {
+            let name = spec.get("package").and_then(|p| p.as_str()).unwrap_or(key);
+            deps.push(Dep {
+                name: name.to_string(),
+                dev,
+            });
+        }
+    }
+}
+
+/// The problems in `manifests`, by `table`'s rules.
+pub fn check(manifests: &[Manifest], table: &Table) -> Vec<String> {
+    let mut problems = Vec::new();
+    for m in manifests {
+        if let Some(folder) = m.dir.strip_prefix("crates/")
+            && folder != m.name
+        {
+            problems.push(format!(
+                "{}: the folder is `{folder}` but the crate is `{}`; name the folder after the crate",
+                m.dir, m.name
+            ));
+        }
+        if !m.workspace_lints && !table.unsafe_code.contains(&m.name) {
+            problems.push(format!(
+                "{}: `{}` must take the workspace's lints, with `[lints] workspace = true`; \
+                 only the crates under unsafe-code in {TABLE} set their own",
+                m.dir, m.name
+            ));
+        }
+        let Some(&layer) = table.crates.get(&m.name) else {
+            problems.push(format!(
+                "{}: `{}` has no row in {TABLE}; give it a layer there",
+                m.dir, m.name
+            ));
+            continue;
+        };
+        for dep in m.deps.iter().filter(|d| !d.dev) {
+            if let Some(&theirs) = table.crates.get(&dep.name) {
+                if theirs > layer {
+                    problems.push(format!(
+                        "{}: `{}` ({}) depends on `{}` ({}), a higher layer",
+                        m.dir,
+                        m.name,
+                        describe(layer),
+                        dep.name,
+                        describe(theirs)
+                    ));
+                } else if theirs == layer && !table.allows(&m.name, &dep.name) {
+                    problems.push(format!(
+                        "{}: `{}` depends on `{}`, in its own layer ({}), by an edge {TABLE} doesn't allow",
+                        m.dir,
+                        m.name,
+                        dep.name,
+                        describe(layer)
+                    ));
+                }
+            }
+            if let Some(allowed) = table.restricted.get(&dep.name)
+                && !allowed.iter().any(|p| glob::name_matches(p, &m.name))
+            {
+                problems.push(format!(
+                    "{}: `{}` depends on `{}`, which only {} may",
+                    m.dir,
+                    m.name,
+                    dep.name,
+                    allowed
+                        .iter()
+                        .map(|p| format!("`{p}`"))
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                ));
+            }
+        }
+    }
+    problems
+}
+
+fn describe(layer: usize) -> String {
+    format!("L{layer}, {}", LAYERS.get(layer).copied().unwrap_or("?"))
+}
+
+/// Checks the workspace on disk.
+pub fn check_workspace(root: &Path) -> Result<Findings, String> {
+    let table = Table::parse(&workspace::read(&root.join(TABLE))?)?;
+    let manifests = workspace::members(root)?
+        .iter()
+        .map(|m| parse_manifest(&m.dir, &m.manifest))
+        .collect::<Result<Vec<_>, _>>()?;
+    let mut problems = table.validate();
+    problems.extend(check(&manifests, &table));
+    Ok(Findings::new(
+        format!("{} crates", manifests.len()),
+        problems,
+    ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const TABLE_TEXT: &str = r#"
+unsafe-code = ["tetera-compute"]
+
+[crates]
+tetera-core = 0
+tetera-hal = 1
+tetera-job-api = 1
+tetera-ext-api = 1
+tetera-compute = 2
+tetera-api-core = 4
+
+[allow]
+tetera-ext-api = ["tetera-hal"]
+
+[restricted]
+teta-wot = ["tetera-api-*"]
+"#;
+
+    fn table() -> Table {
+        Table::parse(TABLE_TEXT).unwrap()
+    }
+
+    /// A crate in `crates/<name>` with the workspace's lints and the given dependency
+    /// sections.
+    fn member(name: &str, sections: &str) -> Manifest {
+        let text =
+            format!("[package]\nname = \"{name}\"\n\n{sections}\n\n[lints]\nworkspace = true\n");
+        parse_manifest(&format!("crates/{name}"), &text).unwrap()
+    }
+
+    fn problems(manifests: &[Manifest]) -> Vec<String> {
+        check(manifests, &table())
+    }
+
+    #[test]
+    fn a_workspace_that_keeps_the_rules_passes() {
+        let manifests = [
+            member("tetera-core", ""),
+            member("tetera-hal", "[dependencies]\ntetera-core.workspace = true"),
+            member(
+                "tetera-ext-api",
+                "[dependencies]\ntetera-core.workspace = true\ntetera-hal.workspace = true",
+            ),
+            member(
+                "tetera-api-core",
+                "[dependencies]\nteta-wot.workspace = true\nserde = \"1\"",
+            ),
+        ];
+        assert_eq!(problems(&manifests), Vec::<String>::new());
+        assert_eq!(table().validate(), Vec::<String>::new());
+    }
+
+    #[test]
+    fn a_dependency_on_a_higher_layer_fails() {
+        let found = problems(&[member(
+            "tetera-core",
+            "[dependencies]\ntetera-hal.workspace = true",
+        )]);
+        assert_eq!(found.len(), 1);
+        assert!(found[0].contains(
+            "`tetera-core` (L0, core) depends on `tetera-hal` (L1, contracts), a higher layer"
+        ));
+    }
+
+    #[test]
+    fn a_dependency_within_a_layer_fails_unless_allowed() {
+        let found = problems(&[member(
+            "tetera-hal",
+            "[dependencies]\ntetera-job-api.workspace = true",
+        )]);
+        assert_eq!(found.len(), 1);
+        assert!(found[0].contains("in its own layer"));
+    }
+
+    #[test]
+    fn renamed_build_and_target_dependencies_count() {
+        let renamed = member(
+            "tetera-core",
+            "[dependencies]\nhal = { package = \"tetera-hal\", path = \"../tetera-hal\" }",
+        );
+        let build = member(
+            "tetera-hal",
+            "[build-dependencies]\ntetera-compute.workspace = true",
+        );
+        let target = member(
+            "tetera-job-api",
+            "[target.'cfg(windows)'.dependencies]\ntetera-api-core.workspace = true",
+        );
+        let found = problems(&[renamed, build, target]);
+        assert_eq!(found.len(), 3, "{found:#?}");
+    }
+
+    #[test]
+    fn dev_dependencies_may_go_anywhere() {
+        let found = problems(&[member(
+            "tetera-core",
+            "[dev-dependencies]\ntetera-api-core.workspace = true",
+        )]);
+        assert_eq!(found, Vec::<String>::new());
+    }
+
+    #[test]
+    fn a_crate_with_no_row_fails() {
+        let found = problems(&[member("tetera-mystery", "")]);
+        assert!(found[0].contains("`tetera-mystery` has no row in xtask/layers.toml"));
+    }
+
+    #[test]
+    fn a_restricted_dependency_fails_outside_its_crates() {
+        let found = problems(&[member(
+            "tetera-hal",
+            "[dependencies]\nteta-wot.workspace = true",
+        )]);
+        assert_eq!(found.len(), 1);
+        assert!(found[0].contains("which only `tetera-api-*` may"));
+    }
+
+    #[test]
+    fn only_crates_allowed_unsafe_code_set_their_own_lints() {
+        let own = "[package]\nname = \"NAME\"\n\n[lints.rust]\nunsafe_code = \"deny\"\n";
+        let hal = parse_manifest("crates/tetera-hal", &own.replace("NAME", "tetera-hal")).unwrap();
+        let compute = parse_manifest(
+            "crates/tetera-compute",
+            &own.replace("NAME", "tetera-compute"),
+        )
+        .unwrap();
+        let found = problems(&[hal, compute]);
+        assert_eq!(found.len(), 1);
+        assert!(found[0].contains("`tetera-hal` must take the workspace's lints"));
+    }
+
+    #[test]
+    fn a_crates_folder_is_named_after_it() {
+        let text = "[package]\nname = \"tetera-hal\"\n\n[lints]\nworkspace = true\n";
+        let found = problems(&[parse_manifest("crates/hal", text).unwrap()]);
+        assert!(found[0].contains("the folder is `hal` but the crate is `tetera-hal`"));
+    }
+
+    #[test]
+    fn the_table_is_checked_too() {
+        let bad = Table::parse(
+            "unsafe-code = [\"tetera-gone\"]\n[crates]\na = 0\nb = 1\nc = 9\n[allow]\na = [\"b\", \"z\"]\n",
+        )
+        .unwrap();
+        let found = bad.validate();
+        assert_eq!(found.len(), 4, "{found:#?}");
+    }
+
+    #[test]
+    fn the_real_table_reads_and_holds_together() {
+        let real = Table::parse(include_str!("../layers.toml")).unwrap();
+        assert_eq!(real.validate(), Vec::<String>::new());
+        assert_eq!(real.crates.get("tetera-core"), Some(&0));
+        assert_eq!(real.crates.get("tetera-server"), Some(&5));
+    }
+}
