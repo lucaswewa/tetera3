@@ -1,16 +1,19 @@
 // The dev server in front of the service (ADR-0022): the API under /api/v1, and teta-wot's pages
 // at the root, go on to the test's own service, its WebSockets too; without one, nothing goes on.
-import { API_PREFIX, UNPREFIXED, expect, test } from './service.js'
+import { API_PREFIX, expect, test } from './service.js'
 
 test('teta-wot’s pages answer at the root, and the API under /api/v1', async ({
   page,
   service,
 }) => {
-  test.skip(!service.prefixed, UNPREFIXED)
   const document = await page.request.get('/openapi.json')
   expect(document.ok()).toBe(true)
-  const { paths } = (await document.json()) as { paths: Record<string, unknown> }
-  expect(Object.keys(paths)).toContain(`${API_PREFIX}/things/`)
+  // Through the dev server, the service's document, as the service itself gives it.
+  const own = (await (await fetch(`${service.url}/openapi.json`)).json()) as {
+    paths: Record<string, unknown>
+  }
+  expect(await document.json()).toEqual(own)
+  expect(Object.keys(own.paths)).toContain(`${API_PREFIX}/things/`)
   for (const docs of ['/docs', '/redoc']) {
     const answer = await page.request.get(docs)
     expect(answer.ok(), docs).toBe(true)
@@ -42,8 +45,8 @@ test.describe('with the simulated stage', () => {
   test.use({ serviceDevices: { stage: 'sim-stage' } })
 
   test('a Thing’s WebSocket opens through the dev server', async ({ page, service, baseURL }) => {
-    test.skip(!service.prefixed, UNPREFIXED)
-    const listed = await page.request.get(`${API_PREFIX}/things/`)
+    // What the service serves, asked straight: none until the simulated stage registers (P1.01).
+    const listed = await fetch(`${service.url}${API_PREFIX}/things/`)
     const things = Object.keys((await listed.json()) as Record<string, unknown>)
     test.skip(things.length === 0, 'the service serves no Thing yet')
     await page.goto('/')

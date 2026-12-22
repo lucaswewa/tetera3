@@ -1,13 +1,12 @@
 // The client's connection end to end (ADR-0022): in Chromium, through the dev server, to a
 // service of the test's own, which stops, and starts again.
 import { load, type InPage } from './page.js'
-import { UNPREFIXED, expect, test } from './service.js'
+import { expect, test } from './service.js'
 
 test('the client is connected; reconnecting, then lost, while the service is away; and connected once it is back', async ({
   page,
   service,
 }) => {
-  test.skip(!service.prefixed, UNPREFIXED)
   // Lost comes 5 s after the last contact, and contact is tried again up to 4 s apart.
   test.slow()
   await load(page)

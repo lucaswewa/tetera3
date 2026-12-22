@@ -32,15 +32,13 @@ const START_LIMIT = 30_000
 /** The lines of its output kept, to say why it failed. */
 const KEPT = 40
 
-/** The API's root, which P1.00's last commit sets (ADR-0015, ADR-0021). */
+/** The API's root: the server's `tetera_api_core::API_PREFIX` (ADR-0015, ADR-0021). */
 export const API_PREFIX = '/api/v1'
 
 /** A service of a test's own. */
 export class Service {
   /** Where its data is kept, removed when it is disposed of. */
   readonly folder: string
-  /** Whether it serves its API under `API_PREFIX`: not before P1.00's last commit. */
-  prefixed = false
   readonly #config: string
   readonly #context: BrowserContext
   readonly #baseURL: string
@@ -92,10 +90,6 @@ export class Service {
     )
     const service = new Service(folder, config, context, baseURL)
     await service.restart()
-    const document = (await (await fetch(`${service.url}/openapi.json`)).json()) as {
-      paths: Record<string, unknown>
-    }
-    service.prefixed = Object.keys(document.paths).some((path) => path.startsWith(`${API_PREFIX}/`))
     return service
   }
 
@@ -206,7 +200,3 @@ export const test = base.extend<Fixtures>({
 })
 
 export { expect } from '@playwright/test'
-
-/** Why a test that needs the API under /api/v1 is skipped until P1.00's last commit is in. */
-export const UNPREFIXED =
-  'the service serves its API at the root until P1.00’s last commit puts it under /api/v1'
