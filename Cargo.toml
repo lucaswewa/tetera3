@@ -27,12 +27,17 @@ tetera-ext-api = { path = "crates/tetera-ext-api" }
 # Third-party crates for M0 and M1, each at least two weeks old when added and under a
 # licence in deny.toml's list (CLAUDE.md, "Dependencies"). Versions are Tetera's, which
 # were vetted the same way, unless a comment says otherwise.
-# 2026-12-07: the release that fixes RUSTSEC-2026-0649, -0650 and -0659.
-serde_json = "1.0.157"
+# 2026-12-07: the release that fixes RUSTSEC-2026-0649, -0650 and -0659. `float_roundtrip`
+# reads every float back exactly as it was written: the default parser reads some, such as
+# 9.847734256070459e26, one unit in the last place off (P0.11). It is on here so that every
+# build parses floats alike, as Cargo turns a feature on for every crate built beside one
+# that asks for it.
+serde_json = { version = "1.0.157", features = ["float_roundtrip"] }
 # Tetera's 1.0.229 has since been yanked, and 1.0.230 came out on 2026-12-08, too new on
 # 2026-12-21; 1.0.228 is 2025-09-27's. P1.00 may move to 1.0.230.
 serde = { version = "1.0.228", features = ["derive"] }
-schemars = "1.2.3"
+# `uuid1` gives `Uuid` its schema, for what a crate names by its UUID (P0.12).
+schemars = { version = "1.2.3", features = ["uuid1"] }
 semver = "1.0.28"
 # New in Tetera3; 2026-09-23.
 thiserror = "2.0.21"

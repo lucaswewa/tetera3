@@ -1,6 +1,6 @@
 # ADR-0010: Datasets and the Gallery's model
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2026-12-21
 - **Phase:** P0.10
 

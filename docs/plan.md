@@ -167,11 +167,12 @@ Vue 3, TypeScript, Vite, Pinia, Vue Router, reka-ui, Material Symbols, Vitest an
 |---|---|---|
 | Tetera, `D:\repos\Tetera` at `407aeb6` (2026-12-20) | Core types, the frame model, the HAL, the simulator, compute and imaging, the pipeline, jobs, the store, acquisition, the Tucsen driver, the extension ABI and the Python worker, the app's tokens and components | Rework what assumed WSL: `/dev/shm`, Unix sockets, journald, systemd, `.so` |
 | microscope, `D:\repos\microscope` at its `main` | OpenFlexure-inspired workflows and their specs, Things and names, the client transports, server-described UI, the simulator's specimens and faults, pylon and Vimba X loading, the GenICam camera core | Already Windows-native |
+| teta-wot, `D:\repos\teta-wot` at `v0.2.0`, the version the workspace depends on | The Web of Things runtime's pieces a lower crate needs, such as its global lock, which P0.12 ported | Only the `tetera-api-*` crates and the server depend on it; other crates port from it (the owner's word, 2026-12-22) |
 | OpenFlexure Microscope | **Nothing.** Behaviour only, from specs in our own words | GPL-3.0 (lessons-learned, principle 3) |
 
 - **Port what a phase needs,** bring its tests, adapt it to this plan, and list each file's source in the phase's notes.
 - **Not ported:** Tetera's `xtask`, its WSL-only code, and its estimate and notes process.
-- **Licences:** Tetera and microscope are MIT and the owner's. Third-party notices carry over with the dependencies that need them.
+- **Licences:** Tetera, microscope and teta-wot are MIT and the owner's. Third-party notices carry over with the dependencies that need them.
 
 ## 6. How work is delivered
 
@@ -179,8 +180,12 @@ Vue 3, TypeScript, Vite, Pinia, Vue Router, reka-ui, Material Symbols, Vitest an
 
 - **A milestone** ends in a checkpoint the owner runs. It starts with a kickoff phase, `Pn.00`, that writes its specs, creates its crates' skeletons and wiring, and assigns ownership.
 - **A wave** is the set of phases whose dependencies have all merged. Every phase in a wave can run at once.
-- **A phase** is one pull request on one branch, owning a fixed set of paths. Its size class bounds it: **S** up to 800 changed lines, **M** up to 1,600, **L** up to 2,500, counting code and tests but not generated or lock files. A phase that outgrows its class by half is split before its pull request, unless the owner allows it whole, as for P0.02 and P0.03.
-- **Sizing a phase from its Ports row:** a port lands at about 1.1 times its source's lines, tests included. This is what M0's wave 1 measured: P0.02 ported 3,881 lines and landed at 4,187; P0.07 ported 1,087 and landed at 1,192. A phase whose estimate passes 3,750 is split in its spec, before it starts, as P0.08 was. Each kickoff sizes its milestone's phases this way.
+- **A phase** is one pull request on one branch, owning a fixed set of paths. Its size class bounds it: **S** up to 1,500 changed lines, **M** up to 3,000, **L** up to 5,000, counting code and tests but not generated or lock files. A phase that outgrows its class by half, past 7,500 for an L, is split before its pull request, unless the owner allows it whole.
+  - The owner recalibrated the classes on 2026-12-22, after M0's wave 2. Under the old ones, 800, 1,600 and 2,500 lines with a split past 3,750, the owner allowed P0.02, P0.03, P0.08, P0.08b and P0.09 whole.
+- **Sizing a phase by what similar phases landed at,** not by its port alone:
+  - **A port** lands at about 1.1 times its source's lines, tests included. Wave 1 measured it: P0.02 ported 3,881 lines and landed at 4,187; P0.07 ported 1,087 and landed at 1,192.
+  - **A contract phase** also writes what its sources lacked: the fakes, the suites, a device flawed on purpose for every check, and the property tests. Wave 2's six contract crates landed at 1.3 to 3.4 times their specs' estimates, and all between 3,600 and 5,300 lines: P0.08 at 3,886, P0.08b at 5,010, P0.09 at 5,267, P0.10 at 3,623, P0.11 at 3,706 and P0.12 at 3,686.
+  - A phase whose estimate passes 7,500 is split in its spec, before it starts, as the HAL was into P0.08 and P0.08b. Each kickoff sizes its milestone's phases this way.
 
 ### 6.2 What each phase delivers
 
@@ -227,7 +232,7 @@ One Claude Code session in the desktop app is the **orchestrator**, and each pha
 
 1. The orchestrator pulls `main` and lists the phases whose dependencies have merged, up to the concurrency limit (§7.4).
 2. For each, it starts a session with a fresh context, in a git worktree of its own cut from `main`, on the phase's branch. Its brief is short, because `CLAUDE.md` holds the rules and the spec holds the rest: build the phase as its spec says, pass `gate quick` and `gate pr`, write the notes, commit on the branch, and never push.
-3. Each session builds its phase. The owner can open any of them to watch or steer it, and a session that needs a decision asks and waits.
+3. Each session builds its phase. The owner can open any of them to watch or steer it. A session that needs a decision asks the orchestrator and ends its turn: a message reaches a session only between its turns, so one that waits inside a turn never hears the answer.
 4. When a session finishes, the orchestrator is notified. It reviews the branch against its spec and its ownership, with a subagent for an independent read where that helps, and runs `gate pr` in its worktree. Then, with the owner's word or a standing approval (Q8), it pushes the branch and opens the pull request with `gh`.
 5. The owner reviews and merges, in any order within the wave, or tells the orchestrator to merge.
 6. As phases merge, the orchestrator pulls `main` and starts the phases they unblock, without waiting for the whole wave.
@@ -257,7 +262,10 @@ The files many phases would otherwise touch are settled at each kickoff:
 
 ### 7.4 Concurrency
 
-- **On the laptop:** up to four phase sessions at once, each with `CARGO_BUILD_JOBS=4` and its own worktree and target folder on D:. The doctor reports free memory, and the orchestrator holds back when it runs low (Q14).
+- **On the laptop:** up to four phase sessions at once, each with its own worktree and target folder on D: (Q14).
+  - Each builds with `CARGO_BUILD_JOBS=4`, or `2` while the doctor shows under 4 GB of memory free.
+  - No session puts off a build to wait for memory. In M0's wave 2 the laptop sat at 2.5 to 3.2 GB free with nothing building, and four sessions built side by side at 2 jobs.
+  - Once a phase's pull request has merged, the orchestrator offers to archive its session, which frees its memory.
 - **Cold builds:** each worktree builds its dependencies from scratch. From M1, whose dependencies are heavy, a compiler cache (sccache) shared by every worktree cuts that; the doctor checks for it.
 - **Hardware:** one H phase at a time. Before it measures rates or runs `gate hw`, the orchestrator lets the running builds finish and starts nothing new until it is done, so builds neither disturb the measurement nor take the memory the camera's buffers need.
 - **The stand-ins** are ordinary L phases. Tests that open an SDK's simulated camera, or grblHAL's simulator, run one at a time if P0.05 or P0.06 finds that they can't be shared.
@@ -270,7 +278,7 @@ A contract crate (L1) changes only in a phase of its own, run while no phase tha
 
 | Milestone | Goal | Phases | Most at once | Checkpoint, where |
 |---|---|---|---|---|
-| **M0** Foundations and contracts | The workspace and gates; every interface frozen; the SDKs and stand-ins measured | 14 | 6 | 0: the doctor, the gates, the measurements, the frozen APIs, the app's components. With the camera |
+| **M0** Foundations and contracts | The workspace and gates; every interface frozen; the SDKs and stand-ins measured | 15 | 6 | 0: the doctor, the gates, the measurements, the frozen APIs, the app's components. With the camera |
 | **M1** The virtual microscope | OpenFlexure's View, Control, Gallery, Settings, Logging and About on the simulator, through the extension API | 31 | 12 | A: live view, jogging, capture, the Gallery. On the simulator |
 | **M2** Real devices, extensions and the service | The four drivers; Rust and Python extensions; the Windows service | 21 | 8 | B: the MIChrome 20 live, and Basler's and Allied Vision's simulated cameras; the stage jogged on grblHAL's simulator; a Python node in the live view; the service at boot. With the camera |
 | **M3** Calibration and focus | Camera–stage mapping, autofocus, camera and stage calibration, the wizard, darks and flats, the ISP | 12 | 5 | C: calibrated from the wizard; double-click to move; autofocus. On the simulator, and the camera's own calibration on the camera; everything again once the stage is connected |
@@ -297,18 +305,18 @@ graph LR
 | P0.01 | The workspace, its rules and its gates | Root files, `xtask/`, crate skeletons, `CLAUDE.md`, ADRs 0001–0004 | — | L | 0 | L |
 | P0.02 | Core types, the clock and frames | `tetera-core` | P0.01 | L | 1 | L |
 | P0.03 | The app's workspace and design system | `web/` set-up, `web/src/theme`, `web/src/ui` | P0.01 | L | 1 | L |
-| P0.04 | Spike: the MIChrome 20 on Tucsen's Windows SDK | `spikes/tucsen-probe`, `docs/hardware/{tucsen,host}.md` | P0.01 | L | 1 | H |
+| P0.04 | Spike: the MIChrome 20 on Tucsen's Windows SDK | `spikes/tucsen-probe`, `docs/hardware/{tucsen,host}.md` | P0.01 | M | 1 | H |
 | P0.05 | Spike: pylon and Vimba X, on their simulated cameras | `spikes/genicam-probe`, `docs/hardware/{basler,allied-vision}.md` | P0.01 | M | 1 | L |
 | P0.06 | Spike: grblHAL, on its simulator | `spikes/grbl-probe`, `docs/hardware/grblhal.md` | P0.01 | S | 1 | L |
-| P0.07 | The doctor | `xtask/src/doctor/` | P0.01 | M | 1 | L |
+| P0.07 | The doctor | `xtask/src/doctor/` | P0.01 | S | 1 | L |
 | P0.08 | The HAL: the camera | `tetera-hal`'s camera, `docs/hal-walkthrough/camera.md` | P0.02 | L | 2 | L |
 | P0.08b | The HAL: the stage, illumination and objective | `tetera-hal`'s other devices, `docs/hal-walkthrough/stage.md` | P0.02 | L | 2 | L |
 | P0.09 | Nodes, ports and recipes | `tetera-node-api` | P0.02 | L | 2 | L |
 | P0.10 | Datasets and the Gallery's model | `tetera-data-api` | P0.02 | L | 2 | L |
-| P0.11 | Server-described UI and settings | `tetera-ui-api` | P0.02 | M | 2 | L |
-| P0.12 | Jobs and the instrument lock | `tetera-job-api` | P0.02 | M | 2 | L |
+| P0.11 | Server-described UI and settings | `tetera-ui-api` | P0.02 | L | 2 | L |
+| P0.12 | Jobs and the instrument lock | `tetera-job-api` | P0.02 | L | 2 | L |
 | P0.13 | Workflows and the extension API | `tetera-workflow-api`, `tetera-ext-api` | P0.08, P0.08b, P0.09–P0.12 | L | 3 | L |
-| P0.14 | The HAL against the spikes, and Checkpoint 0 | `tetera-hal` (amendments), `docs/hardware/README.md`, M0's indexes | P0.04–P0.06, P0.13 | S | 4 | L |
+| P0.14 | The HAL against the spikes, and Checkpoint 0 | `tetera-hal` (amendments), `docs/hardware/README.md`, M0's indexes | P0.04–P0.06, P0.13 | M | 4 | L |
 
 ### M1: The virtual microscope
 
@@ -484,7 +492,7 @@ Beyond OpenFlexure, from goal.md: the Workspace (M5), the status indicator (P1.2
 | R5 | The stage isn't connected yet (Q2) | The driver is built and tested on grblHAL's simulator and a fake (P2.06, P2.07); P2.20 checks it on the stage once it is connected. M3's and M4's stage work runs on our simulator until then, and their checkpoints are run again on the stage |
 | R6 | A frozen interface proves wrong once implementations depend on it | The HAL is checked against all four devices' SDKs or stand-ins before it freezes (P0.08, P0.08b, P0.14). Changes go through §7.5 |
 | R7 | Parallel phases collide | Ownership checked by `gate pr` (§7.2); shared files settled at kickoffs (§7.3) |
-| R8 | The laptop's 16 GB under four parallel builds, and the camera's buffers beside them | Four agents at most, four jobs each, separate targets on D:, the doctor's memory check; hardware measurements run with no build beside them (§7.4) |
+| R8 | The laptop's 16 GB under four parallel builds, and the camera's buffers beside them | Four agents at most, four jobs each or two under 4 GB free, separate targets on D:, the doctor's memory check; hardware measurements run with no build beside them (§7.4) |
 | R9 | GPL code from OpenFlexure creeps in | Spec-first phases; no OpenFlexure source open while writing; OpenFlexure screenshots outside git |
 | R10 | The Basler and Allied Vision drivers are proven only on simulated cameras, which lack a real camera's timing, link limits and faults. Vimba X's release notes report wrong colours from its simulator's moving test image in Bayer formats | P0.05 lists what the simulated cameras can't show, and P2.04 and P2.05 test those paths against fakes instead. A real camera's check is a phase of its own once the owner has one (Q11) |
 | R11 | Ported code carries its source's assumptions: WSL's paths and clock, microscope's 8-bit `CameraApi` | Each file is reviewed as it is ported; `xtask` catches direct clock calls and hard-coded `/` |

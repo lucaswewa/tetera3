@@ -8,12 +8,13 @@ repository.workspace = true
 publish.workspace = true
 
 [dependencies]
-# `uuid1` gives `Uuid` its schema: a job's result names datasets and artifacts by the UUIDs
-# of `tetera-data-api`'s IDs, which this crate can't name (layer 1 has no edge to it).
-schemars = { workspace = true, features = ["uuid1"] }
+schemars.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 tetera-core.workspace = true
+# A job's result names datasets and artifacts by the UUIDs of `tetera-data-api`'s IDs,
+# which this crate can't name (layer 1 has no edge to it). The root's schemars has `uuid1`,
+# which gives `Uuid` its schema.
 uuid.workspace = true
 
 [dev-dependencies]

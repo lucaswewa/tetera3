@@ -1,6 +1,6 @@
 # ADR-0012: Jobs and the instrument lock
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2026-12-22
 - **Phase:** P0.12
 

@@ -1,8 +1,9 @@
 # ADR-0008: The hardware abstraction layer: its shared rules, and the camera
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2026-12-22
 - **Phase:** P0.08
+- **Amended:** 2026-12-22, after M0's wave 2. Rules 2, 3, 7 and 8 take in how P0.08b applied them ([ADR-0024](0024-the-stage-illumination-and-objective-in-the-hal.md#how-this-half-applies-adr-0008)), as the orchestrator agreed while both halves were written
 
 ## Context
 
@@ -28,13 +29,14 @@ Tetera's HAL (its P1.09a and P1.09b, its ADR-0013) is the start, ported. Here it
 2. **Errors are `tetera_core::Error`, and their kind says what the caller can do:**
    - **`InvalidArgument`:** the request must change. It covers a setting the capabilities refuse, and a call the configuration doesn't allow, such as a trigger on a free-running camera. It changes nothing.
    - **`Busy`:** the request is right, but the device is doing something that must end first: it is streaming, moving, or its pool is in use.
+   - **`NotFound`:** a name the device doesn't know, such as a vendor feature, a light's channel or a turret's objective. A value out of range is `InvalidArgument` instead.
    - **`Hardware`:** a fault, or a device that has gone. Every call that needs the device answers so until it is back, while `capabilities()` and the last configuration still read.
    - **`Timeout` and `Cancelled`:** from `wait` and the calls like it.
 3. **One check for a configuration.**
    - `XCapabilities::check(&config)` is the only check, and every implementation calls it before it applies anything.
    - It names every problem, each as `<setting>: <why>`, joined by `; `, in an `InvalidArgument` error.
    - `XCapabilities::problems(&config)` gives the same problems as a list of `Problem { setting, message }`, so that the app can mark each field.
-   - The setting is the configuration's field name.
+   - The setting is named by its path in the configuration: a field, such as `exposure` or the backlash's `x`, or a place in a list, such as `positions[1].numerical_aperture`. A command's own check names its argument instead, such as the stage's `speed` or a flash's `duration`.
 4. **Events.**
    - Each device gives its events through `subscribe() -> Receiver<E>`, from the shared `event::Events`. A subscriber that has gone is dropped.
    - An event that marks a moment, such as a disconnection or a reconnection, carries `at: Timestamp`, from the device's clock.
@@ -53,10 +55,10 @@ Tetera's HAL (its P1.09a and P1.09b, its ADR-0013) is the start, ported. Here it
    - **No check sleeps a fixed time.** A positive check waits for its condition with a safety net of `WAIT` (10 s), and fails past it. It waits either through the device's own `wait(timeout, cancel)`, or on a channel's `recv_timeout(WAIT)`, or by polling the condition on a `SystemClock`. It never calls `Instant::now`.
    - **A negative check, that nothing more happens, is made at a point the trait promises, never over a span of time:**
      - the camera's: once `stop` has returned, nothing more is delivered, and the sink is released;
-     - the stage's (ADR-0024): once `halt` has returned and `wait` gives the reading, the stage is idle, a fresh reading equals that reading, and no move event follows the halt's own.
+     - the stage's, the light's and the turret's (ADR-0024): once any `wait` has returned the device's state, the events up to it have been sent, a fresh reading equals it, and nothing says the device moves after the event that says it stopped, until a call starts more work. `halt` and `stop_jog` only start the stage stopping. A refused call, or halting a still stage, sends no event.
    - Each check has a device flawed on purpose that fails it, in the module's tests.
 8. **Names follow the spec where it differs from Tetera:**
-   - the stage's stop is `halt` (Tetera's `stop`), and it has a state `Disconnected`;
+   - the stage's stop is `halt` (Tetera's `stop`). A stage that has gone has no state of its own: as rule 2 says, every call that needs it answers `Hardware`, and the events `Disconnected` and `Reconnected` say when it went and came back, as the camera's do;
    - the objectives are an `ObjectiveTurret` (Tetera's `ObjectiveMount`).
 
    The camera keeps Tetera's `stop`, since a stream stops where a move halts.

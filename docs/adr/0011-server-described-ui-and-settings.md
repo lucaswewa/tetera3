@@ -1,6 +1,6 @@
 # ADR-0011: Server-described UI and settings
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2026-12-22
 - **Phase:** P0.11
 
