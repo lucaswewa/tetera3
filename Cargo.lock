@@ -2411,7 +2411,13 @@ dependencies = [
 name = "tetera-sim-stage"
 version = "0.1.0"
 dependencies = [
+ "proptest",
+ "schemars",
+ "serde",
+ "serde_json",
+ "tetera-core",
  "tetera-ext-api",
+ "tetera-hal",
 ]
 
 [[package]]
