@@ -2,6 +2,11 @@
 //! capabilities, its configuration and its events; a fake of each, with faults on demand;
 //! and the contract suites every implementation must pass.
 //!
+//! **Frozen** at the extension API's `1.0.0-alpha.1`, by P0.14 on 2026-12-22. From then
+//! on, a change to what this crate makes public is a phase of its own, run while no phase
+//! that uses it is in progress: it bumps that version, and updates every implementation
+//! and caller with it (plan §7.5).
+//!
 //! - [`Camera`], [`Stage`], [`Illumination`] and [`ObjectiveTurret`]: the traits, each in
 //!   its module beside its types, [`camera`], [`stage`], [`illumination`] and [`objective`].
 //! - [`fake`]: a fake of each kind, on the [`Clock`](tetera_core::Clock) it is given.

@@ -3,6 +3,11 @@
 //! parameters; and recipes, which join nodes into a graph. The decisions behind it are
 //! ADR-0009.
 //!
+//! **Frozen** at the extension API's `1.0.0-alpha.1`, by P0.14 on 2026-12-22. From then
+//! on, a change to what this crate makes public is a phase of its own, run while no phase
+//! that uses it is in progress: it bumps that version, and updates every implementation
+//! and caller with it (plan §7.5).
+//!
 //! - [`port`]: what a port carries, [`PortType`], and a node's [`PortSpec`]s;
 //! - [`value`]: the [`Value`]s on ports: raw mosaics, images of `u8`, `u16` and `f32`,
 //!   masks, scalars, tables and encoded images on the host, and rasters on a GPU behind

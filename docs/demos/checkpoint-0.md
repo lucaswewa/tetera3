@@ -1,6 +1,6 @@
 # Checkpoint 0
 
-What M0 delivered, shown on the laptop, without the camera: P0.04 waits for the MIChrome 20 to be attached ([phases/m0.md](../phases/m0.md)). The orchestrator runs this script and records what it saw in [notes/P0.14.md](../notes/P0.14.md#checkpoint-0), and the owner runs it later ([plan §6.1](../plan.md#61-milestones-waves-and-phases)).
+What M0 delivered, shown on the laptop, without the camera or grblHAL's simulator: P0.04 waits for the MIChrome 20 to be attached ([phases/m0.md](../phases/m0.md)), and P0.06's run for the owner's simulator. The contracts are frozen at `1.0.0-alpha.1` without them, and what either finds comes after the freeze, under [plan §7.5](../plan.md#75-changing-a-frozen-interface). The orchestrator runs this script and records what it saw in [notes/P0.14.md](../notes/P0.14.md#checkpoint-0), and the owner runs it later ([plan §6.1](../plan.md#61-milestones-waves-and-phases)).
 
 Each step is a PowerShell command, then what it should show. It takes about ten minutes, most of it the documentation's first build.
 
@@ -63,15 +63,16 @@ The times differ. The first run on a fresh checkout builds clippy's view of the 
 ## 3. The measurements
 
 ```powershell
-code docs\hardware\README.md docs\hardware\basler.md docs\hardware\allied-vision.md
+code docs\hardware\README.md docs\hardware\basler.md docs\hardware\allied-vision.md docs\hal-walkthrough\stage.md
 ```
 
-**Shows** the three files in VS Code; Ctrl+Shift+V shows each as it reads on GitHub.
+**Shows** the four files in VS Code; Ctrl+Shift+V shows each as it reads on GitHub.
 
-- **`README.md`** indexes the devices measured: Basler's and Allied Vision's simulated cameras, by P0.05; the MIChrome 20 and the laptop itself, which wait for P0.04; and grblHAL's simulator, P0.06's.
+- **`README.md`** indexes the devices measured: Basler's and Allied Vision's simulated cameras, by P0.05; the MIChrome 20 and the laptop itself, which wait for P0.04; and grblHAL's controller, P0.06's, read from its documentation, with its simulator's run waiting.
 - **`basler.md`** is pylon on its camera emulator, and **`allied-vision.md`** is Vimba X on its Camera Simulator. Each holds the SDK on the laptop, every feature of each simulated camera, its grab rates, its checks, what its simulator can't show, and what the HAL's draft lacked.
+- **`stage.md`**, the stage's walk-through, ends with **For P0.14**: what the stage took from grblHAL's documentation, a homing halted left in alarm, and the eight checks that wait for P0.06's run on the simulator.
 
-What the HAL took from them is in [hal-walkthrough/camera.md](../hal-walkthrough/camera.md), and in ADR-0008's [What P0.14 changed](../adr/0008-the-hardware-abstraction-layer-its-shared-rules-and-the-camera.md#what-p014-changed).
+What the camera took from them is in [hal-walkthrough/camera.md](../hal-walkthrough/camera.md), and in ADR-0008's [What P0.14 changed](../adr/0008-the-hardware-abstraction-layer-its-shared-rules-and-the-camera.md#what-p014-changed).
 
 ## 4. The contracts' documentation
 
@@ -81,7 +82,7 @@ cargo doc -p tetera-ext-api --open
 
 **Shows** the documentation being built for `tetera-ext-api` and every crate it depends on, then the crate's front page in the default browser, `target\doc\tetera_ext_api\index.html`.
 
-- **The page** is headed "Crate tetera_ext_api", and begins with "The one door through which everything plugs in". It links each contract it re-exports: core, hal, node, data, ui, job and workflow, then its prelude.
+- **The page** is headed "Crate tetera_ext_api", and begins with "The one door through which everything plugs in". Its second paragraph begins "**Frozen** at the extension API's `1.0.0-alpha.1`", as each contract's page does. It links each contract it re-exports: core, hal, node, data, ui, job and workflow, then its prelude.
 - **The hal link** opens the HAL: its traits `Camera`, `Stage`, `Illumination` and `ObjectiveTurret`, a fake of each, and each kind's contract suite.
 
 The first build takes a few minutes; later ones take seconds.
@@ -125,6 +126,9 @@ To stop Vite, press Ctrl+C in its window, and `Y` if it asks to end the batch jo
 Set-Location ..
 ```
 
-## What's left out until the camera
+## What's left out until the camera and the simulator
 
-The MIChrome 20's own step waits for P0.04. Once the camera is attached, Checkpoint 0 adds `docs\hardware\tucsen.md` and `docs\hardware\host.md` to step 3, and P0.04's notes give the probe's command.
+The MIChrome 20's own step waits for P0.04, and grblHAL's simulator's for P0.06's run. Both come after the contracts' freeze: what either finds that a contract must change is a phase of its own, run while no phase that uses that contract is in progress, which bumps the API's version ([plan §7.5](../plan.md#75-changing-a-frozen-interface)).
+
+- **Once the camera is attached,** Checkpoint 0 adds `docs\hardware\tucsen.md` and `docs\hardware\host.md` to step 3, and P0.04's notes give the probe's command.
+- **Once the simulator runs,** P0.06's `docs\hardware\grblhal.md` joins step 3, and its notes give the probe's command and what it found for each of the walk-through's checks.
