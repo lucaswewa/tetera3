@@ -23,28 +23,26 @@ pub fn folders(spike: &Path) -> Vec<PathBuf> {
     dirs
 }
 
-/// The `.exe` files in `dir`, with their sizes in bytes, by name.
-pub fn executables(dir: &Path) -> Vec<(String, u64)> {
+/// The files in `dir` with one of `extensions`, such as `exe` and `zip`, with their sizes in
+/// bytes, by name.
+pub fn files(dir: &Path, extensions: &[&str]) -> Vec<(String, u64)> {
     let entries = fs::read_dir(dir).into_iter().flatten().flatten();
-    let exe = |e: &fs::DirEntry| {
-        e.path()
-            .extension()
-            .is_some_and(|x| x.eq_ignore_ascii_case("exe"))
-    };
+    let ext = |x: &std::ffi::OsStr| extensions.iter().any(|e| x.eq_ignore_ascii_case(e));
+    let wanted = |e: &fs::DirEntry| e.path().extension().is_some_and(ext);
     let size = |e: &fs::DirEntry| e.metadata().map_or(0, |m| m.len());
-    let mut exes: Vec<(String, u64)> = entries
-        .filter(exe)
+    let mut found: Vec<(String, u64)> = entries
+        .filter(wanted)
         .map(|e| (e.file_name().to_string_lossy().into_owned(), size(&e)))
         .collect();
-    exes.sort();
-    exes
+    found.sort();
+    found
 }
 
 /// The simulator: the first `.exe` that isn't the validator, in the first of `dirs` that
 /// has one.
 pub fn find(dirs: &[PathBuf]) -> Result<PathBuf, String> {
     for dir in dirs {
-        let mut exes = executables(dir).into_iter();
+        let mut exes = files(dir, &["exe"]).into_iter();
         if let Some((name, _)) = exes.find(|(n, _)| !n.to_lowercase().contains("validator")) {
             return Ok(dir.join(name));
         }

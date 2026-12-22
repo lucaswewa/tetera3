@@ -629,3 +629,41 @@ impl Probe {
         Ok(())
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::parse;
+
+    #[test]
+    fn states_name_each_run_of_one_once() {
+        let texts = ["Run", "Run", "Hold:1", "Hold:0", "Hold:0", "Run", "Idle"];
+        let report = |(i, s): (usize, &&str)| {
+            let r = Report::parse(&format!("<{s}|MPos:{i},0,0>"), 3).unwrap();
+            (Duration::from_millis(i as u64), r)
+        };
+        let seen: Seen = texts.iter().enumerate().map(report).collect();
+        assert_eq!(states(&seen), "Run, Hold:1, Hold:0, Run, Idle");
+        assert_eq!(
+            (last(&seen), states(&[])),
+            (Duration::from_millis(6), String::new())
+        );
+    }
+
+    #[test]
+    fn a_line_is_shown_as_it_came() {
+        let lines = [
+            "ok",
+            "error:9",
+            "ALARM:3",
+            "[MSG:Caution: Unlocked]",
+            "$110=500.000",
+        ];
+        for text in lines
+            .into_iter()
+            .chain([">G54:ok", "GrblHAL 1.1f ['$' or '$HELP' for help]"])
+        {
+            assert_eq!(show(&parse::line(text, 3).unwrap()), text);
+        }
+    }
+}
