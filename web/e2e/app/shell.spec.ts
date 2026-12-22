@@ -122,7 +122,7 @@ test('the skip button, first for Tab, takes the focus past the rail to the tab',
 }) => {
   await open(page, 'control')
   // Opening the app leaves the focus where the browser put it, so that Tab starts at the top.
-  await expect.poll(() => page.evaluate(() => document.activeElement?.tagName)).toBe('BODY')
+  await expect.poll(() => page.evaluate('document.activeElement?.tagName')).toBe('BODY')
   await page.keyboard.press('Tab')
   const skip = page.getByRole('button', { name: 'Skip to the tab' })
   await expect(skip).toBeFocused()
