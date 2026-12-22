@@ -33,6 +33,7 @@ pub fn all(make: &dyn Fn() -> Box<dyn Stage>, net: Duration) {
     a_jog_runs_until_stopped(&*make(), net);
     a_cancel_ends_a_wait(&*make(), net);
     homing_takes_it_home(&*make(), net);
+    a_halted_homing_is_left_in_alarm(&*make(), net);
     backlash_is_kept_and_its_moves_end_on_target(&*make(), net);
     halting_a_still_stage_does_nothing(&*make(), net);
 }
@@ -333,6 +334,55 @@ pub fn homing_takes_it_home(stage: &dyn Stage, net: Duration) {
     assert_eq!(homed.state, StageState::Idle, "idle once homed");
 }
 
+/// A homing halted before it ends leaves the stage in alarm, as grblHAL's reset does: it
+/// didn't finish, so the stage can't vouch for where it is. Its wait says so, as `Hardware`,
+/// and homing again brings it out. It homes from ten steps along x, and from a hundred if
+/// that homing ended before its halt came; a stage that is home by then each time, or
+/// doesn't home, has nothing to show.
+pub fn a_halted_homing_is_left_in_alarm(stage: &dyn Stage, net: Duration) {
+    let caps = stage.capabilities();
+    let Some(home) = caps.home else {
+        return;
+    };
+    let x = caps.axis(Axis::X).expect("x").travel;
+    for steps in [10.0, 100.0] {
+        ready(stage, net);
+        let along = home.x.um() + steps * STEP;
+        let along = if along <= x.max {
+            along
+        } else {
+            home.x.um() - steps * STEP
+        };
+        let away = Axis::X.with(home, Um(along.clamp(x.min, x.max)));
+        stage.move_to(away, None).expect("a move away from home");
+        still(stage, net, "after a move away from home");
+        stage.home().expect("homing");
+        stage.halt().expect("a halt of a homing");
+        match stage.wait(net, &Cancel::new()) {
+            // Home before the halt came, so nothing was halted: farther, then.
+            Ok(r) => assert!(
+                close(&caps, &r.position, &home),
+                "a halted homing leaves it in alarm, not {:?} at {:?}",
+                r.state,
+                r.position
+            ),
+            Err(e) => {
+                assert_eq!(e.kind(), ErrorKind::Hardware, "a halted homing's wait: {e}");
+                let halted = stage.reading().expect("a reading");
+                assert_eq!(
+                    halted.state,
+                    StageState::Alarm,
+                    "a halted homing leaves it in alarm"
+                );
+                stage.home().expect("homing again, out of alarm");
+                let homed = still(stage, net, "after homing again");
+                assert_eq!(homed.state, StageState::Idle, "idle once homed again");
+                return;
+            }
+        }
+    }
+}
+
 /// The backlash it is set to is kept, one it can't take is refused, and compensated moves
 /// end where they were sent, either way along each axis. It is set back as it was.
 pub fn backlash_is_kept_and_its_moves_end_on_target(stage: &dyn Stage, net: Duration) {
@@ -432,6 +482,8 @@ mod tests {
         CancelReadsAsDone,
         /// Homing does nothing.
         HomingIgnored,
+        /// A halted homing leaves it idle, where it stopped, as if it were homed.
+        HaltedHomingIdles,
         /// It forgets the backlash it is set to.
         ForgetsBacklash,
         /// Halting it when it is still is an error.
@@ -461,7 +513,14 @@ mod tests {
         }
 
         fn reading(&self) -> Result<StageReading> {
-            self.stage.reading()
+            let reading = self.stage.reading()?;
+            if self.flaw == Flaw::HaltedHomingIdles && reading.state == StageState::Alarm {
+                return Ok(StageReading {
+                    state: StageState::Idle,
+                    ..reading
+                });
+            }
+            Ok(reading)
         }
 
         fn move_to(&self, target: StagePos, speed: Option<f64>) -> Result<()> {
@@ -528,7 +587,15 @@ mod tests {
             if self.flaw == Flaw::CancelReadsAsDone && cancel.is_cancelled() {
                 return self.stage.reading();
             }
-            self.stage.wait(timeout, cancel)
+            match self.stage.wait(timeout, cancel) {
+                // In alarm, its wait would say so: it reads as idle instead.
+                Err(e)
+                    if self.flaw == Flaw::HaltedHomingIdles && e.kind() == ErrorKind::Hardware =>
+                {
+                    self.reading()
+                }
+                waited => waited,
+            }
         }
 
         fn backlash(&self) -> Backlash {
@@ -646,6 +713,12 @@ mod tests {
     #[should_panic(expected = "homing ends at home")]
     fn a_stage_that_doesnt_home_fails() {
         homing_takes_it_home(&flawed(Flaw::HomingIgnored), WAIT);
+    }
+
+    #[test]
+    #[should_panic(expected = "a halted homing leaves it in alarm")]
+    fn a_stage_that_halts_a_homing_into_idle_fails() {
+        a_halted_homing_is_left_in_alarm(&flawed(Flaw::HaltedHomingIdles), WAIT);
     }
 
     #[test]
