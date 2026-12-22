@@ -652,6 +652,7 @@ mod tests {
             });
             let job = jobs.wait(id, NEVER, &net);
             waited.cancel();
+            assert!(!net.is_cancelled(), "only the safety net woke the wait");
             job.expect("the job ends within the safety net")
         })
     }
@@ -823,6 +824,28 @@ mod tests {
     }
 
     #[test]
+    fn a_wait_for_a_job_wakes_at_its_end_without_the_clock_moving() {
+        let (clock, _scratch, jobs) = manual();
+        let (go, gate) = channel::<()>();
+        let job = jobs
+            .submit(
+                spec("capture", LockUse::OptOut),
+                Box::new(move |_| {
+                    let _ = gate.recv();
+                    Ok(JobResult::summary("Captured"))
+                }),
+            )
+            .unwrap();
+        std::thread::scope(|s| {
+            let waits = s.spawn(|| wait(&jobs, job.id));
+            assert!(clock.wait_for_waiters(1, SAFETY), "the wait waits");
+            go.send(()).unwrap();
+            assert_eq!(waits.join().unwrap().state, JobState::Succeeded);
+        });
+        assert_eq!(clock.now().as_duration(), Duration::ZERO);
+    }
+
+    #[test]
     fn stopping_cancels_every_job_for_shutdown_writes_each_and_refuses_new_ones() {
         let (clock, _scratch, jobs) = manual();
         let other = reader(&jobs);
@@ -988,6 +1011,28 @@ mod tests {
         for id in [second.id, third.id, running.id] {
             assert_eq!(jobs.get(id).unwrap_err().kind(), ErrorKind::NotFound);
         }
+    }
+
+    #[test]
+    fn a_jobs_own_end_never_prunes_it_however_short_the_keep() {
+        // The cutoff is the keep before the end: so whoever waits for a job finds it, until
+        // a later one ends.
+        let (clock, _scratch, jobs) = keeping(Duration::ZERO);
+        let first = jobs
+            .submit(spec("move", LockUse::Exclusive), done())
+            .unwrap();
+        let first = wait(&jobs, first.id);
+        assert_eq!(jobs.get(first.id).unwrap(), first);
+        clock.advance(Duration::from_nanos(1));
+        let later = jobs
+            .submit(spec("move", LockUse::Exclusive), done())
+            .unwrap();
+        let later = wait(&jobs, later.id);
+        assert_eq!(
+            jobs.list(&JobQuery::all()).unwrap(),
+            [later],
+            "the first pruned as the later one ended"
+        );
     }
 
     #[test]

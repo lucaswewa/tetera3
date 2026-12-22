@@ -348,6 +348,25 @@ mod tests {
     }
 
     #[test]
+    fn the_newest_job_is_the_last_made_even_when_the_clock_stepped_back() {
+        // A job made after another can carry an earlier time, if the UTC clock stepped back
+        // between them. Its ID, a UUID v7, still sorts after the other's, as one process
+        // makes them in order.
+        let scratch = Scratch::new();
+        let h = history(&scratch);
+        let (first, second) = (queued("move", 5), queued("scan", 1));
+        for job in [&first, &second] {
+            h.save(job).unwrap();
+        }
+        let ids = |limit| -> Vec<JobId> {
+            let listed = h.list(&JobQuery::all(), limit).unwrap();
+            listed.iter().map(|j| j.id).collect()
+        };
+        assert_eq!(ids(None), [second.id, first.id], "the last made first");
+        assert_eq!(ids(Some(1)), [second.id]);
+    }
+
+    #[test]
     fn jobs_left_queued_or_running_are_marked_failed_saying_why() {
         let scratch = Scratch::new();
         let mut h = history(&scratch);

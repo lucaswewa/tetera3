@@ -28,10 +28,15 @@ pub struct Scratch(PathBuf);
 impl Scratch {
     /// A new folder, named `what` and a number of its own.
     pub fn new(what: &str) -> Self {
+        Self::new_in(&std::env::temp_dir(), what)
+    }
+
+    /// A new folder in `base`, named `what` and a number of its own.
+    pub fn new_in(base: &Path, what: &str) -> Self {
         static NEXT: AtomicU64 = AtomicU64::new(0);
         let n = NEXT.fetch_add(1, Ordering::Relaxed);
         let name = format!("tetera-jobs-{what}-{}-{n}", std::process::id());
-        let dir = std::env::temp_dir().join(name);
+        let dir = base.join(name);
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).expect("a scratch folder");
         Self(dir)
@@ -40,7 +45,12 @@ impl Scratch {
     /// A new folder whose path is past `past` characters, past Windows' 260: `what`'s, its
     /// path made long by folders inside it.
     pub fn long(what: &str, past: usize) -> (Self, PathBuf) {
-        let scratch = Self::new(what);
+        Self::long_in(&std::env::temp_dir(), what, past)
+    }
+
+    /// As [`Scratch::long`], in `base`.
+    pub fn long_in(base: &Path, what: &str, past: usize) -> (Self, PathBuf) {
+        let scratch = Self::new_in(base, what);
         let mut deep = scratch.0.clone();
         while deep.as_os_str().len() <= past {
             deep.push("a folder to make the path longer than Windows' 260 characters");
@@ -143,6 +153,10 @@ pub fn ended(jobs: &dyn JobService, id: JobId) -> Job {
         });
         let job = jobs.wait(id, NEVER, &net);
         waited.cancel();
+        assert!(
+            !net.is_cancelled(),
+            "only the safety net woke the wait for job {id}"
+        );
         job.unwrap_or_else(|e| panic!("job {id}: {e}"))
     })
 }
