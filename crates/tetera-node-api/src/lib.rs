@@ -64,7 +64,6 @@ pub mod check;
 pub mod node;
 pub mod port;
 pub mod recipe;
-mod schema;
 pub mod value;
 
 pub use check::{

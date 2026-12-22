@@ -130,7 +130,7 @@ impl Descriptor {
 
     /// Whether it is sound: an id of two or more lower-case words joined by dots; ports
     /// named by lower-case words, uniquely on each side; each output's type either complete
-    /// or following an input that exists; and parameters described as an object, by a
+    /// schema within the subset of JSON Schema that [`tetera_core::schema`] checks: what
     /// schema within the subset of JSON Schema that a recipe's check supports: what
     /// `schemars` writes for Rust types (ADR-0009).
     pub fn check(&self) -> Result<()> {
@@ -173,7 +173,7 @@ impl Descriptor {
         if self.parameters.get("type").and_then(|t| t.as_str()) != Some("object") {
             return bad("its parameters' schema isn't for an object".into());
         }
-        let refused = crate::schema::unsupported(&self.parameters);
+        let refused = tetera_core::schema::unsupported(&self.parameters);
         if !refused.is_empty() {
             let why: Vec<String> = refused.into_iter().map(|f| f.message).collect();
             return bad(format!(
