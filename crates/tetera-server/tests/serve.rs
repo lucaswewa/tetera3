@@ -48,11 +48,16 @@ fn loaded(html: &str) -> Vec<String> {
     paths
 }
 
+/// Kinds no provider registers, whichever extensions have landed.
+const UNREGISTERED: [(&str, &str); 2] = [("stage", "no-such-stage"), ("camera", "no-such-camera")];
+
 #[test]
 fn the_binary_serves_the_apis_description_and_logs_to_its_file() {
     let scratch = Scratch::new("serve-binary");
-    let config = scratch
-        .config("[server]\nport = 0\n[devices]\nstage = \"sim-stage\"\ncamera = \"sim-camera\"\n");
+    let devices: String = (UNREGISTERED.iter())
+        .map(|(role, kind)| format!("{role} = \"{kind}\"\n"))
+        .collect();
+    let config = scratch.config(&format!("[server]\nport = 0\n[devices]\n{devices}"));
     let mut server = Run::start(&["--config", config.to_str().unwrap()]);
     let address = server.address().expect("it serves");
     let port: u16 = address.rsplit(':').next().unwrap().parse().unwrap();
@@ -65,18 +70,26 @@ fn the_binary_serves_the_apis_description_and_logs_to_its_file() {
     assert!(status.ends_with("200 OK"), "{status}");
     let document: Value = serde_json::from_str(&body).unwrap();
     assert_eq!(document["info"]["title"], "Tetera");
-    // Its log, in the data root: the devices the providers don't register yet are left
-    // out, and say so; then it serves.
+    // Its log, in the data root: each device no provider registers is left out, its role
+    // empty, and says why; then it serves all the same.
     let log = scratch
         .0
         .join("data")
         .join("logs")
         .join("tetera-server.log");
     let text = std::fs::read_to_string(&log).unwrap();
-    assert!(
-        text.contains("no device `sim-camera` is registered"),
-        "{text}"
-    );
+    for (role, kind) in UNREGISTERED {
+        let line = (text.lines())
+            .find(|line| line.contains(&format!("kind=\"{kind}\"")))
+            .unwrap_or_else(|| panic!("nothing on {kind}: {text}"));
+        assert!(line.contains("ERROR"), "{line}");
+        assert!(line.contains("its role is empty"), "{line}");
+        assert!(line.contains(&format!("role={role}")), "{line}");
+        assert!(
+            line.contains(&format!("no device `{kind}` is registered")),
+            "{line}"
+        );
+    }
     assert!(text.contains("serving"), "{text}");
     let said = server.kill();
     assert!(
