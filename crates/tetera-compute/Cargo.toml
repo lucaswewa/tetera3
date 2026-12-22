@@ -10,6 +10,17 @@ publish.workspace = true
 
 [dependencies]
 tetera-core.workspace = true
+tetera-node-api.workspace = true
+# CUDA's driver and NVRTC, loaded at run time by their Windows names, so the workspace
+# builds without the toolkit (ADR-0017).
+cudarc.workspace = true
+# To see that a CUDA library loads before `cudarc` touches it: it panics on one that
+# doesn't (ADR-0017).
+libloading.workspace = true
+# The CPU backend's pool.
+rayon.workspace = true
+# The kernel cache's warnings.
+tracing.workspace = true
 
 # One of the crates allowed unsafe code (xtask/layers.toml), for CUDA's driver: it denies it
 # everywhere else, with `#[allow(unsafe_code)]` and a `// SAFETY:` comment where it is needed.
