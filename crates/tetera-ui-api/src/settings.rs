@@ -328,7 +328,7 @@ impl Settings {
     /// any it leaves out. [`ErrorKind::InvalidArgument`] if a name isn't a setting or the
     /// check refuses them, and nothing changes.
     pub fn write(&self, store: &dyn SettingsStore, owner: &OwnerId, values: Values) -> Result<()> {
-        self.checked(&values)
+        self.check(&values)
             .and_then(|_| {
                 store.save(
                     owner,
@@ -355,7 +355,7 @@ impl Settings {
             let mut values = kept.map(|k| k.values).unwrap_or_default();
             values.retain(|name, _| self.knows(name));
             values.insert(name.to_owned(), value.clone());
-            self.checked(&values)?;
+            self.check(&values)?;
             Ok(Some(Stored {
                 version: self.schema.version,
                 values,
@@ -390,7 +390,11 @@ impl Settings {
         values
     }
 
-    fn checked(&self, values: &Values) -> Result<()> {
+    /// Whether `values`, overlaid on the defaults, are settings these take, as [`Settings::write`]
+    /// and [`Settings::set`] check them before they keep them: [`ErrorKind::InvalidArgument`]
+    /// if a name isn't a setting, or the check refuses them. Nothing is kept: a caller that
+    /// keeps values of its own, such as a run's, checks them here.
+    pub fn check(&self, values: &Values) -> Result<()> {
         let unknown: Vec<&str> = (values.keys().map(String::as_str))
             .filter(|name| !self.knows(name))
             .collect();

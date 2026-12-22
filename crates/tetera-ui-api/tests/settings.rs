@@ -211,6 +211,38 @@ fn writing_replaces_every_value_and_reset_returns_to_the_defaults() {
 }
 
 #[test]
+fn a_check_refuses_what_a_write_refuses_and_keeps_nothing() {
+    let store = MemorySettings::new();
+    let values = |v: Value| v.as_object().unwrap().clone();
+    let settings = settings();
+    settings
+        .check(&values(json!({"gain_db": 6.0})))
+        .expect("the defaults stand for what it leaves out");
+    let refused = [
+        (json!({"gian_db": 6.0}), "no setting is named gian_db"),
+        (
+            json!({"binning": 300}),
+            "invalid value: integer `300`, expected u8",
+        ),
+    ];
+    for (given, why) in refused {
+        let err = settings.check(&values(given.clone())).unwrap_err();
+        assert_eq!(
+            (err.kind(), err.message()),
+            (ErrorKind::InvalidArgument, why)
+        );
+        let written = settings
+            .write(&store, &camera(), values(given))
+            .unwrap_err();
+        assert_eq!(
+            written.to_string(),
+            format!("writing camera's settings: {why}")
+        );
+    }
+    assert_eq!(store.load(&camera()).unwrap(), None, "nothing is kept");
+}
+
+#[test]
 fn settings_given_as_a_schema_alone_check_names_and_drop_what_they_dont_know() {
     let schema = tetera_ui_api::SettingsSchema::new(
         1,
