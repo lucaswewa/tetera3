@@ -96,13 +96,13 @@ datasets\                       the store's folder
   3. the record is committed;
   4. its files are let go. Windows moves no folder with a file open in it, and deleting moves it.
 
-  If a step fails, the writer stays open, and dropping it tries again.
+  If a step fails, the writer stays open, to be ended again, and dropping it tries again. Once `metadata.json` is written, though, it takes no more frames or artifacts: a store opened after a crash takes the dataset as that file says, and wouldn't count them.
 - **`bytes` is the frames' packed bytes, uncompressed, and the artifacts' bytes,** as the data API counts them. What the folder takes on disk is less.
 
 ### Opening again
 
 When the store opens, it empties the trash. Then it settles each dataset that the index has as being written, its service having stopped:
-- **A dataset whose `metadata.json` says it ended is as that says.** It ended, but its last commit was lost.
+- **A dataset whose `metadata.json` says it ended is as that says.** It ended, but its last commit was lost or failed. Its writer took nothing more once it wrote that file, so the file counts everything.
 - **Otherwise its folder is the truth:**
   - **Frames.** A frame is kept if its entry is a whole line, in its place, and its chunk is there. The first that isn't ends what is kept. The lines and chunks after it are taken away, and the image is cut to the frames kept.
   - **Artifacts.** Each is kept on its own, if its record is a whole line, of this dataset, and its file is there, of the size it records. None depends on another. The records are written again if any is dropped, and a file without a record kept is taken away.
