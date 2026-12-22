@@ -10,3 +10,15 @@ publish.workspace = true
 
 [lints]
 workspace = true
+
+[dependencies]
+tetera-core.workspace = true
+# libjpeg-turbo, built from source with its SIMD code: its build needs CMake and NASM
+# (ADR-0018).
+turbojpeg.workspace = true
+# `Options` reads from JSON, with its schema, as a node's parameters do.
+serde.workspace = true
+schemars.workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true
