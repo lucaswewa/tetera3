@@ -1,7 +1,8 @@
 //! The server's configuration: a TOML file, `C:\ProgramData\Tetera\tetera.toml` unless the
 //! command line names another (ADR-0015). Every key has a default, so a file names only
 //! what it changes; a key the server doesn't know is refused, with its name. A relative
-//! path in it is from the file's own folder.
+//! path in it is from the file's own folder; the app's folder, when no file names it, is
+//! `web\dist` in the folder the server runs in.
 //!
 //! ```toml
 //! [server]
@@ -17,6 +18,9 @@
 //! [devices]                # the device provider that fills each role, by its kind
 //! stage = "sim-stage"
 //! camera = "sim-camera"
+//!
+//! [web]
+//! root = '..\web\dist'      # the built app, served at /
 //! ```
 //!
 //! A role the file doesn't name is left empty. A device's own settings aren't here: they
@@ -124,6 +128,24 @@ impl Devices {
     }
 }
 
+/// The built app the server serves at `/`: `[web]` (ADR-0015).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Web {
+    /// Its folder, which holds `index.html`, from the file's folder. None named,
+    /// `web\dist` in the folder the server runs in: where `npm run build` in `web/` puts
+    /// it, run from the repository's root. Without a build there, the server serves the
+    /// API alone, and says so in its log.
+    pub root: Option<PathBuf>,
+}
+
+impl Web {
+    /// The app's folder: the one named, or `web\dist`.
+    pub fn folder(&self) -> PathBuf {
+        (self.root.clone()).unwrap_or_else(|| Path::new("web").join("dist"))
+    }
+}
+
 /// The server's configuration.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
 #[serde(default, deny_unknown_fields)]
@@ -136,6 +158,8 @@ pub struct Config {
     pub log: Log,
     /// Which device fills each role.
     pub devices: Devices,
+    /// The built app.
+    pub web: Web,
 }
 
 impl Config {
@@ -147,6 +171,11 @@ impl Config {
             .map_err(|e| Error::invalid_argument(format!("the configuration: {e}")))?;
         if config.data.root.is_relative() {
             config.data.root = folder.join(&config.data.root);
+        }
+        if let Some(root) = config.web.root.as_mut()
+            && root.is_relative()
+        {
+            *root = folder.join(&*root);
         }
         for (role, kind) in config.devices.named() {
             check_kind(kind).map_err(|e| e.context(format!("the configuration's {role}")))?;
@@ -282,6 +311,20 @@ mod tests {
     }
 
     #[test]
+    fn the_apps_folder_is_from_the_files_folder_or_where_the_server_runs() {
+        let c = parsed("[web]\nroot = '..\\web\\dist'\n").unwrap();
+        assert_eq!(c.web.root, Some(PathBuf::from(r"D:\lab\..\web\dist")));
+        assert_eq!(c.web.folder(), PathBuf::from(r"D:\lab\..\web\dist"));
+        let c = parsed("[web]\nroot = 'E:\\app'\n").unwrap();
+        assert_eq!(c.web.folder(), PathBuf::from(r"E:\app"));
+        // None named: `web\dist`, from where the server runs.
+        assert_eq!(parsed("").unwrap().web.root, None);
+        assert_eq!(Config::default().web.folder(), PathBuf::from(r"web\dist"));
+        let e = parsed("[web]\nfolder = 'dist'\n").unwrap_err();
+        assert!(e.message().contains("folder"), "{e}");
+    }
+
+    #[test]
     fn what_wont_do_is_refused_saying_why() {
         let e = parsed("[server]\nprot = 1\n").unwrap_err();
         assert!(e.message().contains("prot"), "{e}");
@@ -332,5 +375,8 @@ mod tests {
             [(Role::Stage, "sim-stage"), (Role::Camera, "sim-camera")]
         );
         assert_eq!(simulated.server.port, 5000);
+        // The app, as `npm run build` in `web/` makes it, wherever the server runs.
+        let app = Path::new(configs).join("..").join("web").join("dist");
+        assert_eq!(simulated.web.folder(), app);
     }
 }

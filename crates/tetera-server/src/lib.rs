@@ -5,9 +5,10 @@
 //! logging to standard error and to a file in the data root ([`logging`]); assembles the
 //! instrument from every crate's entry point ([`assembly`]); and serves each API crate's
 //! Things through teta-wot, with their OpenAPI document at `/openapi.json` and its pages at
-//! `/docs`, until it is asked to stop, when it stops gracefully. Once it serves, it prints
-//! `tetera-server: listening on http://<address>` on its standard output, so whoever asked
-//! for port 0 can read where it is.
+//! `/docs` and `/redoc`, which load everything from the server; and the built app at `/`
+//! ([`web`]), on the same origin. It serves until it is asked to stop, when it stops
+//! gracefully. Once it serves, it prints `tetera-server: listening on http://<address>` on
+//! its standard output, so whoever asked for port 0 can read where it is.
 //!
 //! With `--emit-api <FILE>` it writes the OpenAPI document instead, and exits without
 //! serving: the app's types are made from it (`npm run gen` in `web/`).
@@ -18,6 +19,7 @@
 pub mod assembly;
 pub mod config;
 pub mod logging;
+pub mod web;
 
 use clap::Parser;
 use config::{Config, Folders};
@@ -147,8 +149,8 @@ fn start_logging(config: &Config, folders: &Folders, clock: Arc<dyn Clock>) -> R
 }
 
 /// Serves the instrument `config` describes on `listener` until `shutdown` completes:
-/// assembled, its Things served, and the listening line printed; then stopped gracefully,
-/// the Things first, then the devices.
+/// assembled, its Things served with the app beside them if it is built, and the listening
+/// line printed; then stopped gracefully, the Things first, then the devices.
 pub async fn serve(
     config: Config,
     clock: Arc<dyn Clock>,
@@ -163,14 +165,21 @@ pub async fn serve(
     // The devices and files open off the runtime's threads.
     let assembled = tokio::task::spawn_blocking(move || {
         let host = assembly::host(&config, &folders, clock, logs)?;
-        let server = assembly::server(assembly::things(&host))?;
-        Ok::<_, Error>((host, server))
+        let app = web::find(&config.web.folder());
+        let mut sets = assembly::things(&host);
+        if let Some(app) = app.clone() {
+            sets.push(("the app", web::set(app)));
+        }
+        let server = assembly::server(sets)?;
+        Ok::<_, Error>((host, server, app))
     });
-    let (host, server) = assembled
+    let (host, server, app) = assembled
         .await
         .map_err(|e| Error::internal(format!("the assembly failed: {e}")))??;
+    let app = app.map_or_else(|| "none".to_owned(), |a| a.shown().display().to_string());
     tracing::info!(
         url = %format!("http://{local}"),
+        app = %app,
         data = %host.data_root().display(),
         backend = %host.backend().name,
         things = server.runtime().things().count(),

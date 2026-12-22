@@ -123,6 +123,9 @@ fn pr<'a>(root: &'a Path, options: &Options) -> Vec<Step<'a>> {
         owners::check_branch(root, &options)
     }));
     steps.push(Step::cargo("tests", root, &["test", "--workspace"]));
+    steps.push(Step::new("the server with the samples", move || {
+        samples(root)
+    }));
     steps.push(Step::new("licences and advisories", move || {
         let installed = Command::new(cargo())
             .args(["deny", "--version"])
@@ -151,6 +154,47 @@ fn pr<'a>(root: &'a Path, options: &Options) -> Vec<Step<'a>> {
         steps.extend(app);
     }
     steps
+}
+
+/// What the server's `samples` feature builds: the sample extensions (P1.29) installed with
+/// the rest. The workspace's own steps build the server without them, so this step runs its
+/// clippy and its tests with them, and a sample can't break the server unseen.
+const SAMPLES: [&[&str]; 2] = [
+    &[
+        "clippy",
+        "-p",
+        "tetera-server",
+        "--features",
+        "samples",
+        "--all-targets",
+        "--",
+        "-D",
+        "warnings",
+    ],
+    &["test", "-p", "tetera-server", "--features", "samples"],
+];
+
+/// Runs [`SAMPLES`]' commands, each even when one before it failed.
+fn samples(root: &Path) -> Outcome {
+    let outcomes: Vec<Outcome> = (SAMPLES.iter())
+        .map(|args| run_cargo(root, &strings(args)))
+        .collect();
+    verdict(outcomes)
+}
+
+/// The outcome of a step that ran several commands: failed, saying each why, if any failed.
+fn verdict(outcomes: Vec<Outcome>) -> Outcome {
+    let failed: Vec<String> = (outcomes.into_iter())
+        .filter_map(|outcome| match outcome {
+            Outcome::Failed(why) => Some(why),
+            _ => None,
+        })
+        .collect();
+    if failed.is_empty() {
+        Outcome::Passed(String::new())
+    } else {
+        Outcome::Failed(failed.join("; "))
+    }
 }
 
 /// Runs `npm run gen` in the app's folder, `web`: the server writes its OpenAPI document,
@@ -418,6 +462,45 @@ mod tests {
             generate_types(Path::new("no-such-folder")),
             Outcome::Failed("web/node_modules is missing: run `npm ci` in web/".to_string())
         );
+    }
+
+    #[test]
+    fn the_server_is_built_with_the_samples_after_the_workspaces_tests() {
+        let root = crate::workspace::root();
+        let names: Vec<String> = pr(&root, &Options::parse(&[]).unwrap())
+            .into_iter()
+            .map(|s| s.name)
+            .collect();
+        let tests = names.iter().position(|n| n == "tests");
+        let samples = names
+            .iter()
+            .position(|n| n == "the server with the samples");
+        assert!(
+            tests.is_some() && samples == tests.map(|t| t + 1),
+            "{names:#?}"
+        );
+        for args in SAMPLES {
+            let at = args.iter().position(|a| *a == "--features").unwrap();
+            assert_eq!(args[at + 1], "samples", "{args:?}");
+            assert!(
+                args.windows(2).any(|w| w == ["-p", "tetera-server"]),
+                "{args:?}"
+            );
+        }
+        assert_eq!((SAMPLES[0][0], SAMPLES[1][0]), ("clippy", "test"));
+        assert!(SAMPLES[0].ends_with(&["--", "-D", "warnings"]));
+    }
+
+    #[test]
+    fn a_step_of_several_commands_fails_if_any_failed_saying_each_why() {
+        let passed = || Outcome::Passed(String::new());
+        assert_eq!(verdict(vec![passed(), passed()]), passed());
+        let failed = verdict(vec![
+            Outcome::Failed("clippy".to_string()),
+            passed(),
+            Outcome::Failed("tests".to_string()),
+        ]);
+        assert_eq!(failed, Outcome::Failed("clippy; tests".to_string()));
     }
 
     #[test]

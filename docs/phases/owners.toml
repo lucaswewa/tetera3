@@ -190,6 +190,10 @@ paths = [
     "web/package.json",
     "web/src/api/generated/.gitignore",
     "docs/adr/0015-*",
+    # The notices of Swagger UI and ReDoc, which teta-wot's docs-offline compiles in: the
+    # orchestrator added these on 2026-12-22.
+    "THIRD_PARTY_NOTICES.md",
+    "licenses/",
 ]
 
 [phases."P1.01"]

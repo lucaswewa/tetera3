@@ -3,7 +3,8 @@
 #
 #   cargo run -p tetera-server -- --config configs/simulated.toml
 #
-# and open http://127.0.0.1:5000/docs. Every key the server reads is in
+# and open http://127.0.0.1:5000/ for the app, once `npm run build` in web/ has built it,
+# and http://127.0.0.1:5000/docs for the API. Every key the server reads is in
 # crates/tetera-server/src/config.rs, with its default; a key it doesn't know is refused.
 # The devices' own settings are kept in the settings store, not here.
 
@@ -17,3 +18,9 @@ filter = "info"
 [devices]
 stage = "sim-stage"
 camera = "sim-camera"
+
+[web]
+# The app, as `npm run build` in web/ builds it, from this file's folder: so it is found
+# wherever the server runs. Without a build there, the server serves the API alone, and
+# says so in its log.
+root = '..\web\dist'
