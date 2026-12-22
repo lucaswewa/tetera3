@@ -98,7 +98,7 @@ grblHAL lists every setting it has with `$ES`, the alarms with `$EA` and the err
 
 ## The session
 
-*Waiting for the simulator.* The probe records, for P0.14's list in [the walk-through](../hal-walkthrough/stage.md#for-p014): the sign of the travel and where homing ends; a long jog stopped by 0x85; `!`, then 0x18 at `Hold:0`; backlash settings in `$$` and `$ES`; the states during a jog, a move, homing and a hold; reconnecting after the process is killed; and whether `MPos` holds still once a report says `Idle`. [P0.06's notes](../notes/P0.06.md#for-p014) give each check, what the documentation says of it, and the `found:` line that will answer it.
+*Waiting for the simulator.* The probe records, for P0.14's list in [the walk-through](../hal-walkthrough/stage.md#for-p014): the sign of the travel and where homing ends; a long jog stopped by 0x85; `!`, then 0x18 at `Hold:0`; backlash settings in `$$` and `$ES`; the states during a jog, a move, homing and a hold; reconnecting after the process is killed; whether `MPos` holds still once a report says `Idle`; and that 0x18 while homing alarms, as `ALARM:6`, with what a move then needs. [P0.06's notes](../notes/P0.06.md#for-p014) give each check, what the documentation says of it, and the `found:` line that will answer it.
 
 It also answers plan §7.4's two questions for the stand-ins: whether two simulators run at once, on different ports, and whether a second client can connect to one.
 
