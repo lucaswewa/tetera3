@@ -6,9 +6,10 @@
 //! instrument from every crate's entry point ([`assembly`]); and serves each API crate's
 //! Things through teta-wot under `/api/v1` (`tetera_api_core::API_PREFIX`), with their
 //! OpenAPI document at `/openapi.json` and its pages at `/docs` and `/redoc`, which load
-//! everything from the server; and the built app at `/` ([`web`]), on the same origin. It serves until it is asked to stop, when it stops
-//! gracefully. Once it serves, it prints `tetera-server: listening on http://<address>` on
-//! its standard output, so whoever asked for port 0 can read where it is.
+//! everything from the server; and the built app at `/` ([`web`]), on the same origin. It
+//! serves until it is asked to stop, when it stops gracefully. Once it serves, it prints
+//! `tetera-server: listening on http://<address>` on its standard output, so whoever asked
+//! for port 0 can read where it is.
 //!
 //! With `--emit-api <FILE>` it writes the OpenAPI document instead, and exits without
 //! serving: the app's types are made from it (`npm run gen` in `web/`).
