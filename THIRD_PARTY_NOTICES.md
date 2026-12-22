@@ -11,3 +11,34 @@ As the IJG licence asks:
 > This software is based in part on the work of the Independent JPEG Group.
 
 Tetera3's binaries use the TurboJPEG API, so the Modified BSD licence's text, in `licenses/libjpeg-turbo/LICENSE.md`, goes with them too.
+
+## Swagger UI 5.33.0
+
+From P1.00, the server's API pages, `/docs` and `/redoc`, load Swagger UI and ReDoc from the server itself, not from jsDelivr, so that they work without the internet: teta-wot's `docs-offline` feature compiles its copies of them into Tetera3's binaries. `cargo deny` sees only teta-wot's own licence, MIT, so their licences are said here. Each file in [licenses/swagger-ui](licenses/swagger-ui/) and [licenses/redoc](licenses/redoc/) is teta-wot's copy at `v0.2.0`, from `crates/teta-wot-http/assets/`, byte for byte, with the SHA-256 teta-wot's own `THIRD_PARTY_NOTICES.md` gives it.
+
+- **From:** the npm package `swagger-ui-dist@5.33.0` ([swagger-api/swagger-ui](https://github.com/swagger-api/swagger-ui)), its `swagger-ui-bundle.js`, `swagger-ui.css`, `favicon-32x32.png` and `oauth2-redirect.js`.
+- **Licence:** Apache-2.0, copyright SmartBear Software Inc. Its text is in `licenses/swagger-ui/LICENSE`, and its `NOTICE`, which the licence asks to go with it, in `licenses/swagger-ui/NOTICE`:
+
+  > swagger-ui
+  > Copyright 2020-2021 SmartBear Software Inc.
+
+- **What it bundles:** the notices of the packages built into `swagger-ui-bundle.js` are in `licenses/swagger-ui/swagger-ui-bundle.js.LICENSE.txt`. They are under MIT, but for ieee754, under BSD-3-Clause, and DOMPurify, under Apache-2.0 or MPL-2.0, which Tetera3 takes as Apache-2.0.
+
+| File | SHA-256 |
+|---|---|
+| `LICENSE` | `cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30` |
+| `NOTICE` | `0d20d1adef18aee3f40dd258172155521ce702ac445cb5f7b7d60ed32dad2fb2` |
+| `swagger-ui-bundle.js.LICENSE.txt` | `63818894e4b04cd0e3180d9cb20761e227a939121e7484f8e1d528227c756f89` |
+
+## ReDoc 2.5.4
+
+Compiled into Tetera3's binaries with Swagger UI, above, for `/redoc`.
+
+- **From:** the npm package `redoc@2.5.4` ([Redocly/redoc](https://github.com/Redocly/redoc)), its `bundles/redoc.standalone.js`.
+- **Licence:** MIT, copyright Rebilly, Inc. Its text is in `licenses/redoc/LICENSE`.
+- **What it bundles:** the notices of the packages built into `redoc.standalone.js` are in `licenses/redoc/redoc.standalone.js.LICENSE.txt`. They are under MIT, but for DOMPurify, under Apache-2.0 or MPL-2.0, which Tetera3 takes as Apache-2.0.
+
+| File | SHA-256 |
+|---|---|
+| `LICENSE` | `d3026d549cf68ab7355bcfa85877bf8f845b3334a7efbfdc63936432fb34ff0e` |
+| `redoc.standalone.js.LICENSE.txt` | `eed602ec32e00b2b9df1984fbcc26a687b1b3193ec01961389c4b8439e6edf73` |

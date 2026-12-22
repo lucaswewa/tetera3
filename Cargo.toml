@@ -92,8 +92,11 @@ libloading = "0.9.0"
 # libjpeg-turbo, built from source with its SIMD code: it needs CMake and NASM.
 turbojpeg = { version = "1.5.1", default-features = false, features = ["cmake", "require-simd"] }
 # Tetera's HTTP interface, not on crates.io. Only the `tetera-api-*` crates and the
-# server may depend on it (xtask/layers.toml).
-teta-wot = { git = "https://github.com/lucaswewa/teta-wot", tag = "v0.2.0" }
+# server may depend on it (xtask/layers.toml). `docs-offline` compiles in Swagger UI and
+# ReDoc, so that /docs and /redoc load nothing from the internet (P1.00); it adds no crate,
+# and their notices are in THIRD_PARTY_NOTICES.md. Turned on here, for every crate that
+# depends on it, so that teta-wot is built once.
+teta-wot = { git = "https://github.com/lucaswewa/teta-wot", tag = "v0.2.0", features = ["docs-offline"] }
 
 # Every crate takes these with `[lints] workspace = true`, except the few allowed unsafe
 # code (xtask/layers.toml, [unsafe]), which set their own. The gates turn warnings into

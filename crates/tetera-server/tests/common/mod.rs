@@ -1,14 +1,16 @@
-//! What the binary's tests share: the binary run with a limit, and a folder of a test's
-//! own.
+//! What the server's tests share: the binary run with a limit, a server in this process,
+//! a request over a connection of its own, and a folder of a test's own.
 
 #![allow(dead_code)]
 
-use std::io::{BufRead, BufReader, Read};
+use std::io::{BufRead, BufReader, Read, Write};
+use std::net::TcpStream;
 use std::path::PathBuf;
 use std::process::{Child, ChildStdout, Command, ExitStatus, Stdio};
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 use std::time::Duration;
+use tetera_api_core::ThingSet;
 use tetera_ext_api::core::{Cancel, Clock, SystemClock};
 
 /// How long a run may take before it is killed: it assembles the instrument first, on a
@@ -149,5 +151,110 @@ impl Scratch {
 impl Drop for Scratch {
     fn drop(&mut self) {
         let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+/// What a request was answered with.
+pub struct Answer {
+    /// Its status line, as `HTTP/1.1 200 OK`.
+    pub status: String,
+    /// Its headers, a line each, in lower case.
+    pub headers: String,
+    /// Its body.
+    pub body: Vec<u8>,
+}
+
+impl Answer {
+    /// Its body, as text.
+    pub fn text(&self) -> String {
+        String::from_utf8_lossy(&self.body).into_owned()
+    }
+
+    /// Its header `name`'s value, in lower case, if it has one.
+    pub fn header(&self, name: &str) -> Option<&str> {
+        self.headers.lines().find_map(|line| {
+            let (key, value) = line.split_once(':')?;
+            (key.trim() == name).then(|| value.trim())
+        })
+    }
+}
+
+/// `method path` on `address`, over a connection of its own, closed after.
+pub fn request(address: &str, method: &str, path: &str) -> Answer {
+    let mut stream = TcpStream::connect(address).unwrap();
+    let length = match method {
+        "GET" | "HEAD" => "",
+        _ => "Content-Length: 0\r\n",
+    };
+    let request =
+        format!("{method} {path} HTTP/1.1\r\nHost: {address}\r\n{length}Connection: close\r\n\r\n");
+    stream.write_all(request.as_bytes()).unwrap();
+    let mut answer = Vec::new();
+    stream.read_to_end(&mut answer).unwrap();
+    let end = (answer.windows(4))
+        .position(|w| w == b"\r\n\r\n")
+        .unwrap_or(answer.len());
+    let head = String::from_utf8_lossy(&answer[..end]).into_owned();
+    let body = answer.get(end + 4..).unwrap_or_default().to_vec();
+    let (status, headers) = head.split_once("\r\n").unwrap_or((&head, ""));
+    Answer {
+        status: status.to_owned(),
+        headers: headers.to_lowercase(),
+        body,
+    }
+}
+
+/// A server of the sets `make` gives, built by the assembly's `server` in a runtime of its
+/// own, on a port the system picked: stopped, and waited for, when it drops.
+pub struct Served {
+    /// Where it listens.
+    pub address: String,
+    stop: Option<tokio::sync::oneshot::Sender<()>>,
+    thread: Option<JoinHandle<()>>,
+}
+
+impl Served {
+    /// Serves the sets `make` gives.
+    pub fn new(make: impl FnOnce() -> Vec<(&'static str, ThingSet)> + Send + 'static) -> Self {
+        // Bound now: a connection made before the server answers waits for it.
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let address = listener.local_addr().unwrap().to_string();
+        let (stop, stopped) = tokio::sync::oneshot::channel::<()>();
+        let thread = std::thread::spawn(move || {
+            let runtime = tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .unwrap();
+            runtime.block_on(async move {
+                let server = tetera_server::assembly::server(make()).expect("the server builds");
+                let listener = tokio::net::TcpListener::from_std(listener).unwrap();
+                let stopped = async move {
+                    let _ = stopped.await;
+                };
+                server.serve_with(listener, stopped).await.unwrap();
+            });
+        });
+        Self {
+            address,
+            stop: Some(stop),
+            thread: Some(thread),
+        }
+    }
+
+    /// `GET path` on it.
+    pub fn get(&self, path: &str) -> Answer {
+        request(&self.address, "GET", path)
+    }
+}
+
+impl Drop for Served {
+    fn drop(&mut self) {
+        if let Some(stop) = self.stop.take() {
+            let _ = stop.send(());
+        }
+        if let Some(thread) = self.thread.take() {
+            let _ = thread.join();
+        }
     }
 }

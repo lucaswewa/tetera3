@@ -1,13 +1,12 @@
 //! The server serving, on a port the system picks: as the binary, read from its listening
 //! line; and in this process, stopped when asked. M1's first wave has no Things yet: the
-//! server serves the API's description and its pages, and logs to its file.
+//! server serves the API's description and its pages, which load everything from it, and
+//! the app when it is built; and it logs to its file.
 
 mod common;
 
-use common::{Run, Scratch};
+use common::{Run, Scratch, Served, request};
 use serde_json::Value;
-use std::io::{Read, Write};
-use std::net::TcpStream;
 use std::sync::Arc;
 use tetera_api_system::Logs;
 use tetera_ext_api::core::{Clock, ManualClock};
@@ -15,14 +14,24 @@ use tetera_server::config::Config;
 
 /// `GET path` on `address`: the status line, the headers in lower case, and the body.
 fn get(address: &str, path: &str) -> (String, String, String) {
-    let mut stream = TcpStream::connect(address).unwrap();
-    let request = format!("GET {path} HTTP/1.1\r\nHost: {address}\r\nConnection: close\r\n\r\n");
-    stream.write_all(request.as_bytes()).unwrap();
-    let mut answer = String::new();
-    stream.read_to_string(&mut answer).unwrap();
-    let (head, body) = answer.split_once("\r\n\r\n").unwrap_or((&answer, ""));
-    let (status, headers) = head.split_once("\r\n").unwrap_or((head, ""));
-    (status.to_owned(), headers.to_lowercase(), body.to_owned())
+    let answer = request(address, "GET", path);
+    let body = answer.text();
+    (answer.status, answer.headers, body)
+}
+
+/// Every path `html` loads by a `src` or an `href`.
+fn loaded(html: &str) -> Vec<String> {
+    let mut paths = Vec::new();
+    for attribute in ["src=\"", "href=\""] {
+        let mut rest = html;
+        while let Some(at) = rest.find(attribute) {
+            rest = &rest[at + attribute.len()..];
+            let end = rest.find('"').expect("the attribute ends");
+            paths.push(rest[..end].to_owned());
+            rest = &rest[end..];
+        }
+    }
+    paths
 }
 
 #[test]
@@ -60,6 +69,78 @@ fn the_binary_serves_the_apis_description_and_logs_to_its_file() {
         said.contains("serving"),
         "standard error has it too: {said}"
     );
+}
+
+#[test]
+fn the_binary_serves_the_app_built_where_its_file_says_beside_the_api() {
+    let scratch = Scratch::new("serve-app");
+    let app = scratch.0.join("app");
+    std::fs::create_dir_all(app.join("assets")).unwrap();
+    std::fs::write(
+        app.join("index.html"),
+        "<!doctype html><title>Tetera</title>",
+    )
+    .unwrap();
+    std::fs::write(app.join("assets").join("index-1.js"), "export {}").unwrap();
+    // From the file's folder, wherever the server runs.
+    let config = scratch.config("[server]\nport = 0\n[log]\nfile = false\n[web]\nroot = 'app'\n");
+    let mut server = Run::start(&["--config", config.to_str().unwrap()]);
+    let address = server.address().expect("it serves");
+    let (status, headers, body) = get(&address, "/");
+    assert!(status.ends_with("200 OK"), "{status}");
+    assert!(headers.contains("content-type: text/html"), "{headers}");
+    assert_eq!(body, "<!doctype html><title>Tetera</title>");
+    let (status, _, body) = get(&address, "/assets/index-1.js");
+    assert!(status.ends_with("200 OK"), "{status}");
+    assert_eq!(body, "export {}");
+    let (status, _, _) = get(&address, "/openapi.json");
+    assert!(status.ends_with("200 OK"), "the API beside it: {status}");
+    let said = server.kill();
+    assert!(said.contains("the app is served at /"), "{said}");
+    assert!(said.contains(&app.display().to_string()), "{said}");
+}
+
+#[test]
+fn without_a_build_the_binary_serves_the_api_alone_and_says_so() {
+    let scratch = Scratch::new("serve-no-app");
+    std::fs::create_dir_all(scratch.0.join("app")).unwrap();
+    let config = scratch.config("[server]\nport = 0\n[log]\nfile = false\n[web]\nroot = 'app'\n");
+    let mut server = Run::start(&["--config", config.to_str().unwrap()]);
+    let address = server.address().expect("it serves all the same");
+    let (status, _, _) = get(&address, "/");
+    assert!(status.ends_with("404 Not Found"), "{status}");
+    let (status, _, _) = get(&address, "/openapi.json");
+    assert!(status.ends_with("200 OK"), "{status}");
+    let said = server.kill();
+    assert!(said.contains("the app isn't served"), "{said}");
+    assert!(said.contains("holds no index.html"), "{said}");
+    assert!(said.contains("npm run build"), "{said}");
+}
+
+#[test]
+fn the_docs_pages_load_everything_from_the_server() {
+    let served = Served::new(Vec::new);
+    for page in ["/docs", "/redoc"] {
+        let answer = served.get(page);
+        assert!(
+            answer.status.ends_with("200 OK"),
+            "{page}: {}",
+            answer.status
+        );
+        let html = answer.text();
+        assert!(!html.contains("://"), "{page} loads from elsewhere: {html}");
+        let paths = loaded(&html);
+        assert!(paths.len() >= 2, "{page} loads its assets: {paths:?}");
+        for path in paths {
+            let asset = served.get(&path);
+            assert!(
+                asset.status.ends_with("200 OK"),
+                "{page}: {path}: {}",
+                asset.status
+            );
+            assert!(!asset.body.is_empty(), "{page}: {path}");
+        }
+    }
 }
 
 #[test]

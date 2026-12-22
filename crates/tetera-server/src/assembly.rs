@@ -14,11 +14,13 @@
 //! 6. The [`Instrument`] and the [`Host`], with the acquisition, the engine, the backend
 //!    and the [`Logs`] among its services.
 //! 7. Each API crate's `things(&host)`, and a teta-wot server of them all: a Thing's name
-//!    that two crates give is refused, naming both.
+//!    that two crates give is refused, naming both, and so is one the app's routes would
+//!    hide (`web::RESERVED`). The server adds the app's routes, when it is built.
 
 use crate::API_TITLE;
 use crate::config::{self, Config, Folders};
 use crate::logging::TracingLog;
+use crate::web;
 use std::collections::BTreeMap;
 use std::sync::Arc;
 use teta_wot::server::{HttpOptions, ThingServer};
@@ -245,11 +247,16 @@ pub fn http_options() -> HttpOptions {
 }
 
 /// A teta-wot server of `sets`, each a crate's: a Thing's name that two crates give is
-/// refused, naming both.
+/// refused, naming both, and so is one the app's routes would hide.
 pub fn server(sets: Vec<(&'static str, ThingSet)>) -> Result<ThingServer> {
     let mut given: BTreeMap<String, &str> = BTreeMap::new();
     for (by, set) in &sets {
         for name in set.names() {
+            if web::RESERVED.contains(&name) {
+                return Err(Error::internal(format!(
+                    "the Thing `{name}`, which {by} gives, would be hidden by the app's files, served under /{name}/"
+                )));
+            }
             if let Some(first) = given.insert(name.to_owned(), by) {
                 return Err(Error::internal(format!(
                     "the Thing `{name}` is given by both {first} and {by}"
@@ -428,13 +435,14 @@ mod tests {
         assert!(!slots[0].is_made(), "{slots:?}");
     }
 
+    #[derive(teta_wot::Thing)]
+    struct Probe {
+        #[property(default = 1)]
+        level: teta_wot::Prop<i64>,
+    }
+
     #[test]
     fn a_things_name_two_crates_give_is_refused_naming_both() {
-        #[derive(teta_wot::Thing)]
-        struct Probe {
-            #[property(default = 1)]
-            level: teta_wot::Prop<i64>,
-        }
         let sets = vec![
             (
                 "tetera-api-devices",
@@ -449,6 +457,19 @@ mod tests {
         assert_eq!(
             e.message(),
             "the Thing `camera` is given by both tetera-api-devices and tetera-api-sim"
+        );
+    }
+
+    #[test]
+    fn a_thing_the_apps_routes_would_hide_is_refused() {
+        let sets = vec![(
+            "tetera-api-media",
+            ThingSet::new().thing("assets", Probe::default()),
+        )];
+        let e = server(sets).unwrap_err();
+        assert_eq!(
+            e.message(),
+            "the Thing `assets`, which tetera-api-media gives, would be hidden by the app's files, served under /assets/"
         );
     }
 }
