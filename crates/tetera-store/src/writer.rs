@@ -40,6 +40,9 @@ pub(crate) struct DiskWriter {
     names: Vec<String>,
     /// Until it finishes, is abandoned or is dropped.
     open: bool,
+    /// From when an end writes its `metadata.json`, which a store opened after a crash takes as
+    /// the truth: it may be ended again, but takes nothing more, as that wouldn't be counted.
+    ending: bool,
 }
 
 impl DiskWriter {
@@ -61,6 +64,7 @@ impl DiskWriter {
             places: HashSet::new(),
             names: Vec::new(),
             open: true,
+            ending: false,
         }
     }
 
@@ -72,6 +76,19 @@ impl DiskWriter {
             "dataset {}'s writer has ended",
             self.dataset.id
         )))
+    }
+
+    /// Refuses a frame or an artifact once it has ended, or begun to: once an end has written
+    /// its `metadata.json`, though the end then failed.
+    fn check_taking(&self) -> Result<()> {
+        self.check_open()?;
+        if self.ending {
+            return Err(Error::invalid_argument(format!(
+                "dataset {}'s writer has begun to end, and takes nothing more: finish or abandon it again",
+                self.dataset.id
+            )));
+        }
+        Ok(())
     }
 
     /// Commits `dataset`, its record changed, to the index, and tells of it as `what`: its
@@ -119,6 +136,8 @@ impl DiskWriter {
             dataset: dataset.clone(),
             spec: self.spec.clone(),
         };
+        // From here a store opened after a crash would take the dataset as `metadata.json` says.
+        self.ending = true;
         write_json(&self.folder.join(METADATA), &metadata)?;
         self.commit(dataset, What::Finished)?;
         self.open = false;
@@ -152,7 +171,7 @@ impl DatasetWriter for DiskWriter {
     }
 
     fn write(&mut self, frame: &Frame, record: FrameRecord) -> Result<u64> {
-        self.check_open()?;
+        self.check_taking()?;
         record.check()?;
         let id = self.dataset.id;
         let shape = self
@@ -219,7 +238,7 @@ impl DatasetWriter for DiskWriter {
     }
 
     fn attach(&mut self, artifact: NewArtifact, bytes: &[u8]) -> Result<Artifact> {
-        self.check_open()?;
+        self.check_taking()?;
         artifact.check()?;
         check_device("an artifact", &artifact.name)?;
         let id = self.dataset.id;
@@ -441,16 +460,25 @@ mod tests {
     }
 
     #[test]
-    fn an_end_the_index_refuses_leaves_it_open() {
+    fn an_end_the_index_refuses_leaves_it_to_be_ended_again_taking_nothing_more() {
         let scratch = Scratch::new();
         let (store, mut writer) = begun(&scratch);
         writer.burst(0).unwrap();
         writer.refuse_changes(true);
         assert!(writer.finish().is_err());
         writer.refuse_changes(false);
-        assert_eq!(writer.burst(1).unwrap(), 1, "it is still open");
+        // Its metadata.json says it finished with one frame, as a store opened after a crash
+        // would take it, counting nothing taken after.
+        let refused = writer.burst(1).unwrap_err();
+        assert_eq!(
+            refused.kind(),
+            tetera_core::ErrorKind::InvalidArgument,
+            "{refused}"
+        );
+        assert!(writer.attach(table(), b"a,b\n").is_err());
+        assert_eq!((writer.count(FRAMES), writer.count(ARTIFACTS)), (1, 0));
         let done = writer.finish().unwrap();
-        assert_eq!((done.state, done.frames), (DatasetState::Complete, 2));
+        assert_eq!((done.state, done.frames), (DatasetState::Complete, 1));
         assert_eq!(store.get(done.id).unwrap(), done);
     }
 
