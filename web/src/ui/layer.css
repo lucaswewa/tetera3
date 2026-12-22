@@ -1,0 +1,112 @@
+/*
+ * What is drawn at the page's root (ADR-0007): a component's scoped styles don't reach what
+ * reka-ui puts in a portal, so its look is here, in classes that start `ui-`. Every value a
+ * token, every pair of colours one ADR-0007 promises. What a background shows has a clear line
+ * too, which contrast themes draw as they override the background.
+ */
+
+/* A select's list: raised, under its field and at least as wide. */
+.ui-list {
+  min-width: var(--reka-select-trigger-width);
+  max-height: var(--reka-select-content-available-height);
+  overflow-y: auto;
+  padding: var(--space-1) 0;
+  border: var(--hairline) solid var(--line-hairline);
+  border-radius: var(--radius-raised);
+  background: var(--surface-raised);
+  box-shadow: var(--shadow-float);
+  color: var(--text);
+}
+
+.ui-option {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-height: var(--control-compact);
+  padding: 0 var(--space-3);
+  cursor: default;
+  outline: none;
+}
+
+.ui-mark {
+  display: inline-flex;
+  flex: none;
+  width: var(--icon);
+  height: var(--icon);
+}
+
+.ui-option[data-state='checked'] {
+  background: var(--accent-tint);
+}
+
+.ui-option[data-highlighted] {
+  background: var(--surface-hover);
+  outline: var(--focus-width) solid var(--line-clear);
+  outline-offset: calc(-1 * var(--focus-width));
+}
+
+.ui-option[data-disabled] {
+  color: var(--text-muted);
+}
+
+/* A tooltip: dark on light and light on dark, small, beside its control. */
+.ui-tooltip {
+  max-width: 20rem;
+  padding: var(--space-1) var(--space-2);
+  border: var(--hairline) solid var(--line-clear);
+  border-radius: var(--radius-control);
+  background: var(--surface-tooltip);
+  box-shadow: var(--shadow-float);
+  color: var(--text-on-tooltip);
+  font-size: var(--font-size-small);
+}
+
+/* The dimming behind a dialog, over the whole page. */
+.ui-scrim {
+  position: fixed;
+  inset: 0;
+  background: var(--scrim);
+}
+
+/* A dialog: raised in the middle of the window, its buttons at its foot on the right. */
+.ui-dialog {
+  position: fixed;
+  inset-block-start: 50%;
+  inset-inline-start: 50%;
+  display: grid;
+  gap: var(--space-3);
+  width: min(32rem, calc(100vw - 2 * var(--space-4)));
+  max-height: calc(100vh - 2 * var(--space-4));
+  overflow-y: auto;
+  padding: var(--space-6);
+  border: var(--hairline) solid var(--line-hairline);
+  border-radius: var(--radius-raised);
+  background: var(--surface-raised);
+  box-shadow: var(--shadow-float);
+  color: var(--text);
+  transform: translate(-50%, -50%);
+}
+
+.ui-dialog-title {
+  margin: 0;
+  color: var(--text-title);
+  font-size: var(--font-size-title);
+  font-weight: var(--weight-semibold);
+}
+
+.ui-dialog-about {
+  margin: 0;
+  color: var(--text-muted);
+}
+
+.ui-dialog-body:empty {
+  display: none;
+}
+
+.ui-dialog-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: var(--space-2);
+  margin-block-start: var(--space-2);
+}
