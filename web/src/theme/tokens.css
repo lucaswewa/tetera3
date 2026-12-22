@@ -1,0 +1,241 @@
+/*
+ * The app's tokens (ADR-0007): every colour the app uses, and its sizes, type and motion, as
+ * custom properties on the root. The only file in which a colour is written.
+ *
+ * A colour is a role, not a shade: each has its light and its dark value, `light-dark(light,
+ * dark)`, and the root's `color-scheme` picks one. The accent is the root's `data-accent`;
+ * what is made from its fill is mixed here, in sRGB.
+ *
+ * The values are OScope's look (its `look.md`), measured from a running app, taken as facts;
+ * the accents are the nine microscope's ADR-0047 chose. The pairs that may meet are listed in
+ * pairs.ts, and a test measures each from this file. The one density is compact.
+ */
+
+/* The scheme: the computer's, unless `data-theme` names one. */
+:root {
+  color-scheme: light dark;
+}
+
+:root[data-theme='light'] {
+  color-scheme: light;
+}
+
+:root[data-theme='dark'] {
+  color-scheme: dark;
+}
+
+:root {
+  /* Surfaces. In light the rail is the darkest and the page the lightest; in dark, the other
+     way round. */
+  --surface-page: light-dark(#ffffff, #1f1f1f);
+  --surface-pane: light-dark(#fafafa, #232323);
+  --surface-rail: light-dark(#f2f2f2, #2b2b2b);
+  /* What is raised: a card, a dialog, a list, a notification. */
+  --surface-raised: light-dark(#ffffff, #2a2a2a);
+  --surface-field: light-dark(#ffffff, #2a2a2a);
+  /* An open section's header. */
+  --surface-open: light-dark(#ededed, #2e2e2e);
+  /* Under the pointer, for a control with no fill of its own. */
+  --surface-hover: light-dark(#e3e3e3, #373737);
+  /* A tooltip: the scheme turned over. */
+  --surface-tooltip: light-dark(#1a1a1a, #e8e8e8);
+
+  /* Text. */
+  --text: light-dark(#1a1a1a, #e8e8e8);
+  /* Hints, captions, a list's terms, the rail's labels. */
+  --text-muted: light-dark(#5c5c5c, #a8a8a8);
+  --text-on-tooltip: light-dark(#ffffff, #1f1f1f);
+
+  /* Lines. A hairline only decorates; a field's border marks a control. */
+  --line-hairline: light-dark(#dcdcdc, #3a3a3a);
+  --line-list: light-dark(#c4c4c4, #5c5c5c);
+  --line-field: light-dark(#8c8c8c, #7a7a7a);
+
+  /* States. */
+  --success: light-dark(#26732b, #6cc070);
+  --warning: light-dark(#9a6200, #e8a84a);
+  --danger: light-dark(#c42b2b, #ff7a7a);
+
+  /* What isn't measured against anything: the dimming behind a dialog, shadows, a scrollbar's
+     track, and a line kept but not drawn, which forced colours draw (a button's border). */
+  --scrim: light-dark(rgb(0 0 0 / 0.4), rgb(0 0 0 / 0.6));
+  --shadow-colour: light-dark(rgb(0 0 0 / 0.14), rgb(0 0 0 / 0.5));
+  --scrollbar-thumb: var(--line-list);
+  --scrollbar-track: transparent;
+  --line-clear: transparent;
+
+  /* Drawn over the camera's image, whatever its colours, in either scheme: a light line on a
+     dark halo. */
+  --overlay-line: #ffffff;
+  --overlay-halo: rgb(0 0 0 / 0.75);
+  /* The saturated cells, over the image. */
+  --overlay-saturated: rgb(255 0 0 / 0.45);
+  /* Each colour's line: the histogram's on a raised surface, and the profiles' over the image,
+     on the halo. */
+  --channel-red: light-dark(#d32f2f, #ef5350);
+  --channel-green: light-dark(#2e7d32, #66bb6a);
+  --channel-blue: light-dark(#1565c0, #42a5f5);
+}
+
+/*
+ * The accents: each its fill, what is written on the fill, its colour as text in each scheme,
+ * and its shade, the opposite of its writing, which the fill moves to under the pointer.
+ * Magenta is the root's without `data-accent`. Any element may name one, so a page can show
+ * an accent other than the app's.
+ */
+:root,
+[data-accent='magenta'] {
+  --accent-fill: #ce2283;
+  --accent-on-fill: #ffffff;
+  --accent-shade: #000000;
+  --accent-text: light-dark(#b41d73, #ea7bba);
+}
+
+[data-accent='amaranth'] {
+  --accent-fill: #ab274f;
+  --accent-on-fill: #ffffff;
+  --accent-shade: #000000;
+  --accent-text: light-dark(#952245, #df7595);
+}
+
+[data-accent='violet'] {
+  --accent-fill: #856088;
+  --accent-on-fill: #ffffff;
+  --accent-shade: #000000;
+  --accent-text: light-dark(#745477, #bca3be);
+}
+
+[data-accent='fern'] {
+  --accent-fill: #4f7942;
+  --accent-on-fill: #ffffff;
+  --accent-shade: #000000;
+  --accent-text: light-dark(#456a3a, #95be89);
+}
+
+/* Light enough to need dark writing on it. */
+[data-accent='mantis'] {
+  --accent-fill: #74c365;
+  --accent-on-fill: #1a1a1a;
+  --accent-shade: #ffffff;
+  --accent-text: light-dark(#37712c, #b0dda8);
+}
+
+[data-accent='hunter'] {
+  --accent-fill: #355e3b;
+  --accent-on-fill: #ffffff;
+  --accent-shade: #000000;
+  --accent-text: light-dark(#2e5233, #7cb584);
+}
+
+[data-accent='midnight'] {
+  --accent-fill: #191970;
+  --accent-on-fill: #ffffff;
+  --accent-shade: #000000;
+  --accent-text: light-dark(#161662, #babaf0);
+}
+
+[data-accent='dusk'] {
+  --accent-fill: #545aa7;
+  --accent-on-fill: #ffffff;
+  --accent-shade: #000000;
+  --accent-text: light-dark(#494f92, #9da1ce);
+}
+
+[data-accent='harbor'] {
+  --accent-fill: #205896;
+  --accent-on-fill: #ffffff;
+  --accent-shade: #000000;
+  --accent-text: light-dark(#1c4d83, #669fde);
+}
+
+/*
+ * Made from the fill, wherever an accent is named, so each takes that accent's own: under the
+ * pointer and held down, the fill moved towards its shade, away from its writing, so the
+ * writing reads better, not worse; the tint, a tenth of the fill over white in light and a
+ * third over black in dark. Magenta's come to OScope's measured #b41d73, #95185f, #fbe9f3 and
+ * #420b2a, each channel within two levels.
+ */
+:root,
+[data-accent] {
+  --accent-fill-hover: color-mix(in srgb, var(--accent-fill) 87.5%, var(--accent-shade));
+  --accent-fill-active: color-mix(in srgb, var(--accent-fill) 72.5%, var(--accent-shade));
+  --accent-tint: light-dark(
+    color-mix(in srgb, var(--accent-fill) 10%, #ffffff),
+    color-mix(in srgb, var(--accent-fill) 33%, #000000)
+  );
+  /* The focus ring: the accent as a line. */
+  --focus-colour: var(--accent-text);
+  /* Titles: the accent's text colour in light, plain text in dark. */
+  --text-title: light-dark(var(--accent-text), var(--text));
+}
+
+/*
+ * Sizes, at the one density, compact: type, spacing and controls in rem, so the app follows
+ * the reader's text size (from OScope's pixels at a 16 px root); hairlines, corners and the
+ * focus ring in px. A token named `--control…` is a target, never under 24 px (WCAG 2.2,
+ * 2.5.8).
+ */
+:root {
+  --font-family: system-ui, 'Segoe UI', sans-serif;
+  /* Body, labels, buttons, fields: 14 px. */
+  --font-size-body: 0.875rem;
+  /* The rail's labels, captions, hints: 13 px. */
+  --font-size-small: 0.8125rem;
+  /* A dialog's or a card's title: 20 px. */
+  --font-size-title: 1.25rem;
+  /* A section's heading: 24 px. */
+  --font-size-heading: 1.5rem;
+  /* A page's title: 28 px. */
+  --font-size-page: 1.75rem;
+  --line-height: 1.5;
+  --weight-light: 300;
+  --weight-regular: 400;
+  --weight-semibold: 600;
+
+  /* Gaps, on a 4 px step. */
+  --space-1: 0.25rem;
+  --space-2: 0.5rem;
+  --space-3: 0.75rem;
+  --space-4: 1rem;
+  --space-6: 1.5rem;
+  --space-12: 3rem;
+
+  /* A button, a field, a list's button, a section's header: 40 px. */
+  --control: 2.5rem;
+  /* Where several share a row, and a list's choice: 30 px. */
+  --control-compact: 1.875rem;
+  /* The least a target may be: 24 px. */
+  --control-least: 1.5rem;
+  /* Drawn inside a target, never one alone: a switch's track and knob, a checkbox's box. */
+  --switch-width: 2.25rem;
+  --switch-height: 1.25rem;
+  --switch-knob: 0.75rem;
+  --checkbox: 1rem;
+  --icon: 1.25rem;
+  --icon-large: 1.5rem;
+
+  --hairline: 1px;
+  --radius-control: 2px;
+  --radius-raised: 4px;
+  --radius-round: 999px;
+  --focus-width: 2px;
+  --focus-offset: 2px;
+
+  /* Slight, and only on what floats. */
+  --shadow-card: 0 1px 2px var(--shadow-colour);
+  --shadow-float: 0 2px 6px var(--shadow-colour);
+  --shadow-dialog: 0 12px 32px var(--shadow-colour), 0 2px 6px var(--shadow-colour);
+
+  /* Two durations and one curve. */
+  --motion-short: 100ms;
+  --motion-long: 200ms;
+  --motion-curve: cubic-bezier(0.2, 0, 0, 1);
+}
+
+/* For a reader who asks for less motion, none (WCAG 2.2, 2.3.3). */
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --motion-short: 0ms;
+    --motion-long: 0ms;
+  }
+}

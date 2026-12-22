@@ -1,0 +1,90 @@
+/*
+ * The base styles (ADR-0007): a reset, the body, titles, links, the focus ring, the
+ * selection, scrollbars, and no motion for a reader who asks for less. Every value is a
+ * token's: a colour is written only in tokens.css.
+ */
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+:where(h1, h2, h3, h4, h5, h6, p, ul, ol, dl, dd, figure, blockquote) {
+  margin: 0;
+}
+
+body {
+  margin: 0;
+  background: var(--surface-page);
+  color: var(--text);
+  font-family: var(--font-family);
+  font-size: var(--font-size-body);
+  line-height: var(--line-height);
+}
+
+/* Thin titles over regular text: a page's, a section's, a card's or a dialog's. */
+:where(h1, h2, h3) {
+  color: var(--text-title);
+  font-weight: var(--weight-light);
+  line-height: 1.25;
+}
+
+h1 {
+  font-size: var(--font-size-page);
+}
+
+h2 {
+  font-size: var(--font-size-heading);
+}
+
+h3 {
+  font-size: var(--font-size-title);
+}
+
+:where(button, input, select, textarea) {
+  font: inherit;
+  color: inherit;
+}
+
+a {
+  color: var(--accent-text);
+}
+
+/* Focus from the keyboard: one ring for every control, 2 px of the accent's text colour, 2 px
+   away (WCAG 2.2, 2.4.7 and 2.4.13). */
+:focus-visible {
+  outline: var(--focus-width) solid var(--focus-colour);
+  outline-offset: var(--focus-offset);
+}
+
+/* Said to a screen reader, and not shown. */
+.visually-hidden {
+  position: absolute;
+  inline-size: 1px;
+  block-size: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+::selection {
+  background: var(--accent-tint);
+  color: var(--text);
+}
+
+* {
+  scrollbar-width: thin;
+  scrollbar-color: var(--scrollbar-thumb) var(--scrollbar-track);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0s !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0s !important;
+    scroll-behavior: auto !important;
+  }
+}
