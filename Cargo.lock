@@ -1580,8 +1580,12 @@ dependencies = [
 name = "tetera-pipeline"
 version = "0.1.0"
 dependencies = [
+ "schemars",
+ "serde",
+ "serde_json",
  "tetera-compute",
  "tetera-ext-api",
+ "tetera-node-api",
 ]
 
 [[package]]
