@@ -14,7 +14,7 @@ use teta_wot::http::axum::Router;
 use teta_wot::server::ThingServerBuilder;
 
 /// Adds one Thing to a server's builder.
-type Add = Box<dyn FnOnce(ThingServerBuilder) -> ThingServerBuilder + Send>;
+pub(crate) type Add = Box<dyn FnOnce(ThingServerBuilder) -> ThingServerBuilder + Send>;
 
 /// The Things an API crate serves, by name, in the order it gives them, and the routes it
 /// serves beside them.
@@ -56,6 +56,13 @@ impl ThingSet {
         let named = name.clone();
         let add: Add = Box::new(move |builder| builder.thing_arc(named, thing));
         self.things.push((name, add));
+        self
+    }
+
+    /// The same, with a Thing as `name` that `add` adds to the server's builder: one made
+    /// as the server is built, as a workflow's Thing is.
+    pub(crate) fn add(mut self, name: impl Into<String>, add: Add) -> Self {
+        self.things.push((name.into(), add));
         self
     }
 

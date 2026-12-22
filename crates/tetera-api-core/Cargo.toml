@@ -1,6 +1,6 @@
 [package]
 name = "tetera-api-core"
-description = "The API's core: the Host every API crate is given, ThingSet, conventions, errors and the workflow Things (P1.00, P1.09)."
+description = "The API's core: the Host every API crate is given, ThingSet, the conventions, errors as problem details, the lock for actions, and a Thing for each workflow (P1.00, P1.09, ADR-0021)."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -9,11 +9,24 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
+# Puts what was busy in front of teta-wot's lock-busy error, so that a 409 says who holds
+# the instrument, as Tetera's `error.rs` used it. Not in the root yet: it is in the lock
+# already, at this version, through teta-wot (P1.09's notes).
+anyhow = "1.0.105"
+schemars.workspace = true
+serde.workspace = true
+serde_json.workspace = true
 teta-wot.workspace = true
 tetera-core.workspace = true
 tetera-ext-api.workspace = true
 tetera-job-api.workspace = true
 tetera-workflow-api.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+
+[dev-dependencies]
+# Keeps invocations' logs in the tests, as the server's logging does.
+tracing-subscriber.workspace = true
 
 [lints]
 workspace = true
