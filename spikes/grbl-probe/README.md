@@ -18,7 +18,7 @@ cargo run
 
 It starts the simulator on port 5006, a second one on 5007, runs every step, and writes `session.txt`. `--port <n>` takes another port, `--sim <folder>` another simulator, and `--out <file>` another session file. What it found is printed, and noted in the session as `found:` lines.
 
-The steps: the welcome, on connecting and after a soft reset; `$I` and `$I+`; `$$`, with `$ES`, `$EA` and `$EE`; `?` and `0x87`; an error and the lines after it; a 1 mm `G53 G1` and `G0` back; a 1 mm jog, a long one cancelled by `0x85` once moving, and one cancelled at once; a feed hold resumed with `~`, and one followed by a soft reset; a soft reset while moving, then `$X`; homing with `$H`; the simulator killed and started again; a second client; and a second simulator.
+The steps: the welcome, on connecting and after a soft reset; `$I` and `$I+`; `$$`, with `$ES`, `$EA` and `$EE`; `?` and `0x87`; an error and the lines after it; a 1 mm `G53 G1` and `G0` back, after `$X` if it starts in alarm; a 1 mm jog to a target in machine coordinates, a long one cancelled by `0x85` once moving, and one cancelled at once; a feed hold resumed with `~`, and one followed by a soft reset; a soft reset while moving, then `$X`; homing with `$H`; the simulator killed and started again; a second client; and a second simulator.
 
 ## The session file
 
