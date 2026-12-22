@@ -19,13 +19,11 @@ use crate::context::Context;
 use crate::instrument::Instrument;
 use crate::workflow::Workflow;
 use std::any::Any;
-use std::collections::BTreeMap;
 use std::panic::{AssertUnwindSafe, catch_unwind};
-use std::sync::{Mutex, MutexGuard, PoisonError};
 use tetera_core::{Error, ErrorKind, Id, Result};
 use tetera_data_api::Project;
 use tetera_job_api::{Job, JobResult, JobService, JobSpec, Work};
-use tetera_ui_api::{OwnerId, SettingsStore, Stored, Values};
+use tetera_ui_api::{SettingsStore, Values};
 
 /// A run of a workflow as a job of its own: which workflow, with which settings, into which
 /// project, for whom.
@@ -103,9 +101,10 @@ pub fn submit(jobs: &dyn JobService, instrument: &Instrument, request: Request) 
 }
 
 /// The settings `workflow` runs with: those kept for it in `store`, migrated, overlaid
-/// with `given`, then checked as writing them would check them, and by the workflow's own
-/// check. [`ErrorKind::InvalidArgument`] naming the workflow, and what is wrong, if they
-/// don't pass.
+/// with `given`, then checked by [`Settings::check`](tetera_ui_api::Settings::check), as
+/// writing them would check them, and by the workflow's own check. They are kept nowhere.
+/// [`ErrorKind::InvalidArgument`] naming the workflow, and what is wrong, if they don't
+/// pass.
 pub fn prepare(
     workflow: &dyn Workflow,
     store: &dyn SettingsStore,
@@ -123,10 +122,7 @@ pub fn prepare(
         }
         _ => e.context(format!("checking `{id}`'s settings")),
     };
-    // Written where nothing is kept, they are checked as they would be if they were kept.
-    settings
-        .write(&Scratch::default(), &owner, values.clone())
-        .map_err(refused)?;
+    settings.check(&values).map_err(refused)?;
     workflow.check(&values).map_err(refused)?;
     Ok(values)
 }
@@ -160,52 +156,4 @@ fn said(panic: &(dyn Any + Send)) -> String {
     (panic.downcast_ref::<&str>().map(|s| (*s).to_owned()))
         .or_else(|| panic.downcast_ref::<String>().cloned())
         .unwrap_or_else(|| "something that isn't words".to_owned())
-}
-
-/// A store that keeps what a check writes, and then is dropped: so settings are checked
-/// exactly as writing them would check them, and kept nowhere.
-#[derive(Default)]
-struct Scratch {
-    kept: Mutex<BTreeMap<OwnerId, Stored>>,
-}
-
-impl Scratch {
-    fn kept(&self) -> MutexGuard<'_, BTreeMap<OwnerId, Stored>> {
-        self.kept.lock().unwrap_or_else(PoisonError::into_inner)
-    }
-}
-
-impl SettingsStore for Scratch {
-    fn load(&self, owner: &OwnerId) -> Result<Option<Stored>> {
-        Ok(self.kept().get(owner).cloned())
-    }
-
-    fn update(
-        &self,
-        owner: &OwnerId,
-        change: &mut dyn FnMut(Option<Stored>) -> Result<Option<Stored>>,
-    ) -> Result<Option<Stored>> {
-        let mut kept = self.kept();
-        let after = change(kept.get(owner).cloned())?;
-        match &after {
-            Some(stored) => kept.insert(owner.clone(), stored.clone()),
-            None => kept.remove(owner),
-        };
-        Ok(after)
-    }
-
-    fn owners(&self) -> Result<Vec<OwnerId>> {
-        Ok(self.kept().keys().cloned().collect())
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use tetera_ui_api::contract;
-
-    #[test]
-    fn the_scratch_store_keeps_every_rule_of_a_store() {
-        contract::all(&|| Box::new(Scratch::default()) as Box<dyn SettingsStore>);
-    }
 }
