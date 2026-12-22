@@ -64,6 +64,7 @@ microscope's client is the model: `web/src/api/{wot,things}`, its live streams a
 - **One stream of events per Thing,** its `subscribeallevents`, open while one of its events is listened to.
 - **A shared stream stays open 1 s after its last follower leaves,** so a page that is mounted again doesn't open it again.
 - **One request per MJPEG stream, whatever its viewers.** Each frame is decoded once, the newest frame wins, and at most 30 are shown a second.
+- **A shared stream the service refused is let go at once,** an MJPEG stream as a stream of events, so the next follower asks again.
 
 A page that shows the stage's and the camera's properties and the camera's preview holds three streams, and its requests have the other three. If a page ever needs more, the way out is teta-wot's WebSocket per Thing, `{thing}/ws`: it observes properties and subscribes to events over one socket, which doesn't count against the six.
 
@@ -101,7 +102,7 @@ A page that shows the stage's and the camera's properties and the camera's previ
   - any other property is polled, every 1 s unless a follower asks for another interval, and read again after its Thing's events, at most every 250 ms;
   - a value written shows at once, and the property is read back once the service has taken it;
   - a value is stale 5 s after nothing last confirmed it;
-  - nothing is polled while the connection is away.
+  - nothing is polled while the connection is away. Once it is back, what is polled is read at once, and so is what the stream keeps if the stream opened meanwhile: after a restart, either may come back first, and teta-wot sends no first value.
 - **`useProperty`, `useEvents` and `useThing` follow while the calling scope lasts.**
 
 ### The typed facades

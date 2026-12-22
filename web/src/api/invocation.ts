@@ -60,11 +60,14 @@ export class Invocation<Output = unknown> {
     this.url = url
     markRaw(this)
     const { signal } = options
-    if (signal?.aborted === true) this.#stop.abort(signal.reason)
-    else signal?.addEventListener('abort', () => this.#stop.abort(signal.reason), { once: true })
+    const stop = () => this.#stop.abort(signal?.reason)
+    if (signal?.aborted === true) stop()
+    else signal?.addEventListener('abort', stop, { once: true })
     this.done = this.#follow(options.onUpdate)
-    // `done` is often never awaited: its rejection isn't to be reported as unhandled.
-    this.done.catch(() => undefined)
+    // `done` is often never awaited: its rejection isn't to be reported as unhandled. Once it
+    // has settled, the caller's signal lets go of the invocation: a signal that lasts as long
+    // as a page would otherwise keep every one it ran.
+    this.done.catch(() => undefined).finally(() => signal?.removeEventListener('abort', stop))
   }
 
   /** Its ID. */

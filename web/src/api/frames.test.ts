@@ -155,6 +155,42 @@ describe('watchFrames', () => {
     expect(states.at(-1)).toBe('live')
   })
 
+  it('lets go of a stream the service refused: the next viewer asks again', async () => {
+    const { server, client, streams, decode, url } = camera()
+    server.routes.set('GET /api/v1/camera/preview', () => json({ detail: 'Not Found' }, 404))
+    const states: FrameState[] = []
+    // A viewer who stays, as a page does while its Thing comes back.
+    const leaveFirst = watchFrames(
+      client,
+      url,
+      { onFrame: () => undefined, onState: (s) => states.push(s) },
+      { decode },
+    )
+    await tick()
+    expect(states).toEqual(['connecting', 'error'])
+    expect(frameCounts(client, url)).toBeUndefined()
+    server.routes.set('GET /api/v1/camera/preview', (r: Received) => {
+      const stream = server.mjpegStream(r)
+      streams.push(stream)
+      return stream.response
+    })
+    const shown: number[] = []
+    const onFrame = (frame: ImageBitmap) => shown.push((frame as unknown as Frame).n)
+    watchFrames(client, url, { onFrame }, { decode })
+    await tick()
+    expect(streams).toHaveLength(1)
+    streams[0]!.push(jpeg(1))
+    await tick()
+    expect(shown).toEqual([1])
+    // The first viewer leaves at last: the stream it had is let go, not the one now shared.
+    leaveFirst()
+    await tick(FRAMES_LINGER)
+    expect(frameCounts(client, url)).toMatchObject({ shown: 1 })
+    watchFrames(client, url, { onFrame: () => undefined })
+    await tick()
+    expect(streams).toHaveLength(1)
+  })
+
   it('stops its request once its last viewer has been gone for the linger', async () => {
     const { client, streams, decode, url } = camera()
     const leave = watchFrames(client, url, { onFrame: () => undefined }, { decode })

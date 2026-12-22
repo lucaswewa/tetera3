@@ -17,7 +17,8 @@
  * - **A value is stale** once the service hasn't confirmed it for 5 s: an open stream confirms
  *   what it keeps, and a read what it reads.
  * - **While the connection isn't connected,** nothing is polled, as each read would fail; once
- *   it is, everything polled is read at once, and what the stream keeps is read as it opens.
+ *   it is, everything polled is read at once, and what the stream keeps is read as it opens, or
+ *   at once if it opened meanwhile: after a restart, either may come back first.
  */
 import { markRaw, reactive } from 'vue'
 import { messageOf } from './errors'
@@ -190,13 +191,17 @@ export class LiveThing {
     }
   }
 
-  /** Whether the connection is away: while it is, nothing is polled; once it is back, what is
-   * polled is read at once. */
+  /** Whether the connection is away: while it is, nothing is polled. Once it is back, what is
+   * polled is read at once, and so is what the stream keeps if the stream is open: one that
+   * opened while the connection was away read nothing as it did. */
   pause(paused: boolean): void {
     if (paused === this.#paused) return
     this.#paused = paused
     this.#schedule()
-    if (!paused) for (const property of this.#polled()) void this.read(property)
+    if (paused) return
+    for (const property of this.#polled()) void this.read(property)
+    // A stream not yet open reads what it keeps as it opens.
+    if (this.#changesOpen) for (const property of this.#observedFollowed()) void this.read(property)
   }
 
   /** Tells `listener` each of the Thing's `event`s; the answer leaves. */
