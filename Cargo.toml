@@ -121,3 +121,11 @@ unused_workspace_dependencies = "allow"
 # image code that uses them runs much faster.
 [profile.dev.package."*"]
 opt-level = 2
+
+# So are the simulators: they render every frame the tests and the dev server serve, and
+# P1.13's tests took 14 s unoptimised.
+[profile.dev.package.tetera-sim-sample]
+opt-level = 2
+
+[profile.dev.package.tetera-sim-camera]
+opt-level = 2
