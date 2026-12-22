@@ -1,0 +1,58 @@
+// Mounting the shell in a unit test (P1.11), as `main.ts` and `install` do, but with the router on
+// a memory history at the path given, and the connection's state and the status indicator the
+// test's own. On happy-dom, with Vue's own `createApp`, as `src/ui/testing.ts` mounts a component.
+import { createPinia } from 'pinia'
+import { createApp, ref, type Component, type Ref } from 'vue'
+import { createMemoryHistory, type Router } from 'vue-router'
+import AppShell from './AppShell.vue'
+import { CONNECTION, type ConnectionState } from './connection'
+import { createAppRouter } from './router'
+import { STATUS_INDICATOR } from './status'
+
+/** The shell mounted in the document. */
+export interface MountedShell {
+  /** The element it is mounted in. */
+  readonly root: HTMLElement
+  readonly router: Router
+  /** The connection's state it shows, which the test may change. */
+  readonly connection: Ref<ConnectionState>
+  unmount(): void
+}
+
+/** What a test may give the shell. */
+export interface ShellOptions {
+  /** Drawn in the status indicator's place. */
+  readonly status?: Component
+  /** Routes added before it starts, for views of the test's own. */
+  readonly routes?: readonly { path: string; name: string; component: Component }[]
+}
+
+/** The shell, at `path`, once its first route is shown. */
+export async function mountShell(
+  path = '/view',
+  options: ShellOptions = {},
+): Promise<MountedShell> {
+  const router = createAppRouter(createMemoryHistory())
+  for (const route of options.routes ?? []) router.addRoute(route)
+  // Before the router is given to the app, so the app starts there.
+  await router.push(path)
+  const connection = ref<ConnectionState>('connected')
+  const app = createApp(AppShell)
+  app.use(createPinia())
+  app.use(router)
+  app.provide(CONNECTION, connection)
+  app.provide(STATUS_INDICATOR, options.status)
+  const root = document.createElement('div')
+  document.body.append(root)
+  app.mount(root)
+  await router.isReady()
+  return {
+    root,
+    router,
+    connection,
+    unmount() {
+      app.unmount()
+      root.remove()
+    },
+  }
+}
