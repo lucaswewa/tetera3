@@ -1,0 +1,13 @@
+[package]
+name = "tetera-ui-api"
+description = "Server-described panels and settings."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+
+[lints]
+workspace = true

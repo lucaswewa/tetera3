@@ -1,0 +1,14 @@
+# LF everywhere, whatever the checkout's settings (plan §4.6).
+* text=auto eol=lf
+
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.ico binary
+*.tif binary
+*.tiff binary
+*.zip binary
+*.dll binary
+*.exe binary
+*.raw binary
+*.bin binary

@@ -1,0 +1,80 @@
+[workspace]
+resolver = "3"
+# Members by glob (plan §7.3). Cargo refuses a pattern that matches no folder, so
+# `extensions/*/*` joins at P1.00, with the first extension crate.
+members = ["crates/*", "xtask"]
+# Throwaway probes keep their own lock files and builds (spikes/README.md).
+exclude = ["spikes"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.100"
+repository = "https://github.com/lucaswewa/tetera3"
+publish = false
+
+[workspace.dependencies]
+# The workspace's own crates. Each milestone's kickoff adds its crates here.
+tetera-core = { path = "crates/tetera-core" }
+tetera-hal = { path = "crates/tetera-hal" }
+tetera-node-api = { path = "crates/tetera-node-api" }
+tetera-data-api = { path = "crates/tetera-data-api" }
+tetera-ui-api = { path = "crates/tetera-ui-api" }
+tetera-job-api = { path = "crates/tetera-job-api" }
+tetera-workflow-api = { path = "crates/tetera-workflow-api" }
+tetera-ext-api = { path = "crates/tetera-ext-api" }
+
+# Third-party crates for M0 and M1, each at least two weeks old when added and under a
+# licence in deny.toml's list (CLAUDE.md, "Dependencies"). Versions are Tetera's, which
+# were vetted the same way, unless a comment says otherwise.
+# 2026-12-07: the release that fixes RUSTSEC-2026-0649, -0650 and -0659.
+serde_json = "1.0.157"
+# Tetera's 1.0.229 has since been yanked, and 1.0.230 came out on 2026-12-08, too new on
+# 2026-12-21; 1.0.228 is 2025-09-27's. P1.00 may move to 1.0.230.
+serde = { version = "1.0.228", features = ["derive"] }
+schemars = "1.2.3"
+semver = "1.0.28"
+# New in Tetera3; 2026-09-23.
+thiserror = "2.0.21"
+uuid = { version = "1.29.2", features = ["v7", "serde"] }
+tracing = "0.1.44"
+tracing-subscriber = { version = "0.3.23", default-features = false, features = ["std", "registry", "fmt", "ansi", "env-filter"] }
+tokio = { version = "1.47.0", features = ["fs", "io-util", "macros", "net", "rt-multi-thread", "signal", "sync", "time"] }
+rayon = "1.12.0"
+proptest = "1.12.0"
+toml = { version = "1.2.1", default-features = false, features = ["parse", "serde", "std"] }
+# SQLite built in: the jobs' history and the datasets' index.
+rusqlite = { version = "0.42.0", features = ["bundled"] }
+# Datasets in OME-Zarr v3, compressed with zstd.
+zarrs = { version = "0.23.14", default-features = false, features = ["filesystem", "zstd"] }
+# CUDA, loaded at run time, so the workspace builds without the toolkit. P1.03 confirms
+# the bindings' version against the laptop's CUDA 13.5.
+cudarc = { version = "0.19.10", default-features = false, features = ["std", "cuda-13030", "dynamic-loading", "driver", "nvrtc"] }
+libloading = "0.9.0"
+# libjpeg-turbo, built from source with its SIMD code: it needs CMake and NASM.
+turbojpeg = { version = "1.5.1", default-features = false, features = ["cmake", "require-simd"] }
+# Tetera's HTTP interface, not on crates.io. Only the `tetera-api-*` crates and the
+# server may depend on it (xtask/layers.toml).
+teta-wot = { git = "https://github.com/lucaswewa/teta-wot", tag = "v0.2.0" }
+
+# Every crate takes these with `[lints] workspace = true`, except the few allowed unsafe
+# code (xtask/layers.toml, [unsafe]), which set their own. The gates turn warnings into
+# errors.
+[workspace.lints.rust]
+unsafe_code = "forbid"
+missing_docs = "warn"
+
+[workspace.lints.clippy]
+all = { level = "warn", priority = -1 }
+undocumented_unsafe_blocks = "warn"
+dbg_macro = "warn"
+
+[workspace.lints.cargo]
+# Each kickoff declares its milestone's dependencies before any phase uses them, so that
+# parallel phases never edit this file (plan §7.3).
+unused_workspace_dependencies = "allow"
+
+# Dependencies are built optimised in dev and test builds: they rarely change, and the
+# image code that uses them runs much faster.
+[profile.dev.package."*"]
+opt-level = 2

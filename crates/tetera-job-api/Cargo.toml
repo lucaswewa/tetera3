@@ -1,0 +1,13 @@
+[package]
+name = "tetera-job-api"
+description = "Jobs, their progress and cancellation, and the instrument lock."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+
+[lints]
+workspace = true

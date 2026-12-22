@@ -1,0 +1,44 @@
+# cargo-deny's checks, run by `cargo xtask gate pr` (CLAUDE.md, "Dependencies").
+
+[graph]
+all-features = true
+
+[advisories]
+# Each ignored advisory needs the owner's word, with its reason and the date beside it.
+ignore = []
+
+[licenses]
+# Licences that allow distributing Tetera with its dependencies. Anything else goes to the
+# owner, and is added under `exceptions` for the one crate that needs it, with the reason.
+allow = [
+    "MIT",
+    "Apache-2.0",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "ISC",
+    "Zlib",
+    "Unicode-3.0",
+    "CC0-1.0",
+    "Unlicense",
+]
+confidence-threshold = 0.8
+# Allowed licences that no dependency uses yet aren't worth a warning.
+unused-allowed-license = "allow"
+exceptions = []
+
+# The workspace's own crates aren't published, and the owner hasn't set their licence yet.
+[licenses.private]
+ignore = true
+
+[bans]
+multiple-versions = "warn"
+wildcards = "allow"
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+# teta-wot joins the lock file at M1.
+unused-allowed-source = "allow"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]
+# teta-wot isn't on crates.io: Tetera3 depends on its tag.
+allow-git = ["https://github.com/lucaswewa/teta-wot"]

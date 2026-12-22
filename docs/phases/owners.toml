@@ -1,0 +1,111 @@
+# Each phase's paths (plan §7.2), read by `cargo xtask owners` and `gate pr`. A phase's
+# branch may change only these, plus its notes (docs/notes/<id>.md) and Cargo.lock.
+#
+# Patterns: a path ending in `/` is a folder and everything beneath it; `*` matches within
+# one path segment; `**` matches any number of segments. Each milestone's kickoff adds its
+# phases' rows, exactly as its specs give them.
+
+# M0: Foundations and contracts (docs/phases/m0.md)
+
+[phases."P0.01"]
+title = "The workspace, its rules and its gates"
+paths = [
+    "Cargo.toml",
+    "rust-toolchain.toml",
+    "rustfmt.toml",
+    "deny.toml",
+    ".gitattributes",
+    ".gitignore",
+    ".cargo/",
+    "CLAUDE.md",
+    "docs/README.md",
+    "docs/notes/README.md",
+    "docs/adr/",
+    "docs/phases/",
+    "docs/plan.md",
+    "spikes/README.md",
+    "xtask/",
+    "crates/tetera-core/",
+    "crates/tetera-hal/",
+    "crates/tetera-node-api/",
+    "crates/tetera-data-api/",
+    "crates/tetera-ui-api/",
+    "crates/tetera-job-api/",
+    "crates/tetera-workflow-api/",
+    "crates/tetera-ext-api/",
+]
+
+[phases."P0.02"]
+title = "Core types, the clock and frames"
+paths = ["crates/tetera-core/", "docs/adr/0005-*", "docs/adr/0006-*"]
+
+[phases."P0.03"]
+title = "The app's workspace and design system"
+paths = [
+    "web/*",
+    "web/src/main.ts",
+    "web/src/theme/",
+    "web/src/ui/",
+    "web/src/dev/",
+    "web/e2e/gallery/",
+    "xtask/src/gate/web.rs",
+    "docs/adr/0007-*",
+]
+
+[phases."P0.04"]
+title = "Spike: the MIChrome 20 on Tucsen's Windows SDK"
+paths = ["spikes/tucsen-probe/", "docs/hardware/tucsen.md", "docs/hardware/host.md"]
+
+[phases."P0.05"]
+title = "Spike: pylon and Vimba X, on their simulated cameras"
+paths = ["spikes/genicam-probe/", "docs/hardware/basler.md", "docs/hardware/allied-vision.md"]
+
+[phases."P0.06"]
+title = "Spike: grblHAL, on its simulator"
+paths = ["spikes/grbl-probe/", "docs/hardware/grblhal.md"]
+
+[phases."P0.07"]
+title = "The doctor"
+paths = ["xtask/src/doctor/"]
+
+[phases."P0.08"]
+title = "The HAL"
+paths = ["crates/tetera-hal/", "docs/hal-walkthrough.md", "docs/adr/0008-*"]
+
+[phases."P0.09"]
+title = "Nodes, ports and recipes"
+paths = ["crates/tetera-node-api/", "docs/adr/0009-*"]
+
+[phases."P0.10"]
+title = "Datasets and the Gallery's model"
+paths = ["crates/tetera-data-api/", "docs/adr/0010-*"]
+
+[phases."P0.11"]
+title = "Server-described UI and settings"
+paths = ["crates/tetera-ui-api/", "docs/adr/0011-*"]
+
+[phases."P0.12"]
+title = "Jobs and the instrument lock"
+paths = ["crates/tetera-job-api/", "docs/adr/0012-*"]
+
+[phases."P0.13"]
+title = "Workflows and the extension API"
+paths = ["crates/tetera-workflow-api/", "crates/tetera-ext-api/", "docs/adr/0013-*", "docs/adr/0014-*"]
+
+# P0.14 freezes the contracts, and runs alone (plan §7.5), so it may amend any of them.
+[phases."P0.14"]
+title = "The HAL against the spikes, and Checkpoint 0"
+paths = [
+    "crates/tetera-hal/",
+    "crates/tetera-node-api/",
+    "crates/tetera-data-api/",
+    "crates/tetera-ui-api/",
+    "crates/tetera-job-api/",
+    "crates/tetera-workflow-api/",
+    "crates/tetera-ext-api/",
+    "docs/adr/0008-*",
+    "docs/hardware/README.md",
+    "docs/notes/README.md",
+    "docs/adr/README.md",
+    "docs/demos/checkpoint-0.md",
+]
