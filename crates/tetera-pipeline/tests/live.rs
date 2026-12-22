@@ -131,12 +131,17 @@ fn a_live_run_under_load_drops_inputs_and_counts_them() {
         .collect();
     assert_eq!(ran, ["g"]);
     assert!(live.is_idle());
+    // The next says only what was dropped since the run before.
+    assert!(!live.offer(Value::Scalar(101.0)).unwrap());
+    assert_eq!(gate.started(), 101.0);
+    let next = gate.open();
+    assert_eq!((next.input, next.dropped), (101, 0));
     let (_, stats) = live.stop().unwrap();
     assert_eq!(
         stats,
         LiveStats {
-            offered: 100,
-            ran: 2,
+            offered: 101,
+            ran: 3,
             failed: 0,
             dropped: 98,
             left: 0
@@ -195,6 +200,25 @@ fn stopping_cancels_the_run_under_way_and_leaves_the_input_waiting() {
     let delivery = delivered.recv_timeout(SAFETY).unwrap();
     assert_eq!(out(&delivery), &Value::Scalar(3.5));
     drop(live);
+}
+
+#[test]
+fn dropping_a_live_run_cancels_its_run_and_ends_its_thread() {
+    let (live, gate) = running();
+    assert!(!live.offer(Value::Scalar(1.0)).unwrap());
+    assert_eq!(gate.started(), 1.0);
+    drop(live);
+    // The run under way was cancelled and delivered; then the thread ended, and the
+    // callback with it, so the channel has closed.
+    let cancelled = gate
+        .delivered
+        .recv_timeout(SAFETY)
+        .expect("a run is delivered");
+    assert_eq!(cancelled.result.unwrap_err().kind(), ErrorKind::Cancelled);
+    assert_eq!(
+        gate.delivered.recv_timeout(SAFETY).unwrap_err(),
+        mpsc::RecvTimeoutError::Disconnected
+    );
 }
 
 #[test]

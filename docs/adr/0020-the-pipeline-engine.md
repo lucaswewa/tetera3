@@ -58,7 +58,7 @@
 
 - **`Live::start(plan, input, deliver)`** runs a plan planned live on a thread of its own, on each value offered as `input`; every other input must be held. **No more than one input waits:** one offered while another waits takes its place, and the one it replaces is dropped and counted. So the next to run is always the newest.
 - **Each run is delivered** with its input's number, the inputs dropped since the run before took its input, and its outputs and report, or its error. A failed run is counted, and the live run goes on.
-- **`stop`** cancels the run under way, through the step's `Context`, delivers it, leaves the input waiting, and gives back the plan.
+- **`stop`** cancels the run under way, through its steps' `Context`, and delivers it; an input still waiting is counted as left, unrun; and it gives back the plan. Dropping a live run stops it too.
 
 ### Batch runs
 
@@ -77,7 +77,7 @@
   - Every node's time is in every run's report, for the preview's stages (P1.15) and the stock nodes' times (P1.14).
   - A node that breaks its contract, or panics, is named, and doesn't take the service down.
 - **Costs:**
-  - Waiting for the device after each node stops the host from queueing the next node's work while the device runs, within a run. It is a few microseconds a node.
+  - Waiting for the device after each node stops the host from queueing the next node's work while the device runs: within a run, the host and the device take turns.
   - A node that runs on either side runs on the GPU even between nodes on the CPU, at the cost of a copy each way.
   - A raster a node gives on the GPU is granted after the node made it, so a run may pass its budget by that raster before it fails.
   - A step that panicked keeps the state the panic left it in.

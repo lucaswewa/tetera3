@@ -60,6 +60,43 @@ fn values_stay_on_the_gpu_between_nodes_that_run_there() {
 }
 
 #[test]
+fn a_node_on_the_host_between_nodes_on_the_gpu_takes_its_input_down_and_its_output_up() {
+    let gpu = FakeGpu::new();
+    let engine = engine(toys().0, as_gpu(&gpu));
+    let between = recipe(json!({
+        "name": "between",
+        "inputs": { "frame": { "kind": "image", "channels": 1, "sample": "u8" } },
+        "nodes": [
+            { "id": "i", "node": "toy.invert", "inputs": { "image": "frame" } },
+            {
+                "id": "c",
+                "node": "tetera.crop",
+                "parameters": { "x": 1, "y": 0, "width": 2, "height": 2 },
+                "inputs": { "image": "i.image" }
+            },
+            { "id": "j", "node": "toy.invert", "inputs": { "image": "c.image" } }
+        ],
+        "outputs": { "image": "j.image" }
+    }));
+    let mut plan = engine.plan(&between, batch()).unwrap();
+    assert_eq!(
+        plan.placement(),
+        [("i", Where::Gpu), ("c", Where::Cpu), ("j", Where::Gpu)]
+    );
+    let frame = grey(3, 2, vec![0, 10, 20, 30, 40, 50]);
+    let run = plan.run(inputs([("frame", frame)])).unwrap();
+    assert_eq!(run.outputs["image"], grey(2, 2, vec![10, 20, 40, 50]));
+    // The frame up for `i`, its image down for `c`, `c`'s up for `j`, and `j`'s down.
+    let copies = Copies {
+        uploads: 2,
+        downloads: 2,
+        bytes: 6 + 6 + 4 + 4,
+    };
+    assert_eq!(run.report.copies, copies);
+    assert_eq!(gpu.live(), 0, "nothing is left on the GPU");
+}
+
+#[test]
 fn a_recipe_gives_the_same_result_on_the_cpu_and_the_gpu() {
     let gpu = FakeGpu::new();
     let engine = engine(toys().0, as_gpu(&gpu));
