@@ -1,0 +1,26 @@
+{
+  "$schema": "../recipe.schema.json",
+  "name": "crop and measure",
+  "summary": "A region of a colour image, and its statistics.",
+  "inputs": {
+    "frame": { "kind": "image", "channels": 3, "sample": "u16" }
+  },
+  "nodes": [
+    {
+      "id": "crop",
+      "node": "tetera.crop",
+      "parameters": { "x": 0, "y": 0, "width": 64, "height": 64 },
+      "inputs": { "image": "frame" }
+    },
+    {
+      "id": "stats",
+      "node": "tetera.statistics",
+      "version": "^1",
+      "inputs": { "image": "crop.image" }
+    }
+  ],
+  "outputs": {
+    "region": "crop.image",
+    "statistics": "stats.table"
+  }
+}

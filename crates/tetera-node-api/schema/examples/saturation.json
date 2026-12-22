@@ -1,0 +1,21 @@
+{
+  "name": "saturation",
+  "inputs": {
+    "image": { "kind": "image", "channels": 1, "sample": "u16" },
+    "limit": { "kind": "scalar" },
+    "statistics": { "kind": "table" },
+    "previous": { "kind": "encoded", "format": "jpeg" },
+    "region": { "kind": "mask" }
+  },
+  "nodes": [
+    {
+      "id": "saturated",
+      "node": "acme.threshold",
+      "version": ">=0.2, <0.4",
+      "inputs": { "image": "image", "limit": "limit", "within": "region" }
+    }
+  ],
+  "outputs": {
+    "mask": "saturated.mask"
+  }
+}
