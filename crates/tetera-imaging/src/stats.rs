@@ -617,5 +617,45 @@ mod tests {
             prop_assert_eq!(s.saturated, count);
             prop_assert_eq!(s.mask.samples(), &expected[..]);
         }
+
+        #[test]
+        fn a_profile_is_its_line_and_a_mosaics_its_superpixels(
+            w in 1u32..20, h in 1u32..16, channels in 1u8..=4, at in 0u32..40, seed in any::<u16>(),
+        ) {
+            let image = Image::from_fn(w, h, channels, |x, y, c| {
+                (x * 31 + y * 17 + u32::from(c)) as u16 ^ seed
+            })
+            .unwrap();
+            let (y, x) = (at.min(h - 1), at.min(w - 1));
+            let row = profile(image.view(), Line::Row(at));
+            let column = profile(image.view(), Line::Column(at));
+            prop_assert_eq!((row.line, column.line), (Line::Row(y), Line::Column(x)));
+            for c in 0..usize::from(channels) {
+                let along: Vec<f32> =
+                    (0..w).map(|x| f32::from(image.pixel(x, y).unwrap()[c])).collect();
+                let down: Vec<f32> =
+                    (0..h).map(|y| f32::from(image.pixel(x, y).unwrap()[c])).collect();
+                prop_assert_eq!(&row.values[c], &along);
+                prop_assert_eq!(&column.values[c], &down);
+            }
+            // A mosaic's profile is its superpixel's row, the greens' mean unrounded. Sites
+            // hashed from where they are, so a tile's greens may sum to an odd number.
+            let m = mosaic(2 * w, 2 * h, 16, BayerPattern::Gbrg, |x, y| {
+                (x.wrapping_mul(2_654_435_761) ^ y.wrapping_mul(40_503)).rotate_left(11) as u16
+                    ^ seed
+            });
+            let tiles = crate::bayer::superpixel(m.view());
+            let planes = crate::bayer::split(m.view());
+            let p = mosaic_profile(m.view(), Line::Row(2 * at + 1));
+            for tx in 0..w {
+                let (s, t) = (tiles.pixel(tx, y).unwrap(), tx as usize);
+                let green = |c| f32::from(planes.plane(c).pixel(tx, y).unwrap()[0]);
+                let mean = (green(Channel::GreenOnRed) + green(Channel::GreenOnBlue)) / 2.0;
+                prop_assert_eq!(p.values[0][t], f32::from(s[0]));
+                prop_assert_eq!(p.values[1][t], mean);
+                prop_assert_eq!((p.values[1][t] + 0.5).floor(), f32::from(s[1]));
+                prop_assert_eq!(p.values[2][t], f32::from(s[2]));
+            }
+        }
     }
 }

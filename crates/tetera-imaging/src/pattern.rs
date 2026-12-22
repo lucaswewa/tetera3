@@ -150,6 +150,7 @@ pub fn psnr<T: Integer>(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use proptest::prelude::*;
 
     fn at(image: &Image<u16>, x: u32, y: u32) -> [u16; 3] {
         image.pixel(x, y).unwrap().try_into().unwrap()
@@ -304,5 +305,36 @@ mod tests {
             0.0,
             "all wrong"
         );
+    }
+
+    proptest! {
+        #[test]
+        fn psnr_is_symmetric_and_the_mean_squared_error_in_decibels(
+            pairs in proptest::collection::vec((0u16..4_096, 0u16..4_096), 1..200),
+        ) {
+            let (a, b): (Vec<u16>, Vec<u16>) = pairs.iter().copied().unzip();
+            let n = pairs.len() as u32;
+            let (a, b) = (Image::new(n, 1, 1, a).unwrap(), Image::new(n, 1, 1, b).unwrap());
+            let db = psnr(a.view(), b.view(), 4_095).unwrap();
+            prop_assert_eq!(db, psnr(b.view(), a.view(), 4_095).unwrap());
+            let mse = pairs
+                .iter()
+                .map(|&(x, y)| (f64::from(x) - f64::from(y)).powi(2))
+                .sum::<f64>()
+                / f64::from(n);
+            let expected = 10.0 * (4_095.0f64.powi(2) / mse).log10();
+            prop_assert!(db == expected || (db - expected).abs() < 1e-9, "{} for {}", db, expected);
+        }
+
+        #[test]
+        fn the_pattern_holds_its_bits_at_any_size_and_repeats(
+            width in 1u32..80, height in 1u32..60, bits in 1u8..=16,
+        ) {
+            let image = test_pattern(width, height, bits);
+            prop_assert_eq!((image.width(), image.height(), image.channels()), (width, height, 3));
+            let max = u16::MAX >> (16 - bits);
+            prop_assert!(image.samples().iter().all(|&v| v <= max), "within {} bits", bits);
+            prop_assert_eq!(&image, &test_pattern(width, height, bits));
+        }
     }
 }
