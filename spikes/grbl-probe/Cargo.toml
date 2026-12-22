@@ -1,0 +1,22 @@
+[package]
+name = "grbl-probe"
+description = "P0.06's spike: a grblHAL controller over TCP, on grblHAL's own simulator, with every exchange recorded."
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.100"
+publish = false
+
+# Outside the workspace (spikes/README.md), so its own lock and build folder.
+[workspace]
+
+# The standard library alone: the session file is plain text.
+[dependencies]
+
+# The workspace's lints.
+[lints.rust]
+unsafe_code = "forbid"
+missing_docs = "warn"
+
+[lints.clippy]
+all = { level = "warn", priority = -1 }
+dbg_macro = "warn"
