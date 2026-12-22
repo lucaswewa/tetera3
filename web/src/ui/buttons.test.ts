@@ -6,7 +6,7 @@ import Card from './Card.vue'
 import IconButton from './IconButton.vue'
 import Notice from './Notice.vue'
 import { ICON_NAMES, ICONS, readSvg } from './icons'
-import { mount, settle, type Mounted } from './testing'
+import { mount, until, type Mounted } from './testing'
 
 const mounted: Mounted[] = []
 const show = (...args: Parameters<typeof mount>) => {
@@ -73,11 +73,9 @@ describe('a notice', () => {
     expect(n.find('.text').textContent).toBe('0.4 mm')
     expect(n.find('.notice').getAttribute('role')).toBeNull()
     n.props.live = true
-    await settle()
-    expect(n.find('.notice').getAttribute('role')).toBe('alert')
+    await until(() => expect(n.find('.notice').getAttribute('role')).toBe('alert'))
     n.props.tone = 'success'
-    await settle()
-    expect(n.find('.notice').getAttribute('role')).toBe('status')
+    await until(() => expect(n.find('.notice').getAttribute('role')).toBe('status'))
   })
 
   it('dismissible, has a button that says which, and tells it', () => {

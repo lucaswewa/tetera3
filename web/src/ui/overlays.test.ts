@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it } from 'vitest'
 import { defineComponent, h, ref } from 'vue'
 import Dialog from './Dialog.vue'
 import Tooltip from './Tooltip.vue'
-import { mount, press, settle, type Mounted } from './testing'
+import { mount, press, until, type Mounted } from './testing'
 
 const mounted: Mounted[] = []
 afterEach(() => mounted.splice(0).forEach((m) => m.unmount()))
@@ -29,36 +29,43 @@ function page() {
     ]),
   )
   mounted.push(m)
-  return { m, open, dialog: () => document.querySelector<HTMLElement>('[role="dialog"]') }
+  const dialog = () => document.querySelector<HTMLElement>('[role="dialog"]')
+  /** The dialog, once it is shown and has taken the focus. */
+  const shown = () =>
+    until(() => {
+      const now = dialog()
+      expect(now?.contains(document.activeElement), 'the focus in the dialog').toBe(true)
+      return now as HTMLElement
+    })
+  return { m, open, dialog, shown }
 }
 
 describe('a dialog', () => {
   it('is named by its title and described by its description, and takes the focus', async () => {
-    const { m, dialog } = page()
+    const { m, shown } = page()
     const opener = m.find<HTMLButtonElement>('#opener')
     opener.focus()
     opener.click()
-    await settle()
-    const shown = dialog()
-    const title = shown?.querySelector('.ui-dialog-title')
-    expect(shown?.getAttribute('aria-labelledby')).toBe(title?.id)
+    const dialog = await shown()
+    const title = dialog.querySelector('.ui-dialog-title')
+    expect(dialog.getAttribute('aria-labelledby')).toBe(title?.id)
     expect(title?.textContent).toBe('Move home?')
-    const about = shown?.querySelector('.ui-dialog-about')
-    expect(shown?.getAttribute('aria-describedby')).toBe(about?.id)
-    expect(shown?.contains(document.activeElement)).toBe(true)
+    const about = dialog.querySelector('.ui-dialog-about')
+    expect(dialog.getAttribute('aria-describedby')).toBe(about?.id)
   })
 
   it('closes on Escape, and gives the focus back to what opened it', async () => {
-    const { m, open, dialog } = page()
+    const { m, open, dialog, shown } = page()
     const opener = m.find<HTMLButtonElement>('#opener')
     opener.focus()
     opener.click()
-    await settle()
+    await shown()
     press(document.activeElement ?? document.body, 'Escape')
-    await settle()
-    expect(open.value).toBe(false)
-    expect(dialog()).toBeNull()
-    expect(document.activeElement).toBe(opener)
+    await until(() => {
+      expect(open.value).toBe(false)
+      expect(dialog()).toBeNull()
+      expect(document.activeElement).toBe(opener)
+    })
   })
 })
 

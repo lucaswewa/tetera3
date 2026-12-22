@@ -8,7 +8,7 @@ import Select from './Select.vue'
 import Slider from './Slider.vue'
 import Switch from './Switch.vue'
 import Tabs from './Tabs.vue'
-import { mount, press, settle, type Mounted } from './testing'
+import { mount, press, settle, until, type Mounted } from './testing'
 
 const mounted: Mounted[] = []
 const show = (...args: Parameters<typeof mount>) => {
@@ -32,19 +32,20 @@ describe('a select', () => {
     expect(field.textContent?.trim()).toBe('4×')
     s.props.modelValue = ''
     s.props.placeholder = 'Choose one'
-    await settle()
-    expect(field.querySelector('.placeholder')?.textContent?.trim()).toBe('Choose one')
+    await until(() =>
+      expect(field.querySelector('.placeholder')?.textContent?.trim()).toBe('Choose one'),
+    )
   })
 
   it('opens on Enter with its options; read only, it is reached and does not open', async () => {
     const s = show(Select, { label: 'Objective', options: OPTIONS, modelValue: '4' })
     press(s.find('[role="combobox"]'), 'Enter')
-    await settle()
-    expect(listbox()?.querySelectorAll('[role="option"]').length).toBe(3)
+    await until(() =>
+      expect(listbox()?.querySelectorAll('[role="option"]').length, 'the options').toBe(3),
+    )
     s.unmount()
     mounted.pop()
-    await settle()
-    expect(listbox()).toBeNull()
+    await until(() => expect(listbox(), 'the list, once its select is gone').toBeNull())
     const fixed = show(Select, { label: 'Objective', options: OPTIONS, readonly: true })
     const field = fixed.find<HTMLButtonElement>('[role="combobox"]')
     expect([field.getAttribute('aria-readonly'), field.disabled]).toEqual(['true', false])
@@ -54,6 +55,22 @@ describe('a select', () => {
       expect(listbox(), key).toBeNull()
     }
   })
+
+  it('takes a key pressed the moment it is drawn', async () => {
+    // Vue lets an event go by a handler of its own attached in the same millisecond, once another
+    // of its handlers has seen the event: reka-ui's must be the first. Most of these presses come
+    // in the millisecond their select was drawn. reka-ui prevents the default of a key it opens on.
+    const missed: number[] = []
+    for (let i = 0; i < 50; i++) {
+      const s = mount(Select, { label: 'Objective', options: OPTIONS, modelValue: '4' })
+      const key = new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })
+      s.find('[role="combobox"]').dispatchEvent(key)
+      s.unmount()
+      if (!key.defaultPrevented) missed.push(i)
+      await null
+    }
+    expect(missed, 'the presses reka-ui never saw').toEqual([])
+  })
 })
 
 describe('a switch', () => {
@@ -61,14 +78,14 @@ describe('a switch', () => {
     const s = show(Switch, { label: 'Stream', modelValue: false })
     const button = s.find('[role="switch"]')
     button.click()
-    await settle()
-    expect([s.props.modelValue, button.getAttribute('aria-checked')]).toEqual([true, 'true'])
+    await until(() =>
+      expect([s.props.modelValue, button.getAttribute('aria-checked')]).toEqual([true, 'true']),
+    )
     s.props.readonly = true
-    await settle()
+    await until(() => expect(button.getAttribute('aria-readonly')).toBe('true'))
     button.click()
     await settle()
     expect(s.props.modelValue).toBe(true)
-    expect(button.getAttribute('aria-readonly')).toBe('true')
   })
 })
 
@@ -79,14 +96,14 @@ describe('a slider', () => {
     expect(input.getAttribute('aria-valuetext')).toBe('4 dB')
     input.value = '7'
     input.dispatchEvent(new Event('input'))
-    await settle()
-    expect(s.props.modelValue).toBe(7)
+    await until(() => expect(s.props.modelValue).toBe(7))
     s.props.readonly = true
-    await settle()
+    await until(() => expect(input.getAttribute('aria-readonly')).toBe('true'))
     input.value = '2'
     input.dispatchEvent(new Event('input'))
+    await until(() => expect(input.value, 'put back').toBe('7'))
     await settle()
-    expect([s.props.modelValue, input.value]).toEqual([7, '7'])
+    expect(s.props.modelValue).toBe(7)
   })
 })
 
@@ -111,8 +128,7 @@ describe('tabs', () => {
     expect(panel.textContent).toBe('Exposure')
     // The arrows between tabs are the gallery's end-to-end spec's: happy-dom moves no focus.
     tabs[1]?.dispatchEvent(new MouseEvent('mousedown', { button: 0, bubbles: true }))
-    await settle()
-    expect(t.props.modelValue).toBe('stage')
+    await until(() => expect(t.props.modelValue).toBe('stage'))
     expect(tabs[2]?.hasAttribute('disabled')).toBe(true)
   })
 })
@@ -132,16 +148,14 @@ describe('an accordion', () => {
     const [camera, light] = [...a.root.querySelectorAll<HTMLButtonElement>('h3 > button')]
     expect(camera?.getAttribute('aria-expanded')).toBe('false')
     camera?.click()
-    await settle()
-    expect(a.props.modelValue).toEqual(['camera'])
-    const region = a.find('[role="region"]')
+    await until(() => expect(a.props.modelValue).toEqual(['camera']))
+    const region = await until(() => a.find('[role="region"]'))
     expect(region.getAttribute('aria-labelledby')).toBe(camera?.id)
     expect(camera?.getAttribute('aria-controls')).toBe(region.id)
     light?.click()
     await settle()
     expect(a.props.modelValue).toEqual(['camera'])
     camera?.click()
-    await settle()
-    expect(a.props.modelValue).toEqual([])
+    await until(() => expect(a.props.modelValue).toEqual([]))
   })
 })

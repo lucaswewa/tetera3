@@ -5,6 +5,11 @@
 // moment after each choice (OScope's finding). Read-only, it is reached and doesn't open: reka-ui
 // 2.12 opens on a key though `open` is held shut, so a read-only one's keys and presses that
 // would open it are stopped before reka-ui sees them. Closed, reka-ui takes no key as a choice.
+//
+// That guard listens on the trigger itself, not through Vue. Vue marks an event with the time in
+// the first of its handlers that sees it, and a later one on its path, attached in that same
+// millisecond, lets the event go by. A Vue handler before reka-ui's took the key from it when the
+// key came in the millisecond the select was drawn, as a test's does: the list then never opened.
 import {
   SelectContent,
   SelectItem,
@@ -15,7 +20,7 @@ import {
   SelectTrigger,
   SelectViewport,
 } from 'reka-ui'
-import { computed, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, useTemplateRef } from 'vue'
 import Icon from './Icon.vue'
 import { CONTROL_DEFAULTS, useControl, type ControlProps } from './control'
 
@@ -41,11 +46,20 @@ function opening(next: boolean) {
 }
 
 /** A read-only select's opening key or press, stopped; Tab still goes on. */
-function guard(event: KeyboardEvent | PointerEvent) {
-  if (!props.readonly || ('key' in event && event.key === 'Tab')) return
+function guard(event: Event) {
+  if (!props.readonly || (event instanceof KeyboardEvent && event.key === 'Tab')) return
   event.preventDefault()
   event.stopImmediatePropagation()
 }
+
+const trigger = useTemplateRef<{ $el: Element }>('trigger')
+const GUARDED = ['keydown', 'pointerdown'] as const
+onMounted(() => {
+  for (const type of GUARDED) trigger.value?.$el.addEventListener(type, guard, { capture: true })
+})
+onBeforeUnmount(() => {
+  for (const type of GUARDED) trigger.value?.$el.removeEventListener(type, guard, { capture: true })
+})
 
 function choose(next: unknown) {
   if (typeof next === 'string') value.value = next
@@ -62,13 +76,12 @@ function choose(next: unknown) {
   >
     <SelectTrigger
       :id="control.id.value"
+      ref="trigger"
       class="input select"
       :aria-label="control.ariaLabel.value"
       :aria-describedby="control.describedBy.value"
       :aria-invalid="control.ariaInvalid.value"
       :aria-readonly="readonly ? 'true' : undefined"
-      @keydown.capture="guard"
-      @pointerdown.capture="guard"
     >
       <span class="chosen" :class="{ placeholder: chosen === undefined }">
         {{ chosen?.label ?? placeholder }}

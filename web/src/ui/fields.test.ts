@@ -5,7 +5,7 @@ import { h } from 'vue'
 import Field from './Field.vue'
 import NumberField from './NumberField.vue'
 import { readNumber, stepNumber } from './number'
-import { mount, press, settle, type Mounted } from './testing'
+import { mount, press, settle, until, type Mounted } from './testing'
 
 const mounted: Mounted[] = []
 afterEach(() => mounted.splice(0).forEach((m) => m.unmount()))
@@ -14,11 +14,10 @@ function number(props: Record<string, unknown>) {
   const m = mount(NumberField, { label: 'Exposure', ...props })
   mounted.push(m)
   const input = m.find<HTMLInputElement>('input')
-  const type = async (text: string, key = 'Enter') => {
+  const type = (text: string, key = 'Enter') => {
     input.value = text
     input.dispatchEvent(new Event('input'))
     press(input, key)
-    await settle()
   }
   return { m, input, type }
 }
@@ -43,33 +42,38 @@ describe('a field with a unit', () => {
     const { m, input, type } = number({ modelValue: 20, unit: 'ms' })
     expect(input.getAttribute('aria-valuetext')).toBe('20 ms')
     expect(m.find('.unit').textContent).toBe('ms')
-    await type('35.5')
-    expect(m.emitted['update:modelValue']).toEqual([[35.5]])
-    expect(input.getAttribute('aria-valuetext')).toBe('35.5 ms')
+    type('35.5')
+    await until(() => {
+      expect(m.emitted['update:modelValue']).toEqual([[35.5]])
+      expect(input.getAttribute('aria-valuetext')).toBe('35.5 ms')
+    })
   })
 
   it('refuses what is out of range, says why aloud, and Escape takes it back', async () => {
     const { m, input, type } = number({ modelValue: 20, max: 1000 })
-    await type('2000')
-    expect(m.emitted.refused).toEqual([[{ reason: 'above', max: 1000 }]])
+    type('2000')
+    await until(() => {
+      expect(m.emitted.refused).toEqual([[{ reason: 'above', max: 1000 }]])
+      expect(input.getAttribute('aria-invalid')).toBe('true')
+    })
     expect(m.emitted['update:modelValue']).toBeUndefined()
-    expect(input.getAttribute('aria-invalid')).toBe('true')
     const said = m.find(`#${input.getAttribute('aria-describedby')}`)
     expect([said.textContent, said.getAttribute('aria-live')]).toEqual(['At most 1000', 'polite'])
     press(input, 'Escape')
-    await settle()
-    expect([input.value, input.getAttribute('aria-invalid')]).toEqual(['20', null])
+    await until(() =>
+      expect([input.value, input.getAttribute('aria-invalid')]).toEqual(['20', null]),
+    )
   })
 
   it('steps by the arrows, stopping at its ends; read only, it changes not', async () => {
     const { m, input } = number({ modelValue: 9, max: 10, step: 1 })
     press(input, 'ArrowUp')
-    await settle()
+    await until(() => expect(m.props.modelValue).toBe(10))
     press(input, 'ArrowUp')
     await settle()
     expect(m.props.modelValue).toBe(10)
     m.props.readonly = true
-    await settle()
+    await until(() => expect(input.readOnly).toBe(true))
     press(input, 'ArrowDown')
     await settle()
     expect(m.props.modelValue).toBe(10)
@@ -86,12 +90,9 @@ describe('a number stepper', () => {
     ])
     expect(down?.tabIndex).toBe(-1)
     down?.click()
-    await settle()
-    expect(m.props.modelValue).toBe(1)
-    expect(down?.disabled).toBe(true)
+    await until(() => expect([m.props.modelValue, down?.disabled]).toEqual([1, true]))
     up?.click()
-    await settle()
-    expect(m.props.modelValue).toBe(2)
+    await until(() => expect(m.props.modelValue).toBe(2))
   })
 })
 
