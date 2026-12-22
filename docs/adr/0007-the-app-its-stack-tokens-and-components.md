@@ -18,7 +18,7 @@
 | Role | Packages |
 |---|---|
 | The app | vue 3.5, vue-router 5.6, pinia 4.1, reka-ui 2.12, @material-symbols/svg-300 0.50 |
-| M1's client | openapi-fetch 0.17 (P1.10), openapi-typescript 7.13 (P1.00's `npm run gen`) |
+| M1's client | openapi-typescript 7.13 (P1.00's `npm run gen`). P1.10's client is its own, over the Thing Descriptions and `fetch` (ADR-0022), so openapi-fetch 0.17, put here for it, went |
 | Build and check | vite 8.4 with @vitejs/plugin-vue, typescript 6.0 with vue-tsc and @vue/tsconfig |
 | Tests | vitest 5.1 on happy-dom; @playwright/test 1.65 in Chromium's headless shell; @axe-core/playwright 4.14 |
 | Lint | eslint 10 with typescript-eslint, eslint-plugin-vue and eslint-config-prettier; prettier 3.10 |
