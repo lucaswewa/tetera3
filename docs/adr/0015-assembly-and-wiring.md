@@ -101,6 +101,7 @@ It is logged as an error, and its `Slot` says why. The server serves on: it show
   | `[log] filter` | `info` | As `RUST_LOG` says it. `RUST_LOG` is read over it. |
   | `[log] file` | true | Whether to log to the data root's `logs` too |
   | `[devices] stage`, `objective`, `illumination`, `camera` | none | The kind that fills each role, as `sim-camera` |
+  | `[web] root` | `web\dist`, from the folder the server runs in | The built app's folder, served at `/` |
 
 - **A device's own settings aren't in the file.** They are kept in the settings store, where the app's panels write them.
 - **The data root holds a folder for each crate:**
@@ -114,7 +115,7 @@ It is logged as an error, and its `Slot` says why. The server serves on: it show
   | `cache\kernels` | `tetera-compute` |
 
   The server names them (`config::Folders`), so no two crates take the same one.
-- **`configs/simulated.toml` names the simulated stage and camera.**
+- **`configs/simulated.toml` names the simulated stage and camera,** and the app's folder, `..\web\dist`.
 
 ### The command line
 
@@ -137,6 +138,23 @@ It is logged as an error, and its `Slot` says why. The server serves on: it show
 - **A run's log entries are records of the target `tetera::run`,** with their job and workflow.
 - **`--emit-api` logs warnings and errors alone,** to standard error.
 
+### The app, on the API's origin
+
+- **The server serves the built app,** as OpenFlexure's serves its app on its port: at Checkpoint A the app is at `http://127.0.0.1:5000/`, and it reaches the API without crossing origins. Vite's dev server, on 5080, still proxies to the server for development. The routes are Tetera's (its ADR-0036), in the server's `web` module:
+  - `/` and `/index.html` answer the page, with `Cache-Control: no-cache`, so a new build is seen at once;
+  - `/assets/{*path}` answers the build's other files, with `Cache-Control: max-age=31536000, immutable`, as each name holds a hash of what it holds;
+  - GET and HEAD alone, each file's type from its extension, with `X-Content-Type-Options: nosniff`. Nothing lists a folder.
+- **These three routes are all the app needs.** Vite puts everything but `index.html` under `assets/`, and the app has no public folder; P1.11's router routes by hash. teta-wot answers none of them, and a Thing named `assets` is refused at start, so none hides a Thing. A route a crate adds must not be `/`, `/index.html` or under `/assets/`.
+- **A path that could leave the folder is refused before the disk is asked,** read from the request's own URI, not the router's decoded capture. Windows asks for more than Tetera's Linux did. These are refused:
+  - a part that is empty, begins with a dot, as `..` does, or ends with a dot or a space, which Windows drops;
+  - a backslash, which Windows reads as a separator, and a colon, which it reads as a drive or a stream;
+  - a name Windows keeps for a device, as `CON` or `COM3`, with or without an extension: opening it would open the device, and the stage's controller may be on a COM port;
+  - anything percent-encoded or beyond ASCII, as Vite's names never are.
+
+  What is left is resolved, junctions and links and all, and must still be inside the folder. Each refusal is a 404, as a missing file is.
+- **The folder is `[web] root`,** from the file's folder. None named, it is `web\dist` in the folder the server runs in, where `npm run build` puts it when run from the repository's root.
+- **Without a build there, the server serves the API alone,** and logs a warning saying why, and what to run. Tetera refused to start. Here, the app is built apart from the server, and most phases never build it.
+
 ### The app's types
 
 - **`--emit-api` assembles the instrument as serving would,** from the configuration, but with a data root of its own in the temporary folder, removed after. It writes teta-wot's OpenAPI document of the Things, as pretty JSON. The document depends only on the code and the devices configured, so it is the same each time, on every computer.
@@ -158,10 +176,11 @@ It is logged as an error, and its `Slot` says why. The server serves on: it show
 
 - **Each M1 phase fills its crate and touches nothing else.** A phase that needs a new entry point, or a new service in the host, asks the orchestrator. The server is P1.00's, and the `Host` is P1.09's from wave 1. P1.09 may add to the host, and keeps what the server calls.
 - **The simulated configuration logs two errors at start** until P1.01 and P1.13 register `sim-stage` and `sim-camera`.
-- **The `samples` feature isn't built by the gates,** which build the default features. P1.29 runs `cargo test -p tetera-server --features samples`.
+- **`gate pr` builds the server with its `samples` feature,** in a step of its own: clippy, and the server's tests with the samples installed, so a sample can't break the server unseen. `gate quick` and `gate pr`'s other steps build the default features alone.
 - **The app's types follow the devices configured.** A device Thing whose device fails at start is missing from the document, and from the types made from it.
-- **`/docs` loads Swagger UI's assets from jsDelivr,** as teta-wot does by default. Offline, its page doesn't load. teta-wot's `docs-offline` feature compiles them in.
-- **A crate that needs a device's own type can't get it from the host.** The host holds each device as the HAL's trait. P1.25's simulation Thing needs the simulators' own handles, so it needs a way to them.
+- **`/docs` and `/redoc` load everything from the server,** without the internet. teta-wot's `docs-offline` feature, turned on in the workspace's dependency, compiles Swagger UI 5.33.0 and ReDoc 2.5.4 into the server: about 2.9 MB. Their licences and the notices of what they bundle are in `THIRD_PARTY_NOTICES.md` and `licenses/`.
+- **The app served is whatever `npm run build` last made.** The server doesn't build it, and a build left from an older branch is served as it is.
+- **A crate that needs a device's own type downcasts it.** The host holds each device as the HAL's trait. P0.14 adds `as_any(&self) -> Option<&dyn Any>` to the HAL's device traits, `None` unless a device says otherwise, so a crate that knows a device's kind, as P1.25's simulation Thing or P1.13's camera reaching the simulated stage, can reach its own type.
 
 ## Alternatives considered
 
@@ -171,3 +190,6 @@ It is logged as an error, and its `Slot` says why. The server serves on: it show
 - **A device that can't be made failing the start.** A server that won't start can't show what is wrong, and through wave 1 it wouldn't start at all.
 - **The API's description written by hand,** which drifts; or made in a build script, which would build the server inside the app's build.
 - **`--emit-api` without the configuration,** as Tetera's `--openapi` was. The Things now follow the devices configured, so it would miss them.
+- **The server refusing to start without the app's build,** as Tetera's did. Most phases never build the app, and the orchestrator decided the server serves the API alone, and says so.
+- **A static-files crate for the app,** such as tower-http's `ServeDir`. It is a new crate, and it would need Windows' own refusals added all the same; the routes here are three, and each refusal is tested.
+- **The docs' assets from jsDelivr,** teta-wot's default. The laptop may have no internet in the lab, and the pages would then be blank.
