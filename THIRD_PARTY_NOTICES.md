@@ -12,6 +12,17 @@ As the IJG licence asks:
 
 Tetera3's binaries use the TurboJPEG API, so the Modified BSD licence's text, in `licenses/libjpeg-turbo/LICENSE.md`, goes with them too.
 
+## Zstandard
+
+From P1.07, the dataset store compresses its frames with Zstandard, which the `zstd-sys` crate builds from source and links into Tetera3, as `turbojpeg-sys` does libjpeg-turbo. libzstd is under the BSD licence or the GPL-2.0, as its user chooses, and Tetera3 takes the BSD licence. Its decoders for legacy formats, which the `zstd` crate builds in by default, are under the 2-clause BSD licence. Each asks for its notice to go with the binaries. Both texts are in [licenses/zstd](licenses/zstd/), from `zstd-sys` 2.2.0+zstd.1.6.0, byte for byte:
+
+| File | From | Copyright | SHA-256 |
+|---|---|---|---|
+| `LICENSE` | `zstd/LICENSE` | Meta Platforms, Inc. and affiliates | `7055266497633c9025b777c78eb7235af13922117480ed5c674677adc381c9d8` |
+| `LICENSE.BSD-2-Clause` | `LICENSE.BSD-2-Clause`, for `zstd/lib/legacy/` | Yann Collet, 2013–2016 | `982cd76c8a6b5c597aa999be672c4f16b953eb6d074fe29c0a931d7aae2c8fc2` |
+
+SQLite, which `libsqlite3-sys` builds in for the store's index, is in the public domain and asks for nothing.
+
 ## Swagger UI 5.33.0
 
 From P1.00, the server's API pages, `/docs` and `/redoc`, load Swagger UI and ReDoc from the server itself, not from jsDelivr, so that they work without the internet: teta-wot's `docs-offline` feature compiles its copies of them into Tetera3's binaries. `cargo deny` sees only teta-wot's own licence, MIT, so their licences are said here. Each file in [licenses/swagger-ui](licenses/swagger-ui/) and [licenses/redoc](licenses/redoc/) is teta-wot's copy at `v0.2.0`, from `crates/teta-wot-http/assets/`, byte for byte, with the SHA-256 teta-wot's own `THIRD_PARTY_NOTICES.md` gives it.

@@ -86,8 +86,9 @@ toml = { version = "1.2.1", default-features = false, features = ["parse", "serd
 rusqlite = { version = "0.42.0", features = ["bundled"] }
 # Datasets in OME-Zarr v3, compressed with zstd.
 zarrs = { version = "0.23.14", default-features = false, features = ["filesystem", "zstd"] }
-# CUDA, loaded at run time, so the workspace builds without the toolkit. P1.03 confirms
-# the bindings' version against the laptop's CUDA 13.5.
+# CUDA, loaded at run time, so the workspace builds without the toolkit. P1.03 found the
+# `cuda-13030` bindings work with the laptop's 13.5 driver and NVRTC 13.5; they can move to
+# 13.5's when cudarc has them.
 cudarc = { version = "0.19.10", default-features = false, features = ["std", "cuda-13030", "dynamic-loading", "driver", "nvrtc"] }
 libloading = "0.9.0"
 # libjpeg-turbo, built from source with its SIMD code: it needs CMake and NASM.
