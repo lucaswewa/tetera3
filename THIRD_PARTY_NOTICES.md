@@ -4,7 +4,14 @@ Tetera3 is under the MIT licence ([LICENSE](LICENSE)). Its Rust dependencies' li
 
 ## libjpeg-turbo
 
-From P1.05, Tetera3 encodes JPEG with libjpeg-turbo, which the `turbojpeg-sys` crate builds from source and links into Tetera3, as in Tetera. libjpeg-turbo is under three permissive licences: the IJG licence, the Modified (3-clause) BSD licence, and, for its SIMD code, the zlib licence. Their full texts, and the project's own summary of how to comply, are in [licenses/libjpeg-turbo](licenses/libjpeg-turbo/): `LICENSE.md` and `README.ijg`. The owner allowed the IJG licence for `turbojpeg-sys` alone on 2026-12-21.
+From P1.05, Tetera3 encodes JPEG with libjpeg-turbo, which the `turbojpeg-sys` crate builds from source and links into Tetera3, as in Tetera. libjpeg-turbo is under three permissive licences: the IJG licence, the Modified (3-clause) BSD licence, and, for its SIMD code, the zlib licence. Their full texts, and the project's own summary of how to comply, are in [licenses/libjpeg-turbo](licenses/libjpeg-turbo/), from libjpeg-turbo 3.1.0 as `turbojpeg-sys` 1.2.0 vendors it, byte for byte:
+
+| File | From | SHA-256 |
+|---|---|---|
+| `LICENSE.md` | `libjpeg-turbo/LICENSE.md` | `96f5b328adbb78eeaaec6980d73fd558cb1e4d62560ed615646bc3cf5e532430` |
+| `README.ijg` | `libjpeg-turbo/README.ijg` | `75815e3bf6484201a3c3d17a1bbf10f2e8e3237f84df10a2357ea896db2a81d6` |
+
+The owner allowed the IJG licence for `turbojpeg-sys` alone on 2026-12-21.
 
 As the IJG licence asks:
 

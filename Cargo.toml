@@ -91,7 +91,8 @@ zarrs = { version = "0.23.14", default-features = false, features = ["filesystem
 # 13.5's when cudarc has them.
 cudarc = { version = "0.19.10", default-features = false, features = ["std", "cuda-13030", "dynamic-loading", "driver", "nvrtc"] }
 libloading = "0.9.0"
-# libjpeg-turbo, built from source with its SIMD code: it needs CMake and NASM.
+# libjpeg-turbo 3.1.0, built from source with its SIMD code (ADR-0018). It needs CMake, found
+# through `CMAKE` or the path, and NASM on the path; `cargo xtask doctor` says what's missing.
 turbojpeg = { version = "1.5.1", default-features = false, features = ["cmake", "require-simd"] }
 # Tetera's HTTP interface, not on crates.io. Only the `tetera-api-*` crates and the
 # server may depend on it (xtask/layers.toml). `docs-offline` compiles in Swagger UI and
@@ -122,10 +123,14 @@ unused_workspace_dependencies = "allow"
 [profile.dev.package."*"]
 opt-level = 2
 
-# So are the simulators: they render every frame the tests and the dev server serve, and
-# P1.13's tests took 14 s unoptimised.
+# So are the simulators and the imaging algorithms: they work on every frame the tests and
+# the dev server serve. P1.13's tests took 14 s unoptimised, and P1.14's nodes and the
+# preview run P1.04's algorithms.
 [profile.dev.package.tetera-sim-sample]
 opt-level = 2
 
 [profile.dev.package.tetera-sim-camera]
+opt-level = 2
+
+[profile.dev.package.tetera-imaging]
 opt-level = 2

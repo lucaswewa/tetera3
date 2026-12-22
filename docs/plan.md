@@ -353,7 +353,7 @@ graph LR
 | P1.12 | Server-described panels in the app | `web/src/server-ui` | P1.00 | M | 1 | L |
 | P1.13 | The simulated camera, on the CPU | `tetera-sim-camera` | P1.02 | L | 2 | L |
 | P1.14 | Stock nodes, on the CPU and the GPU | `tetera-nodes-stock`, `tetera-compute/src/kernels/stock/` | P1.03, P1.04, P1.05, P1.08 | L | 3 | L |
-| P1.15 | The frame bus, preview and the capture buffer | `tetera-acquire` | P1.08 | L | 3 | L |
+| P1.15 | The frame bus, preview and the capture buffer | `tetera-acquire` | P1.04, P1.08 | L | 3 | L |
 | P1.16 | The Rust client and the test kit | `tetera-client`, `tetera-testkit` | P1.00 | M | 1 | L |
 | P1.17 | Device Things | `tetera-api-devices` | P1.09 | M | 2 | L |
 | P1.18 | System Things | `tetera-api-system` | P1.06, P1.09 | L | 2 | L |
