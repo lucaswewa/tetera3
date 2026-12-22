@@ -6,7 +6,7 @@
 
 ## Context
 
-The HAL has one trait for each kind of device (plan §4.3). It was split by kind into two phases that run at once: P0.08 has the camera, and P0.08b the stage, the light and the objective turret. Both follow the rules ADR-0008 records, which P0.08 made precise for both halves:
+The HAL has one trait for each kind of device (plan §4.3). It was split by kind into two phases that run at once: P0.08 has the camera, and P0.08b the stage, the light and the objective turret. Both follow the rules [ADR-0008](0008-the-hardware-abstraction-layer-its-shared-rules-and-the-camera.md) records, which P0.08 made precise for both halves:
 
 - methods that start work return at once; `wait(timeout, cancel)` blocks until it has ended and gives the device's state then, at once if nothing is under way, `Timeout` past `timeout` on the device's own clock, and `Cancelled` once `cancel` is;
 - a setting the capabilities refuse is `InvalidArgument` and changes nothing; "not now" is `Busy`; a fault, or a device that has gone, is `Hardware` for every call that needs it, while its capabilities and last configuration still read;
