@@ -1,11 +1,14 @@
-//! Settings through a store: a migration from each older version, typed values, one value
-//! set at a time, and every way a read or a write is refused.
+//! Settings through a store: a migration from each older version, typed values and values
+//! checked against a schema alone, one value set at a time, and every way a read or a write
+//! is refused.
 
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use tetera_core::{Error, ErrorKind};
-use tetera_ui_api::{MemorySettings, OwnerId, Settings, SettingsStore, Stored, Values};
+use tetera_ui_api::{
+    MemorySettings, OwnerId, Settings, SettingsSchema, SettingsStore, Stored, Values,
+};
 
 /// A camera's settings at version 3.
 ///
@@ -270,4 +273,109 @@ fn settings_given_as_a_schema_alone_check_names_and_drop_what_they_dont_know() {
         json!({"speed": 2.0, "note": "by hand"})
     );
     assert!(settings.set(&store, &owner, "other", json!(1)).is_err());
+}
+
+/// Settings given as a JSON Schema alone, as an extension written in Python gives them.
+fn scan() -> Settings {
+    let schema = SettingsSchema::new(
+        1,
+        json!({
+            "type": "object",
+            "properties": {
+                "speed": {"type": "number", "exclusiveMinimum": 0, "maximum": 10},
+                "axes": {"type": "array", "items": {"enum": ["x", "y", "z"]}, "uniqueItems": true},
+                "note": {},
+            },
+            "required": ["speed"],
+        }),
+        json!({"speed": 1.0, "axes": ["x", "y"]}),
+    )
+    .unwrap();
+    Settings::new(schema)
+}
+
+#[test]
+fn settings_given_as_a_schema_alone_have_their_values_checked_against_it() {
+    let store = MemorySettings::new();
+    let owner = OwnerId::new("wf.scan").unwrap();
+    let values = |v: Value| v.as_object().unwrap().clone();
+    let settings = scan();
+    settings.check(&Values::new()).expect("the defaults pass");
+    let good = json!({"speed": 2.5, "axes": ["z"], "note": [1, "a"]});
+    settings.write(&store, &owner, values(good)).unwrap();
+    let kept = store.load(&owner).unwrap();
+
+    let refused = [
+        (
+            json!({"speed": "fast"}),
+            "the values have 1 problem: /speed: it is a string, not a number",
+        ),
+        (
+            json!({"speed": 0}),
+            "the values have 1 problem: /speed: it is 0, and must be more than 0",
+        ),
+        (
+            json!({"speed": 11, "axes": ["x", "w", "x"]}),
+            "the values have 3 problems: /speed: it is 11, more than its most, 10; \
+             /axes/1: it is \"w\", not `\"x\"`, `\"y\"` or `\"z\"`; /axes: it has an item twice",
+        ),
+    ];
+    for (given, why) in refused {
+        let err = settings.check(&values(given.clone())).unwrap_err();
+        assert_eq!(
+            (err.kind(), err.message()),
+            (ErrorKind::InvalidArgument, why)
+        );
+        let written = settings.write(&store, &owner, values(given)).unwrap_err();
+        assert_eq!(
+            written.to_string(),
+            format!("writing wf.scan's settings: {why}")
+        );
+    }
+    let set = settings
+        .set(&store, &owner, "speed", json!(-1))
+        .unwrap_err();
+    assert_eq!(
+        (set.kind(), set.message()),
+        (
+            ErrorKind::InvalidArgument,
+            "the values have 1 problem: /speed: it is -1, and must be more than 0"
+        )
+    );
+    assert_eq!(store.load(&owner).unwrap(), kept, "nothing refused is kept");
+}
+
+#[test]
+fn a_schema_outside_the_subset_and_defaults_it_refuses_are_the_owners_mistake() {
+    let values = |v: Value| v.as_object().unwrap().clone();
+    let given = |schema, defaults| Settings::new(SettingsSchema::new(1, schema, defaults).unwrap());
+    // Broken on purpose: a keyword the check doesn't support, and a default of the wrong type.
+    let patterned = given(
+        json!({"type": "object", "properties": {"name": {"type": "string", "pattern": "^a"}}}),
+        json!({"name": "a"}),
+    );
+    let wrong = given(
+        json!({"type": "object", "properties": {"speed": {"type": "number"}}}),
+        json!({"speed": "fast"}),
+    );
+    let unchecked = "the settings' schema can't be checked: `pattern` at `#/properties/name` is \
+                     outside the subset of JSON Schema this check supports";
+    let cases = [
+        (&patterned, json!({"name": "b"}), unchecked),
+        // Refused whole, so not even a value the rest of it would take passes.
+        (&patterned, json!({}), unchecked),
+        (
+            &wrong,
+            json!({"speed": 2.0}),
+            "the settings' defaults fail their own schema: /speed: it is a string, not a number",
+        ),
+    ];
+    for (settings, given, why) in cases {
+        let err = settings.check(&values(given.clone())).unwrap_err();
+        assert_eq!(
+            (err.kind(), err.message()),
+            (ErrorKind::Internal, why),
+            "{given}"
+        );
+    }
 }

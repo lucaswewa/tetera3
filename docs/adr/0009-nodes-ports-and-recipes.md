@@ -3,6 +3,7 @@
 - **Status:** Accepted
 - **Date:** 2026-12-21
 - **Phase:** P0.09
+- **Amended:** 2026-12-22, by P0.14. The validator moved from this crate into `tetera-core`, as `tetera_core::schema`, so that settings given as a schema alone are checked with it too ([ADR-0011](0011-server-described-ui-and-settings.md))
 
 ## Context
 
@@ -30,14 +31,14 @@ Tetera's pipeline (its ADR-0012) held up through five milestones: descriptors wi
 - **`Node` and `Step`:** a node is prepared once with its parameters into a step, which runs on one set of inputs after another, with a `Context` that gives the GPU, if any, and a cancellation token. Preparing does nothing slow, because a recipe's check prepares every node; a step sets up anything costly on its first run.
 - **Recipes** are JSON: a name, inputs and their types, nodes with an id in the recipe, the node and the versions they take (a Cargo-style range, the newest when left out), their parameters and what feeds each input, and outputs. A reference is an input's name, or `node.port`. Keys given twice are refused. The schema is made by `schemars`, checked in at `crates/tetera-node-api/schema/recipe.schema.json`, and a test fails when it is stale.
 - **The check** belongs to the contract, not the engine, so that the engine, the API and the app's editor agree on what a valid recipe is. `check(recipe, catalog, target)` finds the nodes in a `Catalog`, for a `Target` that says whether there is a GPU and whether the run is live. It gives either every problem, each with a `ProblemKind`, its JSON Pointer into the recipe and a message in words, or the nodes prepared in the order they run, each input's source and every value's type. Each problem is said once: what a broken node feeds isn't reported again.
-- **Parameters are checked against their node's schema** by the crate's own validator, so each problem is placed at its JSON path, such as `/nodes/2/parameters/levels/0/black`. The node's own reading is the last word, and it places its own problems with `wrong_at`. The owner chose our own validator over a new dependency, on 2026-12-21.
+- **Parameters are checked against their node's schema** by our own validator, so each problem is placed at its JSON path, such as `/nodes/2/parameters/levels/0/black`. The node's own reading is the last word, and it places its own problems with `wrong_at`. The owner chose our own validator over a new dependency, on 2026-12-21. It was this crate's until P0.14 moved it into `tetera-core`, as `tetera_core::schema`, where `tetera-ui-api` checks settings with it too (ADR-0011): the two contracts share it and still depend on none of each other.
 - **The validator checks a subset of JSON Schema's draft 2020-12,** what `schemars` writes for Rust types, and refuses the rest:
   - **checked:** `$ref` to `#` and a JSON Pointer within the schema; `type`; `enum` and `const`; `minimum`, `maximum`, `exclusiveMinimum` and `exclusiveMaximum`; `minLength` and `maxLength`, in characters; `items`, `prefixItems`, `minItems`, `maxItems` and `uniqueItems`; `required`, `properties` and `additionalProperties`; `allOf`, `anyOf`, `oneOf` and `not`; and the schemas `true` and `false`;
   - **read as annotations,** which constrain nothing: `$schema`, `$defs`, `$comment`, `title`, `description`, `default`, `examples`, `deprecated`, `readOnly`, `writeOnly`, and `format`, which the draft reads as an annotation too;
   - **refused:** every other keyword, such as `pattern`, `multipleOf`, `if`, `unevaluatedProperties` or `$id`; a keyword whose value has the wrong shape; and a `$ref` that leads outside the schema or nowhere. `Descriptor::check` refuses a node whose schema has any of these, and the recipe check reports it as a problem with the node's parameters, so no schema passes checked in part;
   - **an integer** is one JSON writes without a fraction or an exponent, as serde reads one.
 
-  It is revisited at M2, when extensions bring schemas written by hand.
+  It is revisited at M2, when extensions bring schemas written by hand, for their nodes and their settings.
 
 ## Consequences
 
