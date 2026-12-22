@@ -12,7 +12,9 @@
 //! for port 0 can read where it is.
 //!
 //! With `--emit-api <FILE>` it writes the OpenAPI document instead, and exits without
-//! serving: the app's types are made from it (`npm run gen` in `web/`).
+//! serving: the app's types are made from it (`npm run gen` in `web/`). It assembles the
+//! instrument on the CPU alone, whatever the machine has, as nothing in the document needs a
+//! GPU.
 //!
 //! Exit codes: 0 when it stopped as asked; 1 when it failed; 2 when the command line or the
 //! configuration won't do.
@@ -32,6 +34,7 @@ use std::process::ExitCode;
 use std::sync::Arc;
 use std::task::Poll;
 use tetera_api_system::Logs;
+use tetera_compute::Compute;
 use tetera_ext_api::core::{Clock, Error, Result, SystemClock};
 use tokio::net::TcpListener;
 
@@ -240,9 +243,10 @@ fn write(out: &Path, text: &str) -> Result<()> {
 }
 
 /// The OpenAPI document `/openapi.json` serves for the instrument `config` describes, made
-/// without serving, as pretty JSON. The instrument is assembled as for serving, with a data
-/// root of its own in the temporary folder, removed after: so the document is the same each
-/// time, and on every computer. The routes merged in beside the Things aren't in it.
+/// without serving, as pretty JSON. The instrument is assembled as for serving, but on the
+/// CPU alone ([`emit_compute`]) and with a data root of its own in the temporary folder,
+/// removed after: so the document is the same each time, and on every computer, and making
+/// it never starts CUDA. The routes merged in beside the Things aren't in it.
 pub fn openapi(config: &Config) -> Result<String> {
     let scratch =
         Scratch::new(std::env::temp_dir().join(format!("tetera-emit-api-{}", std::process::id())))?;
@@ -254,7 +258,8 @@ pub fn openapi(config: &Config) -> Result<String> {
         .map_err(|e| Error::internal(format!("the runtime won't start: {e}")))?;
     let _entered = runtime.enter();
     let clock: Arc<dyn Clock> = Arc::new(SystemClock::new());
-    let host = assembly::host(&config, &config.folders(), clock, Arc::new(Logs::new(None)))?;
+    let logs = Arc::new(Logs::new(None));
+    let host = assembly::host_with(&config, &config.folders(), clock, logs, emit_compute)?;
     let server = assembly::server(assembly::things(&host), None)?;
     let document = teta_wot::server::openapi(server.runtime(), &assembly::http_options());
     let text = serde_json::to_string_pretty(&document)
@@ -262,6 +267,12 @@ pub fn openapi(config: &Config) -> Result<String> {
     drop(server);
     drop(host);
     Ok(text + "\n")
+}
+
+/// The compute backend the OpenAPI document is made on: the CPU alone, whatever the machine
+/// has or `TETERA_FORCE_CPU` says, with no folder for kernels, as it compiles none.
+fn emit_compute(_kernels: &Path) -> Result<Compute> {
+    Compute::cpu_only()
 }
 
 /// A folder of its own, made empty, and removed when it drops.
@@ -285,6 +296,14 @@ impl Drop for Scratch {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_document_is_made_on_the_cpu_alone_whatever_the_machine_has() {
+        // Not `detect`'s CPU, which says whether TETERA_FORCE_CPU asked for it, nor CUDA.
+        let compute = emit_compute(Path::new("kernels")).unwrap();
+        assert_eq!(compute.kind(), tetera_compute::BackendKind::Cpu);
+        assert_eq!(compute.why(), "the CPU, as asked for alone");
+    }
 
     #[test]
     fn the_command_lines_port_is_read_over_the_configurations() {

@@ -21,7 +21,7 @@ Tetera's server assembled its instrument in one crate, `tetera-api`, whose `buil
 
 Each crate has one entry point of a fixed signature. P1.00 wrote each as a stub, so the server calls them all from the start of M1.
 
-- **A provider registers:** `pub fn register(r: &mut Registrar) -> tetera_core::Result<()>`. These are `tetera-sim-stage`, `tetera-sim-camera`, `tetera-nodes-stock` and `tetera-wf-capture`, and the samples `ext-invert` and `ext-spiral-scan`.
+- **A provider registers:** `pub fn register(r: &mut Registrar) -> tetera_core::Result<()>`. These are `tetera-sim-stage`, `tetera-sim-camera`, `tetera-pipeline` for its glue nodes (as the extension `tetera.pipeline`, before the stock nodes), `tetera-nodes-stock` and `tetera-wf-capture`, and the samples `ext-invert` and `ext-spiral-scan`.
   - The server installs each as an extension: `extension::from_fn(About::new(id, name, version), register)`.
   - Its ID is `tetera.<crate>` without the crate's `tetera-`, as `tetera.sim-camera`. The samples' are `org.tetera.samples.invert` and `org.tetera.samples.spiral-scan`, as Tetera's were.
   - Its version is the server's.
@@ -168,7 +168,7 @@ It is logged as an error, and its `Slot` says why. The server serves on: it show
 
 ### The app's types
 
-- **`--emit-api` assembles the instrument as serving would,** from the configuration, but with a data root of its own in the temporary folder, removed after. It writes teta-wot's OpenAPI document of the Things, with the paths served, as pretty JSON. The document depends only on the code and the devices configured, so it is the same each time, on every computer.
+- **`--emit-api` assembles the instrument as serving would,** from the configuration, but on the CPU alone, whatever the machine has, and with a data root of its own in the temporary folder, removed after. It writes teta-wot's OpenAPI document of the Things, with the paths served, as pretty JSON. The document depends only on the code and the devices configured, so it is the same each time, on every computer.
 - **`npm run gen` in `web/`:**
   1. runs `tetera-server --config ../configs/simulated.toml --emit-api src/api/generated/openapi.json`;
   2. makes `schema.d.ts` from it with `openapi-typescript`;

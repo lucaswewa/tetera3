@@ -1,10 +1,11 @@
 //! The assembly (ADR-0015): every crate's entry point, called in order, once, at start.
 //!
 //! 1. A [`Registrar`], with every built-in extension installed: the device providers, the
-//!    nodes, the workflows, and the samples when the server is built with `samples`. One
-//!    that is refused stops the server.
+//!    pipeline's glue nodes and the stock nodes, the workflows, and the samples when the
+//!    server is built with `samples`. One that is refused stops the server.
 //! 2. The settings store, `tetera_api_system::settings`, and the compute backend,
-//!    `tetera_compute::Compute::detect`.
+//!    `tetera_compute::Compute::detect`, or the CPU alone as the OpenAPI document is made
+//!    ([`host_with`]).
 //! 3. The devices the configuration names, in [`Role::ORDER`], each from its provider with
 //!    its settings from the store. One that can't be made leaves its role empty: it is
 //!    logged as an error, and its [`Slot`] says why.
@@ -22,6 +23,7 @@ use crate::config::{self, Config, Folders};
 use crate::logging::TracingLog;
 use crate::web::{self, WebRoot};
 use std::collections::BTreeMap;
+use std::path::Path;
 use std::sync::Arc;
 use teta_wot::server::{HttpOptions, ThingServer};
 use tetera_acquire::Acquisition;
@@ -51,7 +53,8 @@ pub struct Builtin {
 }
 
 /// The extensions built into the server, in the order they are installed: the device
-/// providers, the nodes and the workflows; then the samples, if it is built with them.
+/// providers, the pipeline's glue nodes, the stock nodes and the workflows; then the
+/// samples, if it is built with them.
 pub fn builtins() -> Vec<Builtin> {
     let first_party = [
         Builtin {
@@ -63,6 +66,11 @@ pub fn builtins() -> Vec<Builtin> {
             id: "tetera.sim-camera",
             name: "The simulated camera",
             register: tetera_sim_camera::register,
+        },
+        Builtin {
+            id: "tetera.pipeline",
+            name: "The pipeline's glue nodes",
+            register: tetera_pipeline::register,
         },
         Builtin {
             id: "tetera.nodes-stock",
@@ -175,12 +183,24 @@ fn device(
 }
 
 /// The host of the instrument `config` describes, its files in `folders`, its time from
-/// `clock`, with `logs` among its services.
+/// `clock`, with `logs` among its services, on the compute backend this machine has.
 pub fn host(
     config: &Config,
     folders: &Folders,
     clock: Arc<dyn Clock>,
     logs: Arc<Logs>,
+) -> Result<Host> {
+    host_with(config, folders, clock, logs, Compute::detect)
+}
+
+/// [`host`], its compute backend made by `compute` from the folder its kernels are kept in:
+/// [`Compute::detect`] to serve, or the CPU alone to make the OpenAPI document.
+pub fn host_with(
+    config: &Config,
+    folders: &Folders,
+    clock: Arc<dyn Clock>,
+    logs: Arc<Logs>,
+    compute: impl FnOnce(&Path) -> Result<Compute>,
 ) -> Result<Host> {
     std::fs::create_dir_all(&folders.root).map_err(|e| {
         Error::internal(format!(
@@ -197,7 +217,7 @@ pub fn host(
         "the extensions were installed"
     );
     let settings = tetera_api_system::settings(&folders.settings)?;
-    let compute = Arc::new(Compute::detect(&folders.kernels)?);
+    let compute = Arc::new(compute(&folders.kernels)?);
     tracing::info!(backend = %compute.kind(), why = compute.why(), "the compute backend");
     let (made, slots) = devices(&registrar, &config.devices, &*settings, &clock);
     let jobs = tetera_jobs::open(&folders.jobs, clock.clone())?;
@@ -296,15 +316,27 @@ mod tests {
         let named: Vec<_> = builtins.iter().map(|b| b.id.to_owned()).collect();
         assert_eq!(ids, named);
         assert_eq!(
-            &named[..4],
+            &named[..5],
             [
                 "tetera.sim-stage",
                 "tetera.sim-camera",
+                "tetera.pipeline",
                 "tetera.nodes-stock",
                 "tetera.wf-capture"
             ]
         );
-        assert_eq!(named.len(), if cfg!(feature = "samples") { 6 } else { 4 });
+        assert_eq!(named.len(), if cfg!(feature = "samples") { 7 } else { 5 });
+    }
+
+    #[test]
+    fn the_pipelines_glue_nodes_are_installed_as_its_extension() {
+        let registrar = registrar(&builtins()).unwrap();
+        for id in ["tetera.crop", "tetera.statistics"] {
+            let node = registrar.nodes().find(id, None).unwrap();
+            let version = node.descriptor().version.clone();
+            let registered = registrar.nodes().get(id, &version).unwrap();
+            assert_eq!(registered.by, "tetera.pipeline", "{id}");
+        }
     }
 
     #[test]
