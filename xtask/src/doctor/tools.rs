@@ -14,55 +14,45 @@ const NASM: Of = Of("nasm", JPEG);
 const NODE: Of = Of("node", NOW);
 const GH: Of = Of("gh", NOW);
 const PYTHON: Of = Of("python", Need::From("M2"));
-/// The workload vswhere looks for: MSVC's x64 compiler.
-const VC_TOOLS: &str = "Microsoft.VisualStudio.Component.VC.Tools.x86.x64";
+/// The compiler cache, shared by the worktrees from M1 (plan §7.4).
+const LATER: Need = Need::From("M1");
+/// The tools that answer `--version`: the check, the program, and what to run without it.
+#[rustfmt::skip]
+const VERSIONED: [(Of, &str, &str); 5] = [
+    (Of("rustfmt", NOW), "rustfmt", "`rustup component add rustfmt`"),
+    (Of("clippy", NOW), "cargo-clippy", "`rustup component add clippy`"),
+    (Of("cargo-deny", NOW), "cargo-deny", "`cargo install cargo-deny --locked`"),
+    (Of("npm", NOW), "npm.cmd", "it comes with Node"),
+    (Of("sccache", LATER), "sccache", "`winget install Mozilla.sccache`, RUSTC_WRAPPER=sccache"),
+];
+/// vswhere's question: the newest Visual Studio with MSVC's x64 compiler, as `key: value`.
+const VSWHERE: &str = "-latest -products * \
+                       -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -format text";
 /// Where Visual Studio keeps its own CMake.
 const VS_CMAKE: &str = r"Common7\IDE\CommonExtensions\Microsoft\CMake\CMake\bin\cmake.exe";
 
 /// The tools' checks.
 pub fn checks(probe: &dyn Probe, root: &Path) -> Vec<Check> {
     let vs = visual_studio(probe);
-    let sccache = "`winget install Mozilla.sccache`, then set RUSTC_WRAPPER=sccache (plan §7.4)";
+    let [rustfmt, clippy, deny, npm, sccache] = VERSIONED.map(|(of, program, fix)| {
+        let missing = || of.missing(format!("`{program}` isn't on PATH: {fix}"));
+        let found = probe.run(program, &["--version"]);
+        found.map_or_else(missing, |v| of.ok(first_line(&v)))
+    });
+    let msvc = match &vs {
+        Some(vs) => MSVC.ok(format!("{}, {}", vs.name, vs.path.display())),
+        None => MSVC.missing("vswhere finds no Visual Studio with C++: install it, with C++"),
+    };
+    let python = match probe.run("python", &["--version"]) {
+        Some(v) if v.starts_with("Python 3") => PYTHON.ok(first_line(&v)),
+        _ => PYTHON.missing(
+            "no Python 3 on PATH (the Store's alias isn't one): `winget install Python.Python.3.13`",
+        ),
+    };
+    let (rust, cmake) = (rust(probe, root), cmake(probe, vs.as_ref()));
+    let (nasm, node, gh) = (nasm(probe), node(probe), gh(probe));
     vec![
-        rust(probe, root),
-        tool(
-            probe,
-            Of("rustfmt", NOW),
-            "rustfmt",
-            "`rustup component add rustfmt`",
-        ),
-        tool(
-            probe,
-            Of("clippy", NOW),
-            "cargo-clippy",
-            "`rustup component add clippy`",
-        ),
-        tool(
-            probe,
-            Of("cargo-deny", NOW),
-            "cargo-deny",
-            "`cargo install cargo-deny --locked`",
-        ),
-        match &vs {
-            Some(vs) => MSVC.ok(format!("{}, {}", vs.name, vs.path.display())),
-            None => MSVC.missing(
-                "vswhere finds no Visual Studio with C++: install Visual Studio 2026 with its \
-                 \"Desktop development with C++\"",
-            ),
-        },
-        cmake(probe, vs.as_ref()),
-        nasm(probe),
-        node(probe),
-        tool(probe, Of("npm", NOW), "npm.cmd", "it comes with Node"),
-        gh(probe),
-        tool(probe, Of("sccache", Need::From("M1")), "sccache", sccache),
-        match probe.run("python", &["--version"]) {
-            Some(v) if v.starts_with("Python 3") => PYTHON.ok(first_line(&v)),
-            _ => PYTHON.missing(
-                "no Python 3 on PATH, and Windows' Store alias doesn't count: \
-                 `winget install Python.Python.3.13`",
-            ),
-        },
+        rust, rustfmt, clippy, deny, msvc, cmake, nasm, node, npm, gh, sccache, python,
     ]
 }
 
@@ -78,55 +68,29 @@ pub struct VisualStudio {
 pub fn visual_studio(probe: &dyn Probe) -> Option<VisualStudio> {
     let installer = PathBuf::from(probe.env("ProgramFiles(x86)")?);
     let vswhere = installer.join(r"Microsoft Visual Studio\Installer\vswhere.exe");
-    let args = [
-        "-latest",
-        "-products",
-        "*",
-        "-requires",
-        VC_TOOLS,
-        "-format",
-        "text",
-    ];
+    let args: Vec<&str> = VSWHERE.split_whitespace().collect();
     let text = probe.run(&vswhere.to_string_lossy(), &args)?;
-    let field = |key: &str| {
-        let prefix = format!("{key}: ");
-        text.lines()
-            .find_map(|l| l.strip_prefix(&prefix).map(str::trim))
-    };
-    let name = field("displayName").unwrap_or("Visual Studio");
-    let version = field("catalog_productDisplayVersion").unwrap_or_default();
-    Some(VisualStudio {
-        path: field("installationPath")?.into(),
-        name: format!("{name} {version}"),
-    })
-}
-
-/// A tool that answers `--version`, and what to run when it isn't there.
-fn tool(probe: &dyn Probe, of: Of, program: &str, fix: &str) -> Check {
-    match probe.run(program, &["--version"]) {
-        Some(version) => of.ok(first_line(&version)),
-        None => of.missing(format!("`{program}` isn't on PATH: {fix}")),
-    }
+    let field = |key: &str| text.lines().find_map(|l| Some(l.strip_prefix(key)?.trim()));
+    let name = field("displayName:").unwrap_or("Visual Studio");
+    let version = field("catalog_productDisplayVersion:").unwrap_or_default();
+    let path = field("installationPath:")?.into();
+    let name = format!("{name} {version}");
+    Some(VisualStudio { path, name })
 }
 
 fn rust(probe: &dyn Probe, root: &Path) -> Check {
     let toolchain = probe.read(&root.join("rust-toolchain.toml"));
     let toolchain = toolchain.and_then(|text| text.parse::<toml::Table>().ok());
-    let pinned: Option<String> =
-        toolchain.and_then(|t| Some(t.get("toolchain")?.get("channel")?.as_str()?.into()));
+    let pinned = toolchain.and_then(|t| Some(t.get("toolchain")?.get("channel")?.clone()));
+    let pinned = pinned.as_ref().and_then(toml::Value::as_str);
     let Some(text) = probe.run("rustc", &["-vV"]) else {
         return RUST.missing("no rustc: `winget install Rustlang.Rustup`");
     };
-    let field = |key: &str| {
-        text.lines()
-            .find_map(|l| l.strip_prefix(key))
-            .map(str::trim)
-    };
-    let (release, host) = (
-        field("release:").unwrap_or("?"),
-        field("host:").unwrap_or("?"),
-    );
+    let field = |key: &str| text.lines().find_map(|l| Some(l.strip_prefix(key)?.trim()));
+    let release = field("release:").unwrap_or("?");
+    let host = field("host:").unwrap_or("?");
     let found = format!("{release}, {host}");
+    let msvc = "`rustup set default-host x86_64-pc-windows-msvc`";
     match pinned {
         None => RUST.warn(format!("{found}; rust-toolchain.toml pins nothing")),
         Some(pin) if release != pin && !release.starts_with(&format!("{pin}.")) => {
@@ -134,9 +98,7 @@ fn rust(probe: &dyn Probe, root: &Path) -> Check {
                 "{found}, but rust-toolchain.toml pins {pin}: `rustup toolchain install {pin}`"
             ))
         }
-        Some(_) if !host.ends_with("-windows-msvc") => RUST.warn(format!(
-            "{found}: `rustup set default-host x86_64-pc-windows-msvc`"
-        )),
+        Some(_) if !host.ends_with("-windows-msvc") => RUST.warn(format!("{found}: {msvc}")),
         Some(_) => RUST.ok(format!("{found}, as rust-toolchain.toml pins")),
     }
 }
@@ -152,14 +114,12 @@ fn cmake(probe: &dyn Probe, vs: Option<&VisualStudio>) -> Check {
         return CMAKE.ok(format!("{}, CMAKE={set}", first_line(&found)));
     }
     let exe = vs.map(|vs| vs.path.join(VS_CMAKE)).unwrap_or_default();
-    match version(&exe.to_string_lossy()) {
-        Some(found) => CMAKE.warn(format!(
-            "{}, Visual Studio's, isn't on PATH: set CMAKE={}",
-            first_line(&found),
-            exe.display()
-        )),
-        None => CMAKE.missing("add \"C++ CMake tools for Windows\" to Visual Studio"),
-    }
+    let Some(found) = version(&exe.to_string_lossy()) else {
+        return CMAKE.missing("add \"C++ CMake tools for Windows\" to Visual Studio");
+    };
+    let (found, exe) = (first_line(&found), exe.display());
+    let off_path = format!("{found}, Visual Studio's, isn't on PATH: set CMAKE={exe}");
+    CMAKE.warn(off_path)
 }
 
 fn nasm(probe: &dyn Probe) -> Check {
@@ -167,13 +127,13 @@ fn nasm(probe: &dyn Probe) -> Check {
         return NASM.ok(first_line(&version));
     }
     let folder = PathBuf::from(probe.env("ProgramFiles").unwrap_or_default()).join("NASM");
+    let installed = probe.exists(&folder.join("nasm.exe"));
     let folder = folder.display();
-    if probe.exists(&PathBuf::from(format!(r"{folder}\nasm.exe"))) {
-        NASM.warn(format!("installed, but not on PATH: add {folder} to PATH"))
+    let add = format!("add {folder} to PATH");
+    if installed {
+        NASM.warn(format!("installed, but not on PATH: {add}"))
     } else {
-        NASM.missing(format!(
-            "`winget install NASM.NASM`, then add {folder} to PATH"
-        ))
+        NASM.missing(format!("`winget install NASM.NASM`, then {add}"))
     }
 }
 
@@ -182,12 +142,8 @@ fn node(probe: &dyn Probe) -> Check {
         return NODE.missing("`winget install OpenJS.NodeJS.LTS`");
     };
     let version = first_line(&text);
-    let major = version
-        .trim_start_matches('v')
-        .split('.')
-        .next()
-        .unwrap_or_default();
-    match major.parse::<u32>() {
+    let major = version.trim_start_matches('v').split('.').next();
+    match major.unwrap_or_default().parse::<u32>() {
         Ok(major) if major >= 24 => NODE.ok(version),
         _ => NODE.warn(format!("{version}; the app needs 24 or newer")),
     }
@@ -197,14 +153,10 @@ fn gh(probe: &dyn Probe) -> Check {
     if probe.run("gh", &["--version"]).is_none() {
         return GH.missing("`winget install GitHub.cli`, then `gh auth login`");
     }
-    match probe.run("gh", &["auth", "status"]) {
-        Some(text) => {
-            let account = text.lines().find_map(|l| l.split_once("Logged in to "));
-            GH.ok(format!(
-                "signed in to {}",
-                account.map_or("github.com", |(_, a)| a.trim())
-            ))
-        }
-        None => GH.missing("not signed in: `gh auth login`"),
-    }
+    let Some(text) = probe.run("gh", &["auth", "status"]) else {
+        return GH.missing("not signed in: `gh auth login`");
+    };
+    let mut lines = text.lines();
+    let account = lines.find_map(|l| Some(l.split_once("Logged in to ")?.1.trim()));
+    GH.ok(format!("signed in to {}", account.unwrap_or("github.com")))
 }
