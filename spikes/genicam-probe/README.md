@@ -1,7 +1,8 @@
 # genicam-probe
 
-P0.05's spike: it loads pylon's and Vimba X's C libraries, turns their simulated cameras on,
-and measures what they offer, for the HAL's review and for the drivers' tests. What it found
+P0.05's spike: it loads pylon's and Vimba X's C libraries, checks that their simulated cameras
+are on, saying how to turn them on when they aren't, and measures what they offer, for the
+HAL's review and for the drivers' tests. What it found
 is in [docs/hardware/basler.md](../../docs/hardware/basler.md) and
 [docs/hardware/allied-vision.md](../../docs/hardware/allied-vision.md); how it was built, in
 [docs/notes/P0.05.md](../../docs/notes/P0.05.md).
