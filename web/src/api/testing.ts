@@ -1,0 +1,534 @@
+/**
+ * A fake teta-wot, for the client's tests (ADR-0022), after microscope's fake server: a `fetch`
+ * that answers from routes, server-sent event and MJPEG streams that a test writes to, ends or
+ * breaks, WebSockets that a test opens and closes, and Thing Descriptions written by teta-wot's
+ * own rules. The end-to-end tests hold its descriptions and answers to the service's.
+ */
+import { vi } from 'vitest'
+import type { Opener, SocketLike } from './client'
+import type { InvocationRecord, InvocationStatus } from './invocation'
+import type { DataSchema, Form, Link, ThingDescription } from './td'
+
+/** The fake service's origin. */
+export const ORIGIN = 'http://tetera.test'
+
+/** Its API's prefix, as the service's. */
+export const PREFIX = '/api/v1'
+
+/** Its API's root. */
+export const ROOT = `${ORIGIN}${PREFIX}/`
+
+/** A request the fake service received. */
+export interface Received {
+  readonly url: URL
+  readonly method: string
+  readonly headers: Headers
+  readonly body: string | undefined
+  readonly signal: AbortSignal | undefined
+}
+
+/** A route's answer: a function of the request, or a JSON value answered with a 200. */
+export type Route =
+  ((request: Received) => Response | Promise<Response>) | object | string | number | boolean | null
+
+/** A JSON answer. */
+export function json(body: unknown, status = 200): Response {
+  return new Response(body === undefined ? null : JSON.stringify(body), {
+    status,
+    headers: { 'Content-Type': 'application/json' },
+  })
+}
+
+/** A problem's answer, as teta-wot writes it. */
+export function problem(status: number, title: string, detail: string, type?: string): Response {
+  return new Response(JSON.stringify({ type: type ?? null, title, status, detail }), {
+    status,
+    headers: { 'Content-Type': 'application/problem+json' },
+  })
+}
+
+/**
+ * Lets fake time go by, a millisecond at a time, until `done` holds, and returns how long that
+ * took. Past `limit` it throws, so that a test says what never came, rather than timing out.
+ * For tests on Vitest's fake timers.
+ */
+export async function timeUntil(done: () => boolean, limit = 60_000): Promise<number> {
+  const start = performance.now()
+  while (!done()) {
+    if (performance.now() - start >= limit) throw new Error(`not within ${limit} ms`)
+    await vi.advanceTimersByTimeAsync(1)
+  }
+  return performance.now() - start
+}
+
+/** `answer`, unless `signal` aborts first: then its reason. */
+function abortable<T>(answer: T | Promise<T>, signal: AbortSignal | undefined): Promise<T> {
+  if (signal === undefined) return Promise.resolve(answer)
+  return new Promise<T>((resolve, reject) => {
+    const abort = () => reject(signal.reason)
+    signal.addEventListener('abort', abort, { once: true })
+    Promise.resolve(answer)
+      .then(resolve, reject)
+      .finally(() => signal.removeEventListener('abort', abort))
+  })
+}
+
+/** An answer that never comes: the service took the request and went quiet. */
+export function never(): Promise<Response> {
+  return new Promise<Response>(() => undefined)
+}
+
+/** A stream whose body a test writes, ends or breaks. */
+interface Breakable {
+  fail(reason?: unknown): void
+}
+
+/** The fake service. */
+export class FakeServer {
+  /** Every request, in order. */
+  readonly received: Received[] = []
+  /** The routes, by `METHOD /path`. */
+  readonly routes = new Map<string, Route>()
+  readonly #streams = new Set<Breakable>()
+  #down = false
+
+  constructor(routes: Record<string, Route> = {}) {
+    for (const [key, route] of Object.entries(routes)) this.routes.set(key, route)
+  }
+
+  /** The `fetch` that asks it. */
+  readonly fetch: typeof globalThis.fetch = async (input, init = {}) => {
+    const request: Received = {
+      url: new URL(String(input instanceof Request ? input.url : input)),
+      method: init.method ?? 'GET',
+      headers: new Headers(init.headers),
+      body: typeof init.body === 'string' ? init.body : undefined,
+      signal: init.signal ?? undefined,
+    }
+    this.received.push(request)
+    request.signal?.throwIfAborted()
+    if (this.#down) throw new TypeError('Failed to fetch')
+    const route = this.routes.get(`${request.method} ${request.url.pathname}`)
+    if (route === undefined) return json({ detail: 'Not Found' }, 404)
+    // As the page's fetch does, it gives up when its signal aborts, answered or not.
+    const answer =
+      typeof route === 'function' ? await abortable(route(request), request.signal) : json(route)
+    request.signal?.throwIfAborted()
+    return answer
+  }
+
+  /** Whether it is down: then no request has an answer. */
+  get down(): boolean {
+    return this.#down
+  }
+
+  /** Stops it, as a service that exits does: its streams break, and nothing answers. */
+  kill(): void {
+    this.#down = true
+    for (const stream of [...this.#streams]) stream.fail(new TypeError('network error'))
+  }
+
+  /** Starts it again. */
+  revive(): void {
+    this.#down = false
+  }
+
+  /** The requests for `key`, `METHOD /path`. */
+  requests(key: string): Received[] {
+    return this.received.filter((r) => `${r.method} ${r.url.pathname}` === key)
+  }
+
+  /** A stream of server-sent events in answer to `request`, which a test writes to. */
+  eventStream(request: Received): FakeEventStream {
+    return new FakeEventStream(request, this.#streams)
+  }
+
+  /** An MJPEG stream in answer to `request`, which a test writes frames to. */
+  mjpegStream(request: Received, boundary = 'frame'): FakeMjpegStream {
+    return new FakeMjpegStream(request, this.#streams, boundary)
+  }
+}
+
+/** A fake service answering from `routes`. */
+export function fakeServer(routes: Record<string, Route> = {}): FakeServer {
+  return new FakeServer(routes)
+}
+
+const encoder = new TextEncoder()
+
+/** A body a test writes, ends or breaks; broken too when its request is aborted. */
+class Body implements Breakable {
+  readonly stream: ReadableStream<Uint8Array>
+  #controller!: ReadableStreamDefaultController<Uint8Array>
+  #open = true
+  readonly #all: Set<Breakable>
+
+  constructor(request: Received, all: Set<Breakable>) {
+    this.#all = all
+    this.stream = new ReadableStream<Uint8Array>({
+      start: (controller) => {
+        this.#controller = controller
+      },
+      cancel: () => this.#finish(),
+    })
+    all.add(this)
+    request.signal?.addEventListener('abort', () => this.fail(request.signal?.reason), {
+      once: true,
+    })
+  }
+
+  /** Whether it is still open. */
+  get open(): boolean {
+    return this.#open
+  }
+
+  write(bytes: Uint8Array): void {
+    if (this.#open) this.#controller.enqueue(bytes)
+  }
+
+  /** Ends it, as a service that closes the stream does. */
+  end(): void {
+    if (!this.#open) return
+    this.#finish()
+    this.#controller.close()
+  }
+
+  /** Breaks it, as a connection that drops does. */
+  fail(reason: unknown = new TypeError('network error')): void {
+    if (!this.#open) return
+    this.#finish()
+    this.#controller.error(reason)
+  }
+
+  #finish(): void {
+    this.#open = false
+    this.#all.delete(this)
+  }
+}
+
+/** A stream of server-sent events. */
+export class FakeEventStream {
+  readonly response: Response
+  readonly #body: Body
+
+  constructor(request: Received, all: Set<Breakable>) {
+    this.#body = new Body(request, all)
+    this.response = new Response(this.#body.stream, {
+      headers: { 'Content-Type': 'text/event-stream' },
+    })
+  }
+
+  /** Whether it is still open. */
+  get open(): boolean {
+    return this.#body.open
+  }
+
+  /** Writes `text` as it is. */
+  raw(text: string): void {
+    this.#body.write(encoder.encode(text))
+  }
+
+  /** Writes an event: its data as JSON, named `event` if given, as teta-wot's Things' streams. */
+  send(data: unknown, event?: string, id?: string): void {
+    const lines = [
+      ...(event === undefined ? [] : [`event: ${event}`]),
+      `data: ${JSON.stringify(data)}`,
+      ...(id === undefined ? [] : [`id: ${id}`]),
+    ]
+    this.raw(`${lines.join('\n')}\n\n`)
+  }
+
+  /** Writes a keep-alive comment. */
+  keepAlive(): void {
+    this.raw(':\n\n')
+  }
+
+  end(): void {
+    this.#body.end()
+  }
+
+  fail(reason?: unknown): void {
+    this.#body.fail(reason)
+  }
+}
+
+/** A small JPEG: start of image, `n`, a stuffed 0xFF, then end of image. */
+export function jpeg(n: number): Uint8Array<ArrayBuffer> {
+  return Uint8Array.of(0xff, 0xd8, n, 0xff, 0x00, n, 0xff, 0xd9)
+}
+
+/** One part of an MJPEG stream, as teta-wot writes it. */
+export function mjpegPart(frame: Uint8Array, boundary = 'frame'): Uint8Array<ArrayBuffer> {
+  const head = encoder.encode(`--${boundary}\r\nContent-Type: image/jpeg\r\n\r\n`)
+  const part = new Uint8Array(head.length + frame.length + 2)
+  part.set(head)
+  part.set(frame, head.length)
+  part.set([13, 10], head.length + frame.length)
+  return part
+}
+
+/** An MJPEG stream. */
+export class FakeMjpegStream {
+  readonly response: Response
+  readonly #body: Body
+  readonly #boundary: string
+
+  constructor(request: Received, all: Set<Breakable>, boundary: string) {
+    this.#body = new Body(request, all)
+    this.#boundary = boundary
+    this.response = new Response(this.#body.stream, {
+      headers: { 'Content-Type': `multipart/x-mixed-replace; boundary=${boundary}` },
+    })
+  }
+
+  /** Whether it is still open. */
+  get open(): boolean {
+    return this.#body.open
+  }
+
+  /** Writes a frame. */
+  push(frame: Uint8Array): void {
+    this.#body.write(mjpegPart(frame, this.#boundary))
+  }
+
+  /** Writes bytes as they are. */
+  write(bytes: Uint8Array): void {
+    this.#body.write(bytes)
+  }
+
+  end(): void {
+    this.#body.end()
+  }
+
+  fail(reason?: unknown): void {
+    this.#body.fail(reason)
+  }
+}
+
+/** A fake WebSocket, which a test opens, writes to and closes. */
+export class FakeSocket implements SocketLike {
+  readonly url: string
+  binaryType: BinaryType = 'blob'
+  readyState = 0
+  onopen: ((event: Event) => void) | null = null
+  onmessage: ((message: MessageEvent) => void) | null = null
+  onclose: ((event: CloseEvent) => void) | null = null
+  onerror: ((event: Event) => void) | null = null
+  /** What the client sent. */
+  readonly sent: string[] = []
+  /** How the client closed it, if it did. */
+  closed: { code: number | undefined; reason: string | undefined } | undefined
+
+  constructor(url: string) {
+    this.url = url
+  }
+
+  send(data: string): void {
+    if (this.readyState !== 1) throw new Error('the socket is not open')
+    this.sent.push(data)
+  }
+
+  close(code?: number, reason?: string): void {
+    this.closed = { code, reason }
+    this.readyState = 3
+  }
+
+  /** The service accepts it. */
+  open(): void {
+    this.readyState = 1
+    this.onopen?.({ type: 'open' } as Event)
+  }
+
+  /** The service sends `data`. */
+  message(data: ArrayBuffer | string): void {
+    this.onmessage?.({ data } as MessageEvent)
+  }
+
+  /** The service, or the network, closes it. */
+  drop(code = 1006): void {
+    this.readyState = 3
+    this.onerror?.({ type: 'error' } as Event)
+    this.onclose?.({ code } as CloseEvent)
+  }
+}
+
+/** Fake WebSockets: what opens them, and each one opened. */
+export function fakeSockets(): { open: Opener; sockets: FakeSocket[] } {
+  const sockets: FakeSocket[] = []
+  return {
+    sockets,
+    open: (url) => {
+      const socket = new FakeSocket(url)
+      sockets.push(socket)
+      return socket
+    },
+  }
+}
+
+/** A Thing for `describeThing`: its affordances, as a Thing's code declares them. */
+export interface FakeThing {
+  readonly title?: string
+  readonly properties?: Readonly<
+    Record<string, DataSchema & { readonly observable?: boolean; readonly readOnly?: boolean }>
+  >
+  readonly actions?: Readonly<
+    Record<string, { readonly input?: DataSchema; readonly output?: DataSchema }>
+  >
+  readonly events?: Readonly<Record<string, { readonly data?: DataSchema }>>
+  /** Its MJPEG streams' names. */
+  readonly streams?: readonly string[]
+  /** Its binary streams' names, and their parameters' schemas. */
+  readonly binary?: Readonly<Record<string, DataSchema | undefined>>
+}
+
+/**
+ * Thing `name`'s description, as teta-wot's HTTP binding writes it in its default profile: its
+ * forms' paths under `prefix`, its WebSocket's URL and its `base` from `origin`.
+ */
+export function describeThing(
+  name: string,
+  thing: FakeThing,
+  { origin = ORIGIN, prefix = PREFIX }: { origin?: string; prefix?: string } = {},
+): ThingDescription {
+  const path = `${prefix}/${name}/`
+  const websocket = `${origin.replace(/^http/, 'ws')}${path}ws`
+  const invocations = `${prefix}/action_invocations/`
+  const sorted = <T>(record: Readonly<Record<string, T>> = {}) =>
+    Object.entries(record).sort(([a], [b]) => (a < b ? -1 : 1))
+  const properties = Object.fromEntries(
+    sorted(thing.properties).map(([property, { observable, readOnly, ...schema }]) => {
+      const href = `${path}${property}`
+      const forms: Form[] = [
+        { href, op: readOnly === true ? ['readproperty'] : ['readproperty', 'writeproperty'] },
+      ]
+      if (observable === true) {
+        forms.push(
+          { href, op: ['observeproperty', 'unobserveproperty'], subprotocol: 'sse' },
+          { href: websocket, op: ['observeproperty'] },
+        )
+      }
+      return [
+        property,
+        {
+          ...schema,
+          title: property,
+          readOnly: readOnly === true,
+          ...(observable === true ? { observable: true } : {}),
+          forms,
+        },
+      ]
+    }),
+  )
+  const actions = Object.fromEntries(
+    sorted(thing.actions).map(([action, { input, output }]) => [
+      action,
+      {
+        title: action,
+        input: { ...(input ?? { type: 'null' as const }), title: `${action}_input` },
+        output: { ...(output ?? { type: 'null' as const }), title: `${action}_output` },
+        synchronous: false,
+        uriVariables: { id: { type: 'string' as const, title: 'Invocation ID', format: 'uuid' } },
+        forms: [
+          { href: `${path}${action}`, op: ['invokeaction'] },
+          { href: `${invocations}{id}`, op: ['queryaction', 'cancelaction'] },
+        ],
+      },
+    ]),
+  )
+  const events = Object.fromEntries(
+    sorted(thing.events).map(([event, { data }]) => [
+      event,
+      {
+        title: event,
+        ...(data === undefined ? {} : { data }),
+        forms: [
+          {
+            href: `${path}${event}`,
+            op: ['subscribeevent', 'unsubscribeevent'],
+            subprotocol: 'sse',
+          },
+          { href: websocket, op: ['subscribeevent'] },
+        ],
+      },
+    ]),
+  )
+  const links: Link[] = []
+  for (const stream of thing.streams ?? []) {
+    links.push(
+      { href: `${path}${stream}`, rel: 'alternate', type: 'multipart/x-mixed-replace' },
+      { href: `${path}${stream}/viewer`, rel: 'alternate', type: 'text/html' },
+    )
+  }
+  for (const [stream, parameters] of Object.entries(thing.binary ?? {})) {
+    links.push({
+      href: `${path}${stream}`,
+      rel: 'alternate',
+      type: 'application/octet-stream',
+      subprotocol: 'websocket',
+      ...(parameters === undefined ? {} : { parameters }),
+    })
+  }
+  const all = Object.values(thing.properties ?? {})
+  const forms: Form[] = []
+  const ops = [
+    ...(all.length > 0 ? ['readallproperties'] : []),
+    ...(all.some((p) => p.readOnly !== true) ? ['writemultipleproperties'] : []),
+  ]
+  if (ops.length > 0) forms.push({ href: `${path}properties`, op: ops })
+  if (all.some((p) => p.observable === true)) {
+    forms.push({
+      href: `${path}properties`,
+      op: ['observeallproperties', 'unobserveallproperties'],
+      subprotocol: 'sse',
+    })
+  }
+  if (Object.keys(thing.actions ?? {}).length > 0) {
+    forms.push({ href: `${path}actions`, op: ['queryallactions'] })
+  }
+  if (Object.keys(thing.events ?? {}).length > 0) {
+    forms.push({
+      href: `${path}events`,
+      op: ['subscribeallevents', 'unsubscribeallevents'],
+      subprotocol: 'sse',
+    })
+  }
+  return {
+    title: thing.title ?? name,
+    base: `${origin}/`,
+    ...(Object.keys(properties).length > 0 ? { properties } : {}),
+    ...(Object.keys(actions).length > 0 ? { actions } : {}),
+    ...(Object.keys(events).length > 0 ? { events } : {}),
+    ...(links.length > 0 ? { links } : {}),
+    ...(forms.length > 0 ? { forms } : {}),
+  }
+}
+
+/** An invocation's record, as teta-wot writes it. */
+export function invocationRecord(
+  id: string,
+  status: InvocationStatus,
+  parts: Partial<InvocationRecord> & { thing?: string; actionName?: string } = {},
+): InvocationRecord {
+  const { thing = 'stage', actionName = 'move', ...rest } = parts
+  const href = `${ORIGIN}${PREFIX}/action_invocations/${id}`
+  return {
+    status,
+    id,
+    action: `${PREFIX}/${thing}/${actionName}`,
+    href,
+    timeRequested: '2026-12-22T10:00:00.000',
+    timeStarted: status === 'pending' ? null : '2026-12-22T10:00:00.010',
+    timeCompleted: ['completed', 'error', 'cancelled'].includes(status)
+      ? '2026-12-22T10:00:01.000'
+      : null,
+    links: [
+      { rel: 'self', href },
+      { rel: 'output', href: `${href}/output` },
+    ],
+    input: null,
+    output: null,
+    log: [],
+    error: null,
+    ...rest,
+  }
+}

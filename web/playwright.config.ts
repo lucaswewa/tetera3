@@ -1,5 +1,7 @@
 // The end-to-end tests (ADR-0007): in Chromium, against Vite's dev server on a port the system
-// picks, each page's screenshots compared with its baselines, named by browser and system.
+// picks, each page's screenshots compared with its baselines, named by browser and system. A
+// test that needs the service starts its own (e2e/api/service.ts, ADR-0022), and the dev
+// server sends that test's requests on to it.
 import { defineConfig, devices } from '@playwright/test'
 import { createServer } from 'node:net'
 
@@ -36,5 +38,7 @@ export default defineConfig({
     url,
     reuseExistingServer: false,
     stdout: 'ignore',
+    // Each request goes on to the service its test names, and none to one on 5000.
+    env: { TETERA_E2E: '1' },
   },
 })
