@@ -83,7 +83,8 @@ struct Shared {
     state: Mutex<State>,
     /// Locked until the service has gone: after the history, which `state` holds, closes.
     folder: Folder,
-    /// Held by a test to keep the jobs' threads from going on, as a busy system would.
+    /// Held by a test to keep the jobs' threads from going on, as a busy system might: before
+    /// a job runs, and once its end is seen.
     #[cfg(test)]
     held: Mutex<()>,
 }
@@ -270,6 +271,8 @@ impl Shared {
             ended
         };
         ended.cancel();
+        #[cfg(test)]
+        drop(self.held.lock().unwrap_or_else(PoisonError::into_inner));
     }
 
     /// A job's thread: the lock for an exclusive job, then its work, then its end. The lock
@@ -1158,6 +1161,36 @@ mod tests {
         );
         let error = ended.error.unwrap();
         assert_eq!(error.message, "before it ran: cancelled by app");
+    }
+
+    #[test]
+    fn a_job_seen_ended_holds_the_lock_no_more() {
+        let (_clock, _scratch, jobs) = manual();
+        let lock = jobs.lock();
+        let (go, gate) = channel::<()>();
+        let job = jobs
+            .submit(
+                spec("capture", LockUse::Exclusive),
+                Box::new(move |_| {
+                    let _ = gate.recv();
+                    Ok(JobResult::summary("Captured"))
+                }),
+            )
+            .unwrap();
+        until("the capture holds the lock", || {
+            let status = lock.status();
+            status.is_held_by(WorkId::Job { id: job.id }).then_some(())
+        });
+        // Its thread is held once its end is seen, before it goes on.
+        let held = jobs.shared.held.lock().unwrap();
+        go.send(()).unwrap();
+        assert_eq!(wait(&jobs, job.id).state, JobState::Succeeded);
+        assert_eq!(
+            lock.status().holder,
+            None,
+            "seen ended, it holds the lock no more"
+        );
+        drop(held);
     }
 
     #[test]
