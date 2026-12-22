@@ -1,6 +1,13 @@
 //! The types every Tetera crate shares, at layer 0 (plan §4.1). It does no I/O and has no
 //! async code.
 //!
+//! **Frozen** at the extension API's `1.0.0-alpha.1`, with the contracts, by P0.14 on
+//! 2026-12-22, as extensions build against it through `tetera_ext_api::core`. From then
+//! on, a change to what this crate makes public is a phase of its own: it bumps that
+//! version, and updates every caller with it (plan §7.5). Every phase uses this crate, so
+//! that phase runs between waves. A phase that needs something new here keeps it in its
+//! own crate until then, and says so in its notes.
+//!
 //! - [`units`]: lengths in micrometres, times as durations, and their conversions at the
 //!   API's edge;
 //! - [`geometry`]: points and vectors typed by their space (pixels, the stage's µm), affine
