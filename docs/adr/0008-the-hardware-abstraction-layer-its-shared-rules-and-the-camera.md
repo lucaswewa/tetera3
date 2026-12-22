@@ -4,7 +4,7 @@
 - **Date:** 2026-12-21
 - **Phase:** P0.08
 - **Amended:** 2026-12-21, after M0's wave 2. Rules 2, 3, 7 and 8 take in how P0.08b applied them ([ADR-0024](0024-the-stage-illumination-and-objective-in-the-hal.md#how-this-half-applies-adr-0008)), as the orchestrator agreed while both halves were written
-- **Amended:** 2026-12-22, by P0.14. Rule 3's `Problem` is one type for every kind; rule 7's suites take their safety net; and the camera takes in what P0.05's two SDKs and TUCam showed ([What P0.14 changed](#what-p014-changed))
+- **Amended:** 2026-12-22, by P0.14. Rule 3's `Problem` is one type for every kind; rule 7's suites take their safety net; rule 9 gives each device a way to its own type, as the orchestrator asked for M1's simulators; and the camera takes in what P0.05's two SDKs and TUCam showed ([What P0.14 changed](#what-p014-changed))
 
 ## Context
 
@@ -65,6 +65,11 @@ Tetera's HAL (its P1.09a and P1.09b, its ADR-0013) is the start, ported. Here it
 
    The camera keeps Tetera's `stop`, since a stream stops where a move halts.
 
+9. **A device as its own type.** Each of the four traits has `as_any(&self) -> Option<&dyn Any>`, which gives `None` unless the implementation offers it, as `Some(self)`.
+   - **What it is for:** a crate that knows a kind reaches what is that kind's own: a simulator's controls, such as its specimen, its faults and its ground truth, or a driver's own features. The host and a factory's `Setup` hold devices only as the traits, so this is the one way there.
+   - **Never for what the HAL already says.** A caller that wants a position, a state, a setting, an event or a vendor feature the trait gives uses the trait, so that every device of the kind serves it: the fake, the simulator and each driver alike. A need the traits don't meet, that more than one kind of device would share, is an amendment to a trait under plan §7.5, not a downcast.
+   - **Who offers it:** each fake, so that a test reaches its `inject` through the trait object a host holds; the simulators, for their controls; a driver, for features of its own. The manual light and turret don't. A device that wraps another, as the suites' flawed devices do, hides the other's type unless it passes `as_any` on.
+
 ### The camera
 
 - **What a camera can do** is `CameraCapabilities`:
@@ -120,6 +125,7 @@ What needed no change: packed formats, which a driver unpacks; BGR and YCbCr, wh
 - **What waits for the camera:** TUCam's columns of the walk-through are Tetera's measurements, not this phase's. P0.04, once the MIChrome 20 is attached, checks them, and what it finds reaches the HAL at P2.00 under plan §7.5.
 - **A hardware trigger, chunk data, sequencers and user sets** stay vendor features, or nothing, until a later ADR models them.
 - **`Stepped` stays the camera's.** The stage's ranges are `Span`s, and its resolution a tolerance; the light's level is a `Span`. Nothing else wants a step.
+- **Simulators reach each other, and are reached, through rule 9.** P1.13's simulated camera reads the simulated stage's true position from the stage its `Setup` gives, and P1.25's simulation Thing reaches each simulator's controls, without either building the simulators inside its own crate, as Tetera did. A device that wraps another must pass `as_any` on for this to reach through it.
 
 ## Alternatives considered
 
@@ -131,3 +137,5 @@ What needed no change: packed formats, which a driver unpacks; BGR and YCbCr, wh
 - **An exposure range for each mode and the camera's,** whichever is narrower. Rejected: TUCam's step changes with the bit depth too, so the range is the format's.
 - **A camera's tick rate in its capabilities,** so the frame's time could be worked out above the driver. Rejected: `FrameMeta`'s times are already on the HAL's clock, and only the driver can map ticks to it. `Stamps` says how good the times are.
 - **A suite's net as a constant,** `WAIT`, as before P0.14. Rejected: a flawed device's test waited out 10 s where its check failed by waiting, three times in the job service's suite alone, and a real device may need longer.
+- **The way to a device's own type on `tetera_workflow_api::Device`,** the enum a provider makes, keeping the concrete `Arc` beside the trait object. Rejected by P0.14: it would change the variants every provider builds, and it would reach only who holds a `Device`, not the trait objects that `Devices`, a factory's `Setup` and a workflow's context give.
+- **`as_any` giving an `Arc<dyn Any + Send + Sync>`,** so that a holder could keep a device as its own type. Not taken: a holder keeps the trait object and reaches through it each time, and a simulator whose controls must outlive the call can hand out a handle of its own.

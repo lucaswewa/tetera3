@@ -7,6 +7,7 @@ use crate::problem::{Problem, refuse};
 use crate::span::Span;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
+use std::any::Any;
 use std::sync::mpsc::Receiver;
 use std::sync::{Mutex, PoisonError};
 use std::time::Duration;
@@ -220,6 +221,15 @@ pub trait Illumination: Send + Sync {
 
     /// A channel of its events from now on.
     fn subscribe(&self) -> Receiver<IlluminationEvent>;
+
+    /// The light as its own type, for a crate that knows its kind: a simulator's controls,
+    /// or a driver's own features. `None` unless the implementation offers it, as
+    /// `Some(self)`, which [`FakeIllumination`](crate::fake::FakeIllumination) does, and
+    /// [`ManualIllumination`] doesn't. Never for what this trait already says (ADR-0008,
+    /// rule 9); [`Stage::as_any`](crate::Stage::as_any) shows its use.
+    fn as_any(&self) -> Option<&dyn Any> {
+        None
+    }
 }
 
 /// A light set by hand, which records what the user says of it; it doesn't flash. Every

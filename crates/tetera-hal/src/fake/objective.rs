@@ -7,6 +7,7 @@ use crate::event::Events;
 use crate::objective::{
     Objective, ObjectiveTurret, TurretCapabilities, TurretEvent, TurretReading, mitutoyo_plan_apo,
 };
+use std::any::Any;
 use std::sync::mpsc::Receiver;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
@@ -173,6 +174,11 @@ impl ObjectiveTurret for FakeTurret {
 
     fn subscribe(&self) -> Receiver<TurretEvent> {
         self.shared.events.subscribe()
+    }
+
+    /// Itself, so that a test reaches [`FakeTurret::inject`] through the trait object.
+    fn as_any(&self) -> Option<&dyn Any> {
+        Some(self)
     }
 }
 

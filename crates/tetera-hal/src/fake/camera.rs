@@ -11,6 +11,7 @@ use crate::camera::{
 use crate::event::Events;
 use crate::span::Span;
 use serde_json::{Value, json};
+use std::any::Any;
 use std::collections::BTreeMap;
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -744,6 +745,11 @@ impl Camera for FakeCamera {
 
     fn subscribe(&self) -> Receiver<CameraEvent> {
         self.shared.events.subscribe()
+    }
+
+    /// Itself, so that a test reaches [`FakeCamera::inject`] through the trait object.
+    fn as_any(&self) -> Option<&dyn Any> {
+        Some(self)
     }
 }
 
