@@ -377,5 +377,14 @@ fn a_schema_outside_the_subset_and_defaults_it_refuses_are_the_owners_mistake() 
             (ErrorKind::Internal, why),
             "{given}"
         );
+        // Found without any value, as the registries look for it.
+        let found = settings.check_schema().unwrap_err();
+        assert_eq!((found.kind(), found.message()), (ErrorKind::Internal, why));
     }
+    scan()
+        .check_schema()
+        .expect("a schema within the subset, and defaults it takes");
+    settings()
+        .check_schema()
+        .expect("typed settings are checked by their type");
 }

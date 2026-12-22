@@ -180,8 +180,9 @@ pub trait DeviceProvider: Send + Sync {
 }
 
 /// Whether `provider` may be registered: its descriptor passes [`DeviceDescriptor::check`],
-/// its settings read by the schema its descriptor shows, and there is a migration from each
-/// of their older versions.
+/// its settings read by the schema its descriptor shows, there is a migration from each of
+/// their older versions, and their values can be checked, as [`Settings::check_schema`]
+/// says.
 pub fn check(provider: &dyn DeviceProvider) -> Result<()> {
     let descriptor = provider.descriptor();
     descriptor.check()?;
@@ -194,6 +195,7 @@ pub fn check(provider: &dyn DeviceProvider) -> Result<()> {
     }
     settings
         .check_migrations()
+        .and_then(|()| settings.check_schema())
         .map_err(|e| e.context(format!("device `{}`", descriptor.kind)))
 }
 
