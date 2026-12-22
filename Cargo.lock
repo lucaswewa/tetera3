@@ -1771,7 +1771,14 @@ dependencies = [
 name = "tetera-sim-camera"
 version = "0.1.0"
 dependencies = [
+ "rayon",
+ "schemars",
+ "serde",
+ "serde_json",
+ "tetera-core",
  "tetera-ext-api",
+ "tetera-hal",
+ "tetera-sim-sample",
 ]
 
 [[package]]
