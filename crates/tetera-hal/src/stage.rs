@@ -430,10 +430,13 @@ pub trait Stage: Send + Sync {
     fn stop_jog(&self) -> Result<()>;
 
     /// Starts whatever it is doing stopping: [`Stage::wait`] then gives its reading, idle,
-    /// where it stopped. Nothing, if it is still already.
+    /// where it stopped. Nothing, if it is still already. A homing halted is left in alarm,
+    /// as grblHAL's reset leaves it: it didn't finish, so the stage can't vouch for where it
+    /// is, and `wait` says so as a `Hardware` error.
     fn halt(&self) -> Result<()>;
 
-    /// Starts homing, the one way out of alarm. A stage that doesn't home refuses.
+    /// Starts homing, the one way out of alarm; halted, it leaves the stage in alarm. A
+    /// stage that doesn't home refuses.
     fn home(&self) -> Result<()>;
 
     /// Waits until it is still, and gives its reading then; at once if it is. In alarm, it

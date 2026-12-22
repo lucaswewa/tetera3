@@ -8,6 +8,6 @@ What each device and its SDK were measured to do on this laptop, one file for ea
 | [allied-vision.md](allied-vision.md) | Allied Vision cameras, through Vimba X | Vimba X's Camera Simulator; no Allied Vision camera attached | P0.05 | Measured, 2026-12-21 |
 | `tucsen.md` | The Tucsen MIChrome 20, through TUCam | The camera | P0.04 | Waits for the camera to be attached (the owner's word, 2026-12-21). Until then, Tetera's `docs/hardware.md` at `407aeb6`, measured in WSL on the instrument PC, is what the HAL was checked against |
 | `host.md` | The laptop: its USB controllers and sockets, GPU, disk and memory | The laptop | P0.04 | Waits with it |
-| `grblhal.md` | The stage's grblHAL controller | grblHAL's simulator | P0.06 | Under way |
+| `grblhal.md` | The stage's grblHAL controller | grblHAL's documentation so far; its simulator next | P0.06 | The documentation read, on `p/0.06-grbl-probe` at `ea08aaf`, and the stage checked against it by P0.14. The simulator's run waits for the owner's simulator, and its findings come after the contracts' freeze, under plan §7.5 |
 
 **Reading them.** Each figure is a simulator's unless the file says a device was attached. A simulator's timing isn't its device's, so each file lists what its simulator can't show, for the driver's phase to measure on the device.

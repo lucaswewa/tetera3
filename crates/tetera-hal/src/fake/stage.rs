@@ -435,7 +435,12 @@ impl Stage for FakeStage {
         let (mut s, now) = self.now();
         s.connected()?;
         if !s.state.is_still() {
-            self.shared.halt(&mut s, now, StageState::Idle);
+            // A homing halted didn't finish, so it is left in alarm, as grblHAL's is.
+            let after = match s.state {
+                StageState::Homing => StageState::Alarm,
+                _ => StageState::Idle,
+            };
+            self.shared.halt(&mut s, now, after);
         }
         Ok(())
     }
@@ -604,6 +609,40 @@ mod tests {
         assert_eq!(after(200), at(400.0, 0.0, 0.0));
         assert_eq!(after(250), at(400.0, 100.0, 50.0), "half the second");
         assert_eq!(after(900), at(400.0, 200.0, 100.0), "and there it stays");
+    }
+
+    #[test]
+    fn a_halted_homing_is_left_in_alarm_until_it_is_homed_again() {
+        let (stage, clock) = manual(Pace::Timed);
+        let away = at(1_000.0, 0.0, 0.0);
+        stage.move_to(away, None).unwrap();
+        clock.advance(ms(100));
+        stage.wait(Duration::ZERO, &Cancel::new()).unwrap();
+        let events = stage.subscribe();
+        stage.home().unwrap();
+        clock.advance(ms(40));
+        stage.halt().unwrap();
+        let halted = stage.reading().unwrap();
+        assert_eq!(
+            (halted.position, halted.state),
+            (at(600.0, 0.0, 0.0), StageState::Alarm),
+            "stopped 0.4 mm along, at 10 mm/s, in alarm"
+        );
+        let e = stage.wait(SAFETY, &Cancel::new()).unwrap_err();
+        assert_eq!(e.kind(), ErrorKind::Hardware, "its wait says so");
+        assert_eq!(states(&events), [StageState::Homing, StageState::Alarm]);
+        assert_eq!(
+            stage.move_to(away, None).unwrap_err().kind(),
+            ErrorKind::Hardware,
+            "it refuses to move until homed"
+        );
+        stage.home().unwrap();
+        clock.advance(ms(60));
+        let homed = stage.wait(Duration::ZERO, &Cancel::new()).unwrap();
+        assert_eq!(
+            (homed.position, homed.state),
+            (StagePos::default(), StageState::Idle)
+        );
     }
 
     #[test]

@@ -9,7 +9,7 @@ One file per phase, `<id>.md`, in the shape [CLAUDE.md](../../CLAUDE.md) gives: 
 | P0.03 | [The app's workspace and design system](P0.03.md) |
 | P0.04 | Spike: the MIChrome 20 on Tucsen's Windows SDK. Waits for the camera to be attached |
 | P0.05 | [Spike: pylon and Vimba X, on their simulated cameras](P0.05.md) |
-| P0.06 | Spike: grblHAL, on its simulator. Under way |
+| P0.06 | Spike: grblHAL, on its simulator. Its documentation read; the simulator's run waits |
 | P0.07 | [The doctor](P0.07.md) |
 | P0.08 | [The HAL: the camera](P0.08.md) |
 | P0.08b | [The HAL: the stage, illumination and objective](P0.08b.md) |
