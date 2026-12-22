@@ -380,7 +380,7 @@ mod tests {
         let registrar = with(&stage);
         let kinds = config::Devices {
             stage: Some("fake-stage".to_owned()),
-            camera: Some("sim-camera".to_owned()),
+            camera: Some("no-such-camera".to_owned()),
             ..config::Devices::default()
         };
         let clock: Arc<dyn Clock> = Arc::new(ManualClock::default());
@@ -393,8 +393,8 @@ mod tests {
                 Slot::made(Role::Stage, "fake-stage"),
                 Slot::missing(
                     Role::Camera,
-                    "sim-camera",
-                    "no device `sim-camera` is registered"
+                    "no-such-camera",
+                    "no device `no-such-camera` is registered"
                 ),
             ]
         );
