@@ -1,8 +1,10 @@
 // The shell in a browser (P1.11): every tab reached by pointer, by Shift+↓ and Shift+↑, and by Tab
 // and Enter; the skip button; the `?` dialog; the theme's switch, kept between visits; the narrow
-// window's warning and the connection's banner. Then the shell's baselines in both themes, each
-// tab's view and the status indicator's place masked, as other phases fill them; and axe on every
-// route, the banner, the narrow window and the dialog, in both themes.
+// window's warning and the connection's banner. Then the shell's baselines in both themes, kept to
+// the shell: each tab's view and the status indicator's place masked, and the dialog drawn with the
+// shell's own shortcuts alone, as the feature phases fill the one and add to the other. And axe on
+// every route, the banner, the narrow window and the dialog, in both themes.
+import { fileURLToPath } from 'node:url'
 import AxeBuilder from '@axe-core/playwright'
 import { expect, test, type Page } from '@playwright/test'
 
@@ -66,6 +68,27 @@ async function axe(page: Page, within?: string) {
 
 /** What other phases fill: each tab's view, and the status indicator's place. */
 const theirs = (page: Page) => [page.locator('main .view'), page.locator('[data-place="status"]')]
+
+/**
+ * The stylesheet applied while the dialog's screenshot is taken: every shortcut but the shell's own
+ * hidden, so that the dialog is drawn as if the shell's were all there were.
+ */
+const OWN_ALONE = fileURLToPath(new URL('own-shortcuts.css', import.meta.url))
+
+/**
+ * The shell's own shortcuts, under their groups, as a screen reader hears them. Others may be
+ * listed among them, as the template's lists are matched in part.
+ */
+const OWN_LISTED = `
+  - heading "Tabs" [level=3]
+  - term: Shift Down arrow
+  - definition: The next tab
+  - term: Shift Up arrow
+  - definition: The tab before
+  - heading "Help" [level=3]
+  - term: Question mark
+  - definition: These shortcuts
+`
 
 test.describe('every tab is reached', () => {
   test('by pointer, from the rail', async ({ page }) => {
@@ -138,12 +161,7 @@ test('? opens the shortcuts, which keep the focus, and Escape gives it back', as
   const dialog = page.getByRole('dialog', { name: 'Keyboard shortcuts' })
   await expect(dialog).toBeVisible()
   await expect(dialog.getByRole('button', { name: 'Close' })).toBeFocused()
-  await expect(dialog.getByRole('heading', { level: 3 })).toHaveText(['Tabs', 'Help'])
-  await expect(dialog.locator('dd')).toHaveText([
-    'The next tab',
-    'The tab before',
-    'These shortcuts',
-  ])
+  await expect(dialog).toMatchAriaSnapshot(OWN_LISTED)
   // The dialog has the keyboard: the tabs don't change behind it. Its modal hides the rail from
   // the page's roles, so the rail is read once the dialog has gone.
   await page.keyboard.press('Shift+ArrowDown')
@@ -259,7 +277,8 @@ for (const theme of ['light', 'dark'] as const) {
       await page.keyboard.press('?')
       const dialog = page.getByRole('dialog', { name: 'Keyboard shortcuts' })
       await expect(dialog.getByRole('button', { name: 'Close' })).toBeFocused()
-      await expect(dialog).toHaveScreenshot(`shortcuts-${theme}.png`)
+      await expect(dialog).toMatchAriaSnapshot(OWN_LISTED)
+      await expect(dialog).toHaveScreenshot(`shortcuts-${theme}.png`, { stylePath: OWN_ALONE })
       await axe(page)
     })
 

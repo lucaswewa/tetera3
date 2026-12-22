@@ -95,6 +95,7 @@ describe('the rail', () => {
       await until(() => expect(m.router.currentRoute.value.name).toBe(id))
       await until(() => expect(current().map((a) => a.dataset.tab)).toEqual([id]))
       expect(document.querySelector('main')?.getAttribute('aria-label')).toBe(tabNamed(id)?.label)
+      expect(heading()).toBe(tabNamed(id)?.label)
     }
   })
 })
