@@ -1,0 +1,27 @@
+{
+  "elements": [
+    {
+      "kind": "group",
+      "title": "Image",
+      "elements": [
+        {
+          "kind": "group",
+          "layout": "row",
+          "elements": [
+            { "kind": "toggle", "property": "flip_x", "label": "Flip left to right" },
+            { "kind": "toggle", "property": "flip_y", "label": "Flip top to bottom" }
+          ]
+        }
+      ]
+    },
+    {
+      "kind": "group",
+      "title": "Advanced",
+      "fold": "closed",
+      "elements": [
+        { "kind": "toggle", "property": "denoise", "label": "Reduce noise" }
+      ],
+      "when": { "not": { "equals": { "property": "mode", "value": "simple" } } }
+    }
+  ]
+}

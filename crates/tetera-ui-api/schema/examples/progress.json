@@ -1,0 +1,12 @@
+{
+  "elements": [
+    {
+      "kind": "progress",
+      "property": "sites_done",
+      "label": "Sites",
+      "max": 40.0,
+      "when": { "equals": { "property": "running", "value": true } }
+    },
+    { "kind": "progress", "property": "fraction_done", "label": "Stitching" }
+  ]
+}

@@ -1,0 +1,11 @@
+{
+  "elements": [
+    { "kind": "stream" },
+    {
+      "kind": "stream",
+      "camera": "camera.2",
+      "label": "The second camera's view",
+      "when": { "equals": { "property": "show_second", "value": true } }
+    }
+  ]
+}

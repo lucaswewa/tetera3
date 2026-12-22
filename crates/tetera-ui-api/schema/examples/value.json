@@ -1,0 +1,14 @@
+{
+  "elements": [
+    {
+      "kind": "value",
+      "property": "sensor_temperature",
+      "label": "Sensor",
+      "unit": "°C",
+      "decimals": 1,
+      "help": "The sensor's temperature, which the camera cools."
+    },
+    { "kind": "value", "thing": "stage", "property": "position", "label": "Position" },
+    { "kind": "value", "property": "firmware", "label": "Firmware", "broken": true }
+  ]
+}

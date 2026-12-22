@@ -1,0 +1,23 @@
+{
+  "elements": [
+    {
+      "kind": "integer",
+      "property": "frames",
+      "label": "Frames",
+      "help": "How many frames a burst takes.",
+      "unit": "frames",
+      "min": 1,
+      "max": 1000,
+      "step": 1
+    },
+    {
+      "kind": "integer",
+      "property": "planes",
+      "label": "Planes",
+      "min": 3,
+      "max": 201,
+      "step": 2,
+      "when": { "one_of": { "property": "mode", "values": ["stack", "scan_of_stacks"] } }
+    }
+  ]
+}

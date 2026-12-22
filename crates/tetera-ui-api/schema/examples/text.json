@@ -1,0 +1,12 @@
+{
+  "elements": [
+    {
+      "kind": "text",
+      "property": "dataset_name",
+      "label": "Name",
+      "help": "What the dataset is called in the Gallery.",
+      "max_length": 64
+    },
+    { "kind": "text", "property": "notes", "label": "Notes", "multiline": true }
+  ]
+}

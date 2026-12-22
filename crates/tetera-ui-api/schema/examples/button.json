@@ -1,0 +1,38 @@
+{
+  "elements": [
+    {
+      "kind": "group",
+      "layout": "row",
+      "elements": [
+        {
+          "kind": "button",
+          "action": "autofocus",
+          "label": "Autofocus",
+          "input": { "range_um": 200.0 },
+          "confirm": "Move the stage to focus?",
+          "progress": "dialog",
+          "stream": "camera",
+          "success": { "message": "In focus." },
+          "refresh": true
+        },
+        {
+          "kind": "button",
+          "action": "capture",
+          "label": "Capture",
+          "input": { "frames": 2 },
+          "cancellable": false,
+          "success": "output",
+          "secondary": true
+        },
+        {
+          "kind": "button",
+          "thing": "stage",
+          "action": "halt",
+          "label": "Halt",
+          "when": { "equals": { "thing": "stage", "property": "moving", "value": true } }
+        },
+        { "kind": "button", "action": "calibrate", "label": "Calibrate", "broken": true }
+      ]
+    }
+  ]
+}

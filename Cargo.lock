@@ -585,6 +585,13 @@ dependencies = [
 [[package]]
 name = "tetera-ui-api"
 version = "0.1.0"
+dependencies = [
+ "proptest",
+ "schemars",
+ "serde",
+ "serde_json",
+ "tetera-core",
+]
 
 [[package]]
 name = "tetera-workflow-api"
