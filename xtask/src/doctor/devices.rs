@@ -9,7 +9,9 @@ const TUCSEN: Need = Need::From("P0.04");
 const GENICAM: Need = Need::From("P0.05");
 const SDK: Of = Of("tucsen sdk", TUCSEN);
 const CAMERA: Of = Of("michrome 20", TUCSEN);
+const PYLON: Of = Of("pylon", GENICAM);
 const EMULATOR: Of = Of("pylon emulator", GENICAM);
+const VIMBA: Of = Of("vimba x", GENICAM);
 const SIMULATOR: Of = Of("vimba simulator", GENICAM);
 const GRBL: Of = Of("grbl simulator", Need::From("P0.06"));
 const SERIAL: Of = Of("serial ports", Need::From("P2.20"));
@@ -26,24 +28,12 @@ pub fn checks(probe: &dyn Probe, root: &Path) -> Vec<Check> {
     let pylon = programs.join(r"Basler\pylon");
     let vimba = probe.env("VIMBA_X_HOME").map(PathBuf::from);
     let vimba = vimba.unwrap_or_else(|| programs.join(r"Allied Vision\Vimba X"));
-    let pylon_c = pylon.join(r"Runtime\x64\PylonC_v10.dll");
-    let vmb_c = vimba.join(r"api\bin\VmbC.dll");
     vec![
         tucsen_sdk(probe),
         michrome(probe),
-        library(
-            probe,
-            Of("pylon", GENICAM),
-            &pylon_c,
-            &pylon.join("VersionInfo.txt"),
-        ),
+        library(probe, PYLON, &pylon, r"Runtime\x64\PylonC_v10.dll"),
         pylon_emulator(probe, &pylon.join(r"Runtime\x64")),
-        library(
-            probe,
-            Of("vimba x", GENICAM),
-            &vmb_c,
-            &vimba.join("VersionInfo.txt"),
-        ),
+        library(probe, VIMBA, &vimba, r"api\bin\VmbC.dll"),
         vimba_simulator(probe, &vimba),
         grbl_simulator(probe, root),
         serial_ports(probe),
@@ -51,23 +41,16 @@ pub fn checks(probe: &dyn Probe, root: &Path) -> Vec<Check> {
 }
 
 fn tucsen_sdk(probe: &dyn Probe) -> Check {
-    let set = probe
-        .env(TUCSEN_SDK)
-        .map(|dir| PathBuf::from(dir).join("TUCam.dll"));
-    let on_path = || {
-        Some(PathBuf::from(first_line(
-            &probe.run("where.exe", &["TUCam.dll"])?,
-        )))
+    let set = probe.env(TUCSEN_SDK).map(PathBuf::from);
+    let set = set.map(|dir| dir.join("TUCam.dll"));
+    let where_is = || probe.run("where.exe", &["TUCam.dll"]);
+    let on_path = || where_is().map(|t| PathBuf::from(first_line(&t)));
+    let Some(dll) = set.filter(|dll| probe.exists(dll)).or_else(on_path) else {
+        let fix = format!("install Tucsen's Windows SDK, and set {TUCSEN_SDK} to its folder");
+        return SDK.missing(format!("no TUCam.dll: {fix}"));
     };
-    match set.filter(|dll| probe.exists(dll)).or_else(on_path) {
-        Some(dll) => {
-            let version = file_version(probe, &dll).unwrap_or("version unread".into());
-            SDK.ok(format!("{}, {version}", dll.display()))
-        }
-        None => SDK.missing(format!(
-            "no TUCam.dll: install Tucsen's Windows SDK, and set {TUCSEN_SDK} to its folder"
-        )),
-    }
+    let version = file_version(probe, &dll).unwrap_or("version unread".into());
+    SDK.ok(format!("{}, {version}", dll.display()))
 }
 
 fn michrome(probe: &dyn Probe) -> Check {
@@ -84,53 +67,40 @@ fn michrome(probe: &dyn Probe) -> Check {
     let parts: Vec<&str> = line.split('|').map(str::trim).collect();
     let (status, what) = (parts[0], format!("{}, 5453:EC0B", parts[1]));
     // The root hub's port, as ACPI names it: SSnn for SuperSpeed, HSnn for USB 2.
-    let port = parts
-        .get(2)
-        .and_then(|p| p.rsplit('.').next())
-        .unwrap_or_default();
+    let port = parts.get(2).and_then(|p| p.rsplit('.').next());
+    let port = port.unwrap_or_default();
+    let usb2 = "plug it into a USB 3 socket, with a USB 3 cable";
+    let hub = "a hub between?";
     match port.get(..2) {
-        _ if status != "OK" => CAMERA.warn(format!(
-            "{what}, but Windows says {status}: install \
-                                                    the driver that comes with Tucsen's SDK"
-        )),
+        _ if status != "OK" => CAMERA.warn(format!("{what}, but Windows says {status}")),
         Some("SS") => CAMERA.ok(format!("{what}, on SuperSpeed port {port}")),
-        Some("HS") => CAMERA.warn(format!(
-            "{what}, on USB 2 port {port}: plug it into a USB 3 socket, with a USB 3 cable"
-        )),
-        _ => CAMERA.warn(format!(
-            "{what}, on a port Windows doesn't name: a hub between?"
-        )),
+        Some("HS") => CAMERA.warn(format!("{what}, on USB 2 port {port}: {usb2}")),
+        _ => CAMERA.warn(format!("{what}, on a port Windows doesn't name: {hub}")),
     }
 }
 
-/// An SDK's C library, its version, and its package's version file when it has one.
-fn library(probe: &dyn Probe, of: Of, dll: &Path, info: &Path) -> Check {
-    if !probe.exists(dll) {
+/// An SDK's C library, `dll` under its folder `dir`: the library's version, and the package's
+/// when its `VersionInfo.txt` says.
+fn library(probe: &dyn Probe, of: Of, dir: &Path, dll: &str) -> Check {
+    let dll = dir.join(dll);
+    if !probe.exists(&dll) {
         return of.missing(format!("no {}: install {}", dll.display(), of.0));
     }
-    let package = probe
-        .read(info)
-        .map(|v| format!("{}, ", v.trim()))
-        .unwrap_or_default();
-    let version = file_version(probe, dll).unwrap_or("version unread".into());
-    let name = dll.file_name().unwrap_or_default().to_string_lossy();
-    of.ok(format!(
-        "{package}{name} {version}, {}",
-        dll.parent().unwrap_or(dll).display()
-    ))
+    let version = file_version(probe, &dll).unwrap_or("version unread".into());
+    let found = format!("{}, {version}", dll.display());
+    match probe.read(&dir.join("VersionInfo.txt")) {
+        Some(package) => of.ok(format!("{}, {found}", package.trim())),
+        None => of.ok(found),
+    }
 }
 
 fn pylon_emulator(probe: &dyn Probe, runtime: &Path) -> Check {
-    let tl = probe
-        .list(runtime)
-        .into_iter()
-        .find(|f| f.starts_with("PylonCamEmu"));
+    let mut names = probe.list(runtime).into_iter();
+    let tl = names.find(|f| f.starts_with("PylonCamEmu"));
+    let set = "set it to how many cameras to emulate (the owner's)";
     match (tl, probe.env("PYLON_CAMEMU")) {
         (Some(tl), Some(n)) => EMULATOR.ok(format!("{tl}, PYLON_CAMEMU={n}")),
-        (Some(tl), None) => EMULATOR.warn(format!(
-            "{tl} is there, but PYLON_CAMEMU isn't set: set it to how many cameras to emulate \
-             (the owner's)"
-        )),
+        (Some(tl), None) => EMULATOR.warn(format!("{tl} is there, but PYLON_CAMEMU isn't: {set}")),
         (None, _) => EMULATOR.missing("no PylonCamEmu transport layer: add pylon's emulator"),
     }
 }
@@ -141,33 +111,27 @@ fn vimba_simulator(probe: &dyn Probe, vimba: &Path) -> Check {
         return SIMULATOR.missing("no VimbaCameraSimulatorTL.cti: it comes with Vimba X");
     }
     let folder = cti.display().to_string().to_lowercase();
-    let config = probe
-        .read(&vimba.join(r"api\bin\VmbC.xml"))
-        .unwrap_or_default();
+    let config = probe.read(&vimba.join(r"api\bin\VmbC.xml"));
+    let config = config.unwrap_or_default().to_lowercase();
     let gentl = probe.env("GENICAM_GENTL64_PATH").unwrap_or_default();
-    if config.to_lowercase().contains(&format!(">{folder}<")) {
+    if config.contains(&format!(">{folder}<")) {
         SIMULATOR.ok("VimbaCameraSimulatorTL.cti, in VmbC.xml's CtiPaths")
     } else if gentl.to_lowercase().contains(&folder) {
         SIMULATOR.ok("VimbaCameraSimulatorTL.cti, on GENICAM_GENTL64_PATH")
     } else {
-        SIMULATOR.warn(format!(
-            "VimbaCameraSimulatorTL.cti is there, but VmbC loads nothing from {}: add the \
-             folder to VmbC.xml's CtiPaths (the owner's)",
-            cti.display()
-        ))
+        let add = "add it to VmbC.xml's CtiPaths";
+        SIMULATOR.warn(format!("VmbC loads nothing from {}: {add}", cti.display()))
     }
 }
 
 fn grbl_simulator(probe: &dyn Probe, root: &Path) -> Check {
     let dirs = [root.join(GRBL_SIM), checkout(root).join(GRBL_SIM)];
-    let exe = dirs.iter().find_map(|dir| {
-        let exe = probe
-            .list(dir)
-            .into_iter()
-            .find(|f| f.to_lowercase().ends_with(".exe"));
-        Some(dir.join(exe?))
-    });
-    match exe {
+    let exe = |dir: &PathBuf| {
+        let mut names = probe.list(dir).into_iter();
+        let name = names.find(|f| f.to_lowercase().ends_with(".exe"))?;
+        Some(dir.join(name))
+    };
+    match dirs.iter().find_map(exe) {
         Some(exe) => GRBL.ok(exe.display().to_string()),
         None => GRBL.missing(format!(
             "no .exe in {GRBL_SIM}: the owner builds it with grblHAL's Web Builder \

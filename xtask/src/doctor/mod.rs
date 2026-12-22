@@ -1,9 +1,8 @@
 //! The doctor, `cargo xtask doctor [--load]`: what this laptop has and lacks to build, test
 //! and run Tetera3, and what to run or install for each (`docs/phases/m0.md`, P0.07).
 //!
-//! Every check reads the machine through a [`Probe`], so tests answer for it. The doctor
-//! only reads: it changes no setting, installs nothing and moves no device. What it
-//! suggests, the owner runs.
+//! Every check reads the machine through a [`Probe`], so tests answer for it. The doctor only
+//! reads: it changes no setting, installs nothing, moves no device; the owner runs its fixes.
 
 mod devices;
 mod machine;
@@ -49,6 +48,13 @@ pub struct Check {
     pub need: Need,
 }
 
+impl Check {
+    /// Whether it fails the doctor: needed now, and missing.
+    pub fn fails(&self) -> bool {
+        self.need == Need::Now && self.status == Status::Missing
+    }
+}
+
 /// What a check is of: its name, and when it is needed. It makes the check's line.
 #[derive(Clone, Copy, Debug)]
 pub struct Of(pub &'static str, pub Need);
@@ -82,20 +88,14 @@ impl Of {
 
 /// Runs the doctor: `--load` also measures the GPU's clock under a load of its own.
 pub fn run(root: &Path, args: &[String]) -> ExitCode {
-    let load = match parse(args) {
-        Ok(load) => load,
-        Err(message) => {
-            eprintln!("error: {message}\nusage: cargo xtask doctor [--load]");
-            return ExitCode::FAILURE;
-        }
+    let how = "usage: cargo xtask doctor [--load]";
+    let Ok(load) = parse(args).inspect_err(|e| eprintln!("error: {e}\n{how}")) else {
+        return ExitCode::FAILURE;
     };
     let groups = checks(&System::new(root), root, load);
     print!("{}", report(&groups));
-    if passes(groups.iter().flat_map(|(_, checks)| checks)) {
-        ExitCode::SUCCESS
-    } else {
-        ExitCode::FAILURE
-    }
+    let fails = !passes(groups.iter().flat_map(|(_, checks)| checks));
+    ExitCode::from(u8::from(fails))
 }
 
 /// Whether the doctor's arguments ask for `--load`.
@@ -119,9 +119,7 @@ pub fn checks(probe: &dyn Probe, root: &Path, load: bool) -> Vec<(&'static str, 
 
 /// Whether nothing needed now is missing.
 pub fn passes<'a>(checks: impl IntoIterator<Item = &'a Check>) -> bool {
-    !checks
-        .into_iter()
-        .any(|c| c.need == Need::Now && c.status == Status::Missing)
+    !checks.into_iter().any(Check::fails)
 }
 
 /// The report, a line for each check under its group's heading.
@@ -131,19 +129,13 @@ pub fn report(groups: &[(&str, Vec<Check>)]) -> String {
     for (group, checks) in groups {
         out += &format!("{group}\n");
         for c in checks {
-            let status = match c.status {
-                Status::Ok => "ok",
-                Status::Warn => "warn",
-                Status::Missing => "MISSING",
-            };
+            let status = ["ok", "warn", "MISSING"][c.status as usize];
             let need = match (c.status, c.need) {
                 (Status::Ok, _) | (_, Need::Now) => String::new(),
                 (_, Need::From(when)) => format!(" (needed from {when})"),
             };
             out += &format!("  {status:<8} {:<16} {}{need}\n", c.name, c.detail);
-            if c.status == Status::Missing && c.need == Need::Now {
-                lacking.push(c.name);
-            }
+            lacking.extend(c.fails().then_some(c.name));
         }
     }
     match lacking.as_slice() {
@@ -155,9 +147,8 @@ pub fn report(groups: &[(&str, Vec<Check>)]) -> String {
 
 /// Where the build's targets go: `CARGO_TARGET_DIR`, or the workspace's `target`.
 fn target_dir(probe: &dyn Probe, root: &Path) -> PathBuf {
-    probe
-        .env("CARGO_TARGET_DIR")
-        .map_or_else(|| root.join("target"), PathBuf::from)
+    let set = probe.env("CARGO_TARGET_DIR");
+    set.map_or_else(|| root.join("target"), PathBuf::from)
 }
 
 /// The main checkout, when `root` is a worktree under its `.claude\worktrees`; else `root`.

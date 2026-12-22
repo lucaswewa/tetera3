@@ -29,42 +29,25 @@ const QUERY: &str =
 
 /// The GPU's, CUDA's and the power's checks; `load` measures the clock under load.
 pub fn gpu_and_power(probe: &dyn Probe, load: bool) -> Vec<Check> {
-    let gpu = probe
-        .run("nvidia-smi", &[QUERY, CSV])
-        .map(|t| fields(first_line(&t)));
+    let gpu = probe.run("nvidia-smi", &[QUERY, CSV]);
+    let gpu = gpu.map(|t| fields(first_line(&t))).filter(|f| f.len() == 7);
     let cuda = probe.run("nvidia-smi", &["--version"]).and_then(|text| {
         let values = text.lines().filter(|l| l.starts_with("CUDA"));
         let mut values = values.filter_map(|l| Some(l.split_once(':')?.1.trim().to_string()));
         values.find(|v| version(v).is_some())
     });
-    let mut out = match gpu.filter(|f| f.len() == 7) {
-        Some(g) => vec![
-            GPU.ok(format!(
-                "{}, {} MiB, {:.0} free",
-                g[0],
-                g[2],
-                number(&g[2]) - number(&g[3])
-            )),
-            DRIVER.ok(format!(
-                "{}, for CUDA {}",
-                g[1],
-                cuda.as_deref().unwrap_or("?")
-            )),
-            toolkit(probe, cuda.as_deref()),
-            clock(probe, &g[4..7], load),
-        ],
-        None => {
-            let fix = "`nvidia-smi` answers nothing: install NVIDIA's driver";
-            vec![
-                GPU.missing(fix),
-                DRIVER.missing(fix),
-                toolkit(probe, None),
-                CLOCK.missing(fix),
-            ]
-        }
+    let (mains, plan) = (mains(probe), plan(probe));
+    let Some(g) = gpu else {
+        let fix = "`nvidia-smi` answers nothing: install NVIDIA's driver";
+        let [gpu, driver, clock] = [GPU, DRIVER, CLOCK].map(|of| of.missing(fix));
+        return vec![gpu, driver, toolkit(probe, None), clock, mains, plan];
     };
-    out.extend([mains(probe), plan(probe)]);
-    out
+    let free = number(&g[2]) - number(&g[3]);
+    let gpu = GPU.ok(format!("{}, {} MiB, {free:.0} free", g[0], g[2]));
+    let cuda = cuda.as_deref();
+    let driver = DRIVER.ok(format!("{}, for CUDA {}", g[1], cuda.unwrap_or("?")));
+    let (toolkit, clock) = (toolkit(probe, cuda), clock(probe, &g[4..7], load));
+    vec![gpu, driver, toolkit, clock, mains, plan]
 }
 
 fn toolkit(probe: &dyn Probe, driver: Option<&str>) -> Check {
@@ -75,15 +58,12 @@ fn toolkit(probe: &dyn Probe, driver: Option<&str>) -> Check {
     let Some(release) = release else {
         return TOOLKIT.missing("no `nvcc` on PATH: install CUDA's toolkit, 13.5 here (plan §3)");
     };
-    let found = format!(
-        "{release}, {}",
-        probe.env("CUDA_PATH").unwrap_or("CUDA_PATH unset".into())
-    );
-    match (version(&release), driver.and_then(version)) {
-        (Some(kit), Some(runs)) if kit > runs => TOOLKIT.warn(format!(
-            "{found}, but the driver runs CUDA {} at most: update the driver",
-            driver.unwrap_or_default()
-        )),
+    let place = probe.env("CUDA_PATH").unwrap_or("CUDA_PATH unset".into());
+    let found = format!("{release}, {place}");
+    let runs = driver.unwrap_or_default();
+    let newer = format!("{found}, newer than the driver's CUDA {runs}: update it");
+    match (version(&release), version(runs)) {
+        (Some(kit), Some(most)) if kit > most => TOOLKIT.warn(newer),
         _ => TOOLKIT.ok(found),
     }
 }
@@ -105,10 +85,9 @@ fn clock(probe: &dyn Probe, now: &[String], load: bool) -> Check {
         return CLOCK.warn(format!("{at_rest}; the load gave no samples"));
     };
     let detail = format!("{at_rest}; under load a median {median:.0} of {most:.0} MHz");
+    let held = "held low, as Windows' power mode may say (the owner's)";
     if *median < most / 2.0 {
-        CLOCK.warn(format!(
-            "{detail}: held low, as Windows' power mode may say (the owner's)"
-        ))
+        CLOCK.warn(format!("{detail}: {held}"))
     } else {
         CLOCK.ok(detail)
     }
@@ -125,12 +104,8 @@ fn mains(probe: &dyn Probe) -> Check {
 }
 
 fn plan(probe: &dyn Probe) -> Check {
-    let scheme = probe
-        .run("powercfg", &["/getactivescheme"])
-        .unwrap_or_default();
-    let scheme = scheme
-        .split_once('(')
-        .and_then(|(_, rest)| rest.split_once(')'));
+    let scheme = probe.run("powercfg", &["/getactivescheme"]);
+    let name = scheme.as_deref().and_then(|s| s.split(['(', ')']).nth(1));
     let key = r"HKLM\SYSTEM\CurrentControlSet\Control\Power\User\PowerSchemes";
     let overlay = probe.run("reg", &["query", key, "/v", "ActiveOverlayAcPowerScheme"]);
     let mode = match overlay.as_deref().and_then(|t| t.split_whitespace().last()) {
@@ -138,8 +113,8 @@ fn plan(probe: &dyn Probe) -> Check {
         Some("961cc777-2547-4f9d-8174-7d86181b8a7a") => "Best power efficiency",
         _ => "Balanced",
     };
-    match scheme {
-        Some((name, _)) => PLAN.ok(format!("{name}, power mode {mode} on mains")),
+    match name {
+        Some(name) => PLAN.ok(format!("{name}, power mode {mode} on mains")),
         None => PLAN.warn("`powercfg /getactivescheme` says nothing"),
     }
 }
@@ -212,10 +187,8 @@ fn build_folder(probe: &dyn Probe, fs: &str, target: &Path, checkout: &Path) -> 
 
 fn long_paths(probe: &dyn Probe) -> Check {
     let key = r"SYSTEM\CurrentControlSet\Control\FileSystem";
-    let windows = probe.run(
-        "reg",
-        &["query", &format!(r"HKLM\{key}"), "/v", "LongPathsEnabled"],
-    );
+    let query = ["query", &format!(r"HKLM\{key}"), "/v", "LongPathsEnabled"];
+    let windows = probe.run("reg", &query);
     let git = probe.run("git", &["config", "--get", "core.longpaths"]);
     let mut fixes = Vec::new();
     if !windows.is_some_and(|t| t.split_whitespace().last() == Some("0x1")) {
