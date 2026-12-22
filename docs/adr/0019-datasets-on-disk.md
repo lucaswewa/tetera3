@@ -130,7 +130,7 @@ When the store opens, it empties the trash. Then it settles each dataset that th
 ### Names
 
 - **ADR-0010's rules, through the data API's checks.**
-- **The store also refuses the device names that newer Windows keeps:** `COM0` and `LPT0`, and `COM` and `LPT` followed by `¹`, `²` or `³`, with or without an extension. The data API's check lets these by. Its list is the older one, and Rust counts `¹` as a digit.
+- **The store also refuses the device names that newer Windows keeps:** `COM0` and `LPT0`, and `COM` and `LPT` followed by `¹`, `²` or `³`, with or without an extension. The data API's check lets these by: its list is the older one, and `char::is_alphanumeric` takes `¹`.
 
 ### Long paths
 
