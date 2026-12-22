@@ -1,0 +1,53 @@
+{
+  "name": "tetera-web",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Tetera's app (ADR-0007).",
+  "type": "module",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "typecheck": "vue-tsc --build",
+    "lint": "eslint --max-warnings 0 . && prettier --check .",
+    "format": "prettier --write . && eslint --fix .",
+    "test": "vitest run",
+    "e2e": "playwright test",
+    "e2e:update": "playwright test --update-snapshots"
+  },
+  "dependencies": {
+    "@material-symbols/svg-300": "0.50.0",
+    "openapi-fetch": "0.17.0",
+    "pinia": "4.1.0",
+    "reka-ui": "2.12.0",
+    "vue": "3.5.47",
+    "vue-router": "5.6.1"
+  },
+  "devDependencies": {
+    "@axe-core/playwright": "4.14.1",
+    "@eslint/js": "10.0.1",
+    "@playwright/test": "1.65.2",
+    "@types/node": "24.19.4",
+    "@vitejs/plugin-vue": "6.1.1",
+    "@vue/tsconfig": "0.9.1",
+    "eslint": "10.16.0",
+    "eslint-config-prettier": "10.1.9",
+    "eslint-plugin-vue": "10.13.0",
+    "happy-dom": "21.0.4",
+    "openapi-typescript": "7.13.0",
+    "prettier": "3.10.2",
+    "typescript": "6.0.3",
+    "typescript-eslint": "8.75.0",
+    "vite": "8.4.1",
+    "vitest": "5.1.2",
+    "vue-eslint-parser": "10.5.1",
+    "vue-tsc": "3.4.1"
+  },
+  "overrides": {
+    "openapi-typescript": {
+      "typescript": "$typescript"
+    }
+  }
+}

@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="color-scheme" content="light dark" />
+    <title>Tetera</title>
+    <script>
+      // The look kept (ADR-0007), applied before the first paint, so the wrong theme never
+      // shows; the theme store reads it again as the app starts. A test holds these lines to
+      // src/theme/theme.ts's reading.
+      ;(function () {
+        var root = document.documentElement
+        var look = {}
+        try {
+          look = JSON.parse(localStorage.getItem('tetera.look') || '{}') || {}
+        } catch (e) {
+          look = {}
+        }
+        if (look.theme === 'light' || look.theme === 'dark') root.dataset.theme = look.theme
+        var accents = 'magenta amaranth violet fern mantis hunter midnight dusk harbor'.split(' ')
+        root.dataset.accent = accents.indexOf(look.accent) >= 0 ? look.accent : 'magenta'
+      })()
+    </script>
+  </head>
+  <body>
+    <div id="app"></div>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

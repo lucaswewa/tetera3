@@ -1,0 +1,5 @@
+dist/
+test-results/
+playwright-report/
+package-lock.json
+e2e/**/*-snapshots/

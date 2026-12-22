@@ -1,0 +1,5 @@
+# The app's build, and Playwright's results, a folder for each run. node_modules/ is the
+# repository's own .gitignore's.
+dist/
+test-results/
+playwright-report/
