@@ -3,6 +3,7 @@
 - **Status:** Accepted
 - **Date:** 2026-12-21
 - **Phase:** P0.08b
+- **Amended:** 2026-12-22, by P0.14: the problem type is shared, and the suites take their safety net, as ADR-0008 now says
 
 ## Context
 
@@ -14,7 +15,7 @@ The HAL has one trait for each kind of device (plan §4.3). It was split by kind
 - events through `subscribe()`, from the shared `event::Events`, those that mark a moment, as a disconnection does, with `at` from `Clock::stamp`;
 - ranges as `span::Span`; errors as `tetera_core::Error`; capabilities and settings with serde and `JsonSchema`;
 - fakes on an `Arc<dyn Clock>`, with faults by `inject`, paced on the clock with a `Cancel` that stop or drop cancels;
-- a contract suite as a public `all(make)` with named checks, that never waits for a set time: a positive check waits for its condition with a 10 s safety net, and a negative one is made at a point the trait promises.
+- a contract suite as a public `all(make, net)` with named checks, that never waits for a set time: a positive check waits for its condition with the safety net it is given, 10 s for a device that keeps its rules, and a negative one is made at a point the trait promises.
 
 Tetera's P1.09b had the stage, a catalogue of objectives and a manual light, with a fake and a suite for the stage alone. Tetera3 adds fakes and suites for the light and the turret, backlash compensation, a flash for a capture, and events for a stage that has gone and come back. The stage will be a grblHAL controller (plan §4.3, `tetera-grbl`), driven on grblHAL's simulator until it is connected. The light and the turret are manual on the instrument for now ([the walk-through](../hal-walkthrough/stage.md)).
 
@@ -24,7 +25,7 @@ Tetera's P1.09b had the stage, a catalogue of objectives and a manual light, wit
 - **The stage's states are grblHAL's:** idle, moving, jogging, homing and alarm. Only homing clears an alarm; the HAL never unlocks one without it. A stage that goes says so in a `Disconnected` event, and every call that needs it fails as `Hardware` until it is back, its reading too, while `capabilities` and `backlash` still answer. When it comes back, a `Reconnected` event, it is in alarm, since it can't vouch for where it is. Both events carry `at`.
 - **Moves:** `move_to` at a speed along its path, or as fast as it goes, each axis kept to its own fastest; `move_by` written once, from the reading; `jog` with a velocity, to the end of the travel along its line, until `stop_jog` or `halt`. `halt` and `stop_jog` start the stage stopping, as grblHAL's feed hold and jog cancel do, and `wait` gives its reading once it has. A target, speed or velocity the capabilities refuse is refused before anything moves.
 - **The point a stage promises:** once `wait` has returned a reading, the events up to it have been sent, and the stage stays as that reading says, sending no event of a motion, until a call starts another, or a fault or a disconnection comes. The suite checks there that a fresh reading is the same, and that nothing says the stage moves after the event that says it stopped; and that a refused call, or a halt of a still stage, says nothing at all. The light and the turret promise the same of their `wait`.
-- **Settings are checked as the camera's are.** The stage's setting is its backlash, `StageCapabilities::check` and `problems`, by axis; the light's, a channel's `LightState`, by field; the turret's, the objectives it is given, by their path, `positions[1].numerical_aperture`. Each problem is a `stage::Problem`, the camera's shape, `setting` and `message`, until P0.14 merges the two. A channel or an objective it doesn't have is `NotFound`, as the camera's features are: a name it doesn't know, not a value out of range.
+- **Settings are checked as the camera's are.** The stage's setting is its backlash, `StageCapabilities::check` and `problems`, by axis; the light's, a channel's `LightState`, by field; the turret's, the objectives it is given, by their path, `positions[1].numerical_aperture`. Each problem is the shared `problem::Problem`, `setting` and `message`, into which P0.14 merged this half's `stage::Problem` and the camera's. A channel or an objective it doesn't have is `NotFound`, as the camera's features are: a name it doesn't know, not a value out of range.
 - **Backlash compensation approaches every target from one side.** Each axis has a signed overshoot. A move that would end against its side, or with less than the overshoot of travel its way, first goes that far past its target, then back. One shared function, `Backlash::path`, plans it, and every driver uses it, sending the two legs as one move. Jogs and homing aren't compensated. A controller's own compensation is kept off, so the two never add up.
 - **The light:** channels, each on or off at a level from 0 to 1, with a colour temperature where it can be set. A flash for a capture is timed by the light: it starts and returns, `wait` waits for its end and gives every channel's state then, and the channel is set back as it was. A light set by hand refuses flashes.
 - **The turret:** positions, each an objective with its magnification, numerical aperture, working distance and pixel size, selected by name. Whether it turns itself is in its capabilities; a turret turned by hand records what the user says. The objectives are a serde type with a check: whoever reads the instrument's configuration parses the file, and the HAL does no file I/O.
@@ -47,7 +48,7 @@ ADR-0008's rules were written while both halves were, and this half reads them s
 - After any disconnection, the stage is homed before it moves again, even if the controller kept its position.
 - A flash timed by the camera's exposure, a hardware strobe, isn't in the HAL yet: it needs the camera's trigger output, and amends both halves.
 - One grblHAL controller driving both the stage and a turret's axis is a driver's matter, behind two traits; the HAL has no interlock between devices.
-- The suites take real time on a real device, about a second each on the fakes. A device that never answers fails a check after the 10 s safety net, not at once.
+- The suites take real time on a real device, about a second each on the fakes. A device that never answers fails a check after its safety net, 10 s for a device that keeps its rules, not at once.
 - A driver keeps the promise of `wait` by sending its events before `wait` returns, and by knowing what it has started: a `wait` just after `jog` waits for the jog, even before the controller says it is jogging.
 
 ## Alternatives considered
