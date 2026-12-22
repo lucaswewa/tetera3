@@ -579,6 +579,48 @@ fn a_settings_migration_that_fails_its_check_is_refused() {
 }
 
 #[test]
+fn settings_given_as_a_schema_that_cant_be_checked_are_refused_as_they_register() {
+    // Broken on purpose: a keyword outside the subset, for a workflow, and a default its
+    // schema refuses, for a device. Before, each was found only as a value was written.
+    let given = |schema, defaults| Settings::new(SettingsSchema::new(1, schema, defaults).unwrap());
+    let stepped = json!({"type": "object", "properties": {
+        "x": {"type": "number", "multipleOf": 0.5}, "y": {"type": "number"}, "z": {"type": "number"},
+    }});
+    let timed = json!({"type": "object", "properties": {"timed": {"type": "boolean"}}});
+    let unchecked = ext("org.example.unchecked", |r| {
+        let move_ = ToyMove::with(
+            "stepped",
+            given(stepped.clone(), json!({"x": 0.0, "y": 0.0, "z": 0.0})),
+        );
+        let _ = r.workflow(Arc::new(move_));
+        let mut stages = ToyStages::new("odd-defaults");
+        stages.settings = given(timed.clone(), json!({"timed": "yes"}));
+        stages.descriptor = DeviceDescriptor::new(
+            "odd-defaults",
+            Role::Stage,
+            "Toy stage",
+            stages.settings.schema().clone(),
+        )
+        .blurb("A stage that moves at once, or on the clock.")
+        .panel(Panel::new(vec![
+            Toggle::new("timed", "Move on the clock").into(),
+        ]));
+        r.device(Arc::new(stages))
+    });
+    let mut registrar = Registrar::new();
+    let e = registrar.install(&unchecked).unwrap_err();
+    assert_eq!(e.kind(), ErrorKind::Internal);
+    assert_eq!(
+        e.message(),
+        "extension `org.example.unchecked` is refused: workflow `stepped`: the settings' schema \
+         can't be checked: `multipleOf` at `#/properties/x` is outside the subset of JSON Schema \
+         this check supports; device `odd-defaults`: the settings' defaults fail their own \
+         schema: /timed: it is a string, not a boolean"
+    );
+    assert!(registrar.list().is_empty());
+}
+
+#[test]
 fn nothing_of_a_refused_extension_is_kept_and_it_may_be_installed_once_fixed() {
     let broken = AtomicBool::new(true);
     let toy = extension::from_fn(Toy.about(), |r| {

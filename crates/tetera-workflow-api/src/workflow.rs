@@ -134,10 +134,12 @@ impl Workflows for BTreeMap<String, Arc<dyn Workflow>> {
 
 /// Whether `workflow` may be registered: its descriptor passes
 /// [`WorkflowDescriptor::check`], [`Workflow::settings`] reads by the schema its
-/// descriptor shows, and there is a migration from each of their older versions, as
-/// [`Settings::check_migrations`] says. The descriptor's refusal is
-/// [`ErrorKind::InvalidArgument`](tetera_core::ErrorKind); a mismatch or a gap in the
-/// migrations, [`ErrorKind::Internal`](tetera_core::ErrorKind), as its author's mistake.
+/// descriptor shows, there is a migration from each of their older versions, as
+/// [`Settings::check_migrations`] says, and their values can be checked, as
+/// [`Settings::check_schema`] says. The descriptor's refusal is
+/// [`ErrorKind::InvalidArgument`](tetera_core::ErrorKind); a mismatch, a gap in the
+/// migrations, or a schema that can't be checked,
+/// [`ErrorKind::Internal`](tetera_core::ErrorKind), as its author's mistake.
 pub fn check(workflow: &dyn Workflow) -> Result<()> {
     let descriptor = workflow.descriptor();
     descriptor.check()?;
@@ -150,6 +152,7 @@ pub fn check(workflow: &dyn Workflow) -> Result<()> {
     }
     settings
         .check_migrations()
+        .and_then(|()| settings.check_schema())
         .map_err(|e| e.context(format!("workflow `{}`", descriptor.id)))
 }
 

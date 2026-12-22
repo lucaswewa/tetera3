@@ -3,7 +3,7 @@
 - **Status:** Accepted
 - **Date:** 2026-12-21
 - **Phase:** P0.11
-- **Amended:** 2026-12-22, by P0.14. Settings given as a JSON Schema alone have their values checked against it, with the validator a recipe's check uses ([ADR-0009](0009-nodes-ports-and-recipes.md)), now `tetera_core::schema`; and `Settings::check` checks values without keeping them
+- **Amended:** 2026-12-22, by P0.14. Settings given as a JSON Schema alone have their values checked against it, with the validator a recipe's check uses ([ADR-0009](0009-nodes-ports-and-recipes.md)), now `tetera_core::schema`, and a schema that can't be checked is refused as its owner registers; and `Settings::check` checks values without keeping them
 
 ## Context
 
@@ -45,7 +45,7 @@ Here the model is a contract at layer 1, on `tetera-core` alone, so it can't use
   - **The check:** `Settings::typed` makes one by reading the values as their Rust type. Settings given as a JSON Schema alone, as an extension's may be, are checked against it by `tetera_core::schema`, the validator and subset ADR-0009 gives, which P0.14 moved into `tetera-core` from `tetera-node-api`. Each problem is named at its JSON Pointer, as `/speed: it is a string, not a number`. Either way, the values are checked overlaid on the defaults, and `Settings::check` checks them without keeping them, for a caller that keeps values of its own, such as a run's.
   - **Reading** gives the defaults overlaid with what is kept, migrated one version at a time and written back, once, if it was older. A name the schema doesn't know is left out.
   - **Writing** keeps values at the current version, after checking them; a name the schema doesn't know is refused. `set` changes one value in one step of the store.
-  - **Refused:** values written in a newer version than the code knows (`InvalidArgument`, and nothing is lost), a missing migration (`Internal`), and a migration that fails, with the version it was from. `check_migrations` finds a gap without reading anything, for an owner's tests and the registries. A schema given alone that steps outside the subset, or whose defaults it refuses, is its owner's mistake: every check fails with `Internal`, whatever the values, so no schema is checked in part.
+  - **Refused:** values written in a newer version than the code knows (`InvalidArgument`, and nothing is lost), a missing migration (`Internal`), and a migration that fails, with the version it was from. `check_migrations` finds a gap without reading anything, for an owner's tests and the registries. A schema given alone that steps outside the subset, or whose defaults it refuses, is its owner's mistake: every check fails with `Internal`, whatever the values, so no schema is checked in part. `check_schema` finds it without any value, and the registries call it with `check_migrations`, so such an owner is refused as it registers, naming the setting, rather than at its first write.
 - **The store knows nothing of what settings mean:** `SettingsStore` loads, updates in one step, and lists owners; `save` and `remove` are made of `update`. Its rules are a contract suite, `contract::all`, which `MemorySettings` passes here and P1.18's store passes in its tests, with a store flawed on purpose for each rule that can be broken deterministically.
 - **Floats read back exactly:** this crate turns on `serde_json`'s `float_roundtrip` feature, as the default parser reads some floats one unit in the last place off, which the round-trip property test found.
 

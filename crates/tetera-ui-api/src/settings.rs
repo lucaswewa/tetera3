@@ -270,6 +270,35 @@ impl Settings {
         )))
     }
 
+    /// Whether their values can be checked: for settings given as a JSON Schema alone, a
+    /// schema within the subset [`tetera_core::schema`] checks, and defaults it takes;
+    /// [`ErrorKind::Internal`] naming each problem, at its place in the schema or the
+    /// defaults, if not. Typed settings can always be, as their type checks them. An
+    /// owner's tests, and the registries as it registers, call it, so that such a schema
+    /// is refused before any value is written; every check of values calls it first.
+    pub fn check_schema(&self) -> Result<()> {
+        if self.check.is_some() {
+            return Ok(());
+        }
+        let own = &self.schema.schema;
+        let refused = schema::unsupported(own);
+        if !refused.is_empty() {
+            let why: Vec<String> = refused.into_iter().map(|f| f.message).collect();
+            return Err(Error::internal(format!(
+                "the settings' schema can't be checked: {}",
+                why.join("; ")
+            )));
+        }
+        let defaults = schema::validate(own, &Value::Object(self.schema.defaults.clone()));
+        if !defaults.is_empty() {
+            return Err(Error::internal(format!(
+                "the settings' defaults fail their own schema: {}",
+                said(&defaults)
+            )));
+        }
+        Ok(())
+    }
+
     /// `stored` migrated to this version, one version at a time: as it is, if it is this
     /// version. [`ErrorKind::InvalidArgument`] if it was written in version 0 or in a newer
     /// version than this, [`ErrorKind::Internal`] if a migration is missing, and a
@@ -398,9 +427,9 @@ impl Settings {
     ///
     /// Settings given as a JSON Schema alone are checked against it, and the error names each
     /// problem as `<pointer>: <why>`, joined by `; `. Their owner's mistakes are
-    /// [`ErrorKind::Internal`], whatever the values: a schema outside the subset
-    /// [`tetera_core::schema`] checks, which is never checked in part, and defaults their
-    /// schema refuses.
+    /// [`ErrorKind::Internal`], whatever the values, as [`Settings::check_schema`] finds
+    /// them: a schema outside the subset [`tetera_core::schema`] checks, which is never
+    /// checked in part, and defaults their schema refuses.
     pub fn check(&self, values: &Values) -> Result<()> {
         let unknown: Vec<&str> = (values.keys().map(String::as_str))
             .filter(|name| !self.knows(name))
@@ -420,27 +449,8 @@ impl Settings {
 
     /// The check of settings given as a JSON Schema alone.
     fn check_by_schema(&self, values: Values) -> Result<()> {
-        let all = |faults: Vec<schema::Fault>| {
-            let said: Vec<String> = faults.iter().map(ToString::to_string).collect();
-            said.join("; ")
-        };
-        let own = &self.schema.schema;
-        let refused = schema::unsupported(own);
-        if !refused.is_empty() {
-            let why: Vec<String> = refused.into_iter().map(|f| f.message).collect();
-            return Err(Error::internal(format!(
-                "the settings' schema can't be checked: {}",
-                why.join("; ")
-            )));
-        }
-        let defaults = schema::validate(own, &Value::Object(self.schema.defaults.clone()));
-        if !defaults.is_empty() {
-            return Err(Error::internal(format!(
-                "the settings' defaults fail their own schema: {}",
-                all(defaults)
-            )));
-        }
-        let faults = schema::validate(own, &Value::Object(values));
+        self.check_schema()?;
+        let faults = schema::validate(&self.schema.schema, &Value::Object(values));
         if faults.is_empty() {
             return Ok(());
         }
@@ -448,9 +458,15 @@ impl Settings {
             "the values have {} problem{}: {}",
             faults.len(),
             if faults.len() == 1 { "" } else { "s" },
-            all(faults)
+            said(&faults)
         )))
     }
+}
+
+/// Each of `faults`, as `<pointer>: <why>`, joined by `; `.
+fn said(faults: &[schema::Fault]) -> String {
+    let said: Vec<String> = faults.iter().map(ToString::to_string).collect();
+    said.join("; ")
 }
 
 #[cfg(test)]
