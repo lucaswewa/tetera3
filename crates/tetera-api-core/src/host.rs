@@ -37,7 +37,9 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use tetera_ext_api::Registrar;
 use tetera_ext_api::core::Clock;
+use tetera_ext_api::data::Store;
 use tetera_ext_api::job::JobService;
+use tetera_ext_api::ui::SettingsStore;
 use tetera_ext_api::workflow::{Devices, Instrument, Role};
 
 /// What every API crate is given: the instrument, assembled, and what it was assembled
@@ -92,6 +94,16 @@ impl Host {
     /// The devices made, by role: the instrument's.
     pub fn devices(&self) -> &Devices {
         &self.instrument.devices
+    }
+
+    /// Where datasets are written: the instrument's store.
+    pub fn store(&self) -> &Arc<dyn Store> {
+        &self.instrument.store
+    }
+
+    /// Where settings are kept, each owner's: the instrument's.
+    pub fn settings(&self) -> &Arc<dyn SettingsStore> {
+        &self.instrument.settings
     }
 
     /// The job service, with the instrument lock.
