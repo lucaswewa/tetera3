@@ -1,7 +1,9 @@
 //! The extension API's version, and the check of an extension's range against it.
 //!
-//! The API is versioned with semver, as `1.0.0-alpha.1` until it is frozen. An extension
-//! says which versions it works with as a range, which this one must be in.
+//! The API is versioned with semver. P0.14 froze it at `1.0.0-alpha.1` on 2026-12-22,
+//! with the contracts it re-exports: from then on, each change to them is a phase of its
+//! own that bumps this version (plan §7.5), until M2's close freezes it as 1.0. An
+//! extension says which versions it works with as a range, which this one must be in.
 //!
 //! **A prerelease is in a range only if the range names one of the same version.** So
 //! during the alpha an extension asks for `^1.0.0-alpha.1`, which takes this version and

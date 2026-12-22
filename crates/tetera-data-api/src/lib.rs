@@ -2,6 +2,11 @@
 //! each frame's record, the store's traits, the Gallery's card types, and an in-memory store
 //! with the contract suite every store must pass. The decisions behind them are ADR-0010.
 //!
+//! **Frozen** at the extension API's `1.0.0-alpha.1`, by P0.14 on 2026-12-22. From then
+//! on, a change to what this crate makes public is a phase of its own, run while no phase
+//! that uses it is in progress: it bumps that version, and updates every implementation
+//! and caller with it (plan §7.5).
+//!
 //! - [`dataset`]: projects; a dataset's kind, state and shape; what begins one, and its
 //!   record in the store;
 //! - [`record`]: a frame's record, beside its own metadata: the camera and its settings, the
