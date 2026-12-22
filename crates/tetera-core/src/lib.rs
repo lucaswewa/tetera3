@@ -1,4 +1,41 @@
-//! The types every Tetera crate shares: units and geometry, typed IDs, errors, the
-//! injectable clock, frames and their pool, and digests. No I/O and no async code.
+//! The types every Tetera crate shares, at layer 0 (plan §4.1). It does no I/O and has no
+//! async code.
 //!
-//! A skeleton until P0.02 fills it, as `docs/phases/m0.md` specifies.
+//! - [`units`]: lengths in micrometres, times as durations, and their conversions at the
+//!   API's edge;
+//! - [`geometry`]: points and vectors typed by their space (pixels, the stage's µm), affine
+//!   maps with their inverses, pixel rectangles, XYZ stage positions;
+//! - [`id`]: typed IDs that sort by creation;
+//! - [`error`]: one error type, with a kind and a chain of context;
+//! - [`time`]: monotonic time, UTC, and a timestamp pairing both;
+//! - [`clock`]: the [`Clock`] all time comes from: the system's, and a manual one for tests;
+//! - [`frame`]: pixel formats, layouts with their stride, metadata, the pool, and views;
+//! - [`digest`]: SHA-256, for provenance.
+//!
+//! The decisions behind them are ADR-0005 (units, coordinates and the clock) and ADR-0006
+//! (the frame model and its pool).
+
+pub mod clock;
+pub mod digest;
+pub mod error;
+pub mod frame;
+pub mod geometry;
+pub mod id;
+pub mod time;
+pub mod units;
+
+pub use clock::{Cancel, Cancelled, Clock, ManualClock, SystemClock};
+pub use error::{Error, ErrorKind, Result, ResultExt};
+pub use frame::{Frame, FrameLayout, FrameMeta, FrameMut, FramePool, PixelFormat, PixelView};
+pub use geometry::{Affine2, PointPx, PointUm, Rect, StagePos, VectorPx, VectorUm};
+pub use id::Id;
+pub use time::{MonoTime, Timestamp, UtcTime};
+pub use units::Um;
+
+/// The value behind `mutex`, even if a thread panicked while holding it: every state this
+/// crate guards stays whole between its statements.
+pub(crate) fn lock<T>(mutex: &std::sync::Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    mutex
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
