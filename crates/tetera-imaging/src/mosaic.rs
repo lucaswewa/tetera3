@@ -377,6 +377,7 @@ fn mosaic_shape(layout: &MosaicLayout, stride: usize, samples: usize) -> Result<
 #[cfg(test)]
 mod tests {
     use super::*;
+    use proptest::prelude::*;
     use tetera_core::ErrorKind;
     use tetera_core::frame::{FrameLayout, FramePool, HostAllocator};
 
@@ -643,5 +644,47 @@ mod tests {
             thirteen.binned(4, BinMode::Mean).unwrap().significant_bits,
             13
         );
+    }
+
+    proptest! {
+        #[test]
+        fn mirroring_stays_inside_and_keeps_each_sites_colour(
+            n in 2i32..40, beyond in 0i32..=2, before in any::<bool>(),
+        ) {
+            // Up to Malvar–He–Cutler's reach beyond either edge, of a row it can demosaic.
+            prop_assume!(beyond < n);
+            let i = if before { -beyond } else { n - 1 + beyond };
+            let j = mirror(i, n);
+            prop_assert!((0..n).contains(&j), "{} of {} mirrors to {}", i, n, j);
+            prop_assert_eq!(i.rem_euclid(2), j.rem_euclid(2), "a site of the same colour");
+            prop_assert_eq!(mirror(j, n), j, "inside, it stays");
+        }
+
+        #[test]
+        fn a_crop_sees_each_site_and_its_colour_as_the_whole_mosaic_does(
+            w in 1u32..12, h in 1u32..12, x in 0u32..12, y in 0u32..12, cw in 0u32..12,
+            ch in 0u32..12, pattern in 0usize..4,
+        ) {
+            let (x, y) = (x % w, y % h);
+            let (cw, ch) = (1 + cw % (w - x), 1 + ch % (h - y));
+            let pattern = [
+                BayerPattern::Rggb,
+                BayerPattern::Grbg,
+                BayerPattern::Gbrg,
+                BayerPattern::Bggr,
+            ][pattern];
+            let layout = MosaicLayout { pattern, ..layout(w, h) };
+            let whole = Mosaic::new(layout, (0..w * h).map(|v| v as u16).collect()).unwrap();
+            let crop = whole.view().crop(Rect::new(x, y, cw, ch)).unwrap();
+            for cy in 0..ch {
+                for cx in 0..cw {
+                    prop_assert_eq!(crop.site(cx, cy), whole.view().site(x + cx, y + cy));
+                    prop_assert_eq!(
+                        crop.layout().channel_at(cx, cy),
+                        layout.channel_at(x + cx, y + cy)
+                    );
+                }
+            }
+        }
     }
 }

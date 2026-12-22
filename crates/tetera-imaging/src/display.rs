@@ -585,5 +585,19 @@ mod tests {
                 prop_assert!(above <= white_clip * n, "{} above {}", above, l.white);
             }
         }
+
+        #[test]
+        fn any_levels_and_curve_give_a_table_from_black_to_white_that_never_falls(
+            black in 0u16..60_000, span in 1u16..5_000, curve in 0usize..4, gamma in 0.2f64..5.0,
+        ) {
+            let white = black + span;
+            let curve = [Curve::Linear, Curve::Gamma(gamma), Curve::Srgb, Curve::Gamma(1.0 / gamma)]
+                [curve];
+            let t = DisplayTransform::new(&[levels(black, white)], curve).unwrap();
+            let table = t.tables();
+            prop_assert!(table[..=usize::from(black)].iter().all(|&v| v == 0), "black to {}", black);
+            prop_assert!(table[usize::from(white)..].iter().all(|&v| v == 255), "white from {}", white);
+            prop_assert!(table.windows(2).all(|w| w[0] <= w[1]), "{:?} never falls", curve);
+        }
     }
 }
