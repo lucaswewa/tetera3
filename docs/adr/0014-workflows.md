@@ -3,6 +3,7 @@
 - **Status:** Accepted
 - **Date:** 2026-12-21
 - **Phase:** P0.13
+- **Amended:** 2026-12-22, by P0.01, for P0.14. `workflow::check` also calls `Settings::check_schema` (ADR-0011).
 
 ## Context
 
@@ -39,7 +40,8 @@ M1's workflows are Rust crates in the server's process. M1's capture (P1.24) and
 - **`workflow::check`** is what a registry calls (ADR-0013). It checks:
   - the descriptor's problems, each named. Among them is a panel that binds a property of its own Thing that isn't one of its settings;
   - that `settings()` reads by the schema its descriptor shows;
-  - that there is a migration from each older version.
+  - that there is a migration from each older version;
+  - that its settings can be checked: `Settings::check_schema` refuses a JSON Schema outside the subset, or defaults that fail it (ADR-0011).
 - **Its settings are kept for the owner `workflow.<id>`,** so that no device's or panel's settings share their place.
 
 ### A run

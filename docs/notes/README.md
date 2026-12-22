@@ -19,3 +19,4 @@ One file per phase, `<id>.md`, in the shape [CLAUDE.md](../../CLAUDE.md) gives: 
 | P0.12 | [Jobs and the instrument lock](P0.12.md) |
 | P0.13 | [Workflows and the extension API](P0.13.md) |
 | P0.14 | [The HAL against the spikes, and Checkpoint 0](P0.14.md) |
+| P1.00 | [Kickoff: skeletons, entry points and the assembly](P1.00.md) |

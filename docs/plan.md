@@ -275,6 +275,8 @@ The files many phases would otherwise touch are settled at each kickoff:
 
 A contract crate (L1) changes only in a phase of its own, run while no phase that uses it is in progress. It bumps the API's version, updates every implementation and caller in the same pull request, and is the one kind of phase allowed to touch other phases' paths.
 
+`tetera-core`, at layer 0, is frozen with the contracts, as extensions build against it through `tetera_ext_api::core`. The orchestrator decided this on 2026-12-22, at P0.14's freeze. It changes under this rule too, and since every phase uses it, such a phase runs between waves. Until then, a phase that needs something new in `tetera-core` keeps it in its own crate, and says so in its notes.
+
 ## 8. The milestones
 
 | Milestone | Goal | Phases | Most at once | Checkpoint, where |
@@ -336,25 +338,25 @@ graph LR
 
 | ID | Phase | Owns | Needs | Size | Wave | Where |
 |---|---|---|---|---|---|---|
-| P1.00 | Kickoff: skeletons, entry points and the assembly | Every M1 crate's entry stub, `tetera-api-core` skeleton, `tetera-server`, `owners.toml`, workspace dependencies, the app's type generation | M0 | M | 0 | L |
-| P1.01 | The simulated stage | `tetera-sim-stage` | P1.00 | M | 1 | L |
-| P1.02 | Simulated specimens, on the CPU | `tetera-sim-sample` | P1.00 | L | 1 | L |
+| P1.00 | Kickoff: skeletons, entry points and the assembly | Every M1 crate's entry stub, `tetera-api-core` skeleton, `tetera-server`, `owners.toml`, workspace dependencies, the app's type generation | M0 | L | 0 | L |
+| P1.01 | The simulated stage | `tetera-sim-stage` | P1.00 | L | 1 | L |
+| P1.02 | Simulated specimens, on the CPU | `tetera-sim-sample` | P1.00 | M | 1 | L |
 | P1.03 | Compute backends: the CPU and CUDA | `tetera-compute` | P1.00 | L | 1 | L |
 | P1.04 | Imaging algorithms | `tetera-imaging` | P1.00 | L | 1 | L |
 | P1.05 | JPEG encoding | `tetera-jpeg` | P1.00 | S | 1 | L |
 | P1.06 | The job service | `tetera-jobs` | P1.00 | M | 1 | L |
 | P1.07 | The dataset store | `tetera-store` | P1.00 | L | 1 | L |
 | P1.08 | The pipeline engine | `tetera-pipeline` | P1.03 | L | 2 | L |
-| P1.09 | API core: conventions, errors, generated Things | `tetera-api-core` | P1.00 | M | 1 | L |
-| P1.10 | The app's client | `web/src/api` | P1.00 | M | 1 | L |
+| P1.09 | API core: conventions, errors, generated Things | `tetera-api-core` | P1.00 | L | 1 | L |
+| P1.10 | The app's client | `web/src/api` | P1.00 | L | 1 | L |
 | P1.11 | The app's shell | `web/src/app`, the views' placeholders | P1.00 | M | 1 | L |
 | P1.12 | Server-described panels in the app | `web/src/server-ui` | P1.00 | M | 1 | L |
 | P1.13 | The simulated camera, on the CPU | `tetera-sim-camera` | P1.02 | L | 2 | L |
 | P1.14 | Stock nodes, on the CPU and the GPU | `tetera-nodes-stock`, `tetera-compute/src/kernels/stock/` | P1.03, P1.04, P1.05, P1.08 | L | 3 | L |
-| P1.15 | The frame bus, preview and the capture buffer | `tetera-acquire` | P1.08 | M | 3 | L |
+| P1.15 | The frame bus, preview and the capture buffer | `tetera-acquire` | P1.08 | L | 3 | L |
 | P1.16 | The Rust client and the test kit | `tetera-client`, `tetera-testkit` | P1.00 | M | 1 | L |
 | P1.17 | Device Things | `tetera-api-devices` | P1.09 | M | 2 | L |
-| P1.18 | System Things | `tetera-api-system` | P1.06, P1.09 | M | 2 | L |
+| P1.18 | System Things | `tetera-api-system` | P1.06, P1.09 | L | 2 | L |
 | P1.19 | Gallery and dataset Things | `tetera-api-data` | P1.07, P1.09 | M | 2 | L |
 | P1.20 | The View tab | `web/src/features/live-image`, its view | P1.10, P1.11 | M | 2 | L |
 | P1.21 | Logging, About and the status indicator | `web/src/features/{logging,about,status}`, their views | P1.18 | M | 3 | L |
@@ -362,8 +364,8 @@ graph LR
 | P1.23 | Media Things: streams and frames | `tetera-api-media` | P1.15 | M | 4 | L |
 | P1.24 | The capture workflow | `tetera-wf-capture` | P1.15 | M | 4 | L |
 | P1.25 | The simulation Thing | `tetera-api-sim` | P1.09, P1.13 | S | 3 | L |
-| P1.26 | The Control tab | `web/src/features/control`, its view | P1.12, P1.17, P1.20 | L | 3 | L |
-| P1.27 | The Gallery tab | `web/src/features/gallery`, its view | P1.19 | L | 3 | L |
+| P1.26 | The Control tab | `web/src/features/control`, its view | P1.12, P1.17, P1.20 | M | 3 | L |
+| P1.27 | The Gallery tab | `web/src/features/gallery`, its view | P1.19 | M | 3 | L |
 | P1.28 | The Settings tab | `web/src/features/settings`, its view | P1.12, P1.17, P1.18, P1.25 | M | 4 | L |
 | P1.29 | Sample extensions | `extensions/samples/` | P1.08 | S | 3 | L |
 | P1.30 | Checkpoint A | `configs/`, `web/e2e/`, the indexes, the demo | All of M1 | M | 5 | L |

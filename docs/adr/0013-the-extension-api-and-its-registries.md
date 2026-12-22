@@ -3,6 +3,7 @@
 - **Status:** Accepted
 - **Date:** 2026-12-21
 - **Phase:** P0.13
+- **Amended:** 2026-12-22, by P0.01, for P0.14. The `devices` registry also calls `Settings::check_schema`, as a workflow's check does (ADR-0014): settings given as a JSON Schema alone that can't be checked are refused as their owner registers (ADR-0011).
 
 ## Context
 
@@ -35,7 +36,7 @@ Its registrations came through a C ABI, from Rust libraries and Python modules. 
 
   | Registry | Keyed by | Each registration is checked by |
   |---|---|---|
-  | `devices` | the provider's kind, as `sim-camera` | its descriptor's problems, settings read by the schema its descriptor shows, and `Settings::check_migrations` |
+  | `devices` | the provider's kind, as `sim-camera` | its descriptor's problems, settings read by the schema its descriptor shows, `Settings::check_migrations`, and `Settings::check_schema` (ADR-0011) |
   | `nodes` | ID and version | `Descriptor::check` (ADR-0009) |
   | `workflows` | ID | `workflow::check` (ADR-0014) |
   | `panels` | ID | `PanelEntry::check`: its ID, title and Thing, and `Panel::problems` (ADR-0011) |
