@@ -9,8 +9,8 @@
 //!   [`GIVEN`], and no workflow may take one: [`workflow_name_problem`].
 //! - **The server keeps some names for its own routes,** as teta-wot does: its
 //!   [`RESERVED_THING_NAMES`], and the names a configuration file can't give
-//!   ([`reserved`]). The Things are under `/api/v1` and the app at the root (ADR-0015), so
-//!   none is kept for the app's files.
+//!   ([`reserved`]). The Things are under [`API_PREFIX`](crate::API_PREFIX) and the app at the
+//!   root (ADR-0015), so none is kept for the app's files.
 //!
 //! ```
 //! use tetera_api_core::names;

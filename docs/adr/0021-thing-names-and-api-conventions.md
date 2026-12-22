@@ -23,7 +23,7 @@ What there was to start from:
 - **The API is under `/api/v1`,** as microscope's ADR-0007 put it, to keep the API clear of the app at `/`. Every Thing, and every route a crate adds, is under `tetera_api_core::API_PREFIX` (ADR-0015), so `http://127.0.0.1:5000/api/v1/stage/position` is the stage's position. teta-wot's own API routes, such as `action_invocations`, are under it too.
 - **teta-wot's pages, its OpenAPI document and its discovery are at the root,** as is the app: `/`, `/index.html` and `/assets/…`.
 - **A crate writes its routes without the prefix,** as `captures/{id}`, and `ThingSet::add_to` puts them under it.
-- **Vite's dev server then needs one proxy rule,** `/api` to the service, whatever Things are served.
+- **Vite's dev server then forwards the whole API with one rule,** `/api`, whatever Things are served (ADR-0015).
 
 ### Thing names
 
