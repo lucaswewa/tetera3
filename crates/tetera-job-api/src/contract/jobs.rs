@@ -1,7 +1,7 @@
 //! The jobs' checks: what any [`JobService`] must do, its lock among it. [`all`] runs them;
 //! each panics with what went wrong. Their jobs' kinds begin `suite.`.
 
-use super::{NEVER, WAIT, kind, until};
+use super::{NEVER, kind, until};
 use crate::cancel::CancelReason;
 use crate::job::{Job, JobEvent, JobId, JobResult, JobSpec, JobState, Progress};
 use crate::lock::{Claim, LockUse, WorkId};
@@ -14,15 +14,15 @@ use tetera_core::{Cancel, Error, ErrorKind, MonoTime, Result};
 use uuid::Uuid;
 
 /// Every check, each on a fresh service from `make`.
-pub fn all(make: &dyn Fn() -> Box<dyn JobService>) {
-    a_job_runs_to_its_end_and_tells_it_in_order(&*make());
-    an_exclusive_job_excludes_another(&*make());
-    an_opt_out_job_runs_beside_an_exclusive_one(&*make());
-    a_job_waiting_for_the_lock_is_cancelled_at_once(&*make());
-    a_running_job_is_cancelled_with_its_reason(&*make());
-    a_failed_job_lets_the_lock_go(&*make());
-    a_job_takes_the_lock_as_itself(&*make());
-    refusals_name_what_is_wrong(&*make());
+pub fn all(make: &dyn Fn() -> Box<dyn JobService>, net: Duration) {
+    a_job_runs_to_its_end_and_tells_it_in_order(&*make(), net);
+    an_exclusive_job_excludes_another(&*make(), net);
+    an_opt_out_job_runs_beside_an_exclusive_one(&*make(), net);
+    a_job_waiting_for_the_lock_is_cancelled_at_once(&*make(), net);
+    a_running_job_is_cancelled_with_its_reason(&*make(), net);
+    a_failed_job_lets_the_lock_go(&*make(), net);
+    a_job_takes_the_lock_as_itself(&*make(), net);
+    refusals_name_what_is_wrong(&*make(), net);
 }
 
 fn spec(kind: &str, lock: LockUse) -> JobSpec {
@@ -88,13 +88,13 @@ fn submit(jobs: &dyn JobService, spec: JobSpec, work: Work) -> Job {
         .unwrap_or_else(|e| panic!("submitting {kind}: {e}"))
 }
 
-fn ended(jobs: &dyn JobService, job: &Job, what: &str) -> Job {
-    jobs.wait(job.id, WAIT, &Cancel::new())
+fn ended(jobs: &dyn JobService, net: Duration, job: &Job, what: &str) -> Job {
+    jobs.wait(job.id, net, &Cancel::new())
         .unwrap_or_else(|e| panic!("{what}: {e}"))
 }
 
-fn running(jobs: &dyn JobService, job: &Job) {
-    until(&format!("{} runs", job.spec.kind), || {
+fn running(jobs: &dyn JobService, net: Duration, job: &Job) {
+    until(&format!("{} runs", job.spec.kind), net, || {
         (jobs.get(job.id).ok()?.state == JobState::Running).then_some(())
     });
 }
@@ -119,7 +119,7 @@ fn told(events: &Receiver<JobEvent>, job: JobId) -> Vec<&'static str> {
 /// A job goes from queued, to running, to succeeded, with its progress and its result; it is
 /// listed while active, and after; and its events come in order, the last sent by the time it
 /// is seen ended.
-pub fn a_job_runs_to_its_end_and_tells_it_in_order(jobs: &dyn JobService) {
+pub fn a_job_runs_to_its_end_and_tells_it_in_order(jobs: &dyn JobService, net: Duration) {
     let events = jobs.subscribe();
     let dataset = Uuid::now_v7();
     let gate = Gate::new();
@@ -140,14 +140,14 @@ pub fn a_job_runs_to_its_end_and_tells_it_in_order(jobs: &dyn JobService) {
         (JobState::Queued, &asked),
         "queued as it was asked"
     );
-    running(jobs, &job);
+    running(jobs, net, &job);
     let active = jobs.list(&JobQuery::active()).expect("the active jobs");
     assert!(
         active.iter().any(|j| j.id == job.id),
         "a running job is active"
     );
     gate.open();
-    let done = ended(jobs, &job, "the job, once its gate opens");
+    let done = ended(jobs, net, &job, "the job, once its gate opens");
     assert_eq!(
         done.state,
         JobState::Succeeded,
@@ -196,7 +196,7 @@ pub fn a_job_runs_to_its_end_and_tells_it_in_order(jobs: &dyn JobService) {
 
 /// An exclusive job holds the lock while it runs; another is queued, waiting for the lock,
 /// and runs once the first has ended. An action outside any job is refused meanwhile.
-pub fn an_exclusive_job_excludes_another(jobs: &dyn JobService) {
+pub fn an_exclusive_job_excludes_another(jobs: &dyn JobService, net: Duration) {
     let lock = jobs.lock();
     let gate = Gate::new();
     let a = submit(
@@ -204,7 +204,7 @@ pub fn an_exclusive_job_excludes_another(jobs: &dyn JobService) {
         spec("scan", LockUse::Exclusive),
         gate.work(JobResult::default()),
     );
-    running(jobs, &a);
+    running(jobs, net, &a);
     let status = lock.status();
     assert!(
         status.is_held_by(work(a.id)),
@@ -218,7 +218,7 @@ pub fn an_exclusive_job_excludes_another(jobs: &dyn JobService) {
             Ok(JobResult::default())
         })
     });
-    until("B waits for the lock", || {
+    until("B waits for the lock", net, || {
         lock.status().is_waiting(work(b.id)).then_some(())
     });
     // The point the service promises: B waits for the lock, so it is queued, not run.
@@ -241,12 +241,12 @@ pub fn an_exclusive_job_excludes_another(jobs: &dyn JobService) {
     );
     gate.open();
     assert_eq!(
-        ended(jobs, &a, "A").state,
+        ended(jobs, net, &a, "A").state,
         JobState::Succeeded,
         "A succeeds"
     );
     assert_eq!(
-        ended(jobs, &b, "B, once A ended").state,
+        ended(jobs, net, &b, "B, once A ended").state,
         JobState::Succeeded,
         "B succeeds"
     );
@@ -255,7 +255,7 @@ pub fn an_exclusive_job_excludes_another(jobs: &dyn JobService) {
 }
 
 /// An opt-out job takes no lock: it runs, and ends, while an exclusive job holds the lock.
-pub fn an_opt_out_job_runs_beside_an_exclusive_one(jobs: &dyn JobService) {
+pub fn an_opt_out_job_runs_beside_an_exclusive_one(jobs: &dyn JobService, net: Duration) {
     let lock = jobs.lock();
     let gate = Gate::new();
     let a = submit(
@@ -263,13 +263,13 @@ pub fn an_opt_out_job_runs_beside_an_exclusive_one(jobs: &dyn JobService) {
         spec("scan", LockUse::Exclusive),
         gate.work(JobResult::default()),
     );
-    running(jobs, &a);
+    running(jobs, net, &a);
     let jog = submit(
         jobs,
         spec("jog", LockUse::OptOut),
         Box::new(|_| Ok(JobResult::summary("Jogged"))),
     );
-    let done = until("the opt-out job ends", || {
+    let done = until("the opt-out job ends", net, || {
         assert!(
             !lock.status().is_waiting(work(jog.id)),
             "an opt-out job waits for the lock"
@@ -292,12 +292,12 @@ pub fn an_opt_out_job_runs_beside_an_exclusive_one(jobs: &dyn JobService) {
         "A runs on"
     );
     gate.open();
-    assert_eq!(ended(jobs, &a, "A").state, JobState::Succeeded);
+    assert_eq!(ended(jobs, net, &a, "A").state, JobState::Succeeded);
 }
 
 /// A job waiting for the lock ends at once when cancelled, never run, with its reason; the
 /// holder runs on, holding the lock.
-pub fn a_job_waiting_for_the_lock_is_cancelled_at_once(jobs: &dyn JobService) {
+pub fn a_job_waiting_for_the_lock_is_cancelled_at_once(jobs: &dyn JobService, net: Duration) {
     let lock = jobs.lock();
     let gate = Gate::new();
     let a = submit(
@@ -305,7 +305,7 @@ pub fn a_job_waiting_for_the_lock_is_cancelled_at_once(jobs: &dyn JobService) {
         spec("scan", LockUse::Exclusive),
         gate.work(JobResult::default()),
     );
-    running(jobs, &a);
+    running(jobs, net, &a);
     let ran = Arc::new(AtomicBool::new(false));
     let b = submit(jobs, spec("move", LockUse::Exclusive), {
         let ran = ran.clone();
@@ -314,7 +314,7 @@ pub fn a_job_waiting_for_the_lock_is_cancelled_at_once(jobs: &dyn JobService) {
             Ok(JobResult::default())
         })
     });
-    until("B waits for the lock", || {
+    until("B waits for the lock", net, || {
         lock.status().is_waiting(work(b.id)).then_some(())
     });
     let reason = CancelReason::requested("the suite");
@@ -326,6 +326,7 @@ pub fn a_job_waiting_for_the_lock_is_cancelled_at_once(jobs: &dyn JobService) {
     );
     let b = ended(
         jobs,
+        net,
         &b,
         "a job waiting for the lock ends at once once cancelled",
     );
@@ -356,12 +357,12 @@ pub fn a_job_waiting_for_the_lock_is_cancelled_at_once(jobs: &dyn JobService) {
         "A runs on"
     );
     gate.open();
-    assert_eq!(ended(jobs, &a, "A").state, JobState::Succeeded);
+    assert_eq!(ended(jobs, net, &a, "A").state, JobState::Succeeded);
 }
 
 /// A running job asked to stop ends cancelled when its work next checks, keeping the
 /// reason; `Cancelling` is told before `Ended`; an ended job can't be cancelled.
-pub fn a_running_job_is_cancelled_with_its_reason(jobs: &dyn JobService) {
+pub fn a_running_job_is_cancelled_with_its_reason(jobs: &dyn JobService, net: Duration) {
     let events = jobs.subscribe();
     let job = submit(
         jobs,
@@ -371,11 +372,11 @@ pub fn a_running_job_is_cancelled_with_its_reason(jobs: &dyn JobService) {
             Ok(JobResult::default())
         }),
     );
-    running(jobs, &job);
+    running(jobs, net, &job);
     let reason = CancelReason::requested("the suite");
     jobs.cancel(job.id, reason.clone())
         .expect("cancelling a running job");
-    let done = ended(jobs, &job, "a running job, once cancelled");
+    let done = ended(jobs, net, &job, "a running job, once cancelled");
     assert_eq!(done.state, JobState::Cancelled, "{:?}", done.error);
     assert_eq!(
         done.cancel.as_ref(),
@@ -408,7 +409,7 @@ pub fn a_running_job_is_cancelled_with_its_reason(jobs: &dyn JobService) {
 }
 
 /// A job whose work fails, or panics, ends failed with why, and holds the lock no more.
-pub fn a_failed_job_lets_the_lock_go(jobs: &dyn JobService) {
+pub fn a_failed_job_lets_the_lock_go(jobs: &dyn JobService, net: Duration) {
     let lock = jobs.lock();
     let fails: Work = Box::new(|_: &JobContext| Err(Error::hardware("the stage stalled")));
     let panics: Work = Box::new(|_: &JobContext| panic!("the suite's own panic"));
@@ -418,7 +419,7 @@ pub fn a_failed_job_lets_the_lock_go(jobs: &dyn JobService) {
     ];
     for (failing, expected, says) in cases {
         let job = submit(jobs, spec("move", LockUse::Exclusive), failing);
-        let done = ended(jobs, &job, "a failing job");
+        let done = ended(jobs, net, &job, "a failing job");
         let error = done.error.clone().expect("why it failed");
         assert_eq!(
             (done.state, error.kind),
@@ -436,7 +437,7 @@ pub fn a_failed_job_lets_the_lock_go(jobs: &dyn JobService) {
 
 /// A job takes the lock as itself: an exclusive job takes it again at once, and an opt-out
 /// one holds it for a part of its run.
-pub fn a_job_takes_the_lock_as_itself(jobs: &dyn JobService) {
+pub fn a_job_takes_the_lock_as_itself(jobs: &dyn JobService, net: Duration) {
     let lock = jobs.lock();
     let (tx, rx) = channel();
     let scan = submit(
@@ -448,12 +449,12 @@ pub fn a_job_takes_the_lock_as_itself(jobs: &dyn JobService) {
         }),
     );
     let again = rx
-        .recv_timeout(WAIT)
+        .recv_timeout(net)
         .expect("the scan says whether it took the lock again");
     if let Err(e) = again {
         panic!("an exclusive job takes the lock it holds again at once: {e}");
     }
-    ended(jobs, &scan, "the scan");
+    ended(jobs, net, &scan, "the scan");
     let gate = Gate::new();
     let open = gate.0.clone();
     let (tx, rx) = channel();
@@ -461,19 +462,19 @@ pub fn a_job_takes_the_lock_as_itself(jobs: &dyn JobService) {
         jobs,
         spec("sequence", LockUse::OptOut),
         Box::new(move |ctx| {
-            let held = ctx.hold(WAIT)?;
+            let held = ctx.hold(net)?;
             let _ = tx.send(());
             wait_at(ctx, &open)?;
             drop(held);
             Ok(JobResult::default())
         }),
     );
-    rx.recv_timeout(WAIT)
+    rx.recv_timeout(net)
         .expect("an opt-out job holds the lock for a part of its run");
     assert!(lock.status().is_held_by(work(sequence.id)), "as itself");
     gate.open();
     assert_eq!(
-        ended(jobs, &sequence, "the sequence").state,
+        ended(jobs, net, &sequence, "the sequence").state,
         JobState::Succeeded
     );
     assert_eq!(lock.status().holder, None, "free once it has let go");
@@ -481,7 +482,7 @@ pub fn a_job_takes_the_lock_as_itself(jobs: &dyn JobService) {
 
 /// What doesn't exist is `NotFound`; a spec with problems is refused, naming them, and
 /// nothing is queued; a wait cancelled is `Cancelled`, and one past its timeout `Timeout`.
-pub fn refusals_name_what_is_wrong(jobs: &dyn JobService) {
+pub fn refusals_name_what_is_wrong(jobs: &dyn JobService, net: Duration) {
     let nobody = JobId::new();
     for (what, refused) in [
         ("get", kind(jobs.get(nobody))),
@@ -519,10 +520,10 @@ pub fn refusals_name_what_is_wrong(jobs: &dyn JobService) {
         spec("capture", LockUse::OptOut),
         gate.work(JobResult::default()),
     );
-    running(jobs, &job);
+    running(jobs, net, &job);
     let cancelled = Cancel::new();
     cancelled.cancel();
-    let waited = kind(jobs.wait(job.id, WAIT, &cancelled));
+    let waited = kind(jobs.wait(job.id, net, &cancelled));
     assert_eq!(
         waited,
         Some(ErrorKind::Cancelled),
@@ -531,7 +532,7 @@ pub fn refusals_name_what_is_wrong(jobs: &dyn JobService) {
     let waited = kind(jobs.wait(job.id, Duration::ZERO, &Cancel::new()));
     assert_eq!(waited, Some(ErrorKind::Timeout), "a wait past its timeout");
     gate.open();
-    assert_eq!(ended(jobs, &job, "the job").state, JobState::Succeeded);
+    assert_eq!(ended(jobs, net, &job, "the job").state, JobState::Succeeded);
 }
 
 #[cfg(test)]
@@ -539,7 +540,8 @@ mod tests {
     //! The suite's own tests: a service flawed on purpose, in one way for each check, fails
     //! it.
     use super::*;
-    use crate::contract::lock::tests::{Flaw as LockFlaw, flawed};
+    use crate::contract::WAIT;
+    use crate::contract::lock::tests::{Flaw as LockFlaw, NET, flawed};
     use crate::fake::FakeJobService;
     use crate::lock::InstrumentLock;
     use tetera_core::SystemClock;
@@ -648,48 +650,51 @@ mod tests {
     #[test]
     #[should_panic(expected = "a job that succeeded has its result")]
     fn a_service_that_forgets_results_fails() {
-        a_job_runs_to_its_end_and_tells_it_in_order(&flawed_service(Flaw::ForgetsResult));
+        a_job_runs_to_its_end_and_tells_it_in_order(&flawed_service(Flaw::ForgetsResult), WAIT);
     }
 
     #[test]
     #[should_panic(expected = "A, exclusive and running, holds the lock")]
     fn a_service_that_ignores_the_lock_fails() {
-        an_exclusive_job_excludes_another(&flawed_service(Flaw::IgnoresTheLock));
+        an_exclusive_job_excludes_another(&flawed_service(Flaw::IgnoresTheLock), WAIT);
     }
 
     #[test]
     #[should_panic(expected = "an opt-out job waits for the lock")]
     fn a_service_whose_opt_outs_take_the_lock_fails() {
-        an_opt_out_job_runs_beside_an_exclusive_one(&flawed_service(Flaw::OptOutsTakeTheLock));
+        an_opt_out_job_runs_beside_an_exclusive_one(
+            &flawed_service(Flaw::OptOutsTakeTheLock),
+            WAIT,
+        );
     }
 
     #[test]
     #[should_panic(expected = "ends at once once cancelled")]
     fn a_service_whose_lock_wait_ignores_its_cancel_fails() {
-        a_job_waiting_for_the_lock_is_cancelled_at_once(&with_lock(LockFlaw::DeafWait));
+        a_job_waiting_for_the_lock_is_cancelled_at_once(&with_lock(LockFlaw::DeafWait), NET);
     }
 
     #[test]
     #[should_panic(expected = "the job keeps the reason it was cancelled for")]
     fn a_service_that_loses_the_reason_fails() {
-        a_running_job_is_cancelled_with_its_reason(&flawed_service(Flaw::LosesTheReason));
+        a_running_job_is_cancelled_with_its_reason(&flawed_service(Flaw::LosesTheReason), WAIT);
     }
 
     #[test]
     #[should_panic(expected = "a failed job holds the lock no more")]
     fn a_service_whose_failed_jobs_keep_the_lock_fails() {
-        a_failed_job_lets_the_lock_go(&flawed_service(Flaw::KeepsTheLockOnFailure));
+        a_failed_job_lets_the_lock_go(&flawed_service(Flaw::KeepsTheLockOnFailure), WAIT);
     }
 
     #[test]
     #[should_panic(expected = "an exclusive job takes the lock it holds again at once")]
     fn a_service_whose_lock_isnt_reentrant_fails() {
-        a_job_takes_the_lock_as_itself(&with_lock(LockFlaw::NotReentrant));
+        a_job_takes_the_lock_as_itself(&with_lock(LockFlaw::NotReentrant), WAIT);
     }
 
     #[test]
     #[should_panic(expected = "a spec with problems is refused")]
     fn a_service_that_accepts_bad_specs_fails() {
-        refusals_name_what_is_wrong(&flawed_service(Flaw::AcceptsBadSpecs));
+        refusals_name_what_is_wrong(&flawed_service(Flaw::AcceptsBadSpecs), WAIT);
     }
 }

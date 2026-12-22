@@ -8,6 +8,7 @@
 //! sees it exactly; a thread for each motion also ends it on time, so its events come
 //! without anyone reading.
 
+use super::{Look, on_time, wait};
 use crate::event::Events;
 use crate::span::Span;
 use crate::stage::{
@@ -44,79 +45,6 @@ pub enum StageFault {
     Disconnect,
     /// Back again, in alarm.
     Reconnect,
-}
-
-/// Calls `then` with the time, on a thread named `name`, once `clock` reaches `end`, unless
-/// `cancel` is cancelled first: how each fake ends its timed work on time.
-pub(crate) fn on_time(
-    clock: &Arc<dyn Clock>,
-    end: MonoTime,
-    cancel: Cancel,
-    name: &str,
-    then: impl FnOnce(MonoTime) + Send + 'static,
-) -> Result<()> {
-    let clock = clock.clone();
-    std::thread::Builder::new()
-        .name(name.into())
-        .spawn(move || {
-            if let Ok(now) = clock.wait_until(end, &cancel) {
-                then(now);
-            }
-        })
-        .map(drop)
-        .map_err(|e| Error::internal(format!("couldn't start the {name}'s timer: {e}")))
-}
-
-/// What a fake finds when a wait looks at it.
-pub(crate) enum Look<T> {
-    /// Its work has ended: what the wait gives.
-    Done(Result<T>),
-    /// Still `doing` it, until `end` at the latest; `wake` is cancelled when anything
-    /// changes.
-    NotYet {
-        /// What it is doing, as a wait that runs out says.
-        doing: String,
-        /// When the work ends, if nothing changes.
-        end: MonoTime,
-        /// Cancelled on any change.
-        wake: Cancel,
-    },
-}
-
-/// How each fake waits: until `look` finds its work done; past `timeout` on `clock`, a
-/// `Timeout` error saying what `device` was still doing; once `cancel` is cancelled,
-/// `Cancelled`. Between looks it waits on the clock until the work's end, the deadline or a
-/// change, whichever comes first.
-pub(crate) fn wait<T>(
-    clock: &Arc<dyn Clock>,
-    device: &str,
-    timeout: Duration,
-    cancel: &Cancel,
-    mut look: impl FnMut() -> Look<T>,
-) -> Result<T> {
-    let deadline = clock.now().saturating_add(timeout);
-    loop {
-        let (doing, end, wake) = match look() {
-            Look::Done(result) => return result,
-            Look::NotYet { doing, end, wake } => (doing, end, wake),
-        };
-        if cancel.is_cancelled() {
-            return Err(Error::cancelled(format!(
-                "the wait for the {device} was cancelled"
-            )));
-        }
-        if clock.now() >= deadline {
-            return Err(Error::timeout(format!(
-                "the {device} was still {doing} after {timeout:?}"
-            )));
-        }
-        let _woken = cancel.on_cancel({
-            let wake = wake.clone();
-            move || wake.cancel()
-        });
-        // Ended early by any change or the cancel, or on time: either way, it looks again.
-        let _ = clock.wait_until(end.min(deadline), &wake);
-    }
 }
 
 /// A motion: the points it passes through, from where it set off to its target, how long
@@ -580,7 +508,7 @@ impl Drop for FakeStage {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::contract::stage as contract;
+    use crate::contract::{WAIT, stage as contract};
     use tetera_core::{ManualClock, SystemClock};
 
     const SAFETY: Duration = Duration::from_secs(30);
@@ -611,7 +539,10 @@ mod tests {
     #[test]
     fn the_fake_stage_keeps_the_contract_at_either_pace() {
         for pace in [Pace::Instant, Pace::Timed] {
-            contract::all(&|| Box::new(FakeStage::new(Arc::new(SystemClock::new()), pace)));
+            contract::all(
+                &|| Box::new(FakeStage::new(Arc::new(SystemClock::new()), pace)),
+                WAIT,
+            );
         }
     }
 

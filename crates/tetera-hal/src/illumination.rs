@@ -3,8 +3,8 @@
 //! records what the user says of it. The rules every device keeps are ADR-0008's.
 
 use crate::event::Events;
+use crate::problem::{Problem, refuse};
 use crate::span::Span;
-use crate::stage::{Problem, refuse};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use std::sync::mpsc::Receiver;
@@ -115,7 +115,7 @@ impl IlluminationCapabilities {
     /// take it. Every light checks its settings with this.
     pub fn check(&self, channel: &str, state: &LightState) -> Result<()> {
         self.channel(channel)?;
-        refuse(self.problems(channel, state))
+        refuse(&self.problems(channel, state))
     }
 
     /// Whether the channel named `channel` gives a flash at `level` for `duration`:
@@ -124,10 +124,7 @@ impl IlluminationCapabilities {
     pub fn check_flash(&self, channel: &str, level: f64, duration: Duration) -> Result<()> {
         let c = self.channel(channel)?;
         let Some(span) = c.flash_ms else {
-            return refuse(vec![Problem::new(
-                "channel",
-                format!("{channel} doesn't flash"),
-            )]);
+            return refuse(&[Problem::new("channel", format!("{channel} doesn't flash"))]);
         };
         let mut problems: Vec<Problem> = Self::level_problem(c, level).into_iter().collect();
         let ms = duration_ms(duration);
@@ -140,7 +137,7 @@ impl IlluminationCapabilities {
                 ),
             ));
         }
-        refuse(problems)
+        refuse(&problems)
     }
 }
 
@@ -289,7 +286,7 @@ impl Illumination for ManualIllumination {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::contract::illumination as contract;
+    use crate::contract::{WAIT, illumination as contract};
 
     fn caps() -> IlluminationCapabilities {
         IlluminationCapabilities {
@@ -427,7 +424,7 @@ mod tests {
 
     #[test]
     fn the_manual_light_records_what_the_user_says_and_keeps_the_contract() {
-        contract::all(&|| Box::new(ManualIllumination::new(caps())));
+        contract::all(&|| Box::new(ManualIllumination::new(caps())), WAIT);
         let light = ManualIllumination::new(caps());
         let events = light.subscribe();
         assert_eq!(

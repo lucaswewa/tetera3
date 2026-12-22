@@ -10,7 +10,8 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 use tetera_core::{Cancel, Clock, Frame, Result, SystemClock};
 use tetera_hal::camera::{Auto, Camera, CameraConfig, Trigger, describe};
-use tetera_hal::contract::camera::{WAIT, channel_sink};
+use tetera_hal::contract::WAIT;
+use tetera_hal::contract::camera::channel_sink;
 use tetera_hal::fake::camera::{CameraFault, FakeCamera};
 
 fn main() -> Result<()> {
@@ -25,7 +26,14 @@ fn main() -> Result<()> {
     println!("{}, serial {:?}", caps.model, caps.serial);
     for mode in &caps.modes {
         let formats: Vec<String> = (mode.formats.iter())
-            .map(|f| format!("{} up to {} fps", describe(f.format), f.max_fps))
+            .map(|f| {
+                let ms = f.exposure_ms.span;
+                let (format, fps) = (describe(f.format), f.max_fps);
+                format!(
+                    "{format} up to {fps} fps, exposed {} to {} ms",
+                    ms.min, ms.max
+                )
+            })
             .collect();
         println!(
             "  mode {}: {}, {} × {}, {:?}: {}",
@@ -37,10 +45,10 @@ fn main() -> Result<()> {
             formats.join("; ")
         );
     }
-    let (exposure, gain) = (caps.exposure_ms.span, caps.gain.span);
+    let gain = caps.gain.map(|g| g.span);
     println!(
-        "  exposure {} to {} ms, gain {} to {}, triggers {:?}",
-        exposure.min, exposure.max, gain.min, gain.max, caps.triggers
+        "  gain {:?}, binned {:?} by {:?}, triggers {:?}, stamped by the {:?}",
+        gain, caps.binnings, caps.binning_modes, caps.triggers, caps.stamps
     );
     println!("Its features:");
     for feature in camera.features() {
@@ -54,7 +62,7 @@ fn main() -> Result<()> {
 
     let config = CameraConfig {
         exposure: Duration::from_micros(20_004),
-        gain: 2.04,
+        gain: Some(2.04),
         ..camera.config()
     };
     camera.configure(&config)?;
@@ -64,7 +72,7 @@ fn main() -> Result<()> {
     );
     let bad = CameraConfig {
         mode: 7,
-        gain: 99.0,
+        gain: Some(99.0),
         ..config.clone()
     };
     println!("Refused: {}", camera.configure(&bad).unwrap_err());

@@ -4,18 +4,24 @@
 //!
 //! - [`CameraCapabilities`] says what a camera can do, and checks a [`CameraConfig`] against
 //!   it with one function that every camera uses, [`CameraCapabilities::check`], naming
-//!   every problem. [`CameraCapabilities::rounded`] puts each value on its step, as every
+//!   every [`Problem`]. [`CameraCapabilities::rounded`] puts each value on its step, as every
 //!   camera applies it.
 //! - [`Camera::start`] streams frames from the camera's own pool into a [`FrameSink`];
 //!   [`Camera::stop`] is a promise that no frame follows.
 //! - [`Feature`]s are the settings the HAL doesn't model, each with its schema.
 //! - [`CameraEvent`]s come on a channel per subscriber.
+//!
+//! **Units.** Exposures are in ms, frame rates in frames a second. A gain is a factor, as a
+//! frame's metadata has it: 1 gains nothing. A camera whose gain is in units of its own, with
+//! no known factor for each, offers it as a vendor [`Feature`] until its factors are
+//! measured, and has no gain here. A format is what reaches the sink: a driver unpacks pixels
+//! that came packed, and offers RGB where the camera offers both RGB and BGR.
 
+use crate::problem::{Problem, refuse};
 use crate::span::Span;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use std::fmt;
 use std::sync::Arc;
 use std::sync::mpsc::Receiver;
 use std::time::Duration;
@@ -78,6 +84,31 @@ pub struct ModeFormat {
     pub format: PixelFormat,
     /// The fastest frame rate in it: the whole mode, the shortest exposure.
     pub max_fps: f64,
+    /// The exposures it takes, in ms. They hang on the mode and the format where a sensor
+    /// exposes in rows: TUCam's least exposure and its step are a row's time, which the mode
+    /// and the bit depth set.
+    pub exposure_ms: Stepped,
+}
+
+impl ModeFormat {
+    /// Whether it exposes for `exposure`. The range's ends are compared as durations, to
+    /// the nanosecond, so that an end such as 0.0184 ms is held exactly.
+    pub fn takes_exposure(&self, exposure: Duration) -> bool {
+        let Span { min, max } = self.exposure_ms.span;
+        match (duration_ms(min.max(0.0)), duration_ms(max)) {
+            (Some(least), Some(most)) => (least..=most).contains(&exposure),
+            _ => false,
+        }
+    }
+
+    /// `exposure` on its nearest step, within its range; as it is, if it has no step.
+    pub fn nearest_exposure(&self, exposure: Duration) -> Duration {
+        if self.exposure_ms.step.is_none() {
+            return exposure;
+        }
+        let ms = self.exposure_ms.nearest(exposure.as_secs_f64() * 1e3);
+        duration_ms(ms).unwrap_or(exposure)
+    }
 }
 
 /// One of a camera's readout modes.
@@ -188,6 +219,32 @@ pub struct RoiSteps {
     pub min: (u32, u32),
 }
 
+/// How a binning on top of a mode makes a pixel of its sites. At 2 × 2 the two differ
+/// fourfold in a pixel's level.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum BinningMode {
+    /// The sites' sum: brighter, as a pixel the size of them all would be.
+    #[default]
+    Sum,
+    /// The sites' mean: as bright as one site, with less noise.
+    Average,
+}
+
+/// Where the times of a camera's frames come from: how near their
+/// [`FrameMeta::exposure_start`](tetera_core::frame::FrameMeta) is to when each exposure
+/// began. Either way a frame's times are on the HAL's clock.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum Stamps {
+    /// The camera's: it stamps each frame in ticks of its own, which the driver maps to the
+    /// clock once, at the start, keeping the camera's spacing.
+    Camera,
+    /// The driver's: when each frame came, less the frame's time, as near as its coming is
+    /// steady. A camera that stamps nothing, or stamps every frame 0, is stamped so.
+    Arrival,
+}
+
 /// What a camera can do.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct CameraCapabilities {
@@ -195,24 +252,29 @@ pub struct CameraCapabilities {
     pub model: String,
     /// Its serial number, where it gives one.
     pub serial: Option<String>,
-    /// Its modes; the first is the default.
+    /// Its modes; the first is the default. Each mode's formats say the exposures it
+    /// takes in each.
     pub modes: Vec<CameraMode>,
     /// The binnings it does on top of a mode; no binning is always one.
     pub binnings: Vec<Binning>,
+    /// How those binnings make a pixel of their sites; the first is the default. One at
+    /// least if it has binnings, and none if it has none.
+    pub binning_modes: Vec<BinningMode>,
     /// How an ROI is cut, if it takes one.
     pub roi: Option<RoiSteps>,
-    /// The exposures it takes, in ms.
-    pub exposure_ms: Stepped,
     /// How its exposure adjusts itself; `Off` is always one.
     pub exposure_auto: Vec<Auto>,
-    /// The gains it takes, as a factor: 1 is none.
-    pub gain: Stepped,
+    /// The gains it takes, as a factor: 1 is none. `None` if it has no gain, or none whose
+    /// factors are known.
+    pub gain: Option<Stepped>,
     /// Its white balance, if it is a colour camera with one.
     pub white_balance: Option<WhiteBalanceRange>,
     /// The frame rates it can be held to, in frames a second, if it can be.
     pub frame_rate: Option<Stepped>,
     /// The triggers it takes; free-running is always one.
     pub triggers: Vec<Trigger>,
+    /// Where its frames' times come from.
+    pub stamps: Stamps,
 }
 
 /// How a camera is set.
@@ -224,17 +286,21 @@ pub struct CameraConfig {
     pub format: PixelFormat,
     /// The binning on top of the mode.
     pub binning: Binning,
+    /// How the binning makes a pixel of its sites: one the camera's binnings take, while it
+    /// bins. Unbinned, it says nothing.
+    pub binning_mode: BinningMode,
     /// The region read out, in the mode's pixels, before binning; the whole mode when
     /// `None`.
     pub roi: Option<Rect>,
-    /// The exposure, in ms.
+    /// The exposure, in ms, one the mode takes in the format.
     #[serde(with = "tetera_core::units::ms")]
     #[schemars(with = "f64")]
     pub exposure: Duration,
     /// Whether the camera adjusts its exposure by itself.
     pub exposure_auto: Auto,
-    /// The gain, as a factor: 1 is none.
-    pub gain: f64,
+    /// The gain, as a factor: 1 is none. A camera's with a gain, and `None` for any other,
+    /// whose frames say 1.
+    pub gain: Option<f64>,
     /// The white balance: a colour camera's with one, and `None` for any other.
     pub white_balance: Option<WhiteBalance>,
     /// Whether the camera adjusts its white balance by itself.
@@ -246,33 +312,26 @@ pub struct CameraConfig {
 }
 
 impl CameraConfig {
-    /// Whether `other` streams the same frames: the same layout and trigger. A change to
-    /// anything else (the exposure, the gain, the white balance, the frame rate, the
-    /// automatic settings) applies while the camera streams.
+    /// Whether `other` streams the same frames: the same layout, made the same way, on the
+    /// same trigger. A change to anything else (the exposure, the gain, the white balance,
+    /// the frame rate, the automatic settings) applies while the camera streams.
     pub fn same_stream(&self, other: &CameraConfig) -> bool {
-        (self.mode, self.format, self.binning, self.roi, self.trigger)
+        // The binning's mode matters only while it bins.
+        let made = |c: &CameraConfig| (c.binning != Binning::NONE).then_some(c.binning_mode);
+        (self.mode, self.format, self.binning, made(self), self.roi)
             == (
                 other.mode,
                 other.format,
                 other.binning,
+                made(other),
                 other.roi,
-                other.trigger,
             )
+            && self.trigger == other.trigger
     }
-}
 
-/// One thing wrong with a configuration.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-pub struct Problem {
-    /// The setting, by its name in [`CameraConfig`]: `mode`, `exposure`, and so on.
-    pub setting: String,
-    /// What is wrong with it.
-    pub message: String,
-}
-
-impl fmt::Display for Problem {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{}: {}", self.setting, self.message)
+    /// The gain its frames say: its own, or 1 for a camera without one.
+    pub fn frame_gain(&self) -> f64 {
+        self.gain.unwrap_or(1.0)
     }
 }
 
@@ -292,26 +351,24 @@ pub fn describe(format: PixelFormat) -> String {
 
 impl CameraCapabilities {
     /// The configuration a camera starts in: its first mode in its first format, unbinned
-    /// and whole, the exposure nearest 10 ms it takes, the least gain, a neutral white
-    /// balance where it has one, nothing automatic, as fast as it goes, free-running.
+    /// and whole, the exposure nearest 10 ms it takes there, the least gain, a neutral
+    /// white balance where it has one, nothing automatic, as fast as it goes, free-running.
     pub fn default_config(&self) -> CameraConfig {
         let mode = self.modes.first();
-        let ms = self
-            .exposure_ms
-            .span
-            .min
-            .max(10.0)
-            .min(self.exposure_ms.span.max);
+        let first = mode.and_then(|m| m.formats.first());
+        let ms = first.map_or(10.0, |f| {
+            let Span { min, max } = f.exposure_ms.span;
+            min.max(10.0).min(max)
+        });
         let config = CameraConfig {
             mode: mode.map_or(0, |m| m.id),
-            format: mode
-                .and_then(|m| m.formats.first())
-                .map_or(PixelFormat::Mono8, |f| f.format),
+            format: first.map_or(PixelFormat::Mono8, |f| f.format),
             binning: Binning::NONE,
+            binning_mode: self.binning_modes.first().copied().unwrap_or_default(),
             roi: None,
             exposure: duration_ms(ms).unwrap_or(Duration::from_millis(10)),
             exposure_auto: Auto::Off,
-            gain: self.gain.span.min,
+            gain: self.gain.map(|g| g.span.min),
             white_balance: self.white_balance.as_ref().map(|range| {
                 let v = range.ratio.span.min.max(1.0).min(range.ratio.span.max);
                 WhiteBalance {
@@ -342,12 +399,8 @@ impl CameraCapabilities {
     /// takes it.
     pub fn problems(&self, config: &CameraConfig) -> Vec<Problem> {
         let mut problems = Vec::new();
-        let mut bad = |setting: &str, message: String| {
-            problems.push(Problem {
-                setting: setting.into(),
-                message,
-            })
-        };
+        let mut bad =
+            |setting: &str, message: String| problems.push(Problem::new(setting, message));
         let mode = self.mode(config.mode);
         if let Err(e) = &mode {
             bad("mode", e.message().into());
@@ -371,6 +424,25 @@ impl CameraCapabilities {
             let Binning { x, y } = config.binning;
             bad("binning", format!("the camera doesn't bin {x} × {y}"));
         }
+        // A camera without binnings refuses the binning itself, above.
+        if config.binning != Binning::NONE
+            && !self.binning_modes.is_empty()
+            && !self.binning_modes.contains(&config.binning_mode)
+        {
+            let made = |m: BinningMode| match m {
+                BinningMode::Sum => "sum",
+                BinningMode::Average => "average",
+            };
+            let can: Vec<&str> = self.binning_modes.iter().map(|&m| made(m)).collect();
+            bad(
+                "binning_mode",
+                format!(
+                    "the camera's binnings {} a pixel's sites; they don't {}",
+                    can.join(" or "),
+                    made(config.binning_mode)
+                ),
+            );
+        }
         if let (Some(roi), Some(mode)) = (config.roi, mode) {
             for message in self.roi_problems(roi, mode) {
                 bad("roi", message);
@@ -392,12 +464,18 @@ impl CameraCapabilities {
                 );
             }
         }
-        if !self.takes_exposure(config.exposure) {
-            let Span { min, max } = self.exposure_ms.span;
+        if let Some(f) = self.mode_format(config)
+            && !f.takes_exposure(config.exposure)
+        {
+            let Span { min, max } = f.exposure_ms.span;
             let ms = config.exposure.as_secs_f64() * 1e3;
+            let format = describe(config.format);
             bad(
                 "exposure",
-                format!("the camera exposes {min} to {max} ms, not {ms}"),
+                format!(
+                    "mode {} in {format} exposes {min} to {max} ms, not {ms}",
+                    config.mode
+                ),
             );
         }
         if config.exposure_auto != Auto::Off && !self.exposure_auto.contains(&config.exposure_auto)
@@ -408,12 +486,17 @@ impl CameraCapabilities {
                 format!("the camera's exposure can't be {auto:?}"),
             );
         }
-        if !self.gain.holds(config.gain) {
-            let Span { min, max } = self.gain.span;
-            bad(
-                "gain",
-                format!("the camera's gain is {min} to {max}, not {}", config.gain),
-            );
+        match (&self.gain, config.gain) {
+            (None, Some(_)) => bad("gain", "the camera has no gain; leave it out".into()),
+            (Some(_), None) => bad("gain", "the camera has a gain: give it, as a factor".into()),
+            (Some(range), Some(gain)) if !range.holds(gain) => {
+                let Span { min, max } = range.span;
+                bad(
+                    "gain",
+                    format!("the camera's gain is {min} to {max}, not {gain}"),
+                );
+            }
+            _ => {}
         }
         match (&self.white_balance, config.white_balance) {
             (None, Some(_)) => bad(
@@ -469,14 +552,11 @@ impl CameraCapabilities {
         problems
     }
 
-    /// Whether the camera exposes for `exposure`. The range's ends are compared as
-    /// durations, to the nanosecond, so that an end such as 0.0184 ms is held exactly.
-    pub fn takes_exposure(&self, exposure: Duration) -> bool {
-        let Span { min, max } = self.exposure_ms.span;
-        match (duration_ms(min.max(0.0)), duration_ms(max)) {
-            (Some(least), Some(most)) => (least..=most).contains(&exposure),
-            _ => false,
-        }
+    /// What `config`'s mode gives in its format, if the camera has the mode and the mode
+    /// the format: the exposures it takes there, and how fast it goes.
+    pub fn mode_format(&self, config: &CameraConfig) -> Option<&ModeFormat> {
+        let mode = self.modes.iter().find(|m| m.id == config.mode)?;
+        mode.format(config.format)
     }
 
     fn roi_problems(&self, roi: Rect, mode: &CameraMode) -> Vec<String> {
@@ -516,24 +596,21 @@ impl CameraCapabilities {
     /// Whether this camera takes `config`: an [`ErrorKind::InvalidArgument`] error naming
     /// every problem if it doesn't. Every camera checks its configuration with this.
     pub fn check(&self, config: &CameraConfig) -> Result<()> {
-        let problems = self.problems(config);
-        if problems.is_empty() {
-            return Ok(());
-        }
-        let said: Vec<String> = problems.iter().map(Problem::to_string).collect();
-        Err(Error::invalid_argument(said.join("; ")))
+        refuse(&self.problems(config))
     }
 
-    /// `config` as a camera applies it: the exposure, the gain, the white balance and the
-    /// frame rate each on its nearest step, within its range. Every camera applies a
-    /// configuration so, and reads back what it applied.
+    /// `config` as a camera applies it: the exposure on its nearest step in the mode and
+    /// format, and the gain, the white balance and the frame rate each on theirs, each
+    /// within its range. Every camera applies a configuration so, and reads back what it
+    /// applied.
     pub fn rounded(&self, config: &CameraConfig) -> CameraConfig {
         let mut c = config.clone();
-        if self.exposure_ms.step.is_some() {
-            let ms = self.exposure_ms.nearest(c.exposure.as_secs_f64() * 1e3);
-            c.exposure = duration_ms(ms).unwrap_or(c.exposure);
+        if let Some(f) = self.mode_format(config) {
+            c.exposure = f.nearest_exposure(c.exposure);
         }
-        c.gain = self.gain.nearest(c.gain);
+        if let (Some(range), Some(gain)) = (&self.gain, &mut c.gain) {
+            *gain = range.nearest(*gain);
+        }
         if let (Some(range), Some(balance)) = (&self.white_balance, &mut c.white_balance) {
             for v in [&mut balance.red, &mut balance.green, &mut balance.blue] {
                 *v = range.ratio.nearest(*v);
@@ -897,7 +974,12 @@ mod tests {
     }
 
     pub(crate) fn caps() -> CameraCapabilities {
-        let format = |format, max_fps| ModeFormat { format, max_fps };
+        // As TUCam's, each format's exposures come in steps of its own row's time.
+        let format = |format, max_fps, exposure_ms| ModeFormat {
+            format,
+            max_fps,
+            exposure_ms,
+        };
         CameraCapabilities {
             model: "Test".into(),
             serial: None,
@@ -909,12 +991,13 @@ mod tests {
                     height: 48,
                     field: ModeField::Full,
                     formats: vec![
-                        format(bayer(12), 15.0),
+                        format(bayer(12), 15.0, stepped(0.1, 1_000.0, Some(0.1))),
                         format(
                             PixelFormat::Bayer8 {
                                 pattern: BayerPattern::Rggb,
                             },
                             30.0,
+                            stepped(0.05, 500.0, Some(0.05)),
                         ),
                     ],
                     pixel_um: Some(2.4),
@@ -927,26 +1010,41 @@ mod tests {
                     field: ModeField::Binned {
                         binning: Binning::new(2, 2).unwrap(),
                     },
-                    formats: vec![format(PixelFormat::Mono8, 60.0)],
+                    formats: vec![format(
+                        PixelFormat::Mono8,
+                        60.0,
+                        stepped(0.5, 250.0, Some(0.5)),
+                    )],
                     pixel_um: None,
                 },
             ],
             binnings: vec![Binning::new(2, 2).unwrap()],
+            binning_modes: vec![BinningMode::Sum],
             roi: Some(RoiSteps {
                 offset: (2, 2),
                 size: (4, 2),
                 min: (8, 2),
             }),
-            exposure_ms: stepped(0.1, 1_000.0, Some(0.1)),
             exposure_auto: vec![Auto::Off, Auto::Once],
-            gain: stepped(1.0, 16.0, None),
+            gain: Some(stepped(1.0, 16.0, None)),
             white_balance: Some(WhiteBalanceRange {
                 ratio: stepped(0.5, 4.0, Some(0.25)),
                 auto: vec![Auto::Off, Auto::Continuous],
             }),
             frame_rate: Some(stepped(1.0, 60.0, None)),
             triggers: vec![Trigger::FreeRun, Trigger::Software],
+            stamps: Stamps::Camera,
         }
+    }
+
+    /// `caps` with every format's exposures `exposure_ms`.
+    fn exposing(mut caps: CameraCapabilities, exposure_ms: Stepped) -> CameraCapabilities {
+        for mode in &mut caps.modes {
+            for f in &mut mode.formats {
+                f.exposure_ms = exposure_ms;
+            }
+        }
+        caps
     }
 
     fn settings(c: &CameraCapabilities, config: &CameraConfig) -> Vec<String> {
@@ -959,9 +1057,10 @@ mod tests {
         let config = c.default_config();
         assert_eq!(
             (config.mode, config.format, config.exposure, config.gain),
-            (0, bayer(12), Duration::from_millis(10), 1.0)
+            (0, bayer(12), Duration::from_millis(10), Some(1.0))
         );
         assert_eq!(config.white_balance, Some(WhiteBalance::NEUTRAL));
+        assert_eq!(config.binning_mode, BinningMode::Sum);
         c.check(&config).unwrap();
         let layout = c.layout(&config).unwrap();
         assert_eq!(
@@ -973,15 +1072,21 @@ mod tests {
             Duration::from_secs_f64(1.0 / 15.0)
         );
         let short = CameraCapabilities {
-            exposure_ms: stepped(0.1, 5.0, None),
             white_balance: None,
-            ..caps()
+            gain: None,
+            ..exposing(caps(), stepped(0.1, 5.0, None))
         };
         let config = short.default_config();
         assert_eq!(
-            (config.exposure, config.white_balance),
-            (Duration::from_millis(5), None)
+            (config.exposure, config.white_balance, config.gain),
+            (Duration::from_millis(5), None, None)
         );
+        assert_eq!(
+            config.frame_gain(),
+            1.0,
+            "a camera without gain gains nothing"
+        );
+        short.check(&config).unwrap();
         assert_eq!(caps().modes[0].bit_depths(), [12, 8]);
     }
 
@@ -1022,7 +1127,7 @@ mod tests {
         };
         let two = Binning::new(2, 2).unwrap();
         let four = Binning::new(4, 4).unwrap();
-        let cases: [(CameraConfig, &[&str]); 12] = [
+        let cases: [(CameraConfig, &[&str]); 18] = [
             (with(|c| c.mode = 9), &["mode"]),
             (with(|c| c.mode = 3), &["format"]),
             (
@@ -1032,9 +1137,28 @@ mod tests {
             (with(|c| c.roi = Some(Rect::new(1, 0, 6, 1))), &["roi"; 3]),
             (with(|c| c.roi = Some(Rect::new(60, 0, 8, 2))), &["roi"]),
             (
-                with(|c| (c.exposure, c.gain) = (Duration::ZERO, f64::NAN)),
+                with(|c| (c.exposure, c.gain) = (Duration::ZERO, Some(f64::NAN))),
                 &["exposure", "gain"],
             ),
+            // 600 ms is mode 0's in 12 bits, and beyond it in 8 bits or in mode 3.
+            (with(|c| c.exposure = Duration::from_millis(600)), &[]),
+            (
+                with(|c| {
+                    c.exposure = Duration::from_millis(600);
+                    c.format = PixelFormat::Bayer8 {
+                        pattern: BayerPattern::Rggb,
+                    };
+                }),
+                &["exposure"],
+            ),
+            (
+                with(|c| {
+                    (c.mode, c.format) = (3, PixelFormat::Mono8);
+                    c.exposure = Duration::from_millis(600);
+                }),
+                &["exposure"],
+            ),
+            (with(|c| c.gain = None), &["gain"]),
             (
                 with(|c| (c.exposure_auto, c.white_balance_auto) = (Auto::Continuous, Auto::Once)),
                 &["exposure_auto", "white_balance_auto"],
@@ -1071,6 +1195,16 @@ mod tests {
                 },
                 &["binning"; 2],
             ),
+            // The binning's mode counts only while it bins.
+            (with(|c| c.binning_mode = BinningMode::Average), &[]),
+            (
+                CameraConfig {
+                    binning: two,
+                    binning_mode: BinningMode::Average,
+                    ..base.clone()
+                },
+                &["binning_mode"],
+            ),
         ];
         for (config, expected) in cases {
             assert_eq!(settings(&c, &config), expected, "{config:?}");
@@ -1078,7 +1212,7 @@ mod tests {
         let err = c
             .check(&CameraConfig {
                 mode: 9,
-                gain: 0.5,
+                gain: Some(0.5),
                 ..base.clone()
             })
             .unwrap_err();
@@ -1087,6 +1221,55 @@ mod tests {
             err.to_string(),
             "mode: the camera has no mode 9; its modes are 0, 3; \
              gain: the camera's gain is 1 to 16, not 0.5"
+        );
+        let said = |c: &CameraCapabilities, config: &CameraConfig| {
+            c.check(config).unwrap_err().to_string()
+        };
+        let mono8 = CameraConfig {
+            mode: 3,
+            format: PixelFormat::Mono8,
+            exposure: Duration::from_millis(600),
+            binning: two,
+            binning_mode: BinningMode::Average,
+            ..base.clone()
+        };
+        assert_eq!(
+            said(&c, &mono8),
+            "binning_mode: the camera's binnings sum a pixel's sites; they don't average; \
+             exposure: mode 3 in Mono8 exposes 0.5 to 250 ms, not 600"
+        );
+        let unbinned = CameraCapabilities {
+            binnings: Vec::new(),
+            binning_modes: Vec::new(),
+            ..caps()
+        };
+        assert_eq!(
+            said(
+                &unbinned,
+                &CameraConfig {
+                    binning: two,
+                    ..base.clone()
+                }
+            ),
+            "binning: the camera doesn't bin 2 × 2"
+        );
+        let without_gain = CameraCapabilities {
+            gain: None,
+            ..caps()
+        };
+        assert_eq!(
+            said(&without_gain, &base),
+            "gain: the camera has no gain; leave it out"
+        );
+        assert_eq!(
+            said(
+                &c,
+                &CameraConfig {
+                    gain: None,
+                    ..base.clone()
+                }
+            ),
+            "gain: the camera has a gain: give it, as a factor"
         );
         let mono = CameraCapabilities {
             white_balance: None,
@@ -1118,7 +1301,7 @@ mod tests {
         let c = caps();
         let config = CameraConfig {
             exposure: Duration::from_micros(2_540),
-            gain: 3.3,
+            gain: Some(3.3),
             white_balance: Some(WhiteBalance {
                 red: 1.4,
                 green: 1.0,
@@ -1128,7 +1311,7 @@ mod tests {
         };
         let r = c.rounded(&config);
         assert_eq!(r.exposure, Duration::from_micros(2_500));
-        assert_eq!(r.gain, 3.3, "no step");
+        assert_eq!(r.gain, Some(3.3), "no step");
         assert_eq!(
             r.white_balance,
             Some(WhiteBalance {
@@ -1138,6 +1321,24 @@ mod tests {
             })
         );
         assert_eq!(c.rounded(&r), r, "once is enough");
+        // Each mode and format rounds to its own step: 2.8 ms is a step of mode 0's in 12
+        // bits, and between two of mode 3's, which are 0.5 ms.
+        let at = |mode, format| {
+            let config = CameraConfig {
+                mode,
+                format,
+                exposure: Duration::from_micros(2_800),
+                ..c.default_config()
+            };
+            c.rounded(&config).exposure
+        };
+        assert_eq!(at(0, bayer(12)), Duration::from_micros(2_800));
+        assert_eq!(at(3, PixelFormat::Mono8), Duration::from_millis(3));
+        assert_eq!(
+            at(9, PixelFormat::Mono8),
+            Duration::from_micros(2_800),
+            "a mode it hasn't, as it is"
+        );
     }
 
     #[test]
@@ -1145,12 +1346,17 @@ mod tests {
         let base = caps().default_config();
         let live = CameraConfig {
             exposure: Duration::from_millis(20),
-            gain: 2.0,
+            gain: Some(2.0),
             exposure_auto: Auto::Once,
             frame_rate: Some(5.0),
+            binning_mode: BinningMode::Average,
             ..base.clone()
         };
-        assert!(base.same_stream(&live));
+        assert!(base.same_stream(&live), "the binning's mode, unbinned, too");
+        let binned = CameraConfig {
+            binning: Binning::new(2, 2).unwrap(),
+            ..base.clone()
+        };
         for other in [
             CameraConfig {
                 mode: 3,
@@ -1164,9 +1370,15 @@ mod tests {
                 trigger: Trigger::Software,
                 ..base.clone()
             },
+            binned.clone(),
         ] {
             assert!(!base.same_stream(&other), "{other:?}");
         }
+        let averaged = CameraConfig {
+            binning_mode: BinningMode::Average,
+            ..binned.clone()
+        };
+        assert!(!binned.same_stream(&averaged), "the binning's mode, binned");
     }
 
     #[test]
@@ -1244,6 +1456,15 @@ mod tests {
             serde_json::from_str::<CameraCapabilities>(&json).unwrap(),
             c
         );
+        let value = serde_json::to_value(&c).unwrap();
+        assert_eq!(
+            (&value["binning_modes"], &value["stamps"]),
+            (&json!(["sum"]), &json!("camera"))
+        );
+        assert_eq!(
+            value["modes"][0]["formats"][0]["exposure_ms"],
+            json!({"span": {"min": 0.1, "max": 1000.0}, "step": 0.1})
+        );
         let config = CameraConfig {
             roi: Some(Rect::new(4, 2, 8, 4)),
             exposure: Duration::from_micros(2_500),
@@ -1254,10 +1475,28 @@ mod tests {
             (&json["exposure"], &json["trigger"], &json["exposure_auto"]),
             (&json!(2.5), &json!("free_run"), &json!("off"))
         );
+        assert_eq!(
+            (&json["gain"], &json["binning_mode"]),
+            (&json!(1.0), &json!("sum"))
+        );
         assert_eq!(json["format"]["kind"], "bayer16");
         assert_eq!(
             serde_json::from_value::<CameraConfig>(json).unwrap(),
             config
+        );
+        let without_gain = CameraConfig {
+            gain: None,
+            ..config.clone()
+        };
+        let json = serde_json::to_value(&without_gain).unwrap();
+        assert_eq!(
+            json["gain"],
+            Value::Null,
+            "a camera without gain gives none"
+        );
+        assert_eq!(
+            serde_json::from_value::<CameraConfig>(json).unwrap(),
+            without_gain
         );
         for event in [
             CameraEvent::Configured {

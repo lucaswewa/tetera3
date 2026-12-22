@@ -379,7 +379,10 @@ mod tests {
 
     #[test]
     fn the_fake_passes_the_suite() {
-        contract::all(&|| Box::new(FakeJobService::new(Arc::new(SystemClock::new()))));
+        contract::all(
+            &|| Box::new(FakeJobService::new(Arc::new(SystemClock::new()))),
+            contract::WAIT,
+        );
     }
 
     #[test]
