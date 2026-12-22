@@ -83,6 +83,9 @@ struct Shared {
     state: Mutex<State>,
     /// Locked until the service has gone: after the history, which `state` holds, closes.
     folder: Folder,
+    /// Held by a test to keep the jobs' threads from going on, as a busy system would.
+    #[cfg(test)]
+    held: Mutex<()>,
 }
 
 /// What is changed under the service's lock.
@@ -272,6 +275,8 @@ impl Shared {
     /// A job's thread: the lock for an exclusive job, then its work, then its end. The lock
     /// is let go before the job ends, so a job seen ended holds it no more.
     fn run(self: &Arc<Self>, job: &Job, cancel: CancelToken, work: Work) {
+        #[cfg(test)]
+        drop(self.held.lock().unwrap_or_else(PoisonError::into_inner));
         let id = job.id;
         let spec = &job.spec;
         let claim = Claim::new(WorkId::Job { id }, &spec.kind, &spec.title, &spec.owner);
@@ -361,6 +366,8 @@ impl Jobs {
                 keep: options.keep,
                 state: Mutex::new(state),
                 folder,
+                #[cfg(test)]
+                held: Mutex::new(()),
             }),
         })
     }
@@ -633,8 +640,20 @@ mod tests {
         Box::new(|_| Ok(JobResult::summary("Done")))
     }
 
+    /// The job `id` once it has ended, as the service's wait gives it; a panic if it hasn't
+    /// within the safety net, on the system's clock, as the tests' own clock may never move.
     fn wait(jobs: &Jobs, id: JobId) -> Job {
-        jobs.wait(id, NEVER, &Cancel::new()).unwrap()
+        let (net, waited) = (Cancel::new(), Cancel::new());
+        std::thread::scope(|s| {
+            s.spawn(|| {
+                if SystemClock::new().wait_for(SAFETY, &waited).is_ok() {
+                    net.cancel();
+                }
+            });
+            let job = jobs.wait(id, NEVER, &net);
+            waited.cancel();
+            job.expect("the job ends within the safety net")
+        })
     }
 
     fn names(events: &Receiver<JobEvent>, id: JobId) -> Vec<&'static str> {
@@ -729,6 +748,8 @@ mod tests {
         );
         assert!(lock.status().is_waiting(WorkId::Job { id: mover.id }));
         let other = reader(&jobs);
+        let kept = other.get(holder.id).unwrap().unwrap();
+        assert_eq!(kept.state, JobState::Running, "written as it started");
         assert_eq!(
             other.get(mover.id).unwrap().as_ref(),
             Some(&mover),
@@ -1024,6 +1045,9 @@ mod tests {
     #[test]
     fn an_output_after_its_job_has_ended_is_ignored() {
         let (_clock, _scratch, jobs) = manual();
+        let events = jobs.subscribe();
+        // Refused, so that the job is kept in memory after it ends.
+        jobs.refuse_writes(true);
         let job = jobs
             .submit(spec("capture", LockUse::OptOut), done())
             .unwrap();
@@ -1031,5 +1055,84 @@ mod tests {
         jobs.shared
             .apply(job.id, Update::Output(Output::Artifact { id: Uuid::nil() }));
         assert_eq!(jobs.get(job.id).unwrap(), ended);
+        assert_eq!(
+            names(&events, job.id),
+            ["queued", "started", "ended"],
+            "nothing told after its end"
+        );
+        jobs.refuse_writes(false);
+    }
+
+    #[test]
+    fn a_job_cancelled_before_its_thread_goes_on_never_starts() {
+        let (_clock, _scratch, jobs) = manual();
+        let held = jobs.shared.held.lock().unwrap();
+        let job = jobs
+            .submit(spec("stage.jog", LockUse::OptOut), done())
+            .unwrap();
+        jobs.cancel(job.id, CancelReason::requested("app")).unwrap();
+        drop(held);
+        let ended = wait(&jobs, job.id);
+        assert_eq!(
+            (ended.state, ended.started),
+            (JobState::Cancelled, None),
+            "never run, though its work never looks"
+        );
+        let error = ended.error.unwrap();
+        assert_eq!(error.message, "before it ran: cancelled by app");
+    }
+
+    #[test]
+    fn a_list_gives_each_job_once_as_it_stands_though_the_history_is_behind() {
+        let (clock, _scratch, jobs) = manual();
+        let first = jobs
+            .submit(spec("capture", LockUse::OptOut), done())
+            .unwrap();
+        let first = wait(&jobs, first.id);
+        let holder = jobs
+            .submit(spec("scan", LockUse::Exclusive), sleeps())
+            .unwrap();
+        assert!(clock.wait_for_waiters(1, SAFETY), "the scan sleeps");
+        let next = jobs
+            .submit(spec("move", LockUse::Exclusive), sleeps())
+            .unwrap();
+        assert!(
+            clock.wait_for_waiters(2, SAFETY),
+            "the move waits for the lock"
+        );
+        let ids = |query: &JobQuery| -> Vec<JobId> {
+            let listed = jobs.list(query).unwrap();
+            listed.iter().map(|j| j.id).collect()
+        };
+        assert_eq!(
+            ids(&JobQuery::all()),
+            [next.id, holder.id, first.id],
+            "once each, in memory or not, newest first"
+        );
+        // The history takes nothing more: the scan ends and the move starts in memory alone,
+        // and the move's record says it is queued still.
+        jobs.refuse_writes(true);
+        jobs.cancel(holder.id, CancelReason::requested("app"))
+            .unwrap();
+        assert_eq!(wait(&jobs, holder.id).state, JobState::Cancelled);
+        until("the move runs", || {
+            (jobs.get(next.id).unwrap().state == JobState::Running).then_some(())
+        });
+        let other = reader(&jobs);
+        assert_eq!(other.get(next.id).unwrap().unwrap().state, JobState::Queued);
+        let listed = jobs.list(&JobQuery::all()).unwrap();
+        let states: Vec<JobState> = listed.iter().map(|j| j.state).collect();
+        assert_eq!(
+            states,
+            [JobState::Running, JobState::Cancelled, JobState::Succeeded],
+            "as each stands"
+        );
+        // Its record matches, but not the move as it stands: the list reads past it.
+        let queued_or_done = JobQuery {
+            states: vec![JobState::Queued, JobState::Succeeded],
+            ..JobQuery::all()
+        };
+        assert_eq!(ids(&queued_or_done.at_most(1)), [first.id]);
+        jobs.refuse_writes(false);
     }
 }

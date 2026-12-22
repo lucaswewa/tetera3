@@ -435,6 +435,14 @@ mod tests {
     }
 
     #[test]
+    fn a_history_sqlite_wont_keep_in_wal_mode_is_refused() {
+        // A database in memory keeps its journal there, whatever it is asked.
+        let refused = History::open(Path::new(":memory:")).unwrap_err();
+        assert_eq!(refused.kind(), ErrorKind::Internal);
+        assert!(refused.message().contains("not in WAL mode"), "{refused}");
+    }
+
+    #[test]
     fn a_record_that_wont_read_is_refused_naming_the_history() {
         let scratch = Scratch::new();
         let h = history(&scratch);

@@ -131,8 +131,18 @@ pub fn spec(kind: &str, lock: LockUse) -> JobSpec {
     JobSpec::new(kind, format!("A {kind}"), "test", lock)
 }
 
-/// Waits for job `id` to end: the job as it ended.
+/// Waits for job `id` to end: the job as it ended; a panic if it hasn't within the safety
+/// net, on the system's clock, as a test's own clock may never move.
 pub fn ended(jobs: &dyn JobService, id: JobId) -> Job {
-    jobs.wait(id, NEVER, &Cancel::new())
-        .unwrap_or_else(|e| panic!("job {id}: {e}"))
+    let (net, waited) = (Cancel::new(), Cancel::new());
+    std::thread::scope(|s| {
+        s.spawn(|| {
+            if SystemClock::new().wait_for(SAFETY, &waited).is_ok() {
+                net.cancel();
+            }
+        });
+        let job = jobs.wait(id, NEVER, &net);
+        waited.cancel();
+        job.unwrap_or_else(|e| panic!("job {id}: {e}"))
+    })
 }
