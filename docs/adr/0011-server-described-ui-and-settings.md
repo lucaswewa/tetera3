@@ -3,6 +3,7 @@
 - **Status:** Accepted
 - **Date:** 2026-12-21
 - **Phase:** P0.11
+- **Amended:** 2026-12-22, by P0.14. Settings given as a JSON Schema alone have their values checked against it, with the validator a recipe's check uses ([ADR-0009](0009-nodes-ports-and-recipes.md)), now `tetera_core::schema`; and `Settings::check` checks values without keeping them
 
 ## Context
 
@@ -40,10 +41,11 @@ Here the model is a contract at layer 1, on `tetera-core` alone, so it can't use
 - **A kind may be added later.** The app draws one it doesn't know as a short note and the rest of the panel as usual; a Rust reader refuses it, as it is built with the server it reads.
 - **Settings belong to an owner:** a device, a workflow, an extension or a part of the app, by an `OwnerId` that is also a file name on Windows (lower-case letters, digits, `_`, `-` and `.`; no device names such as `con`), so P1.18 can keep each owner's in a file.
 - **What settings are,** `SettingsSchema`, is data a descriptor carries: a version from 1, a JSON Schema for an object, and a default for every setting.
-- **How they are read and written,** `Settings`, adds code: a migration from each older version to the next, and a check of values, which `Settings::typed` makes by reading them as their Rust type.
+- **How they are read and written,** `Settings`, adds code: a migration from each older version to the next, and a check of values.
+  - **The check:** `Settings::typed` makes one by reading the values as their Rust type. Settings given as a JSON Schema alone, as an extension's may be, are checked against it by `tetera_core::schema`, the validator and subset ADR-0009 gives, which P0.14 moved into `tetera-core` from `tetera-node-api`. Each problem is named at its JSON Pointer, as `/speed: it is a string, not a number`. Either way, the values are checked overlaid on the defaults, and `Settings::check` checks them without keeping them, for a caller that keeps values of its own, such as a run's.
   - **Reading** gives the defaults overlaid with what is kept, migrated one version at a time and written back, once, if it was older. A name the schema doesn't know is left out.
   - **Writing** keeps values at the current version, after checking them; a name the schema doesn't know is refused. `set` changes one value in one step of the store.
-  - **Refused:** values written in a newer version than the code knows (`InvalidArgument`, and nothing is lost), a missing migration (`Internal`), and a migration that fails, with the version it was from. `check_migrations` finds a gap without reading anything, for an owner's tests and the registries.
+  - **Refused:** values written in a newer version than the code knows (`InvalidArgument`, and nothing is lost), a missing migration (`Internal`), and a migration that fails, with the version it was from. `check_migrations` finds a gap without reading anything, for an owner's tests and the registries. A schema given alone that steps outside the subset, or whose defaults it refuses, is its owner's mistake: every check fails with `Internal`, whatever the values, so no schema is checked in part.
 - **The store knows nothing of what settings mean:** `SettingsStore` loads, updates in one step, and lists owners; `save` and `remove` are made of `update`. Its rules are a contract suite, `contract::all`, which `MemorySettings` passes here and P1.18's store passes in its tests, with a store flawed on purpose for each rule that can be broken deterministically.
 - **Floats read back exactly:** this crate turns on `serde_json`'s `float_roundtrip` feature, as the default parser reads some floats one unit in the last place off, which the round-trip property test found.
 
@@ -51,9 +53,9 @@ Here the model is a contract at layer 1, on `tetera-core` alone, so it can't use
 
 - A device or workflow describes its panel and its settings in Rust, or as JSON from an extension, and the app needs no change for it.
 - A panel can't inject markup or style, and its links go only to the web.
-- A panel's limits and its settings' schema can disagree, as both are written by the owner. `mark_missing` checks only that names exist; checking values against the schema is left to P0.14 (below).
+- A panel's limits and its settings' schema can disagree, as both are written by the owner. `mark_missing` checks only that names exist; a value written is checked against the schema or the type, but nothing compares the panel's limits with either.
 - Settings written by an older version of an owner read in a newer one, as long as it keeps a migration from each version; settings written by a newer one are refused, not lost.
-- Settings given as a JSON Schema alone, as an extension's in M2 may be, have their names checked but not their values: there is no JSON Schema validator here. `tetera-node-api` has a subset validator; whether to share it is P0.14's question.
+- Settings given as a JSON Schema alone, as an extension's in M2 may be, have their values checked as a node's parameters are. A hand-written schema with a keyword outside the subset, such as `pattern`, refuses every value until it is written within it, or until M2 widens the subset (ADR-0009).
 - With `float_roundtrip` on in one crate, Cargo turns it on for every crate in the same build, and off in a build without this crate. The next kickoff moves it to the root, so every build parses floats the same.
 
 ## Alternatives considered
@@ -64,3 +66,5 @@ Here the model is a contract at layer 1, on `tetera-core` alone, so it can't use
 - **A generic JSON Schema form library in the app.** It covers no actions with progress dialogs, and brings its own styles.
 - **Migrations inside the store.** The store would need every owner's schema; kept apart, one store serves every owner, and the same migrations serve every owner of a kind.
 - **One migration function for every version.** Steps of one version each are smaller, and `check_migrations` can find the one missing.
+- **An edge from `tetera-ui-api` to `tetera-node-api`,** to use the validator where it was (P0.14). Wave 2's contracts depend on none of each other, and the edge would keep `tetera-node-api` from ever using `tetera-ui-api`, for a node's panel say, without a cycle. The validator stands on `serde_json` alone, so `tetera-core` holds it instead, as the orchestrator decided on 2026-12-22.
+- **Checking typed settings against their schema too.** Their schema is made from the type they are read as, so it says much what reading them does, and would mostly place the problems that serde names. A type whose schema stepped outside the subset would then refuse every value.

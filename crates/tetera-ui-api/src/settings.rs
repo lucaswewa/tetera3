@@ -33,7 +33,7 @@ use std::collections::BTreeMap;
 use std::fmt;
 #[cfg(doc)]
 use tetera_core::ErrorKind;
-use tetera_core::{Error, Result, ResultExt};
+use tetera_core::{Error, Result, ResultExt, schema};
 
 /// Settings' values, by name.
 pub type Values = Map<String, Value>;
@@ -189,7 +189,8 @@ type Check = Box<dyn Fn(&Values) -> Result<()> + Send + Sync>;
 /// - **Writing** checks the values, overlaid on the defaults, and keeps them at this
 ///   version. A name the schema doesn't know is refused.
 /// - **The check** of [`Settings::typed`] reads the values as its type. Settings given as a
-///   JSON Schema alone have their names checked, but not their values.
+///   JSON Schema alone have their values checked against it by [`tetera_core::schema`],
+///   within the subset that `schemars` writes, each problem at its JSON Pointer.
 pub struct Settings {
     schema: SettingsSchema,
     migrations: BTreeMap<u32, Migration>,
@@ -394,6 +395,12 @@ impl Settings {
     /// and [`Settings::set`] check them before they keep them: [`ErrorKind::InvalidArgument`]
     /// if a name isn't a setting, or the check refuses them. Nothing is kept: a caller that
     /// keeps values of its own, such as a run's, checks them here.
+    ///
+    /// Settings given as a JSON Schema alone are checked against it, and the error names each
+    /// problem as `<pointer>: <why>`, joined by `; `. Their owner's mistakes are
+    /// [`ErrorKind::Internal`], whatever the values: a schema outside the subset
+    /// [`tetera_core::schema`] checks, which is never checked in part, and defaults their
+    /// schema refuses.
     pub fn check(&self, values: &Values) -> Result<()> {
         let unknown: Vec<&str> = (values.keys().map(String::as_str))
             .filter(|name| !self.knows(name))
@@ -404,10 +411,45 @@ impl Settings {
                 unknown.join(" or ")
             )));
         }
+        let values = self.overlay(values.clone());
         match &self.check {
-            Some(check) => check(&self.overlay(values.clone())),
-            None => Ok(()),
+            Some(check) => check(&values),
+            None => self.check_by_schema(values),
         }
+    }
+
+    /// The check of settings given as a JSON Schema alone.
+    fn check_by_schema(&self, values: Values) -> Result<()> {
+        let all = |faults: Vec<schema::Fault>| {
+            let said: Vec<String> = faults.iter().map(ToString::to_string).collect();
+            said.join("; ")
+        };
+        let own = &self.schema.schema;
+        let refused = schema::unsupported(own);
+        if !refused.is_empty() {
+            let why: Vec<String> = refused.into_iter().map(|f| f.message).collect();
+            return Err(Error::internal(format!(
+                "the settings' schema can't be checked: {}",
+                why.join("; ")
+            )));
+        }
+        let defaults = schema::validate(own, &Value::Object(self.schema.defaults.clone()));
+        if !defaults.is_empty() {
+            return Err(Error::internal(format!(
+                "the settings' defaults fail their own schema: {}",
+                all(defaults)
+            )));
+        }
+        let faults = schema::validate(own, &Value::Object(values));
+        if faults.is_empty() {
+            return Ok(());
+        }
+        Err(Error::invalid_argument(format!(
+            "the values have {} problem{}: {}",
+            faults.len(),
+            if faults.len() == 1 { "" } else { "s" },
+            all(faults)
+        )))
     }
 }
 
