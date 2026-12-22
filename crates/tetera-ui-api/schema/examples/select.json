@@ -1,0 +1,26 @@
+{
+  "elements": [
+    {
+      "kind": "select",
+      "property": "mode",
+      "label": "Mode",
+      "options": [
+        { "label": "Live", "value": "live" },
+        { "label": "Still", "value": "still" }
+      ]
+    },
+    {
+      "kind": "select",
+      "thing": "objective",
+      "property": "position",
+      "label": "Objective",
+      "help": "The objective in the light path.",
+      "read_back_ms": 500,
+      "options": [
+        { "label": "10×", "value": 10 },
+        { "label": "40×", "value": 40 },
+        { "label": "None", "value": null }
+      ]
+    }
+  ]
+}

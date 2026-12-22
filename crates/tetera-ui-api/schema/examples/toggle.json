@@ -1,0 +1,12 @@
+{
+  "elements": [
+    {
+      "kind": "toggle",
+      "thing": "illumination",
+      "property": "led_on",
+      "label": "Light",
+      "help": "The transmitted light, under the sample."
+    },
+    { "kind": "toggle", "property": "keep_preview", "label": "Keep the preview running" }
+  ]
+}

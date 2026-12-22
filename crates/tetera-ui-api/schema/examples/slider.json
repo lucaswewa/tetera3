@@ -1,0 +1,16 @@
+{
+  "elements": [
+    {
+      "kind": "slider",
+      "thing": "illumination",
+      "property": "level",
+      "label": "Brightness",
+      "help": "The light's level.",
+      "unit": "%",
+      "min": 0.0,
+      "max": 100.0,
+      "step": 1.0
+    },
+    { "kind": "slider", "property": "gamma", "label": "Gamma", "min": 0.5, "max": 2.5 }
+  ]
+}

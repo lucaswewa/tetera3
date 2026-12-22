@@ -1,0 +1,18 @@
+{
+  "elements": [
+    {
+      "kind": "help",
+      "text": [
+        { "text": "Dark frames are " },
+        { "text": "subtracted", "bold": true },
+        { "text": " from every frame. See " },
+        { "text": "the guide", "href": "https://example.org/darks" },
+        { "text": "." }
+      ],
+      "bullets": [
+        [{ "text": "Cover the light path first." }],
+        [{ "text": "It takes ", "italic": true }, { "text": "about a minute." }]
+      ]
+    }
+  ]
+}

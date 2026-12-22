@@ -1,0 +1,33 @@
+{
+  "elements": [
+    { "kind": "toggle", "property": "auto_exposure", "label": "Automatic exposure" },
+    {
+      "kind": "number",
+      "property": "exposure_ms",
+      "label": "Exposure",
+      "help": "How long each frame collects light.",
+      "read_back_ms": 200,
+      "unit": "ms",
+      "min": 0.01,
+      "max": 10000.0,
+      "step": 0.01,
+      "when": { "equals": { "property": "auto_exposure", "value": false } }
+    },
+    {
+      "kind": "number",
+      "thing": "stage",
+      "property": "step_um",
+      "label": "Step",
+      "unit": "µm",
+      "min": 0.1
+    },
+    {
+      "kind": "number",
+      "property": "interval_s",
+      "label": "Interval",
+      "min": 1.0,
+      "max": 86400.0,
+      "input": "duration_hms"
+    }
+  ]
+}

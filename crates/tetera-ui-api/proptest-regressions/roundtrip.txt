@@ -1,0 +1,7 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc d11f0d99d989c123219dfceb86426ede5fbda0ab222a263218d3e7d700437b1e # shrinks to element = Element { kind: Group(Group { title: None, layout: Column, fold: Fixed, elements: [Element { kind: Group(Group { title: None, layout: Column, fold: Fixed, elements: [Element { kind: Slider(Slider { field: Field { bind: Binding { thing: None, property: "a" }, label: "", help: None, read_back_ms: None, broken: false }, unit: None, min: 0.0, max: 9.847734256070459e26, step: None }), when: None }] }), when: None }] }), when: None }
