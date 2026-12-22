@@ -9,7 +9,14 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
+tetera-core.workspace = true
+tetera-hal.workspace = true
 tetera-ext-api.workspace = true
+tetera-sim-sample.workspace = true
+rayon.workspace = true
+schemars.workspace = true
+serde.workspace = true
+serde_json.workspace = true
 
 [lints]
 workspace = true
