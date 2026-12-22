@@ -34,7 +34,7 @@ The probe looks for `VmbC.dll` in this order, and loads the first it finds by it
 
 > Vimba X isn't installed: VmbC.dll isn't at C:\nowhere\Vimba X\api\bin\VmbC.dll (VIMBA_X_HOME), nor at C:\nowhere\Allied Vision\Vimba X\api\bin\VmbC.dll (ProgramFiles), nor in any of the 3 folders on PATH. Install it from https://www.alliedvision.com/en/products/software/vimba-x-sdk/, or set TETERA_VIMBA_LIBRARY to the DLL's path
 
-**One session a process.** `VmbStartup` starts VmbC, from `VmbC.xml` or from a transport layer's file or folder given to it, and `VmbShutdown` ends it and closes every camera. Vimba X's release notes advise one session in a process's life, as starting and stopping it often can make cameras fail to open. The spike starts one session and shares it, and refuses a second with a different transport layer.
+**One session a process.** `VmbStartup` starts VmbC, from `VmbC.xml` or from a transport layer's file or folder given to it, and `VmbShutdown` ends it and frees what it holds. Vimba X's release notes advise one session in a process's life, as starting and stopping it often can make cameras fail to open. The spike starts one session and shares it, and refuses a second with a different transport layer.
 
 ## Turning the simulator on
 
@@ -201,7 +201,7 @@ Run at 23:08 to 23:13. Other builds are by `tasklist`'s count of `rustc`, `cargo
 
 ## Checks
 
-`genicam-probe vimba checks`, on `DEV_Cam2` in RGB8, its default, and `DEV_Cam1` in Mono8, at 23:15 with no other build running. Each check puts back what it changed.
+`genicam-probe vimba checks`, on `DEV_Cam2` in RGB8, its default, and `DEV_Cam1` in Mono8, at 23:15. Other builds weren't counted; the rates below are the simulator's arithmetic, as above. Each check puts back what it changed.
 
 - **No automatic anything:** `ExposureAuto`, `GainAuto` and `BalanceWhiteAuto` are absent. So are `Gain` and the binning features.
 - **The software trigger works,** but slowly. With `TriggerMode` `On` and `TriggerSource` `Software`, no frame came in the second before a trigger, and each of 5 triggers gave one frame, about two frames' time after it: 305 to 324 ms on `DEV_Cam2`, 74 to 94 ms on `DEV_Cam1`.
@@ -248,12 +248,12 @@ Every format carries our image the right way up and round: RGB8 and BGR8 exactly
 
 - **In one process, a second open is refused** with `InUse`, and the first's grab goes on. So two tests in one process can't open the same simulated camera at once: each needs a camera of its own, or to take turns.
 - **Another process opened it,** and grabbed 23 frames a second while this one grabbed from it, and the first's grab went on. It opened it too after this one closed it, and after a process holding it was killed; and this one opened it while another held it.
-- So **`SynchronizeOpenState` didn't keep two processes apart,** though the configuration's own comment says that with it, only one process can access a camera. Tests mustn't count on it to.
+- So **`SynchronizeOpenState` didn't keep two processes apart,** though the configuration's own comment says that with it, only one of a user's processes can access a camera; these were all one user's. Tests mustn't count on it to.
 - **Two cameras at once,** `DEV_Cam1` and `DEV_Cam2`, opened in one process.
 
 ## What the simulator can't show (for P2.05)
 
-- **A camera's timing.** Exposure and transfer follow one another, where a real camera overlaps them; a software trigger's frame comes two frames' time later; the first frame comes after about one. Its manual says its timing isn't a real camera's.
+- **A camera's timing.** Exposure and transfer follow one another, where a camera that overlaps them is faster; a software trigger's frame comes two frames' time later; the first frame comes after about one. Its manual says its timing isn't a real camera's.
 - **A link under load.** It models the link's speed and `DeviceLinkThroughputLimit` exactly, as arithmetic: it never runs short of bandwidth or drops a packet, and a busy host doesn't change it.
 - **Frames dropped or incomplete.** Its frame IDs never skipped, and no frame came incomplete; it has nothing to make one fail.
 - **A camera that goes.** It has no way to unplug a camera.
@@ -292,7 +292,7 @@ Every format carries our image the right way up and round: RGB8 and BGR8 exactly
 
 ## What the HAL's draft lacks, from Vimba X (for P0.14)
 
-- **A camera without gain.** `CameraCapabilities::gain` is a `Stepped`, not an `Option`; the simulated cameras have no `Gain`. A driver can give a gain of 1 to 1, unless the HAL says how a camera without one shows.
+- **A camera without gain.** `CameraCapabilities::gain` is a `Stepped`, not an `Option`; the simulated cameras have no `Gain`. A driver could give a range of one value, unless the HAL says how a camera without gain shows.
 - **Packed formats.** Mono10p, Mono12p, BayerRG10p and BayerRG12p carry 10 or 12 bits a pixel without padding; core's `PixelFormat` has 16-bit words only. A driver can choose the unpacked formats, at the cost of the link: Mono12 ran at 8.24 fps where Mono12p ran at 9.90.
 - **BGR8 and the YCbCr formats,** which a driver can leave out while RGB8 is offered.
 - **`max_fps` for each format** means setting each format and the shortest exposure, then reading `AcquisitionFrameRate`'s most: there is no `ResultingFrameRate`.

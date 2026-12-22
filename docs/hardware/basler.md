@@ -170,7 +170,7 @@ Run at 23:05 to 23:08, with no other build running, by `tasklist`'s count of `ru
 
 ## Checks
 
-`genicam-probe pylon checks`, on 0815-0000 at its default size, at 23:14 with no other build running. Each check puts back what it changed.
+`genicam-probe pylon checks`, on 0815-0000 at its default size, at 23:14. Other builds weren't counted here; the rates are the host's, and match the default grab's above, which ran with none. Each check puts back what it changed.
 
 - **Automatic exposure and gain never finish.** `ExposureAuto` and `GainAuto` take `Once` while grabbing, and still read `Once` 10 s later, as microscope found. A driver's wait for them must end on its timeout here.
 - **The software trigger works.** With `TriggerSelector` `FrameStart`, `TriggerMode` `On` and `TriggerSource` `Software`, no frame came in the second before a trigger, and each of 5 `TriggerSoftware` commands gave one frame, 11 to 21 ms after it.
