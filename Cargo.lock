@@ -555,6 +555,20 @@ dependencies = [
 [[package]]
 name = "tetera-ext-api"
 version = "0.1.0"
+dependencies = [
+ "proptest",
+ "schemars",
+ "semver",
+ "serde",
+ "serde_json",
+ "tetera-core",
+ "tetera-data-api",
+ "tetera-hal",
+ "tetera-job-api",
+ "tetera-node-api",
+ "tetera-ui-api",
+ "tetera-workflow-api",
+]
 
 [[package]]
 name = "tetera-hal"
@@ -605,6 +619,17 @@ dependencies = [
 [[package]]
 name = "tetera-workflow-api"
 version = "0.1.0"
+dependencies = [
+ "proptest",
+ "schemars",
+ "serde",
+ "serde_json",
+ "tetera-core",
+ "tetera-data-api",
+ "tetera-hal",
+ "tetera-job-api",
+ "tetera-ui-api",
+]
 
 [[package]]
 name = "toml"
