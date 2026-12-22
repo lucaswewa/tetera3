@@ -70,7 +70,7 @@ Tetera's `tetera-jobs` (its ADR-0020) ran jobs differently: hardware jobs one at
 - **once a job is seen ended,** by `wait`, `get` or its `Ended` event, it holds the lock no more, and its `Ended` event has been sent;
 - the cancels above.
 
-Tetera's two queues become the lock: its hardware jobs are the exclusive ones, and its compute jobs opt out. Their VRAM budget is `tetera-compute`'s, at layer 2, for P1.06 to apply.
+Tetera's two queues become the lock: its hardware jobs are the exclusive ones, and its compute jobs opt out. Their VRAM budget is `tetera-compute`'s, at layer 2, and the work keeps to it, not the job service: each user reserves a budget from `CudaBackend::budgets()`, and P1.08's engine grants a plan's values on the GPU from it (`Options::within`), failing a run past it as busy. `JobSpec` has no field for a budget, and P1.06 found the service needs none (its notes).
 
 ### How this crate applies ADR-0008
 
