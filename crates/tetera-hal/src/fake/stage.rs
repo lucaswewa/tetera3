@@ -39,7 +39,7 @@ pub enum StageFault {
     Alarm,
     /// The next backlash it is set to is refused, as a hardware error.
     RefuseSetting,
-    /// Gone: stopped where it was, and failing every call but a reading, as a hardware
+    /// Gone: stopped where it was, and failing every call that needs it, as a hardware
     /// error, until it comes back.
     Disconnect,
     /// Back again, in alarm.
@@ -65,6 +65,58 @@ pub(crate) fn on_time(
         })
         .map(drop)
         .map_err(|e| Error::internal(format!("couldn't start the {name}'s timer: {e}")))
+}
+
+/// What a fake finds when a wait looks at it.
+pub(crate) enum Look<T> {
+    /// Its work has ended: what the wait gives.
+    Done(Result<T>),
+    /// Still `doing` it, until `end` at the latest; `wake` is cancelled when anything
+    /// changes.
+    NotYet {
+        /// What it is doing, as a wait that runs out says.
+        doing: String,
+        /// When the work ends, if nothing changes.
+        end: MonoTime,
+        /// Cancelled on any change.
+        wake: Cancel,
+    },
+}
+
+/// How each fake waits: until `look` finds its work done; past `timeout` on `clock`, a
+/// `Timeout` error saying what `device` was still doing; once `cancel` is cancelled,
+/// `Cancelled`. Between looks it waits on the clock until the work's end, the deadline or a
+/// change, whichever comes first.
+pub(crate) fn wait<T>(
+    clock: &Arc<dyn Clock>,
+    device: &str,
+    timeout: Duration,
+    cancel: &Cancel,
+    mut look: impl FnMut() -> Look<T>,
+) -> Result<T> {
+    let deadline = clock.now().saturating_add(timeout);
+    loop {
+        let (doing, end, wake) = match look() {
+            Look::Done(result) => return result,
+            Look::NotYet { doing, end, wake } => (doing, end, wake),
+        };
+        if cancel.is_cancelled() {
+            return Err(Error::cancelled(format!(
+                "the wait for the {device} was cancelled"
+            )));
+        }
+        if clock.now() >= deadline {
+            return Err(Error::timeout(format!(
+                "the {device} was still {doing} after {timeout:?}"
+            )));
+        }
+        let _woken = cancel.on_cancel({
+            let wake = wake.clone();
+            move || wake.cancel()
+        });
+        // Ended early by any change or the cancel, or on time: either way, it looks again.
+        let _ = clock.wait_until(end.min(deadline), &wake);
+    }
 }
 
 /// A motion: the points it passes through, from where it set off to its target, how long
@@ -112,6 +164,8 @@ impl Path {
 struct State {
     path: Path,
     state: StageState,
+    /// Whether it answers. Gone, it keeps its state, in alarm, for when it is back.
+    connected: bool,
     backlash: Backlash,
     /// Ends the motion's thread, when the motion is cut short or the stage dropped.
     finisher: Cancel,
@@ -130,7 +184,7 @@ fn disconnected() -> Error {
 
 impl State {
     fn connected(&self) -> Result<()> {
-        if self.state == StageState::Disconnected {
+        if !self.connected {
             return Err(disconnected());
         }
         Ok(())
@@ -149,6 +203,15 @@ impl State {
             return Err(Error::hardware("the stage refused to move"));
         }
         Ok(())
+    }
+
+    /// Stops the motion under way where it is at `now`: where that is.
+    fn stop(&mut self, now: MonoTime) -> StagePos {
+        let at = self.path.at(now);
+        self.path = Path::still(at);
+        self.finisher.cancel();
+        self.stalls = false;
+        at
     }
 
     fn wake(&mut self) {
@@ -203,10 +266,7 @@ impl Shared {
 
     /// Stops the motion under way where it is at `now`, in `state`, and says so.
     fn halt(&self, s: &mut State, now: MonoTime, state: StageState) {
-        let at = s.path.at(now);
-        s.path = Path::still(at);
-        s.finisher.cancel();
-        s.stalls = false;
+        let at = s.stop(now);
         s.state = state;
         self.said(s, at);
     }
@@ -256,6 +316,7 @@ impl FakeStage {
                 state: Mutex::new(State {
                     path: Path::still(StagePos::default()),
                     state: StageState::Idle,
+                    connected: true,
                     backlash: Backlash::NONE,
                     finisher: Cancel::new(),
                     waits: Vec::new(),
@@ -271,24 +332,34 @@ impl FakeStage {
 
     /// Shows `fault`.
     pub fn inject(&self, fault: StageFault) {
-        let (mut s, now) = self.now();
-        let disconnected = s.state == StageState::Disconnected;
+        let (mut s, at) = self.stamped();
+        let now = at.mono;
         match fault {
             StageFault::FailMove => s.fail_move = true,
             StageFault::Stall => s.stall_next = true,
             StageFault::RefuseSetting => s.refuse_setting = true,
-            StageFault::Alarm if !disconnected => {
+            StageFault::Alarm if s.connected => {
                 self.shared.events.emit(StageEvent::Error {
                     kind: ErrorKind::Hardware,
                     message: "the stage hit a limit".into(),
                 });
                 self.shared.halt(&mut s, now, StageState::Alarm);
             }
-            StageFault::Disconnect if !disconnected => {
-                self.shared.halt(&mut s, now, StageState::Disconnected);
+            StageFault::Disconnect if s.connected => {
+                s.stop(now);
+                s.state = StageState::Alarm;
+                s.connected = false;
+                self.shared.events.emit(StageEvent::Disconnected {
+                    at,
+                    message: "the stage stopped answering".into(),
+                });
+                s.wake();
             }
-            StageFault::Reconnect if disconnected => {
-                self.shared.halt(&mut s, now, StageState::Alarm);
+            StageFault::Reconnect if !s.connected => {
+                s.connected = true;
+                self.shared.events.emit(StageEvent::Reconnected { at });
+                let here = s.path.at(now);
+                self.shared.said(&mut s, here);
             }
             StageFault::Alarm | StageFault::Disconnect | StageFault::Reconnect => {}
         }
@@ -296,10 +367,16 @@ impl FakeStage {
 
     /// Its state, brought to now, and now.
     fn now(&self) -> (MutexGuard<'_, State>, MonoTime) {
+        let (s, at) = self.stamped();
+        (s, at.mono)
+    }
+
+    /// Its state, brought to now, and now, stamped.
+    fn stamped(&self) -> (MutexGuard<'_, State>, Timestamp) {
         let mut s = self.shared.lock();
-        let now = self.shared.clock.now();
-        self.shared.settle(&mut s, now);
-        (s, now)
+        let at = self.shared.clock.stamp();
+        self.shared.settle(&mut s, at.mono);
+        (s, at)
     }
 
     /// How long a straight leg from `from` to `to` takes at `speed`, or as fast as it goes,
@@ -374,9 +451,8 @@ impl Stage for FakeStage {
     }
 
     fn reading(&self) -> Result<StageReading> {
-        let mut s = self.shared.lock();
-        let at = self.shared.clock.stamp();
-        self.shared.settle(&mut s, at.mono);
+        let (s, at) = self.stamped();
+        s.connected()?;
         Ok(self.read(&s, at))
     }
 
@@ -398,12 +474,10 @@ impl Stage for FakeStage {
         } else {
             s.backlash.path(&self.capabilities, &here, &target)
         };
-        let mut at = here;
-        let legs = points
-            .iter()
-            .map(|to| std::mem::replace(&mut at, *to))
+        let legs = std::iter::once(&here)
+            .chain(&points)
             .zip(&points)
-            .map(|(from, to)| self.duration(&from, to, speed))
+            .map(|(from, to)| self.duration(from, to, speed))
             .collect();
         self.set_off(s, now, points, legs, StageState::Moving)
     }
@@ -449,34 +523,28 @@ impl Stage for FakeStage {
         self.set_off(s, now, vec![home], vec![takes], StageState::Homing)
     }
 
-    fn wait(&self, timeout: Duration) -> Result<StageReading> {
-        let clock = &self.shared.clock;
-        let deadline = clock.now().saturating_add(timeout);
-        loop {
-            let (wake, until) = {
-                let mut s = self.shared.lock();
-                let at = clock.stamp();
-                self.shared.settle(&mut s, at.mono);
-                match s.state {
-                    StageState::Idle => return Ok(self.read(&s, at)),
-                    StageState::Alarm => {
-                        return Err(Error::hardware("the stage is in alarm; home it"));
-                    }
-                    StageState::Disconnected => return Err(disconnected()),
-                    state if at.mono >= deadline => {
-                        return Err(Error::timeout(format!(
-                            "the stage was still {state:?} after {timeout:?}"
-                        )));
-                    }
-                    _ => {}
+    fn wait(&self, timeout: Duration, cancel: &Cancel) -> Result<StageReading> {
+        wait(&self.shared.clock, "stage", timeout, cancel, || {
+            let (mut s, at) = self.stamped();
+            if let Err(e) = s.connected() {
+                return Look::Done(Err(e));
+            }
+            match s.state {
+                StageState::Idle => Look::Done(Ok(self.read(&s, at))),
+                StageState::Alarm => {
+                    Look::Done(Err(Error::hardware("the stage is in alarm; home it")))
                 }
-                let wake = Cancel::new();
-                s.waits.push(wake.clone());
-                (wake, s.path.end().min(deadline))
-            };
-            // Ended early by any change, or on time: either way, it looks again.
-            let _ = clock.wait_until(until, &wake);
-        }
+                state => {
+                    let wake = Cancel::new();
+                    s.waits.push(wake.clone());
+                    Look::NotYet {
+                        doing: format!("{state:?}").to_lowercase(),
+                        end: s.path.end(),
+                        wake,
+                    }
+                }
+            }
+        })
     }
 
     fn backlash(&self) -> Backlash {
@@ -484,7 +552,7 @@ impl Stage for FakeStage {
     }
 
     fn set_backlash(&self, backlash: Backlash) -> Result<()> {
-        backlash.check(&self.capabilities)?;
+        self.capabilities.check(&backlash)?;
         let mut s = self.shared.lock();
         s.connected()?;
         if std::mem::take(&mut s.refuse_setting) {
@@ -623,7 +691,7 @@ mod tests {
         );
         assert_eq!(during.at.mono, MonoTime::from_duration(ms(50)));
         clock.advance(ms(150));
-        let end = stage.wait(Duration::ZERO).unwrap();
+        let end = stage.wait(Duration::ZERO, &Cancel::new()).unwrap();
         assert_eq!((end.position, end.state), (target, StageState::Idle));
         assert_eq!(
             events.try_iter().collect::<Vec<_>>(),
@@ -693,7 +761,7 @@ mod tests {
         stage.jog(Velocity::along(Axis::X, 1e9)).unwrap();
         clock.advance(ms(1));
         assert_eq!(
-            stage.wait(Duration::ZERO).unwrap().position,
+            stage.wait(Duration::ZERO, &Cancel::new()).unwrap().position,
             at(100_000.0, 0.0, 9_995.0)
         );
         stage
@@ -711,7 +779,7 @@ mod tests {
             "{during:?}"
         );
         clock.advance(ms(1));
-        let end = stage.wait(Duration::ZERO).unwrap();
+        let end = stage.wait(Duration::ZERO, &Cancel::new()).unwrap();
         assert_eq!(
             end.position,
             at(99_995.0, 0.0, 10_000.0),
@@ -726,7 +794,7 @@ mod tests {
     }
 
     #[test]
-    fn it_is_busy_while_it_moves_and_waits_no_longer_than_asked() {
+    fn it_is_busy_while_it_moves_and_waits_no_longer_than_asked_or_cancelled() {
         let (stage, clock) = manual(Pace::Timed);
         stage.move_to(at(100_000.0, 0.0, 0.0), Some(100.0)).unwrap();
         for refused in [
@@ -736,8 +804,9 @@ mod tests {
         ] {
             assert_eq!(refused.unwrap_err().kind(), ErrorKind::Busy);
         }
+        let cancel = Cancel::new();
         std::thread::scope(|scope| {
-            let waiting = scope.spawn(|| stage.wait(ms(20)));
+            let waiting = scope.spawn(|| stage.wait(ms(20), &Cancel::new()));
             assert!(
                 clock.wait_for_waiters(2, SAFETY),
                 "the motion's and the wait"
@@ -745,7 +814,19 @@ mod tests {
             clock.advance(ms(20));
             let e = waiting.join().unwrap().unwrap_err();
             assert_eq!(e.kind(), ErrorKind::Timeout);
-            assert!(e.message().contains("still Moving after 20ms"), "{e}");
+            assert!(e.message().contains("still moving after 20ms"), "{e}");
+            // A cancel ends a wait, on no time at all.
+            let waiting = scope.spawn(|| stage.wait(SAFETY, &cancel));
+            assert!(clock.wait_for_waiters(2, SAFETY));
+            cancel.cancel();
+            let e = waiting.join().unwrap().unwrap_err();
+            assert_eq!(e.kind(), ErrorKind::Cancelled);
+            assert!(e.message().contains("the stage was cancelled"), "{e}");
+            assert_eq!(
+                stage.wait(SAFETY, &cancel).unwrap_err().kind(),
+                ErrorKind::Cancelled,
+                "a cancelled token ends a wait before it begins"
+            );
         });
         stage.stop_jog().unwrap();
         assert_eq!(
@@ -772,7 +853,10 @@ mod tests {
         // A stall: halfway, in alarm, refusing all but homing.
         stage.inject(StageFault::Stall);
         stage.move_to(at(1_010.0, 200.0, 300.0), None).unwrap();
-        assert_eq!(stage.wait(SAFETY).unwrap_err().kind(), ErrorKind::Hardware);
+        assert_eq!(
+            stage.wait(SAFETY, &Cancel::new()).unwrap_err().kind(),
+            ErrorKind::Hardware
+        );
         let stalled = stage.reading().unwrap();
         assert_eq!(
             (stalled.position, stalled.state),
@@ -790,7 +874,7 @@ mod tests {
             assert_eq!(refused.unwrap_err().kind(), ErrorKind::Hardware);
         }
         stage.home().unwrap();
-        let homed = stage.wait(SAFETY).unwrap();
+        let homed = stage.wait(SAFETY, &Cancel::new()).unwrap();
         assert_eq!(
             (homed.position, homed.state),
             (StagePos::default(), StageState::Idle)
@@ -817,46 +901,84 @@ mod tests {
     }
 
     #[test]
-    fn disconnected_it_fails_all_but_a_reading_and_comes_back_in_alarm() {
+    fn disconnected_it_fails_every_call_that_needs_it_and_comes_back_in_alarm() {
         let (stage, clock) = manual(Pace::Timed);
+        let backlash = Backlash {
+            z: Um(5.0),
+            ..Backlash::NONE
+        };
+        stage.set_backlash(backlash).unwrap();
         let events = stage.subscribe();
         stage.move_to(at(100_000.0, 0.0, 0.0), Some(100.0)).unwrap();
         std::thread::scope(|scope| {
-            let waiting = scope.spawn(|| stage.wait(SAFETY));
+            let waiting = scope.spawn(|| stage.wait(SAFETY, &Cancel::new()));
             assert!(clock.wait_for_waiters(2, SAFETY));
             clock.advance(ms(30));
             stage.inject(StageFault::Disconnect);
             let e = waiting.join().unwrap().unwrap_err();
             assert_eq!(e.kind(), ErrorKind::Hardware, "a disconnection ends a wait");
         });
-        let gone = stage.reading().unwrap();
-        assert_eq!(gone.state, StageState::Disconnected);
-        assert!(
-            (gone.position.x.um() - 3.0).abs() < 1e-9,
-            "where it was: {gone:?}"
-        );
         for failed in [
+            stage.reading().map(drop),
             stage.move_to(StagePos::default(), None),
+            stage.move_by(StagePos::default(), None),
             stage.jog(Velocity::along(Axis::X, 100.0)),
             stage.stop_jog(),
             stage.halt(),
             stage.home(),
             stage.set_backlash(Backlash::NONE),
-            stage.wait(SAFETY).map(drop),
+            stage.wait(SAFETY, &Cancel::new()).map(drop),
         ] {
-            assert_eq!(failed.unwrap_err().kind(), ErrorKind::Hardware);
+            let e = failed.unwrap_err();
+            assert_eq!(e.kind(), ErrorKind::Hardware);
+            assert_eq!(e.message(), "the stage is disconnected");
         }
-        stage.inject(StageFault::Alarm);
-        stage.inject(StageFault::Reconnect);
-        stage.inject(StageFault::Reconnect);
-        assert_eq!(stage.reading().unwrap().state, StageState::Alarm);
+        // What doesn't need it still answers, and a refusal is still a refusal.
+        assert_eq!(stage.capabilities().model, "Tetera fake stage");
+        assert_eq!(stage.backlash(), backlash, "its last setting");
         assert_eq!(
-            states(&events),
-            [
-                StageState::Moving,
-                StageState::Disconnected,
-                StageState::Alarm
-            ]
+            stage.move_to(at(-1.0, 0.0, 0.0), None).unwrap_err().kind(),
+            ErrorKind::InvalidArgument
+        );
+        stage.inject(StageFault::Alarm);
+        stage.inject(StageFault::Disconnect);
+        clock.advance(ms(10));
+        stage.inject(StageFault::Reconnect);
+        stage.inject(StageFault::Reconnect);
+        let back = stage.reading().unwrap();
+        assert_eq!(back.state, StageState::Alarm, "back, in alarm");
+        assert!(
+            (back.position.x.um() - 3.0).abs() < 1e-9,
+            "where it stopped: {back:?}"
+        );
+        let seen: Vec<StageEvent> = events.try_iter().collect();
+        assert!(
+            matches!(
+                &seen[..],
+                [
+                    StageEvent::State {
+                        state: StageState::Moving,
+                        ..
+                    },
+                    StageEvent::Disconnected { at: gone, message },
+                    StageEvent::Reconnected { at: back },
+                    StageEvent::State {
+                        state: StageState::Alarm,
+                        position,
+                    },
+                ] if gone.mono == MonoTime::from_duration(ms(30))
+                    && back.mono == MonoTime::from_duration(ms(40))
+                    && message == "the stage stopped answering"
+                    && *position == stage.reading().unwrap().position
+            ),
+            "{seen:?}"
+        );
+        stage.home().unwrap();
+        clock.advance(ms(1));
+        assert_eq!(
+            stage.wait(Duration::ZERO, &Cancel::new()).unwrap().state,
+            StageState::Idle,
+            "homed, out of alarm: 3 µm at 10 mm/s"
         );
     }
 

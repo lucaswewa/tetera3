@@ -1,14 +1,16 @@
 //! Objectives: the turret's positions, each an objective with its magnification, numerical
 //! aperture and pixel size; the trait every turret implements; and [`ManualTurret`], turned
-//! by hand, where the user says which objective is in place.
+//! by hand, where the user says which objective is in place. The rules every device keeps
+//! are ADR-0008's.
 
 use crate::event::Events;
+use crate::stage::{Problem, refuse};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use std::sync::mpsc::Receiver;
 use std::sync::{Mutex, PoisonError};
 use std::time::Duration;
-use tetera_core::{Error, ErrorKind, Result, Um};
+use tetera_core::{Cancel, Error, ErrorKind, Result, Um};
 
 /// An objective, as the instrument's configuration describes it.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
@@ -43,36 +45,60 @@ pub struct TurretCapabilities {
 }
 
 impl TurretCapabilities {
-    /// Whether it has a position, and every objective is sound and named once, saying which
-    /// isn't and why.
-    pub fn check(&self) -> Result<()> {
+    /// Everything wrong with its positions, each by its path in them, such as
+    /// `positions[1].numerical_aperture`: it has one, and every objective is sound and named
+    /// once. None if they are sound.
+    pub fn problems(&self) -> Vec<Problem> {
         if self.positions.is_empty() {
-            return Err(Error::invalid_argument("the turret has no positions"));
+            return vec![Problem::new("positions", "the turret has none")];
         }
+        let mut problems = Vec::new();
         let above_zero = |v: f64| v.is_finite() && v > 0.0;
         for (i, o) in self.positions.iter().enumerate() {
-            let fault = if o.name.trim().is_empty() {
-                "it has no name"
-            } else if self.positions[..i].iter().any(|p| p.name == o.name) {
-                "it is named twice"
-            } else if !above_zero(o.magnification) {
-                "its magnification is above zero"
-            } else if !(o.numerical_aperture > 0.0 && o.numerical_aperture < 1.0) {
-                "a dry objective's numerical aperture is between 0 and 1"
-            } else if !above_zero(o.working_distance_mm) {
-                "its working distance is above zero"
-            } else if !above_zero(o.pixel_size.um()) {
-                "its pixel size is above zero"
-            } else {
-                continue;
+            let mut bad = |field: &str, why: String| {
+                problems.push(Problem::new(format!("positions[{i}].{field}"), why));
             };
-            return Err(Error::invalid_argument(format!(
-                "position {} ({:?}): {fault}",
-                i + 1,
-                o.name
-            )));
+            if o.name.trim().is_empty() {
+                bad("name", "it has no name".into());
+            } else if self.positions[..i].iter().any(|p| p.name == o.name) {
+                bad("name", format!("{:?} is named twice", o.name));
+            }
+            if !above_zero(o.magnification) {
+                bad(
+                    "magnification",
+                    format!("{} isn't above zero", o.magnification),
+                );
+            }
+            if !(o.numerical_aperture > 0.0 && o.numerical_aperture < 1.0) {
+                bad(
+                    "numerical_aperture",
+                    format!(
+                        "{} isn't between 0 and 1, as a dry objective's is",
+                        o.numerical_aperture
+                    ),
+                );
+            }
+            if !above_zero(o.working_distance_mm) {
+                bad(
+                    "working_distance_mm",
+                    format!("{} mm isn't above zero", o.working_distance_mm),
+                );
+            }
+            if !above_zero(o.pixel_size.um()) {
+                bad(
+                    "pixel_size",
+                    format!("{} µm isn't above zero", o.pixel_size.um()),
+                );
+            }
         }
-        Ok(())
+        problems
+    }
+
+    /// Whether its positions are sound: an [`ErrorKind::InvalidArgument`] error naming every
+    /// problem ([`TurretCapabilities::problems`]) if they aren't. Every turret checks the
+    /// objectives it is given with this.
+    pub fn check(&self) -> Result<()> {
+        refuse(self.problems())
     }
 
     /// The objective named `name`.
@@ -82,7 +108,7 @@ impl TurretCapabilities {
             .find(|o| o.name == name)
             .ok_or_else(|| {
                 Error::not_found(format!(
-                    "no objective named {name:?}; the turret has {}",
+                    "the turret has no objective named {name:?}, only {}",
                     self.names().join(", ")
                 ))
             })
@@ -126,8 +152,12 @@ pub enum TurretEvent {
     },
 }
 
-/// An objective turret. Its methods block only as long as it takes to answer, except
-/// `wait`, and it is shared by every thread that uses it.
+/// An objective turret, shared by every thread that uses it. Its methods block only as long
+/// as it takes to answer, except `wait`.
+///
+/// Errors: an objective it doesn't have is [`ErrorKind::NotFound`], as for the camera's
+/// features; a turn while it turns is [`ErrorKind::Busy`]; a fault, or a turret that has
+/// gone, is [`ErrorKind::Hardware`]. A refused call changes nothing, and sends no event.
 pub trait ObjectiveTurret: Send + Sync {
     /// What it can do.
     fn capabilities(&self) -> TurretCapabilities;
@@ -140,9 +170,11 @@ pub trait ObjectiveTurret: Send + Sync {
     /// turn while it turns (`Busy`).
     fn select(&self, name: &str) -> Result<()>;
 
-    /// Waits until it is still, and gives its reading then: an error if `timeout` passes
-    /// first, by the turret's clock.
-    fn wait(&self, timeout: Duration) -> Result<TurretReading>;
+    /// Waits until it is still, and gives its reading then; at once if it is. Past
+    /// `timeout`, by the turret's clock, it is [`ErrorKind::Timeout`]; once `cancel` is
+    /// cancelled, [`ErrorKind::Cancelled`]. Once it has returned, the events up to it have
+    /// been sent, and the turret says nothing more until another turn.
+    fn wait(&self, timeout: Duration, cancel: &Cancel) -> Result<TurretReading>;
 
     /// A channel of its events from now on.
     fn subscribe(&self) -> Receiver<TurretEvent>;
@@ -197,7 +229,7 @@ impl ObjectiveTurret for ManualTurret {
         Ok(())
     }
 
-    fn wait(&self, _timeout: Duration) -> Result<TurretReading> {
+    fn wait(&self, _timeout: Duration, _cancel: &Cancel) -> Result<TurretReading> {
         self.reading()
     }
 
@@ -255,7 +287,8 @@ mod tests {
         let e = four.get("40x").unwrap_err();
         assert_eq!(e.kind(), ErrorKind::NotFound);
         assert!(
-            e.message().contains("the turret has 5x, 10x, 20x, 50x"),
+            e.message()
+                .contains("the turret has no objective named \"40x\", only 5x, 10x, 20x, 50x"),
             "{e}"
         );
     }
@@ -269,46 +302,65 @@ mod tests {
             caps(vec![o])
         };
         for (turret, says) in [
-            (caps(vec![]), "the turret has no positions"),
+            (caps(vec![]), "positions: the turret has none"),
             (
                 with(&|o| o.name = " ".into()),
-                "position 1 (\" \"): it has no name",
+                "positions[0].name: it has no name",
             ),
             (
                 caps(vec![ten(), ten()]),
-                "position 2 (\"10x\"): it is named twice",
+                "positions[1].name: \"10x\" is named twice",
             ),
             (
                 with(&|o| o.magnification = 0.0),
-                "magnification is above zero",
+                "positions[0].magnification: 0 isn't above zero",
             ),
             (
                 with(&|o| o.magnification = f64::INFINITY),
-                "magnification is above zero",
+                "positions[0].magnification: inf isn't above zero",
             ),
-            (with(&|o| o.numerical_aperture = 0.0), "between 0 and 1"),
-            (with(&|o| o.numerical_aperture = 1.0), "between 0 and 1"),
+            (
+                with(&|o| o.numerical_aperture = 0.0),
+                "positions[0].numerical_aperture: 0 isn't between 0 and 1, as a dry objective's is",
+            ),
+            (
+                with(&|o| o.numerical_aperture = 1.0),
+                "positions[0].numerical_aperture: 1 isn't",
+            ),
             (
                 with(&|o| o.numerical_aperture = f64::NAN),
-                "between 0 and 1",
+                "positions[0].numerical_aperture: NaN isn't",
             ),
             (
                 with(&|o| o.working_distance_mm = -1.0),
-                "working distance is above zero",
+                "positions[0].working_distance_mm: -1 mm isn't above zero",
             ),
             (
                 with(&|o| o.pixel_size = Um(0.0)),
-                "pixel size is above zero",
+                "positions[0].pixel_size: 0 µm isn't above zero",
             ),
             (
                 with(&|o| o.pixel_size = Um(f64::NAN)),
-                "pixel size is above zero",
+                "positions[0].pixel_size: NaN µm",
+            ),
+            (
+                with(&|o| {
+                    o.name = String::new();
+                    o.pixel_size = Um(-1.0);
+                }),
+                "positions[0].name: it has no name; positions[0].pixel_size: -1 µm",
             ),
         ] {
             let e = turret.check().unwrap_err();
             assert_eq!(e.kind(), ErrorKind::InvalidArgument);
-            assert!(e.message().contains(says), "{e}");
+            assert!(e.message().starts_with(says), "{e}");
         }
+        assert!(caps(mitutoyo_plan_apo()).problems().is_empty());
+        let two = caps(vec![ten(), ten()]).problems();
+        assert_eq!(
+            two,
+            [Problem::new("positions[1].name", "\"10x\" is named twice")]
+        );
         let json = r#"{"model":"m","positions":[],"motorised":false,"zoom":2}"#;
         let e = serde_json::from_str::<TurretCapabilities>(json).unwrap_err();
         assert!(e.to_string().contains("unknown field `zoom`"), "{e}");
@@ -327,7 +379,12 @@ mod tests {
         );
         turret.select("20x").unwrap();
         assert_eq!(
-            turret.wait(Duration::ZERO).unwrap().objective.unwrap().name,
+            turret
+                .wait(Duration::ZERO, &Cancel::new())
+                .unwrap()
+                .objective
+                .unwrap()
+                .name,
             "20x"
         );
         assert_eq!(

@@ -4,14 +4,52 @@
 //!
 //! Moves, jogs and homing start and return; [`Stage::wait`] waits until the stage is still,
 //! and its events say what it is doing. Positions are in µm, speeds in µm/s (ADR-0005). The
-//! states are grblHAL's (ADR-0024).
+//! states are grblHAL's (ADR-0024); the rules every device keeps are ADR-0008's.
 
 use crate::span::Span;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
+use std::fmt;
 use std::sync::mpsc::Receiver;
 use std::time::Duration;
-use tetera_core::{Error, ErrorKind, Result, StagePos, Timestamp, Um};
+use tetera_core::{Cancel, Error, ErrorKind, Result, StagePos, Timestamp, Um};
+
+/// One thing wrong with a setting: the stage's, the light's or the turret's. It has the
+/// shape of the camera's, which P0.14 merges it with.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct Problem {
+    /// The setting, by its name in what was set: `x` in a [`Backlash`], `level` in a
+    /// [`LightState`](crate::illumination::LightState), and so on.
+    pub setting: String,
+    /// What is wrong with it.
+    pub message: String,
+}
+
+impl Problem {
+    /// What is wrong with `setting`.
+    pub fn new(setting: impl Into<String>, message: impl Into<String>) -> Self {
+        Self {
+            setting: setting.into(),
+            message: message.into(),
+        }
+    }
+}
+
+impl fmt::Display for Problem {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}: {}", self.setting, self.message)
+    }
+}
+
+/// `Ok` if there are no `problems`; otherwise an [`ErrorKind::InvalidArgument`] error naming
+/// each, as `<setting>: <why>`, joined by `; `.
+pub(crate) fn refuse(problems: Vec<Problem>) -> Result<()> {
+    if problems.is_empty() {
+        return Ok(());
+    }
+    let said: Vec<String> = problems.iter().map(Problem::to_string).collect();
+    Err(Error::invalid_argument(said.join("; ")))
+}
 
 /// One of the stage's axes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
@@ -28,6 +66,15 @@ pub enum Axis {
 impl Axis {
     /// All three, in order.
     pub const ALL: [Axis; 3] = [Axis::X, Axis::Y, Axis::Z];
+
+    /// Its name, as a setting: `x`, `y` or `z`.
+    pub fn name(self) -> &'static str {
+        match self {
+            Axis::X => "x",
+            Axis::Y => "y",
+            Axis::Z => "z",
+        }
+    }
 
     /// Its coordinate in `pos`.
     pub fn of(self, pos: &StagePos) -> Um {
@@ -122,43 +169,82 @@ impl StageCapabilities {
             .ok_or_else(|| Error::invalid_argument(format!("the stage has no {axis:?} axis")))
     }
 
-    /// Whether `target` is within the travel of every axis, saying which coordinate isn't.
-    pub fn check_target(&self, target: &StagePos) -> Result<()> {
+    /// Everything wrong with `backlash` for this stage, each by its axis: a value is finite,
+    /// and no longer than its axis's travel. None if it takes it.
+    pub fn problems(&self, backlash: &Backlash) -> Vec<Problem> {
+        let mut problems = Vec::new();
         for axis in Axis::ALL {
-            let to = axis.of(target).um();
-            let travel = self.axis(axis)?.travel;
-            if !travel.holds(to) {
-                return Err(Error::invalid_argument(format!(
-                    "{axis:?} {to} µm is beyond the stage's travel, {} to {} µm",
-                    travel.min, travel.max
-                )));
+            let b = backlash.of(axis).um();
+            let Ok(a) = self.axis(axis) else {
+                problems.push(Problem::new(
+                    axis.name(),
+                    format!("the stage has no {axis:?} axis"),
+                ));
+                continue;
+            };
+            let length = a.travel.max - a.travel.min;
+            if !b.is_finite() {
+                problems.push(Problem::new(axis.name(), format!("{b} µm isn't a length")));
+            } else if b.abs() > length {
+                problems.push(Problem::new(
+                    axis.name(),
+                    format!("{b} µm is longer than the axis's travel, {length} µm"),
+                ));
             }
         }
-        Ok(())
+        problems
+    }
+
+    /// Whether this stage takes `backlash`: an [`ErrorKind::InvalidArgument`] error naming
+    /// every problem ([`StageCapabilities::problems`]) if it doesn't. Every stage checks its
+    /// backlash with this.
+    pub fn check(&self, backlash: &Backlash) -> Result<()> {
+        refuse(self.problems(backlash))
+    }
+
+    /// Whether `target` is within the travel of every axis: an
+    /// [`ErrorKind::InvalidArgument`] error naming each coordinate that isn't, if not.
+    pub fn check_target(&self, target: &StagePos) -> Result<()> {
+        let mut problems = Vec::new();
+        for axis in Axis::ALL {
+            let to = axis.of(target).um();
+            let why = match self.axis(axis) {
+                Err(_) => format!("the stage has no {axis:?} axis"),
+                Ok(a) if !a.travel.holds(to) => format!(
+                    "{to} µm is beyond the stage's travel, {} to {} µm",
+                    a.travel.min, a.travel.max
+                ),
+                Ok(_) => continue,
+            };
+            problems.push(Problem::new(axis.name(), why));
+        }
+        refuse(problems)
     }
 
     /// Whether `speed`, in µm/s, is one a move can take: finite and above zero. The stage
     /// keeps each axis to its own fastest.
     pub fn check_speed(speed: f64) -> Result<()> {
         if speed.is_finite() && speed > 0.0 {
-            Ok(())
-        } else {
-            Err(Error::invalid_argument(format!(
-                "a speed of {speed} µm/s; a speed is above zero"
-            )))
+            return Ok(());
         }
+        refuse(vec![Problem::new(
+            "speed",
+            format!("{speed} µm/s isn't a speed above zero"),
+        )])
     }
 
     /// Whether `v` is one a jog can take: finite, and not still.
     pub fn check_velocity(v: &Velocity) -> Result<()> {
         if Axis::ALL.iter().all(|&a| v.of(a).is_finite()) && v.speed() > 0.0 {
-            Ok(())
-        } else {
-            Err(Error::invalid_argument(format!(
-                "a jog at ({}, {}, {}) µm/s; a jog moves, at a finite speed",
-                v.x, v.y, v.z
-            )))
+            return Ok(());
         }
+        refuse(vec![Problem::new(
+            "velocity",
+            format!(
+                "a jog moves, at a finite speed, not at ({}, {}, {}) µm/s",
+                v.x, v.y, v.z
+            ),
+        )])
     }
 
     /// `v`, slowed so that no axis goes faster than its own fastest, in the same direction.
@@ -237,23 +323,6 @@ impl Backlash {
         }
     }
 
-    /// Whether a stage with `caps` can take it: each value finite, and no longer than its
-    /// axis's travel.
-    pub fn check(&self, caps: &StageCapabilities) -> Result<()> {
-        for axis in Axis::ALL {
-            let b = self.of(axis).um();
-            let travel = caps.axis(axis)?.travel;
-            let length = travel.max - travel.min;
-            if !(b.is_finite() && b.abs() <= length) {
-                return Err(Error::invalid_argument(format!(
-                    "a {axis:?} backlash of {b} µm; it is finite, and no longer than the \
-                     axis's travel, {length} µm"
-                )));
-            }
-        }
-        Ok(())
-    }
-
     /// The points a compensated move from `from` to `to` passes through, `to` last: just
     /// `to`, or first a point the backlash past it along each axis that needs it, kept
     /// within the travel. An axis that doesn't move, or isn't compensated, goes straight to
@@ -290,10 +359,9 @@ pub enum StageState {
     Jogging,
     /// Homing.
     Homing,
-    /// Still, after a fault or a limit: it must be homed before it moves again.
+    /// Still, after a fault or a limit, or back from a disconnection: it must be homed
+    /// before it moves again.
     Alarm,
-    /// Gone. When it comes back, it is in alarm, since it can't vouch for where it is.
-    Disconnected,
 }
 
 impl StageState {
@@ -306,7 +374,7 @@ impl StageState {
 /// Where a stage is, what it is doing, and when it was read.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct StageReading {
-    /// Its position: where it was last known to be, if it is disconnected.
+    /// Its position.
     pub position: StagePos,
     /// Its state.
     pub state: StageState,
@@ -330,7 +398,21 @@ pub enum StageEvent {
         /// How it is set now.
         backlash: Backlash,
     },
-    /// It failed.
+    /// The stage has gone, unplugged or silent, stopped as far as anyone knows. Until it is
+    /// back, every call that needs it fails as [`ErrorKind::Hardware`].
+    Disconnected {
+        /// When it was found gone, on the stage's clock.
+        at: Timestamp,
+        /// How.
+        message: String,
+    },
+    /// The stage is back, in alarm, as it can't vouch for where it is: a `State` event says
+    /// so next.
+    Reconnected {
+        /// When, on the stage's clock.
+        at: Timestamp,
+    },
+    /// Something went wrong out of any call, such as a stall.
     Error {
         /// The kind of failure.
         kind: ErrorKind,
@@ -339,9 +421,23 @@ pub enum StageEvent {
     },
 }
 
-/// A stage. Its methods block only as long as the stage takes to answer, except `wait`, and
-/// it is shared by every thread that uses it. Disconnected, it fails every call but
-/// [`Stage::reading`] as a `Hardware` error.
+/// A stage, shared by every thread that uses it.
+///
+/// Calls that start a motion return at once: [`Stage::move_to`], [`Stage::move_by`],
+/// [`Stage::jog`] and [`Stage::home`]; [`Stage::halt`] and [`Stage::stop_jog`] start it
+/// stopping. [`Stage::wait`] waits until it is still, and its events say what it does.
+///
+/// **Once `wait` has returned a reading,** the events up to it have been sent, and the
+/// stage stays as that reading says, sending no event of a motion, until a call starts
+/// another, or a fault or a disconnection comes. The contract suite checks a stage there,
+/// and nowhere after a pause.
+///
+/// Errors: a target, speed, velocity or backlash the capabilities refuse is
+/// [`ErrorKind::InvalidArgument`], whatever the stage is doing; a motion while another is
+/// under way is [`ErrorKind::Busy`]; a motion other than homing, in alarm, and a fault, are
+/// [`ErrorKind::Hardware`]; while the stage is gone, every call that needs it is `Hardware`,
+/// and `capabilities` and `backlash` still answer. A refused call changes nothing, and
+/// sends no event.
 pub trait Stage: Send + Sync {
     /// What it can do.
     fn capabilities(&self) -> StageCapabilities;
@@ -350,8 +446,8 @@ pub trait Stage: Send + Sync {
     fn reading(&self) -> Result<StageReading>;
 
     /// Starts a move to `target`, at `speed` µm/s along its path or as fast as it goes,
-    /// compensated for backlash. A target beyond its travel is refused, as is a move while
-    /// it moves (`Busy`) or in alarm (`Hardware`).
+    /// compensated for backlash, checked by [`StageCapabilities::check_target`] and
+    /// [`StageCapabilities::check_speed`].
     fn move_to(&self, target: StagePos, speed: Option<f64>) -> Result<()>;
 
     /// Starts a move by `delta` from where it is, as [`Stage::move_to`].
@@ -361,28 +457,32 @@ pub trait Stage: Send + Sync {
         self.move_to(target, speed)
     }
 
-    /// Starts jogging at `velocity`, each axis kept to its fastest, until
-    /// [`Stage::stop_jog`], [`Stage::halt`], or the end of its travel.
+    /// Starts jogging at `velocity`, checked by [`StageCapabilities::check_velocity`], each
+    /// axis kept to its fastest, until [`Stage::stop_jog`], [`Stage::halt`], or the end of
+    /// its travel.
     fn jog(&self, velocity: Velocity) -> Result<()>;
 
-    /// Ends a jog. Nothing, if it isn't jogging.
+    /// Starts a jog stopping: [`Stage::wait`] then gives its reading, idle, where it
+    /// stopped. Nothing, if it isn't jogging.
     fn stop_jog(&self) -> Result<()>;
 
-    /// Stops whatever it is doing. Once it returns, the stage is still. Nothing, if it is
-    /// still already.
+    /// Starts whatever it is doing stopping: [`Stage::wait`] then gives its reading, idle,
+    /// where it stopped. Nothing, if it is still already.
     fn halt(&self) -> Result<()>;
 
     /// Starts homing, the one way out of alarm. A stage that doesn't home refuses.
     fn home(&self) -> Result<()>;
 
-    /// Waits until it is still, and gives its reading then: an error if it is in alarm, or
-    /// if `timeout` passes first, by the stage's clock.
-    fn wait(&self, timeout: Duration) -> Result<StageReading>;
+    /// Waits until it is still, and gives its reading then; at once if it is. In alarm, it
+    /// is a `Hardware` error. Past `timeout`, by the stage's clock, it is
+    /// [`ErrorKind::Timeout`]; once `cancel` is cancelled, [`ErrorKind::Cancelled`].
+    fn wait(&self, timeout: Duration, cancel: &Cancel) -> Result<StageReading>;
 
     /// Its backlash compensation.
     fn backlash(&self) -> Backlash;
 
-    /// Sets its backlash compensation, for the moves that start from now on.
+    /// Sets its backlash compensation, checked by [`StageCapabilities::check`], for the
+    /// moves that start from now on.
     fn set_backlash(&self, backlash: Backlash) -> Result<()>;
 
     /// A channel of its events from now on.
@@ -444,11 +544,15 @@ mod tests {
         for (target, says) in [
             (
                 at(100.5, 0.0, 0.0),
-                "X 100.5 µm is beyond the stage's travel, 0 to 100 µm",
+                "x: 100.5 µm is beyond the stage's travel, 0 to 100 µm",
             ),
-            (at(0.0, -1.0, 0.0), "Y -1 µm"),
-            (at(0.0, 0.0, 10.5), "Z 10.5 µm"),
-            (at(f64::NAN, 0.0, 0.0), "X NaN µm"),
+            (at(0.0, -1.0, 0.0), "y: -1 µm"),
+            (at(0.0, 0.0, 10.5), "z: 10.5 µm"),
+            (at(f64::NAN, 0.0, 0.0), "x: NaN µm"),
+            (
+                at(-1.0, 0.0, 11.0),
+                "x: -1 µm is beyond the stage's travel, 0 to 100 µm; z: 11 µm is beyond",
+            ),
         ] {
             let e = caps.check_target(&target).unwrap_err();
             assert_eq!(e.kind(), ErrorKind::InvalidArgument);
@@ -459,13 +563,12 @@ mod tests {
             ..caps.clone()
         };
         let e = without_z.check_target(&at(0.0, 0.0, 0.0)).unwrap_err();
-        assert!(e.message().contains("no Z axis"), "{e}");
+        assert_eq!(e.message(), "z: the stage has no Z axis");
         StageCapabilities::check_speed(0.001).unwrap();
         for speed in [0.0, -1.0, f64::NAN, f64::INFINITY] {
-            assert_eq!(
-                StageCapabilities::check_speed(speed).unwrap_err().kind(),
-                ErrorKind::InvalidArgument
-            );
+            let e = StageCapabilities::check_speed(speed).unwrap_err();
+            assert_eq!(e.kind(), ErrorKind::InvalidArgument);
+            assert!(e.message().starts_with("speed: "), "{e}");
         }
         StageCapabilities::check_velocity(&Velocity::along(Axis::Z, -0.5)).unwrap();
         for v in [
@@ -474,7 +577,7 @@ mod tests {
             Velocity::along(Axis::Y, f64::INFINITY),
         ] {
             let e = StageCapabilities::check_velocity(&v).unwrap_err();
-            assert!(e.message().contains("a jog moves"), "{e}");
+            assert!(e.message().starts_with("velocity: a jog moves"), "{e}");
         }
     }
 
@@ -550,53 +653,77 @@ mod tests {
     }
 
     #[test]
-    fn a_backlash_longer_than_the_travel_or_not_finite_is_refused() {
+    fn a_backlash_longer_than_the_travel_or_not_finite_is_refused_naming_each_axis() {
         let caps = caps();
-        Backlash::NONE.check(&caps).unwrap();
-        Backlash {
+        caps.check(&Backlash::NONE).unwrap();
+        let longest = Backlash {
             x: Um(-100.0),
             y: Um(50.0),
             z: Um(10.0),
-        }
-        .check(&caps)
-        .unwrap();
+        };
+        caps.check(&longest).unwrap();
+        assert!(caps.problems(&longest).is_empty());
         for (b, says) in [
             (
                 Backlash {
                     z: Um(10.5),
                     ..Backlash::NONE
                 },
-                "a Z backlash of 10.5 µm; it is finite, and no longer than the axis's travel, 10 µm",
+                "z: 10.5 µm is longer than the axis's travel, 10 µm",
             ),
             (
                 Backlash {
                     x: Um(-100.5),
                     ..Backlash::NONE
                 },
-                "a X backlash of -100.5",
+                "x: -100.5 µm is longer",
             ),
             (
                 Backlash {
                     y: Um(f64::NAN),
                     ..Backlash::NONE
                 },
-                "a Y backlash of NaN",
+                "y: NaN µm isn't a length",
             ),
         ] {
-            let e = b.check(&caps).unwrap_err();
+            let e = caps.check(&b).unwrap_err();
             assert_eq!(e.kind(), ErrorKind::InvalidArgument);
-            assert!(e.message().contains(says), "{e}");
+            assert!(e.message().starts_with(says), "{e}");
         }
+        // Every problem, each with its axis, in one error.
+        let bad = Backlash {
+            x: Um(f64::INFINITY),
+            y: Um(0.0),
+            z: Um(-11.0),
+        };
+        let problems = caps.problems(&bad);
+        let settings: Vec<&str> = problems.iter().map(|p| p.setting.as_str()).collect();
+        assert_eq!(settings, ["x", "z"]);
+        assert_eq!(
+            caps.check(&bad).unwrap_err().message(),
+            "x: inf µm isn't a length; z: -11 µm is longer than the axis's travel, 10 µm"
+        );
+        let without_z = StageCapabilities {
+            axes: caps.axes[..2].to_vec(),
+            ..caps.clone()
+        };
+        assert_eq!(
+            without_z.problems(&Backlash::NONE),
+            [Problem::new("z", "the stage has no Z axis")]
+        );
+        let json = serde_json::to_string(&problems[0]).unwrap();
+        assert_eq!(json, r#"{"setting":"x","message":"inf µm isn't a length"}"#);
+        assert_eq!(refuse(Vec::new()).map_err(|e| e.kind()), Ok(()));
     }
 
     #[test]
     fn only_idle_and_alarm_are_still() {
         use StageState::*;
-        let still: Vec<bool> = [Idle, Moving, Jogging, Homing, Alarm, Disconnected]
+        let still: Vec<bool> = [Idle, Moving, Jogging, Homing, Alarm]
             .iter()
             .map(|s| s.is_still())
             .collect();
-        assert_eq!(still, [true, false, false, false, true, false]);
+        assert_eq!(still, [true, false, false, false, true]);
     }
 
     #[test]
@@ -610,11 +737,11 @@ mod tests {
         );
         let reading = StageReading {
             position: at(1.0, 2.0, 3.0),
-            state: StageState::Disconnected,
+            state: StageState::Alarm,
             at: Timestamp::default(),
         };
         let json = serde_json::to_string(&reading).unwrap();
-        assert!(json.contains(r#""state":"disconnected""#), "{json}");
+        assert!(json.contains(r#""state":"alarm""#), "{json}");
         assert_eq!(
             serde_json::from_str::<StageReading>(&json).unwrap(),
             reading
@@ -629,6 +756,13 @@ mod tests {
                     z: Um(2.0),
                     ..Backlash::NONE
                 },
+            },
+            StageEvent::Disconnected {
+                at: Timestamp::default(),
+                message: "unplugged".into(),
+            },
+            StageEvent::Reconnected {
+                at: Timestamp::default(),
             },
             StageEvent::Error {
                 kind: ErrorKind::Hardware,

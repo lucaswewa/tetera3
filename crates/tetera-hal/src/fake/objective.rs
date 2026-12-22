@@ -2,7 +2,7 @@
 //! clock; it fails when asked. A turn ends when its time is up, seen whenever the turret is
 //! read, and on time by a thread of its own, as the fake stage's motions do.
 
-use super::stage::on_time;
+use super::stage::{Look, on_time, wait};
 use crate::event::Events;
 use crate::objective::{
     Objective, ObjectiveTurret, TurretCapabilities, TurretEvent, TurretReading, mitutoyo_plan_apo,
@@ -155,26 +155,20 @@ impl ObjectiveTurret for FakeTurret {
         )
     }
 
-    fn wait(&self, timeout: Duration) -> Result<TurretReading> {
-        let clock = &self.shared.clock;
-        let deadline = clock.now().saturating_add(timeout);
-        loop {
-            let (wake, until) = {
-                let (mut s, now) = self.now();
-                let Some(end) = s.turning.as_ref().map(|(_, end)| *end) else {
-                    return Ok(read(&s));
-                };
-                if now >= deadline {
-                    return Err(Error::timeout(format!(
-                        "the turret was still turning after {timeout:?}"
-                    )));
-                }
-                let wake = Cancel::new();
-                s.waits.push(wake.clone());
-                (wake, end.min(deadline))
+    fn wait(&self, timeout: Duration, cancel: &Cancel) -> Result<TurretReading> {
+        wait(&self.shared.clock, "turret", timeout, cancel, || {
+            let (mut s, _) = self.now();
+            let Some(end) = s.turning.as_ref().map(|(_, end)| *end) else {
+                return Look::Done(Ok(read(&s)));
             };
-            let _ = clock.wait_until(until, &wake);
-        }
+            let wake = Cancel::new();
+            s.waits.push(wake.clone());
+            Look::NotYet {
+                doing: "turning".into(),
+                end,
+                wake,
+            }
+        })
     }
 
     fn subscribe(&self) -> Receiver<TurretEvent> {
@@ -217,13 +211,19 @@ mod tests {
         );
         assert_eq!(turret.select("10x").unwrap_err().kind(), ErrorKind::Busy);
         clock.advance(TURN / 2);
-        assert_eq!(
-            turret.wait(Duration::ZERO).unwrap_err().kind(),
-            ErrorKind::Timeout,
-            "still turning, halfway"
-        );
+        let e = turret.wait(Duration::ZERO, &Cancel::new()).unwrap_err();
+        assert_eq!(e.kind(), ErrorKind::Timeout, "still turning, halfway");
+        assert!(e.message().contains("the turret was still turning"), "{e}");
+        let cancel = Cancel::new();
+        std::thread::scope(|scope| {
+            let waiting = scope.spawn(|| turret.wait(TURN, &cancel));
+            assert!(clock.wait_for_waiters(2, Duration::from_secs(30)));
+            cancel.cancel();
+            let e = waiting.join().unwrap().unwrap_err();
+            assert_eq!(e.kind(), ErrorKind::Cancelled, "a cancel ends a wait");
+        });
         clock.advance(TURN / 2);
-        let there = turret.wait(Duration::ZERO).unwrap();
+        let there = turret.wait(Duration::ZERO, &Cancel::new()).unwrap();
         assert_eq!(
             (there.objective.unwrap().name, there.turning_to),
             ("20x".into(), None)
