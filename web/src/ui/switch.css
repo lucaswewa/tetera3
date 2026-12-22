@@ -1,0 +1,20 @@
+/*
+ * What a switch is drawn in (ADR-0007): a bare button, the least target a control may
+ * be (WCAG 2.2, 2.5.8), what is drawn centred in it. The focus ring is the base styles'.
+ */
+.toggle {
+  display: inline-grid;
+  place-items: center;
+  justify-self: start;
+  min-width: var(--control-least);
+  height: var(--control-least);
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-control);
+  background: none;
+  cursor: pointer;
+}
+
+.toggle:disabled {
+  cursor: not-allowed;
+}

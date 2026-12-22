@@ -1,0 +1,34 @@
+/*
+ * A text input's look (ADR-0007), shared by `TextField` and `NumberField`: one control's height,
+ * a field's line, the danger's line when invalid; read-only on the open surface with a hairline;
+ * disabled in muted text. The focus ring is the base styles'.
+ */
+.input {
+  width: 100%;
+  min-width: 0;
+  height: var(--control);
+  padding: 0 var(--space-2);
+  border: var(--hairline) solid var(--line-field);
+  border-radius: var(--radius-control);
+  background: var(--surface-field);
+  color: var(--text);
+  font: inherit;
+}
+
+.input[aria-invalid='true'] {
+  border-color: var(--danger);
+}
+
+/* Read-only: an input that is, or a control that says so; a button is always `:read-only`. */
+.input:not(button):read-only:not(:disabled),
+.input[aria-readonly='true']:not(:disabled) {
+  border-color: var(--line-hairline);
+  background: var(--surface-open);
+}
+
+.input:disabled {
+  border-color: var(--line-hairline);
+  background: var(--surface-pane);
+  color: var(--text-muted);
+  cursor: not-allowed;
+}
