@@ -8,5 +8,17 @@ repository.workspace = true
 license.workspace = true
 publish.workspace = true
 
+[dependencies]
+tetera-core.workspace = true
+rayon.workspace = true
+schemars.workspace = true
+serde.workspace = true
+# A picture laid on the slide (P1.02), decoded from PNG, JPEG or TIFF, as microscope's
+# simulator had it. Not yet in the root's dependencies: the next kickoff moves it there.
+image = { version = "0.25.10", default-features = false, features = ["jpeg", "png", "tiff"] }
+
+[dev-dependencies]
+serde_json.workspace = true
+
 [lints]
 workspace = true
