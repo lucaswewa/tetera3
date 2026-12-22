@@ -2,9 +2,10 @@
 // One choice from a list that opens (ADR-0007), on reka-ui's: the five props, the chosen value
 // as `v-model`. Its field shows the chosen option's label, written from its own options: reka-ui
 // reads it from the list's items, which go as the list closes, and its placeholder showed for a
-// moment after each choice (OScope's finding). Read-only, it is reached and doesn't open: reka-ui
-// 2.12 opens on a key though `open` is held shut, so a read-only one's keys and presses that
-// would open it are stopped before reka-ui sees them. Closed, reka-ui takes no key as a choice.
+// moment after each choice (OScope's finding). Read-only, it is reached and doesn't open, so its
+// keys and presses that would open it are stopped before reka-ui sees them. On happy-dom, reka-ui
+// 2.12 opens on a key though `open` is held shut. In Chromium, its press keeps a click from
+// focusing the field. Closed, reka-ui takes no key as a choice.
 //
 // That guard listens on the trigger itself, not through Vue. Vue marks an event with the time in
 // the first of its handlers that sees it, and a later one on its path, attached in that same

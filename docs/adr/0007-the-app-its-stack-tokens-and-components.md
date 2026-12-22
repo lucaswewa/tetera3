@@ -112,7 +112,7 @@ A missing `node_modules` fails each step with what to run.
   - a phase that needs another package or token says so in its notes, and the next kickoff adds it;
   - a phase adding an icon to `src/ui/icons.ts` needs the same.
 - **The app needs a browser from 2024 or later** for `light-dark()` and `color-mix()`. The build targets Chromium 123 and its peers, so lightningcss leaves the tokens as written.
-- **reka-ui 2.12 opens a select on a key** even when its `open` is held shut. Ours stops a read-only select's opening keys and presses before reka-ui sees them, and a unit test holds that.
+- **A read-only select's opening keys and presses are stopped before reka-ui sees them.** On happy-dom, reka-ui 2.12 opens on a key though `open` is held shut. In Chromium, its press keeps a click from focusing the field. A unit test and a browser test hold it.
   - The guard is a native listener, not a Vue handler. Vue lets an event go by a later handler of its own that was attached in the millisecond the event was first seen. So a Vue handler placed before a library's own, on the same path, can hide from it a key pressed as the component is drawn.
 - **Unit tests wait for what should come** with `until`, in `src/ui/testing.ts`, and never for a number of ticks.
 

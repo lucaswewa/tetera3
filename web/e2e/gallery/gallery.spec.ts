@@ -82,6 +82,22 @@ test('tabs move by the arrows, and a tooltip shows for the keyboard', async ({ p
   await expect(page.locator('.ui-tooltip')).toBeHidden()
 })
 
+test('a read-only select is reached by a press, and its keys open nothing', async ({ page }) => {
+  await open(page, { theme: 'light' })
+  const select = page.getByRole('combobox', { name: 'Read only' })
+  // The next control that takes the focus: the disabled select after it doesn't.
+  const next = page.getByRole('switch', { name: 'On', exact: true })
+  for (const key of ['Enter', ' ', 'ArrowDown']) {
+    await select.click()
+    await expect(select, key).toBeFocused()
+    await page.keyboard.press(key)
+    // An open list would keep the focus from Tab.
+    await page.keyboard.press('Tab')
+    await expect(next, key).toBeFocused()
+  }
+  await expect(page.getByRole('listbox')).toHaveCount(0)
+})
+
 test('the kept theme is on the page before the app starts', async ({ page }) => {
   await page.addInitScript(() =>
     localStorage.setItem('tetera.look', '{"theme":"dark","accent":"fern"}'),
