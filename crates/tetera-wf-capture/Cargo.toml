@@ -1,0 +1,15 @@
+[package]
+name = "tetera-wf-capture"
+description = "The capture workflow: a frame or a burst into a dataset, to the Gallery or as a download (P1.24)."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+tetera-ext-api.workspace = true
+
+[lints]
+workspace = true

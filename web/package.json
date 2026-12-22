@@ -3,6 +3,7 @@
   "version": "0.1.0",
   "private": true,
   "description": "Tetera's app (ADR-0007).",
+  "license": "MIT",
   "type": "module",
   "engines": {
     "node": ">=24"
@@ -10,6 +11,7 @@
   "scripts": {
     "dev": "vite",
     "build": "vite build",
+    "gen": "cargo run --quiet --package tetera-server -- --config ../configs/simulated.toml --emit-api src/api/generated/openapi.json && openapi-typescript src/api/generated/openapi.json --output src/api/generated/schema.d.ts && prettier --write --log-level warn src/api/generated",
     "typecheck": "vue-tsc --build",
     "lint": "eslint --max-warnings 0 . && prettier --check .",
     "format": "prettier --write . && eslint --fix .",

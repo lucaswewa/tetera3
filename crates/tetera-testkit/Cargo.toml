@@ -1,0 +1,12 @@
+[package]
+name = "tetera-testkit"
+description = "Servers started per test, each with its own port, data root and configuration (P1.16)."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true

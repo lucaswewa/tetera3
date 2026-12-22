@@ -1,8 +1,8 @@
 [workspace]
 resolver = "3"
-# Members by glob (plan §7.3). Cargo refuses a pattern that matches no folder, so
-# `extensions/*/*` joins at P1.00, with the first extension crate.
-members = ["crates/*", "xtask"]
+# Members by glob (plan §7.3): the crates, the extensions in their groups, as
+# `extensions/samples/ext-invert`, and the tooling.
+members = ["crates/*", "extensions/*/*", "xtask"]
 # Throwaway probes keep their own lock files and builds (spikes/README.md).
 exclude = ["spikes"]
 
@@ -24,6 +24,33 @@ tetera-ui-api = { path = "crates/tetera-ui-api" }
 tetera-job-api = { path = "crates/tetera-job-api" }
 tetera-workflow-api = { path = "crates/tetera-workflow-api" }
 tetera-ext-api = { path = "crates/tetera-ext-api" }
+# M1's (P1.00): implementations and devices,
+tetera-compute = { path = "crates/tetera-compute" }
+tetera-imaging = { path = "crates/tetera-imaging" }
+tetera-jpeg = { path = "crates/tetera-jpeg" }
+tetera-jobs = { path = "crates/tetera-jobs" }
+tetera-store = { path = "crates/tetera-store" }
+tetera-pipeline = { path = "crates/tetera-pipeline" }
+tetera-acquire = { path = "crates/tetera-acquire" }
+tetera-sim-stage = { path = "crates/tetera-sim-stage" }
+tetera-sim-sample = { path = "crates/tetera-sim-sample" }
+tetera-sim-camera = { path = "crates/tetera-sim-camera" }
+# what fills the registries,
+tetera-nodes-stock = { path = "crates/tetera-nodes-stock" }
+tetera-wf-capture = { path = "crates/tetera-wf-capture" }
+ext-invert = { path = "extensions/samples/ext-invert" }
+ext-spiral-scan = { path = "extensions/samples/ext-spiral-scan" }
+# the Things,
+tetera-api-core = { path = "crates/tetera-api-core" }
+tetera-api-devices = { path = "crates/tetera-api-devices" }
+tetera-api-media = { path = "crates/tetera-api-media" }
+tetera-api-data = { path = "crates/tetera-api-data" }
+tetera-api-system = { path = "crates/tetera-api-system" }
+tetera-api-sim = { path = "crates/tetera-api-sim" }
+# the server, and the tools.
+tetera-server = { path = "crates/tetera-server" }
+tetera-client = { path = "crates/tetera-client" }
+tetera-testkit = { path = "crates/tetera-testkit" }
 
 # Third-party crates for M0 and M1, each at least two weeks old when added and under a
 # licence in deny.toml's list (CLAUDE.md, "Dependencies"). Versions are Tetera's, which
@@ -36,9 +63,9 @@ tetera-ext-api = { path = "crates/tetera-ext-api" }
 # where serde_json would sort them: teta-wot turns it on for serde_json and schemars, so it
 # is on here too, and every crate builds alike, alone or beside the server (P1.00).
 serde_json = { version = "1.0.157", features = ["float_roundtrip", "preserve_order"] }
-# Tetera's 1.0.229 has since been yanked, and 1.0.230 came out on 2026-12-08, too new on
-# 2026-12-21; 1.0.228 is 2025-09-27's. P1.00 may move to 1.0.230.
-serde = { version = "1.0.228", features = ["derive"] }
+# Tetera's 1.0.229 has since been yanked; 1.0.230 came out on 2026-12-08, two weeks before
+# P1.00 took it, as teta-wot asks for 1.0.229 or later.
+serde = { version = "1.0.230", features = ["derive"] }
 # `uuid1` gives `Uuid` its schema, for what a crate names by its UUID (P0.12), and
 # `preserve_order` keeps a schema's keys in declaration order, as teta-wot has it (P1.00).
 schemars = { version = "1.2.3", features = ["uuid1", "preserve_order"] }
@@ -51,6 +78,8 @@ tracing-subscriber = { version = "0.3.23", default-features = false, features = 
 tokio = { version = "1.47.0", features = ["fs", "io-util", "macros", "net", "rt-multi-thread", "signal", "sync", "time"] }
 rayon = "1.12.0"
 proptest = "1.12.0"
+# The server's command line (P1.00), as teta-wot's server parses its own.
+clap = { version = "4.6.0", features = ["derive"] }
 toml = { version = "1.2.1", default-features = false, features = ["parse", "serde", "std"] }
 # SQLite built in: the jobs' history and the datasets' index.
 rusqlite = { version = "0.42.0", features = ["bundled"] }

@@ -1,0 +1,15 @@
+[package]
+name = "ext-spiral-scan"
+description = "A sample extension, on tetera-ext-api alone: a workflow that captures along a spiral (P1.29)."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+tetera-ext-api.workspace = true
+
+[lints]
+workspace = true

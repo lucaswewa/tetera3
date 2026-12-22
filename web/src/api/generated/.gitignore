@@ -1,0 +1,4 @@
+# The app's types, made from the server's OpenAPI document by `npm run gen` (P1.00,
+# ADR-0015), and made again before the app's checks in `gate pr`: never committed.
+*
+!.gitignore

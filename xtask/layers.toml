@@ -57,6 +57,10 @@ tetera-nodes-stock = 3
 tetera-wf-capture = 3
 tetera-ext-host = 3
 tetera-ext-sdk = 3
+# The sample extensions (P1.29), in `extensions/samples/`. A crate under `extensions/`
+# depends on tetera-ext-api alone, as any extension does (ADR-0013, ADR-0015).
+ext-invert = 3
+ext-spiral-scan = 3
 
 tetera-api-core = 4
 tetera-api-devices = 4
