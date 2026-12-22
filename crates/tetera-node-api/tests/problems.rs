@@ -113,9 +113,9 @@ fn cases() -> Vec<Case<'static>> {
                 .to_string(),
             batch,
             &[
+                ("/nodes/0/parameters/white", K::Parameters, "node `l`, parameters at `/white`: it is 0, less than its least, 1"),
                 ("/nodes/0/parameters/curve", K::Parameters, r#"node `l`, parameters at `/curve`: it is "log", not `"linear"` or `"srgb"`"#),
                 ("/nodes/0/parameters/depth", K::Parameters, "node `l`, parameters at `/depth`: `depth` isn't one it takes: `black`, `curve` or `white`"),
-                ("/nodes/0/parameters/white", K::Parameters, "node `l`, parameters at `/white`: it is 0, less than its least, 1"),
                 ("/nodes/1/parameters/white", K::Parameters, "node `m`, parameters at `/white`: the white level must be above the black"),
                 ("/nodes/2/parameters/white", K::Parameters, "node `n`, parameters at `/white`: it is missing"),
                 ("/nodes/2/parameters/black", K::Parameters, "node `n`, parameters at `/black`: it is -1, less than its least, 0"),

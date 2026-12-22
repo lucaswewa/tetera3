@@ -1,83 +1,78 @@
 {
-  "$defs": {
-    "Channels": {
-      "description": "How many samples an image's pixel has, interleaved: 1, 3 or 4.",
-      "enum": [
-        1,
-        3,
-        4
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "$schema": {
+      "type": [
+        "string",
+        "null"
       ],
-      "type": "integer"
+      "description": "The schema it follows, for an editor; Tetera doesn't read it."
     },
-    "Encoding": {
-      "description": "How an encoded image is encoded.",
-      "oneOf": [
-        {
-          "const": "jpeg",
-          "description": "JPEG.",
-          "type": "string"
-        }
-      ]
+    "name": {
+      "type": "string",
+      "description": "Its name."
     },
-    "NodeUse": {
-      "additionalProperties": false,
-      "description": "A node in a recipe.",
-      "properties": {
-        "id": {
-          "description": "Its id in the recipe, which references to its outputs use: not empty, and holding no\n`.`.",
-          "type": "string"
-        },
-        "inputs": {
-          "additionalProperties": {
-            "type": "string"
-          },
-          "description": "What feeds each of its inputs, by the input's name: a recipe input's name, or\nanother node's `node.port`.",
-          "type": "object"
-        },
-        "node": {
-          "description": "The node's id, as its provider registers it, such as `tetera.crop`.",
-          "type": "string"
-        },
-        "parameters": {
-          "additionalProperties": true,
-          "description": "Its parameters, as the node's schema describes them.",
-          "type": "object"
-        },
-        "version": {
-          "description": "The versions of the node it takes, as Cargo writes them, such as `^1.2`; the newest\nwhen left out.",
-          "type": [
-            "string",
-            "null"
-          ]
-        }
+    "summary": {
+      "type": "string",
+      "description": "What it does."
+    },
+    "inputs": {
+      "type": "object",
+      "additionalProperties": {
+        "$ref": "#/$defs/PortType"
       },
-      "required": [
-        "id",
-        "node"
-      ],
-      "type": "object"
+      "description": "What it takes, by name, each of a type with nothing left open. A name is not empty,\nand holds no `.`.",
+      "default": {}
     },
+    "nodes": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/NodeUse"
+      },
+      "description": "Its nodes, in any order: each runs after those that feed it."
+    },
+    "outputs": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "string"
+      },
+      "description": "What it gives, by name, each from a node's output: `node.port`."
+    }
+  },
+  "required": [
+    "name",
+    "nodes",
+    "outputs"
+  ],
+  "title": "Recipe",
+  "description": "A recipe, as its JSON reads.",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$defs": {
     "PortType": {
-      "description": "What a port carries. More kinds may come, so a `match` on one needs a last arm.",
       "oneOf": [
         {
-          "additionalProperties": false,
-          "description": "A raw Bayer mosaic, of 8-bit or 16-bit sites; its value carries its pattern and its\nsignificant bits.",
+          "type": "object",
           "properties": {
             "kind": {
-              "const": "raw",
-              "type": "string"
+              "type": "string",
+              "const": "raw"
             }
           },
           "required": [
             "kind"
           ],
-          "type": "object"
+          "additionalProperties": false,
+          "description": "A raw Bayer mosaic, of 8-bit or 16-bit sites; its value carries its pattern and its\nsignificant bits."
         },
         {
+          "type": "object",
           "additionalProperties": false,
-          "description": "An image of interleaved channels. Either part left out means any, on an input.",
           "properties": {
+            "kind": {
+              "type": "string",
+              "const": "image"
+            },
             "channels": {
               "anyOf": [
                 {
@@ -88,10 +83,6 @@
                 }
               ],
               "description": "Its channels a pixel."
-            },
-            "kind": {
-              "const": "image",
-              "type": "string"
             },
             "sample": {
               "anyOf": [
@@ -108,139 +99,148 @@
           "required": [
             "kind"
           ],
-          "type": "object"
+          "description": "An image of interleaved channels. Either part left out means any, on an input."
         },
         {
-          "additionalProperties": false,
-          "description": "A mask: a byte a pixel, 0 outside and anything else inside.",
+          "type": "object",
           "properties": {
             "kind": {
-              "const": "mask",
-              "type": "string"
+              "type": "string",
+              "const": "mask"
             }
           },
           "required": [
             "kind"
           ],
-          "type": "object"
+          "additionalProperties": false,
+          "description": "A mask: a byte a pixel, 0 outside and anything else inside."
         },
         {
-          "additionalProperties": false,
-          "description": "One number.",
+          "type": "object",
           "properties": {
             "kind": {
-              "const": "scalar",
-              "type": "string"
+              "type": "string",
+              "const": "scalar"
             }
           },
           "required": [
             "kind"
           ],
-          "type": "object"
+          "additionalProperties": false,
+          "description": "One number."
         },
         {
-          "additionalProperties": false,
-          "description": "A table: a JSON object, such as a node's measurements.",
+          "type": "object",
           "properties": {
             "kind": {
-              "const": "table",
-              "type": "string"
+              "type": "string",
+              "const": "table"
             }
           },
           "required": [
             "kind"
           ],
-          "type": "object"
+          "additionalProperties": false,
+          "description": "A table: a JSON object, such as a node's measurements."
         },
         {
+          "type": "object",
           "additionalProperties": false,
-          "description": "An encoded image: its bytes, in a format.",
           "properties": {
+            "kind": {
+              "type": "string",
+              "const": "encoded"
+            },
             "format": {
               "$ref": "#/$defs/Encoding",
               "description": "The format."
-            },
-            "kind": {
-              "const": "encoded",
-              "type": "string"
             }
           },
           "required": [
             "kind",
             "format"
           ],
-          "type": "object"
+          "description": "An encoded image: its bytes, in a format."
         }
+      ],
+      "description": "What a port carries. More kinds may come, so a `match` on one needs a last arm."
+    },
+    "Channels": {
+      "description": "How many samples an image's pixel has, interleaved: 1, 3 or 4.",
+      "type": "integer",
+      "enum": [
+        1,
+        3,
+        4
       ]
     },
     "SampleType": {
-      "description": "The type of an image's samples.",
       "oneOf": [
         {
+          "type": "string",
           "const": "u8",
-          "description": "8 bits, unsigned.",
-          "type": "string"
+          "description": "8 bits, unsigned."
         },
         {
+          "type": "string",
           "const": "u16",
-          "description": "16 bits, unsigned.",
-          "type": "string"
+          "description": "16 bits, unsigned."
         },
         {
+          "type": "string",
           "const": "f32",
-          "description": "32-bit floats.",
-          "type": "string"
+          "description": "32-bit floats."
         }
-      ]
+      ],
+      "description": "The type of an image's samples."
+    },
+    "Encoding": {
+      "oneOf": [
+        {
+          "type": "string",
+          "const": "jpeg",
+          "description": "JPEG."
+        }
+      ],
+      "description": "How an encoded image is encoded."
+    },
+    "NodeUse": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "Its id in the recipe, which references to its outputs use: not empty, and holding no\n`.`."
+        },
+        "node": {
+          "type": "string",
+          "description": "The node's id, as its provider registers it, such as `tetera.crop`."
+        },
+        "version": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "The versions of the node it takes, as Cargo writes them, such as `^1.2`; the newest\nwhen left out."
+        },
+        "parameters": {
+          "type": "object",
+          "additionalProperties": true,
+          "description": "Its parameters, as the node's schema describes them."
+        },
+        "inputs": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          },
+          "description": "What feeds each of its inputs, by the input's name: a recipe input's name, or\nanother node's `node.port`."
+        }
+      },
+      "required": [
+        "id",
+        "node"
+      ],
+      "description": "A node in a recipe."
     }
-  },
-  "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "additionalProperties": false,
-  "description": "A recipe, as its JSON reads.",
-  "properties": {
-    "$schema": {
-      "description": "The schema it follows, for an editor; Tetera doesn't read it.",
-      "type": [
-        "string",
-        "null"
-      ]
-    },
-    "inputs": {
-      "additionalProperties": {
-        "$ref": "#/$defs/PortType"
-      },
-      "default": {},
-      "description": "What it takes, by name, each of a type with nothing left open. A name is not empty,\nand holds no `.`.",
-      "type": "object"
-    },
-    "name": {
-      "description": "Its name.",
-      "type": "string"
-    },
-    "nodes": {
-      "description": "Its nodes, in any order: each runs after those that feed it.",
-      "items": {
-        "$ref": "#/$defs/NodeUse"
-      },
-      "type": "array"
-    },
-    "outputs": {
-      "additionalProperties": {
-        "type": "string"
-      },
-      "description": "What it gives, by name, each from a node's output: `node.port`.",
-      "type": "object"
-    },
-    "summary": {
-      "description": "What it does.",
-      "type": "string"
-    }
-  },
-  "required": [
-    "name",
-    "nodes",
-    "outputs"
-  ],
-  "title": "Recipe",
-  "type": "object"
+  }
 }
