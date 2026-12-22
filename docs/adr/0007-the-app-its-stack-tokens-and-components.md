@@ -1,7 +1,7 @@
 # ADR-0007: The app: its stack, tokens and components
 
 - **Status:** Accepted
-- **Date:** 2026-12-22
+- **Date:** 2026-12-21
 - **Phase:** P0.03
 
 ## Context
@@ -26,7 +26,7 @@
 - TypeScript stays at 6.0. Its 7.x is the native compiler, which typescript-eslint and vue-tsc don't take yet.
 - **@vue/test-utils is left out:** its js-beautify brought five moderate advisories. Unit tests mount components with Vue's own `createApp`, through `src/ui/testing.ts`.
 
-**2. Licences, in two tiers,** by the owner's word of 2026-12-22, as in Tetera:
+**2. Licences, in two tiers,** by the owner's word of 2026-12-21, as in Tetera:
 
 - **What ships** in the built app follows `deny.toml`'s list, with 0BSD and MIT-0 read as public domain. tslib (0BSD), under reka-ui, is the one so far.
 - **The tools,** which build and check the app and don't ship, may also be:

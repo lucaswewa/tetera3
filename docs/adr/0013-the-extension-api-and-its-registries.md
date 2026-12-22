@@ -1,6 +1,6 @@
 # ADR-0013: The extension API and its registries
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2026-12-21
 - **Phase:** P0.13
 

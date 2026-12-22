@@ -1,9 +1,9 @@
 # ADR-0008: The hardware abstraction layer: its shared rules, and the camera
 
 - **Status:** Accepted
-- **Date:** 2026-12-22
+- **Date:** 2026-12-21
 - **Phase:** P0.08
-- **Amended:** 2026-12-22, after M0's wave 2. Rules 2, 3, 7 and 8 take in how P0.08b applied them ([ADR-0024](0024-the-stage-illumination-and-objective-in-the-hal.md#how-this-half-applies-adr-0008)), as the orchestrator agreed while both halves were written
+- **Amended:** 2026-12-21, after M0's wave 2. Rules 2, 3, 7 and 8 take in how P0.08b applied them ([ADR-0024](0024-the-stage-illumination-and-objective-in-the-hal.md#how-this-half-applies-adr-0008)), as the orchestrator agreed while both halves were written
 
 ## Context
 
@@ -102,7 +102,7 @@ Tetera's HAL (its P1.09a and P1.09b, its ADR-0013) is the start, ported. Here it
   - TUCam has no automatic run `Once`;
   - a hardware trigger isn't modelled;
   - pylon's and Vimba X's names are to be checked against P0.05's tables.
-- **`Problem` stays in `camera.rs`,** as the orchestrator decided on 2026-12-22. The stage's half gives its devices a problem type of the same shape, so that neither half depends on the other while both are written. P0.14 merges the two into one shared type. `Stepped` is the camera's too, until P0.14 shows whether the stage wants it.
+- **`Problem` stays in `camera.rs`,** as the orchestrator decided on 2026-12-21. The stage's half gives its devices a problem type of the same shape, so that neither half depends on the other while both are written. P0.14 merges the two into one shared type. `Stepped` is the camera's too, until P0.14 shows whether the stage wants it.
 
 ## Alternatives considered
 

@@ -8,8 +8,9 @@ all-features = true
 ignore = []
 
 [licenses]
-# Licences that allow distributing Tetera with its dependencies. Anything else goes to the
+# Licences that allow distributing Tetera3 with its dependencies. Anything else goes to the
 # owner, and is added under `exceptions` for the one crate that needs it, with the reason.
+# The workspace's own crates are MIT (`Cargo.toml`, `LICENSE`), checked as any other.
 allow = [
     "MIT",
     "Apache-2.0",
@@ -24,11 +25,19 @@ allow = [
 confidence-threshold = 0.8
 # Allowed licences that no dependency uses yet aren't worth a warning.
 unused-allowed-license = "allow"
-exceptions = []
+exceptions = [
+    # libjpeg-turbo, which turbojpeg-sys builds into Tetera3 from P1.05, is under the IJG
+    # licence too: permissive, asking for an acknowledgement in the documentation. The owner
+    # allowed it on 2026-12-21, as for Tetera (THIRD_PARTY_NOTICES.md).
+    { allow = ["IJG"], crate = "turbojpeg-sys" },
+]
 
-# The workspace's own crates aren't published, and the owner hasn't set their licence yet.
-[licenses.private]
-ignore = true
+# turbojpeg-sys declares only its own Rust code's licence; the C library it builds adds
+# libjpeg-turbo's three (licenses/libjpeg-turbo/LICENSE.md).
+[[licenses.clarify]]
+crate = "turbojpeg-sys"
+expression = "(MIT OR Unlicense) AND IJG AND BSD-3-Clause AND Zlib"
+license-files = []
 
 [bans]
 multiple-versions = "warn"

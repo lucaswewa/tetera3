@@ -11,6 +11,9 @@
 title = "The workspace, its rules and its gates"
 paths = [
     "Cargo.toml",
+    "LICENSE",
+    "THIRD_PARTY_NOTICES.md",
+    "licenses/",
     "rust-toolchain.toml",
     "rustfmt.toml",
     "deny.toml",
