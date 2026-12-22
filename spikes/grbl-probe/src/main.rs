@@ -41,7 +41,7 @@ fn main() -> ExitCode {
     ];
     let folder = exe.parent().unwrap_or(spike);
     header.extend(
-        sim::executables(folder)
+        sim::files(folder, &["exe", "zip"])
             .iter()
             .map(|(n, size)| format!("  {n}: {size} bytes")),
     );
