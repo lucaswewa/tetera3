@@ -1,8 +1,9 @@
 //! The built app, served on the API's own origin, as OpenFlexure's server serves its app on
 //! its port (ADR-0015): `/` and `/index.html` answer its page, and `/assets/{*path}` the
 //! files its build made. Vite puts every file but the page under `assets/`, so these three
-//! routes are all the app needs. teta-wot answers none of them, and a Thing named `assets`
-//! is refused ([`RESERVED`]), so none of them hides a Thing.
+//! routes are all the app needs. They are at the root, beside teta-wot's own pages, which
+//! answer none of them; the API is under `/api/v1` (`tetera_api_core::API_PREFIX`), so none
+//! of them hides a Thing.
 //!
 //! GET and HEAD only; nothing lists a folder. A path that could leave the folder, or that
 //! Windows would read as something other than a file in it, is refused before the disk is
@@ -26,7 +27,6 @@ use teta_wot::http::axum::extract::State;
 use teta_wot::http::axum::http::{HeaderValue, StatusCode, Uri, header};
 use teta_wot::http::axum::response::{IntoResponse, Response};
 use teta_wot::http::axum::routing::get;
-use tetera_api_core::ThingSet;
 use tetera_ext_api::core::{Error, Result};
 
 /// The app's page, in its folder.
@@ -35,9 +35,6 @@ pub const INDEX: &str = "index.html";
 /// The folder of the build's other files, in the app's folder, and the path they are served
 /// under.
 pub const ASSETS: &str = "assets";
-
-/// The names no Thing may take, as the app's routes would hide it.
-pub const RESERVED: [&str; 1] = [ASSETS];
 
 /// The page's caching: asked for again each time, so a new build is seen at once.
 const NO_CACHE: &str = "no-cache";
@@ -99,12 +96,8 @@ pub fn find(folder: &Path) -> Option<WebRoot> {
     }
 }
 
-/// The app's routes as a [`ThingSet`] of no Things, served beside the API crates' sets.
-pub fn set(root: WebRoot) -> ThingSet {
-    ThingSet::new().routes(routes(root))
-}
-
-/// The app's routes: `/`, `/index.html` and `/assets/{*path}`, GET and HEAD alone.
+/// The app's routes: `/`, `/index.html` and `/assets/{*path}`, GET and HEAD alone, which the
+/// server serves at the root (`assembly::server`).
 pub fn routes(root: WebRoot) -> Router {
     Router::new()
         .route("/", get(page))

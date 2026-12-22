@@ -1,16 +1,30 @@
 //! The server serving, on a port the system picks: as the binary, read from its listening
 //! line; and in this process, stopped when asked. M1's first wave has no Things yet: the
 //! server serves the API's description and its pages, which load everything from it, and
-//! the app when it is built; and it logs to its file.
+//! the app when it is built; and it logs to its file. A crate's Things and routes are under
+//! `/api/v1`, and teta-wot's pages and the app at the root.
 
 mod common;
 
 use common::{Run, Scratch, Served, request};
 use serde_json::Value;
 use std::sync::Arc;
+use teta_wot::http::axum::Router;
+use teta_wot::http::axum::extract::Path;
+use teta_wot::http::axum::routing::get as route;
+use tetera_api_core::ThingSet;
 use tetera_api_system::Logs;
 use tetera_ext_api::core::{Clock, ManualClock};
 use tetera_server::config::Config;
+use tetera_server::web::WebRoot;
+
+/// A Thing with one property, for the tests.
+#[derive(teta_wot::Thing)]
+struct Probe {
+    /// How bright it is.
+    #[property(default = 1)]
+    level: teta_wot::Prop<i64>,
+}
 
 /// `GET path` on `address`: the status line, the headers in lower case, and the body.
 fn get(address: &str, path: &str) -> (String, String, String) {
@@ -118,8 +132,70 @@ fn without_a_build_the_binary_serves_the_api_alone_and_says_so() {
 }
 
 #[test]
+fn the_api_is_under_its_prefix_and_teta_wots_pages_and_the_app_at_the_root() {
+    let scratch = Scratch::new("serve-prefix");
+    let app = scratch.0.join("app");
+    std::fs::create_dir_all(app.join("assets")).unwrap();
+    std::fs::write(app.join("index.html"), "<!doctype html>").unwrap();
+    std::fs::write(app.join("assets").join("index-1.js"), "export {}").unwrap();
+    let served = Served::new(
+        || {
+            let zip = |Path(id): Path<String>| async move { format!("zip {id}") };
+            // Named as the app's folder is: under the prefix, the app's files can't hide it.
+            let set = ThingSet::new()
+                .thing("assets", Probe::default())
+                .routes(Router::new().route("/captures/{id}/zip", route(zip)));
+            vec![("tetera-api-test", set)]
+        },
+        Some(WebRoot::new(&app).unwrap()),
+    );
+    for (path, body) in [
+        ("/api/v1/captures/7/zip", "zip 7"),
+        ("/api/v1/assets/level", "1"),
+        ("/", "<!doctype html>"),
+        ("/assets/index-1.js", "export {}"),
+    ] {
+        let answer = served.get(path);
+        assert!(
+            answer.status.ends_with("200 OK"),
+            "{path}: {}",
+            answer.status
+        );
+        assert_eq!(answer.text(), body, "{path}");
+    }
+    for path in ["/openapi.json", "/docs", "/redoc", "/.well-known/wot"] {
+        let answer = served.get(path);
+        assert!(
+            answer.status.ends_with("200 OK"),
+            "{path}: {}",
+            answer.status
+        );
+    }
+    for path in [
+        "/captures/7/zip",
+        "/assets/level",
+        "/api/v1/openapi.json",
+        "/api/v1/index.html",
+    ] {
+        let answer = served.get(path);
+        assert!(answer.status.contains("404"), "{path}: {}", answer.status);
+    }
+    // The document's paths are the ones served.
+    let document: Value = serde_json::from_str(&served.get("/openapi.json").text()).unwrap();
+    let paths: Vec<_> = document["paths"].as_object().unwrap().keys().collect();
+    assert!(
+        paths.contains(&&"/api/v1/assets/level".to_owned()),
+        "{paths:?}"
+    );
+    assert!(
+        (paths.iter()).all(|p| p.starts_with("/api/v1/") || *p == "/.well-known/wot"),
+        "{paths:?}"
+    );
+}
+
+#[test]
 fn the_docs_pages_load_everything_from_the_server() {
-    let served = Served::new(Vec::new);
+    let served = Served::new(Vec::new, None);
     for page in ["/docs", "/redoc"] {
         let answer = served.get(page);
         assert!(
@@ -159,8 +235,26 @@ fn a_port_in_use_is_refused_and_exits_with_1() {
     );
 }
 
-#[tokio::test(flavor = "multi_thread")]
-async fn it_serves_in_this_process_until_asked_to_stop() {
+#[test]
+fn it_serves_in_this_process_until_asked_to_stop() {
+    // It assembles the instrument in this process: so in a process of its own, on the CPU.
+    if common::rerun_on_the_cpu("it_serves_in_this_process_until_asked_to_stop") {
+        return;
+    }
+    assert!(
+        common::on_the_cpu_here() || common::gpu_asked(),
+        "assembled here, on the GPU, though {} doesn't ask for it",
+        common::GPU
+    );
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    runtime.block_on(serves_until_asked_to_stop());
+}
+
+/// [`it_serves_in_this_process_until_asked_to_stop`], in a runtime.
+async fn serves_until_asked_to_stop() {
     let scratch = Scratch::new("serve-in-process");
     let mut config = Config::default();
     config.data.root = scratch.0.join("data");
@@ -191,25 +285,4 @@ async fn it_serves_in_this_process_until_asked_to_stop() {
     stop.send(()).unwrap();
     server.await.unwrap().unwrap();
     assert!(scratch.0.join("data").is_dir(), "the data root was made");
-}
-
-#[tokio::test(flavor = "multi_thread")]
-async fn a_sets_routes_are_served_beside_its_things() {
-    use teta_wot::http::axum::{Router, routing::get as route};
-    use tetera_api_core::ThingSet;
-    let set = ThingSet::new().routes(Router::new().route("/hello", route(|| async { "hello" })));
-    let server = tetera_server::assembly::server(vec![("tetera-api-test", set)]).unwrap();
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let address = listener.local_addr().unwrap().to_string();
-    let (stop, stopped) = tokio::sync::oneshot::channel::<()>();
-    let serving = tokio::spawn(server.serve_with(listener, async move {
-        let _ = stopped.await;
-    }));
-    let (status, _, body) = tokio::task::spawn_blocking(move || get(&address, "/hello"))
-        .await
-        .unwrap();
-    assert!(status.ends_with("200 OK"), "{status}");
-    assert_eq!(body, "hello");
-    stop.send(()).unwrap();
-    serving.await.unwrap().unwrap();
 }

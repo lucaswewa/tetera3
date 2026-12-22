@@ -4,9 +4,9 @@
 //! It reads its configuration ([`config`]), with the command line's port over it; starts
 //! logging to standard error and to a file in the data root ([`logging`]); assembles the
 //! instrument from every crate's entry point ([`assembly`]); and serves each API crate's
-//! Things through teta-wot, with their OpenAPI document at `/openapi.json` and its pages at
-//! `/docs` and `/redoc`, which load everything from the server; and the built app at `/`
-//! ([`web`]), on the same origin. It serves until it is asked to stop, when it stops
+//! Things through teta-wot under `/api/v1` (`tetera_api_core::API_PREFIX`), with their
+//! OpenAPI document at `/openapi.json` and its pages at `/docs` and `/redoc`, which load
+//! everything from the server; and the built app at `/` ([`web`]), on the same origin. It serves until it is asked to stop, when it stops
 //! gracefully. Once it serves, it prints `tetera-server: listening on http://<address>` on
 //! its standard output, so whoever asked for port 0 can read where it is.
 //!
@@ -166,11 +166,7 @@ pub async fn serve(
     let assembled = tokio::task::spawn_blocking(move || {
         let host = assembly::host(&config, &folders, clock, logs)?;
         let app = web::find(&config.web.folder());
-        let mut sets = assembly::things(&host);
-        if let Some(app) = app.clone() {
-            sets.push(("the app", web::set(app)));
-        }
-        let server = assembly::server(sets)?;
+        let server = assembly::server(assembly::things(&host), app.clone())?;
         Ok::<_, Error>((host, server, app))
     });
     let (host, server, app) = assembled
@@ -258,7 +254,7 @@ pub fn openapi(config: &Config) -> Result<String> {
     let _entered = runtime.enter();
     let clock: Arc<dyn Clock> = Arc::new(SystemClock::new());
     let host = assembly::host(&config, &config.folders(), clock, Arc::new(Logs::new(None)))?;
-    let server = assembly::server(assembly::things(&host))?;
+    let server = assembly::server(assembly::things(&host), None)?;
     let document = teta_wot::server::openapi(server.runtime(), &assembly::http_options());
     let text = serde_json::to_string_pretty(&document)
         .map_err(|e| Error::internal(format!("the document won't write: {e}")))?;
@@ -312,19 +308,6 @@ mod tests {
         assert_eq!(cli.port, None);
         assert!(Cli::try_parse_from(["tetera-server", "--port", "port"]).is_err());
         assert!(Cli::try_parse_from(["tetera-server", "--address", "0.0.0.0"]).is_err());
-    }
-
-    #[test]
-    fn the_document_is_the_same_each_time_and_leaves_no_folder() {
-        let config = Config::default();
-        let first = openapi(&config).unwrap();
-        let document: serde_json::Value = serde_json::from_str(&first).unwrap();
-        assert_eq!(document["openapi"], "3.1.0");
-        assert_eq!(document["info"]["title"], API_TITLE);
-        assert_eq!(document["info"]["version"], env!("CARGO_PKG_VERSION"));
-        assert_eq!(openapi(&config).unwrap(), first);
-        let scratch = std::env::temp_dir().join(format!("tetera-emit-api-{}", std::process::id()));
-        assert!(!scratch.exists(), "{} was left", scratch.display());
     }
 
     #[test]

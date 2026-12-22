@@ -1,11 +1,12 @@
 //! The binary, run as a user runs it: what it prints and the code it exits with. Nothing
 //! here serves, so each run ends by itself; one that doesn't within its limit is killed,
-//! and fails.
+//! and fails. Each run is on the CPU alone, unless the test run asks for the GPU.
 
 mod common;
 
-use common::{Run, Scratch};
+use common::{FORCE_CPU, Run, Scratch};
 use serde_json::Value;
+use std::ffi::OsStr;
 
 /// The configuration of the simulated instrument, as shipped.
 const SIMULATED: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../configs/simulated.toml");
@@ -38,14 +39,58 @@ fn version_and_help_answer() {
 }
 
 #[test]
+fn each_run_is_on_the_cpu_alone_unless_the_gpu_is_asked_for() {
+    let command = Run::server(&["--version"]);
+    let forced =
+        (command.get_envs()).find_map(|(name, value)| (name == FORCE_CPU).then_some(value));
+    let asked = common::on(std::env::var("TETERA_CUDA").ok().as_deref());
+    let expected = (!asked).then(|| Some(OsStr::new("1")));
+    assert_eq!(forced, expected, "TETERA_CUDA asks for the GPU: {asked}");
+}
+
+#[test]
+fn a_switch_is_on_as_p1_03_reads_one() {
+    for value in ["1", "true", "TRUE", " yes ", "On"] {
+        assert!(common::on(Some(value)), "{value:?}");
+    }
+    for value in [
+        None,
+        Some(""),
+        Some("0"),
+        Some("false"),
+        Some("off"),
+        Some("2"),
+    ] {
+        assert!(!common::on(value), "{value:?}");
+    }
+}
+
+#[test]
 fn emit_api_writes_the_document_without_serving_and_the_same_each_time() {
-    let (status, out, said) = Run::start(&["--config", SIMULATED, "--emit-api", "-"]).finish();
+    let run = Run::start(&["--config", SIMULATED, "--emit-api", "-"]);
+    let pid = run.id();
+    let (status, out, said) = run.finish();
     assert!(status.success(), "{said}");
     let document: Value = serde_json::from_slice(&out).expect("JSON");
     assert_eq!(document["openapi"], "3.1.0");
     assert_eq!(document["info"]["title"], "Tetera");
     assert_eq!(document["info"]["version"], env!("CARGO_PKG_VERSION"));
-    assert!(document["paths"].is_object(), "{document}");
+    // Its paths are the ones served: under the API's prefix, but for teta-wot's discovery.
+    let paths: Vec<_> = (document["paths"].as_object())
+        .expect("the document's paths")
+        .keys()
+        .collect();
+    assert!(
+        paths.contains(&&"/api/v1/action_invocations".to_owned()),
+        "{paths:?}"
+    );
+    assert!(
+        (paths.iter()).all(|p| p.starts_with("/api/v1/") || *p == "/.well-known/wot"),
+        "{paths:?}"
+    );
+    // The instrument was assembled in a data root of its own, removed after.
+    let own = std::env::temp_dir().join(format!("tetera-emit-api-{pid}"));
+    assert!(!own.exists(), "{} was left", own.display());
     // To a file, in a folder that isn't there yet: the same document.
     let scratch = Scratch::new("cli-emit");
     let file = scratch.0.join("generated").join("openapi.json");

@@ -5,7 +5,10 @@
 //! configuration's `[log] filter` says, or `RUST_LOG` over it. Their times come from the
 //! clock, in UTC.
 //!
-//! A run's log entries come through [`TracingLog`], with their job and workflow.
+//! A run's log entries come through [`TracingLog`], with their job and workflow. Each
+//! action's invocation keeps its own log too, as teta-wot's layer copies what is logged
+//! while it runs, at INFO and over, whatever the filter says: so a run's progress lines,
+//! its job and its outputs reach its invocation's log, which its client reads.
 
 use std::fmt;
 use std::fs::File;
@@ -56,7 +59,8 @@ pub fn open_file(folder: &Path) -> Result<(PathBuf, File)> {
 }
 
 /// The subscriber: readable lines to standard error, to `file` if it is given, and to
-/// `extra` if it is given, each filtered by `directives`, their times from `clock`.
+/// `extra` if it is given, each filtered by `directives`, their times from `clock`; and
+/// teta-wot's invocation logs, filtered by their own level, INFO.
 pub fn subscriber(
     directives: &str,
     clock: Arc<dyn Clock>,
@@ -84,6 +88,9 @@ pub fn subscriber(
     if let Some(extra) = extra {
         layers.push(Box::new(extra.with_filter(filter()?)));
     }
+    // Outside the filter: an invocation's log has what its run logged, whatever the
+    // server's own log keeps.
+    layers.push(Box::new(teta_wot::logging::invocation_log_layer(false)));
     Ok(tracing_subscriber::registry().with(layers))
 }
 
@@ -209,6 +216,36 @@ mod tests {
         );
         assert!(lines[1].contains("workflow=\"capture\""), "{text}");
         assert!(!text.contains('\u{1b}'), "no colours in a file: {text}");
+    }
+
+    #[test]
+    fn a_runs_entries_reach_its_invocations_log_whatever_the_filter_says() {
+        let clock: Arc<dyn Clock> = Arc::new(ManualClock::default());
+        let subscriber = subscriber("off", clock, None, None).unwrap();
+        let invocation = Id::<()>::new().uuid();
+        let log = teta_wot::logs::LogBuffer::register(invocation);
+        let job = Id::new();
+        tracing::subscriber::with_default(subscriber, || {
+            tracing::info!("outside any invocation");
+            // As teta-wot runs each action.
+            let span = tracing::info_span!("invocation", invocation_id = %invocation);
+            let _running = span.enter();
+            TracingLog.log(LogEntry {
+                at: Timestamp::default(),
+                level: Level::Info,
+                job,
+                workflow: "capture".to_owned(),
+                message: "moved to the first point".to_owned(),
+            });
+            tracing::debug!("below the invocation's level");
+        });
+        let records = log.records();
+        assert_eq!(records.len(), 1, "{records:?}");
+        assert_eq!(records[0].levelname, "INFO");
+        let message = &records[0].message;
+        assert!(message.starts_with("moved to the first point"), "{message}");
+        assert!(message.contains(&format!("job={job}")), "{message}");
+        assert!(message.ends_with(" workflow=capture"), "{message}");
     }
 
     #[test]

@@ -1,12 +1,12 @@
-//! The built app, served by the routes the server adds beside its Things: its page and its
-//! assets, each with its type and its caching; GET and HEAD alone; and every path that
-//! could leave its folder refused, through a junction too.
+//! The built app, served by the routes the server adds at the root, beside teta-wot's pages:
+//! its page and its assets, each with its type and its caching; GET and HEAD alone; and
+//! every path that could leave its folder refused, through a junction too.
 
 mod common;
 
 use common::{Scratch, Served, request};
 use std::path::{Path, PathBuf};
-use tetera_server::web::{self, WebRoot};
+use tetera_server::web::WebRoot;
 
 /// The page of the app in [`app`].
 const PAGE: &str = "<!doctype html><title>Tetera</title>";
@@ -30,8 +30,7 @@ fn app(scratch: &Scratch) -> PathBuf {
 
 /// The app in `dist`, served alone.
 fn serve(dist: &Path) -> Served {
-    let root = WebRoot::new(dist).unwrap();
-    Served::new(move || vec![("the app", web::set(root))])
+    Served::new(Vec::new, Some(WebRoot::new(dist).unwrap()))
 }
 
 /// A junction at `link` to the folder `target`. Windows makes one without an
