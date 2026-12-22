@@ -65,8 +65,12 @@ export function watchFrames(
   const key = url.href
   let stream = all.get(key)
   if (stream === undefined) {
-    stream = new SharedFrames(client, url, options, () => all.delete(key))
-    all.set(key, stream)
+    const created: SharedFrames = new SharedFrames(client, url, options, () => {
+      // This one alone: one refused is let go at once, and another may be shared in its place.
+      if (all.get(key) === created) all.delete(key)
+    })
+    stream = created
+    all.set(key, created)
   }
   const joined = stream
   joined.add(viewer)
@@ -107,7 +111,9 @@ class SharedFrames {
     this.#closed = closed
     this.#stop = client.frames(url, (jpeg) => this.#receive(jpeg), {
       onError: (error) => this.#setState('error', error),
-      onEnd: (error) => this.#setState('error', error),
+      // Refused for good, its error told: the next viewer to watch asks again, as the client's
+      // shared streams do. Its viewers keep it until they leave.
+      onEnd: () => this.#closed(),
     })
   }
 

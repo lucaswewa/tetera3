@@ -137,6 +137,26 @@ describe('an observed property', () => {
     expect(thing.properties.position).toMatchObject({ stale: false, value: 1 })
   })
 
+  it('is read once the connection is back, if its stream opened again while it was away', async () => {
+    const { thing, reads, changes, streams } = live()
+    thing.follow('position')
+    await tick()
+    expect(reads('position')).toBe(1)
+    // The service restarts: the stream breaks, and the connection is away.
+    thing.pause(true)
+    changes().fail()
+    // The stream is back before contact is: nothing is read while the connection is away.
+    await tick(FIRST_RETRY)
+    await tick()
+    expect(streams.properties).toHaveLength(2)
+    expect(reads('position')).toBe(1)
+    // Contact: the stream told nothing as it opened, and nothing since, so it is read now.
+    thing.pause(false)
+    await tick()
+    expect(reads('position')).toBe(2)
+    expect(thing.properties.position).toMatchObject({ stale: false, value: 1 })
+  })
+
   it('keeps a value the stream told over an older read’s answer', async () => {
     const { server, thing, changes } = live()
     thing.follow('speed')

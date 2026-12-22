@@ -235,6 +235,23 @@ describe('a run', () => {
     expect(quick.server.requests(`DELETE ${AT}`)).toHaveLength(0)
   })
 
+  it('lets go of its caller’s signal once it ends', async () => {
+    const { thing } = action(['running', 'completed'], { output: 42 })
+    // A signal that lasts as long as a page, for every run the page makes.
+    const page = new AbortController()
+    const added = vi.spyOn(page.signal, 'addEventListener')
+    const removed = vi.spyOn(page.signal, 'removeEventListener')
+    for (let i = 0; i < 3; i++) {
+      const run = thing.run('move', {}, { signal: page.signal })
+      await tick(200)
+      expect(await run).toBe(42)
+    }
+    const aborts = (calls: readonly (readonly unknown[])[]) =>
+      calls.filter(([type]) => type === 'abort').map(([, listener]) => listener)
+    expect(aborts(added.mock.calls).length).toBeGreaterThan(0)
+    expect(aborts(removed.mock.calls)).toEqual(expect.arrayContaining(aborts(added.mock.calls)))
+  })
+
   it('is given up while its POST has no answer yet', async () => {
     const server = fakeServer({ 'POST /api/v1/stage/move': () => never() })
     const client = new Client({ root: ROOT, fetch: server.fetch })
