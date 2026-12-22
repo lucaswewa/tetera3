@@ -1,6 +1,6 @@
 # ADR-0007: The app: its stack, tokens and components
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2026-12-22
 - **Phase:** P0.03
 

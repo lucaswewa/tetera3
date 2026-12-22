@@ -23,7 +23,7 @@ usage: cargo xtask <command>
   layers                                  layers, restricted dependencies, lints, folders
   clock                                   no direct clock calls outside tetera-core
   owners [--base <rev>] [--phase <id>]    the branch changes only its phase's paths
-  doctor                                  what this machine lacks (P0.07)
+  doctor [--load]                         what this machine lacks; --load reads the GPU's clock under load
 
 --base is where the branch's changes are counted from: origin/main unless given.
 --phase is the phase to check: the one the branch is named for unless given.";

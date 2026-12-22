@@ -1,6 +1,6 @@
 # ADR-0005: Units, coordinates and the clock
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2026-12-21
 - **Phase:** P0.02
 

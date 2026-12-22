@@ -179,7 +179,8 @@ Vue 3, TypeScript, Vite, Pinia, Vue Router, reka-ui, Material Symbols, Vitest an
 
 - **A milestone** ends in a checkpoint the owner runs. It starts with a kickoff phase, `Pn.00`, that writes its specs, creates its crates' skeletons and wiring, and assigns ownership.
 - **A wave** is the set of phases whose dependencies have all merged. Every phase in a wave can run at once.
-- **A phase** is one pull request on one branch, owning a fixed set of paths. Its size class bounds it: **S** up to 800 changed lines, **M** up to 1,600, **L** up to 2,500, counting code and tests but not generated or lock files. A phase that outgrows its class by half is split before its pull request.
+- **A phase** is one pull request on one branch, owning a fixed set of paths. Its size class bounds it: **S** up to 800 changed lines, **M** up to 1,600, **L** up to 2,500, counting code and tests but not generated or lock files. A phase that outgrows its class by half is split before its pull request, unless the owner allows it whole, as for P0.02 and P0.03.
+- **Sizing a phase from its Ports row:** a port lands at about 1.1 times its source's lines, tests included. This is what M0's wave 1 measured: P0.02 ported 3,881 lines and landed at 4,187; P0.07 ported 1,087 and landed at 1,192. A phase whose estimate passes 3,750 is split in its spec, before it starts, as P0.08 was. Each kickoff sizes its milestone's phases this way.
 
 ### 6.2 What each phase delivers
 
@@ -286,8 +287,8 @@ Detailed specs: [phases/m0.md](phases/m0.md).
 ```mermaid
 graph LR
   P001[P0.01 workspace] --> P002[P0.02 core] & P003[P0.03 web design system] & P004[P0.04 Tucsen spike] & P005[P0.05 GenICam spike] & P006[P0.06 grblHAL spike] & P007[P0.07 doctor]
-  P002 --> P008[P0.08 HAL] & P009[P0.09 node API] & P010[P0.10 data API] & P011[P0.11 UI API] & P012[P0.12 job API]
-  P008 & P009 & P010 & P011 & P012 --> P013[P0.13 workflow and ext API]
+  P002 --> P008[P0.08 HAL: camera] & P008b[P0.08b HAL: stage, light, objective] & P009[P0.09 node API] & P010[P0.10 data API] & P011[P0.11 UI API] & P012[P0.12 job API]
+  P008 & P008b & P009 & P010 & P011 & P012 --> P013[P0.13 workflow and ext API]
   P004 & P005 & P006 & P013 --> P014[P0.14 HAL review, Checkpoint 0]
 ```
 
@@ -296,16 +297,17 @@ graph LR
 | P0.01 | The workspace, its rules and its gates | Root files, `xtask/`, crate skeletons, `CLAUDE.md`, ADRs 0001–0004 | — | L | 0 | L |
 | P0.02 | Core types, the clock and frames | `tetera-core` | P0.01 | L | 1 | L |
 | P0.03 | The app's workspace and design system | `web/` set-up, `web/src/theme`, `web/src/ui` | P0.01 | L | 1 | L |
-| P0.04 | Spike: the MIChrome 20 on Tucsen's Windows SDK | `spikes/tucsen-probe`, `docs/hardware/{tucsen,host}.md` | P0.01 | M | 1 | H |
+| P0.04 | Spike: the MIChrome 20 on Tucsen's Windows SDK | `spikes/tucsen-probe`, `docs/hardware/{tucsen,host}.md` | P0.01 | L | 1 | H |
 | P0.05 | Spike: pylon and Vimba X, on their simulated cameras | `spikes/genicam-probe`, `docs/hardware/{basler,allied-vision}.md` | P0.01 | M | 1 | L |
 | P0.06 | Spike: grblHAL, on its simulator | `spikes/grbl-probe`, `docs/hardware/grblhal.md` | P0.01 | S | 1 | L |
-| P0.07 | The doctor | `xtask/src/doctor/` | P0.01 | S | 1 | L |
-| P0.08 | The HAL | `tetera-hal`, `docs/hal-walkthrough.md` | P0.02 | L | 2 | L |
-| P0.09 | Nodes, ports and recipes | `tetera-node-api` | P0.02 | M | 2 | L |
-| P0.10 | Datasets and the Gallery's model | `tetera-data-api` | P0.02 | M | 2 | L |
-| P0.11 | Server-described UI and settings | `tetera-ui-api` | P0.02 | S | 2 | L |
-| P0.12 | Jobs and the instrument lock | `tetera-job-api` | P0.02 | S | 2 | L |
-| P0.13 | Workflows and the extension API | `tetera-workflow-api`, `tetera-ext-api` | P0.08–P0.12 | L | 3 | L |
+| P0.07 | The doctor | `xtask/src/doctor/` | P0.01 | M | 1 | L |
+| P0.08 | The HAL: the camera | `tetera-hal`'s camera, `docs/hal-walkthrough/camera.md` | P0.02 | L | 2 | L |
+| P0.08b | The HAL: the stage, illumination and objective | `tetera-hal`'s other devices, `docs/hal-walkthrough/stage.md` | P0.02 | L | 2 | L |
+| P0.09 | Nodes, ports and recipes | `tetera-node-api` | P0.02 | L | 2 | L |
+| P0.10 | Datasets and the Gallery's model | `tetera-data-api` | P0.02 | L | 2 | L |
+| P0.11 | Server-described UI and settings | `tetera-ui-api` | P0.02 | M | 2 | L |
+| P0.12 | Jobs and the instrument lock | `tetera-job-api` | P0.02 | M | 2 | L |
+| P0.13 | Workflows and the extension API | `tetera-workflow-api`, `tetera-ext-api` | P0.08, P0.08b, P0.09–P0.12 | L | 3 | L |
 | P0.14 | The HAL against the spikes, and Checkpoint 0 | `tetera-hal` (amendments), `docs/hardware/README.md`, M0's indexes | P0.04–P0.06, P0.13 | S | 4 | L |
 
 ### M1: The virtual microscope
@@ -480,7 +482,7 @@ Beyond OpenFlexure, from goal.md: the Workspace (M5), the status indicator (P1.2
 | R3 | The slower link Tetera saw from 2026-12-17 persists on Windows | P0.04 tries the laptop's other USB 3 sockets, and other cables |
 | R4 | Windows' power settings hold the GPU's clock low, more so on a laptop (battery, heat) | The doctor reports the clock under load and whether the laptop is on mains; P0.04 sets the power plan |
 | R5 | The stage isn't connected yet (Q2) | The driver is built and tested on grblHAL's simulator and a fake (P2.06, P2.07); P2.20 checks it on the stage once it is connected. M3's and M4's stage work runs on our simulator until then, and their checkpoints are run again on the stage |
-| R6 | A frozen interface proves wrong once implementations depend on it | The HAL is checked against all four devices' SDKs or stand-ins before it freezes (P0.08, P0.14). Changes go through §7.5 |
+| R6 | A frozen interface proves wrong once implementations depend on it | The HAL is checked against all four devices' SDKs or stand-ins before it freezes (P0.08, P0.08b, P0.14). Changes go through §7.5 |
 | R7 | Parallel phases collide | Ownership checked by `gate pr` (§7.2); shared files settled at kickoffs (§7.3) |
 | R8 | The laptop's 16 GB under four parallel builds, and the camera's buffers beside them | Four agents at most, four jobs each, separate targets on D:, the doctor's memory check; hardware measurements run with no build beside them (§7.4) |
 | R9 | GPL code from OpenFlexure creeps in | Spec-first phases; no OpenFlexure source open while writing; OpenFlexure screenshots outside git |
