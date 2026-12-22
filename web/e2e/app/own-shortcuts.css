@@ -1,0 +1,12 @@
+/*
+ * Applied while the shortcuts' dialog's screenshots are taken (P1.11): every shortcut but the
+ * shell's own is hidden, by its keys, and every group left with none. The dialog is drawn as if
+ * the shell's were all there were, so the shortcuts that feature phases register leave the
+ * baselines alone.
+ */
+[role='dialog']
+  .shortcut:not([data-keys='Shift+ArrowDown'], [data-keys='Shift+ArrowUp'], [data-keys='?']),
+[role='dialog']
+  .group:not(:has([data-keys='Shift+ArrowDown'], [data-keys='Shift+ArrowUp'], [data-keys='?'])) {
+  display: none !important;
+}

@@ -18,8 +18,11 @@ import View from '../views/View.vue'
 import Workspace from '../views/Workspace.vue'
 import { TABS, type TabId } from './tabs'
 
+/** Each tab's view, as a test may give its own. */
+export type Views = Readonly<Record<TabId, Component>>
+
 /** Each tab's view. */
-const VIEWS: Readonly<Record<TabId, Component>> = {
+const VIEWS: Views = {
   view: View,
   control: Control,
   'slide-scan': SlideScan,
@@ -32,15 +35,21 @@ const VIEWS: Readonly<Record<TabId, Component>> = {
   power: Power,
 }
 
-/** The router, on the URL's hash unless a test gives it another history. */
-export function createAppRouter(history: RouterHistory = createWebHashHistory()): Router {
+/**
+ * The router, on the URL's hash and showing each tab's view from `src/views`, unless a test gives
+ * it another history or other views.
+ */
+export function createAppRouter(
+  history: RouterHistory = createWebHashHistory(),
+  views: Views = VIEWS,
+): Router {
   return createRouter({
     history,
     routes: [
       ...TABS.map((tab) => ({
         path: `/${tab.id}/:section?`,
         name: tab.id,
-        component: VIEWS[tab.id],
+        component: views[tab.id],
       })),
       // Any path that is no tab's, `/` among them.
       { path: '/:unknown(.*)*', redirect: { name: 'view' } },

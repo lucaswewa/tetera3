@@ -1,7 +1,8 @@
 <script setup lang="ts">
 // The `?` dialog (P1.11), after microscope's: opened by `?`, it lists every shortcut registered,
 // under its group, in the order registered; each key as it is shown, and a screen reader told the
-// arrows' and the symbols' names.
+// arrows' and the symbols' names. Each shortcut carries its keys, `data-keys`, by which the shell's
+// end-to-end tests tell its own from those the feature phases register.
 import { computed } from 'vue'
 import Button from '../ui/Button.vue'
 import Dialog from '../ui/Dialog.vue'
@@ -36,7 +37,12 @@ const groups = computed(() => {
       <div v-for="[group, list] in groups" :key="group" class="group">
         <h3 class="heading">{{ group }}</h3>
         <dl class="list">
-          <template v-for="shortcut in list" :key="shortcut.keys">
+          <div
+            v-for="shortcut in list"
+            :key="shortcut.keys"
+            class="shortcut"
+            :data-keys="shortcut.keys"
+          >
             <dt class="keys">
               <template v-for="(key, i) in keyNames(shortcut.keys)" :key="i">
                 <span v-if="i > 0" class="and" aria-hidden="true">+</span>
@@ -48,7 +54,7 @@ const groups = computed(() => {
               </template>
             </dt>
             <dd class="does">{{ shortcut.description }}</dd>
-          </template>
+          </div>
         </dl>
       </div>
     </div>
@@ -67,7 +73,8 @@ const groups = computed(() => {
 }
 
 .group,
-.list {
+.list,
+.shortcut {
   display: grid;
   grid-column: 1 / -1;
   grid-template-columns: subgrid;
@@ -81,7 +88,7 @@ const groups = computed(() => {
   font-weight: var(--weight-semibold);
 }
 
-.list {
+.shortcut {
   align-items: center;
 }
 
