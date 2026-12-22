@@ -202,6 +202,25 @@ describe('the connection', () => {
     connection.stop()
   })
 
+  it('keeps to its own waits while away, however many calls fail meanwhile', async () => {
+    const { server, client, connection } = service()
+    connection.start()
+    await tick()
+    server.kill()
+    await tick(HEARTBEAT)
+    expect(connection.state.value).toBe('reconnecting')
+    const contacts = () => count(server, 'GET /api/v1/thing_descriptions/')
+    const before = contacts()
+    for (let i = 0; i < 5; i++) {
+      await client.request(new URL('stage/step', ROOT)).catch(() => undefined)
+    }
+    await tick(FIRST_CONTACT_RETRY - 1)
+    expect(contacts()).toBe(before)
+    await tick(1)
+    expect(contacts()).toBe(before + 1)
+    connection.stop()
+  })
+
   it('stops following: no request after, and its state as it was', async () => {
     const { server, connection } = service()
     connection.start()

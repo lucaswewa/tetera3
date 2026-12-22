@@ -5,11 +5,11 @@
  * - **Contact** is reading the Things' descriptions: at the start, and again after any break,
  *   as a service that restarted may serve other Things.
  * - **A heartbeat** reads teta-wot's list of Things, `things/`, every 2 s, within 2 s. A
- *   heartbeat that fails is a break; so is any call that had no answer, or one of 5xx, and any
- *   stream that broke, which are checked at once. A list whose names changed reads the
- *   descriptions again.
- * - **After a break,** contact is tried at once, then after 250 ms, doubling to 4 s. The
- *   connection is lost 5 s after the last contact, and tries on.
+ *   heartbeat that fails is a break. A call that had no answer, or one of 5xx, or a stream
+ *   that broke, brings the heartbeat forward while connected. A list whose names changed reads
+ *   the descriptions again.
+ * - **After a break,** contact is tried at once, then after 250 ms, doubling to 4 s, however
+ *   many calls fail meanwhile. The connection is lost 5 s after the last contact, and tries on.
  * - **Once contact is made again,** the streams' waits are cut short, so that they open at once.
  *
  * Its states: `connecting` until the first contact, then `connected`, and `reconnecting` after
@@ -108,12 +108,15 @@ export class Connection {
     this.#leaveTrouble = undefined
   }
 
-  /** Checks the service at once: a heartbeat while connected; contact otherwise. */
+  /**
+   * Checks the service at once, with a heartbeat, while connected: a call that had no answer
+   * may mean it has gone. While it isn't connected, contact goes on at its own waits, however
+   * many calls and streams fail meanwhile.
+   */
   check(): void {
-    if (!this.#started || this.#busy) return
+    if (!this.#started || this.#busy || this.#state.value !== 'connected') return
     clearTimeout(this.#timer)
-    if (this.#state.value === 'connected') void this.#beat()
-    else void this.#contact()
+    void this.#beat()
   }
 
   /** Tries contact at once, after a failure, from the first wait again. */

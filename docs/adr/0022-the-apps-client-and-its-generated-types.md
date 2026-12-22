@@ -87,7 +87,8 @@ A page that shows the stage's and the camera's properties and the camera's previ
 - **Its states are connecting, connected, reconnecting and lost.** It is connecting until the first contact.
 - **Contact is reading the descriptions,** within 5 s.
 - **Then a heartbeat every 2 s reads the list of Things,** within 2 s. If the list's names have changed, the descriptions are read again.
-- **A failed heartbeat, or a call that fails transiently, is a break.** The connection is reconnecting, and contact is tried at once, then after 250 ms, doubling to 4 s.
+- **A failed heartbeat is a break.** While connected, a call that fails transiently, or a stream that breaks, brings the heartbeat forward.
+- **After a break the connection is reconnecting.** Contact is tried at once, then after 250 ms, doubling to 4 s. The calls and streams that fail meanwhile don't hurry it: a page with many streams would otherwise try contact many times a second.
 - **It is lost 5 s after the last contact.**
 - **Contact made again reads the descriptions again,** as a service that restarted may serve other Things, and wakes the client's streams.
 - **The shell shows connecting as connected,** so that nothing shows during the first contact. If none is made, lost shows 5 s later.

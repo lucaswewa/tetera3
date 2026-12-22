@@ -379,3 +379,32 @@ describe('shared streams', () => {
     expect(server.received).toHaveLength(4)
   })
 })
+
+describe('waits', () => {
+  it('are let go once over, however each ended: its time, a wake, or its signal', async () => {
+    const { client } = connect()
+    const timed = client.pause(100)
+    expect(client.waiting).toBe(1)
+    await tick(100)
+    await timed
+    const woken = client.pause(60_000)
+    client.wake()
+    await woken
+    const controller = new AbortController()
+    const given = client.pause(60_000, controller.signal).catch(() => 'given up')
+    controller.abort()
+    expect(await given).toBe('given up')
+    expect(client.waiting).toBe(0)
+  })
+
+  it('leave nothing behind a stream that is followed again and again', async () => {
+    const { client } = connect({ 'GET /api/v1/s': () => json({ detail: 'Bad Gateway' }, 502) })
+    const stop = client.events(url('s'), () => undefined)
+    await tick(60_000)
+    // One wait at a time: the one before its next try.
+    expect(client.waiting).toBe(1)
+    stop()
+    await tick()
+    expect(client.waiting).toBe(0)
+  })
+})

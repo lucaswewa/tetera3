@@ -258,13 +258,19 @@ export class Client {
     for (const wake of [...this.#waking]) wake()
   }
 
+  /** How many waits are on: each a stream's, a socket's or a poll's before it tries again. */
+  get waiting(): number {
+    return this.#waking.size
+  }
+
   /** Waits `ms`, or less if woken; rejects if `signal` aborts first. */
   pause(ms: number, signal?: AbortSignal): Promise<void> {
     return new Promise((resolve, reject) => {
       if (signal?.aborted === true) return reject(signal.reason)
+      // However it ends, the wait is let go: else every poll would be kept for good.
       const end = () => {
         clearTimeout(timer)
-        this.#waking.delete(end)
+        this.#waking.delete(wake)
         signal?.removeEventListener('abort', abort)
       }
       const wake = () => {
