@@ -2,7 +2,7 @@
 //! clock; it fails when asked. A turn ends when its time is up, seen whenever the turret is
 //! read, and on time by a thread of its own, as the fake stage's motions do.
 
-use super::stage::{Look, on_time, wait};
+use super::{Look, on_time, wait};
 use crate::event::Events;
 use crate::objective::{
     Objective, ObjectiveTurret, TurretCapabilities, TurretEvent, TurretReading, mitutoyo_plan_apo,
@@ -189,12 +189,15 @@ impl Drop for FakeTurret {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::contract::objective as contract;
+    use crate::contract::{WAIT, objective as contract};
     use tetera_core::{ErrorKind, ManualClock, SystemClock};
 
     #[test]
     fn the_fake_turret_keeps_the_contract() {
-        contract::all(&|| Box::new(FakeTurret::new(Arc::new(SystemClock::new()))));
+        contract::all(
+            &|| Box::new(FakeTurret::new(Arc::new(SystemClock::new()))),
+            WAIT,
+        );
     }
 
     #[test]

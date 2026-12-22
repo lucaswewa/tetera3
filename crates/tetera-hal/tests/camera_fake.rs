@@ -12,19 +12,26 @@ use tetera_core::{
 };
 use tetera_hal::camera::WhiteBalance;
 use tetera_hal::camera::{Auto, Camera, CameraConfig, CameraEvent, DropReason, Trigger};
-use tetera_hal::contract::camera::{self as contract, WAIT, channel_sink};
+use tetera_hal::contract::WAIT;
+use tetera_hal::contract::camera::{self as contract, channel_sink};
 use tetera_hal::fake::camera::{
     CameraFault, FakeCamera, POOL, SCENE_BALANCE, SCENE_EXPOSURE, SETTLE_FRAMES,
 };
 
 #[test]
 fn the_fake_keeps_the_contract_at_a_cameras_pace() {
-    contract::all(&|| Box::new(FakeCamera::new(Arc::new(SystemClock::new()), 30.0)));
+    contract::all(
+        &|| Box::new(FakeCamera::new(Arc::new(SystemClock::new()), 30.0)),
+        WAIT,
+    );
 }
 
 #[test]
 fn the_fake_keeps_the_contract_at_a_quick_pace() {
-    contract::all(&|| Box::new(FakeCamera::new(Arc::new(SystemClock::new()), 1_000.0)));
+    contract::all(
+        &|| Box::new(FakeCamera::new(Arc::new(SystemClock::new()), 1_000.0)),
+        WAIT,
+    );
 }
 
 const MS: Duration = Duration::from_millis(1);
@@ -274,7 +281,7 @@ fn a_refused_configuration_is_a_fault_and_changes_nothing() {
     let before = camera.config();
     camera.inject(CameraFault::RefuseConfigure);
     let other = CameraConfig {
-        gain: 2.0,
+        gain: Some(2.0),
         ..before.clone()
     };
     assert_eq!(
@@ -283,7 +290,7 @@ fn a_refused_configuration_is_a_fault_and_changes_nothing() {
     );
     assert_eq!(camera.config(), before);
     camera.configure(&other).unwrap();
-    assert_eq!(camera.config().gain, 2.0, "only the next one");
+    assert_eq!(camera.config().gain, Some(2.0), "only the next one");
 }
 
 #[test]

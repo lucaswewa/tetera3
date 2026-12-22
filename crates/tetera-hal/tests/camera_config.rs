@@ -6,16 +6,17 @@ use std::time::Duration;
 use tetera_core::frame::{BayerPattern, Binning, PixelFormat};
 use tetera_core::{ErrorKind, Rect};
 use tetera_hal::camera::{
-    Auto, CameraCapabilities, CameraConfig, CameraMode, ModeField, ModeFormat, RoiSteps, Stepped,
-    Trigger, WhiteBalance, WhiteBalanceRange,
+    Auto, BinningMode, CameraCapabilities, CameraConfig, CameraMode, ModeField, ModeFormat,
+    RoiSteps, Stamps, Stepped, Trigger, WhiteBalance, WhiteBalanceRange,
 };
 use tetera_hal::span::Span;
 
 /// Every setting of a `CameraConfig`, by name.
-const SETTINGS: [&str; 11] = [
+const SETTINGS: [&str; 12] = [
     "mode",
     "format",
     "binning",
+    "binning_mode",
     "roi",
     "exposure",
     "exposure_auto",
@@ -65,48 +66,66 @@ fn autos() -> impl Strategy<Value = Vec<Auto>> {
     })
 }
 
+/// A mode numbered `id`, each of its formats exposing over a range of its own, as a sensor
+/// read out in rows does.
 fn mode(id: u32) -> impl Strategy<Value = CameraMode> {
     let formats = prop::sample::subsequence(FORMATS.to_vec(), 1..=FORMATS.len());
-    (8u32..400, 8u32..300, formats, 1.0..200.0f64).prop_map(move |(w, h, formats, fps)| {
-        CameraMode {
+    let exposures = prop::collection::vec(stepped(0.001), FORMATS.len());
+    (8u32..400, 8u32..300, formats, exposures, 1.0..200.0f64).prop_map(
+        move |(w, h, formats, exposures, fps)| CameraMode {
             id,
             name: format!("mode {id}"),
             width: w * 4,
             height: h * 4,
             field: ModeField::Full,
-            formats: (formats.into_iter())
-                .map(|format| ModeFormat {
+            formats: (formats.into_iter().zip(exposures))
+                .map(|(format, exposure_ms)| ModeFormat {
                     format,
                     max_fps: fps,
+                    exposure_ms,
                 })
                 .collect(),
             pixel_um: None,
-        }
-    })
+        },
+    )
 }
 
 fn capabilities() -> impl Strategy<Value = CameraCapabilities> {
     let modes =
         (1usize..4).prop_flat_map(|n| (0..n as u32).map(|i| mode(i * 3 + 1)).collect::<Vec<_>>());
-    let binnings = prop::sample::subsequence(vec![2u8, 3, 4], 0..=3);
+    let binnings = (
+        prop::sample::subsequence(vec![2u8, 3, 4], 0..=3),
+        prop::sample::subsequence(vec![BinningMode::Sum, BinningMode::Average], 1..=2),
+    );
     let roi = prop::option::of((1u32..4, 1u32..4, 1u32..4, 1u32..4, 1u32..16, 1u32..16));
     let balance = prop::option::of((stepped(0.1), autos()));
-    let more = (balance, prop::option::of(stepped(0.5)), any::<bool>());
+    let stamps = prop::sample::select(vec![Stamps::Camera, Stamps::Arrival]);
+    let more = (
+        balance,
+        prop::option::of(stepped(0.5)),
+        any::<bool>(),
+        stamps,
+    );
     (
         modes,
         binnings,
         roi,
-        stepped(0.001),
         autos(),
-        stepped(1.0),
+        prop::option::of(stepped(1.0)),
         more,
     )
         .prop_map(
-            |(modes, binnings, roi, exposure_ms, exposure_auto, gain, (balance, rate, soft))| {
+            |(modes, (binnings, made), roi, exposure_auto, gain, (balance, rate, soft, stamps))| {
                 CameraCapabilities {
                     model: "Any".into(),
                     serial: None,
                     modes,
+                    // A camera that bins says how; one that doesn't says nothing.
+                    binning_modes: if binnings.is_empty() {
+                        Vec::new()
+                    } else {
+                        made
+                    },
                     binnings: (binnings.into_iter())
                         .map(|n| Binning { x: n, y: n })
                         .collect(),
@@ -115,7 +134,6 @@ fn capabilities() -> impl Strategy<Value = CameraCapabilities> {
                         size: (sx * 2, sy * 2),
                         min: (mx, my),
                     }),
-                    exposure_ms,
                     exposure_auto,
                     gain,
                     white_balance: balance.map(|(ratio, auto)| WhiteBalanceRange { ratio, auto }),
@@ -125,6 +143,7 @@ fn capabilities() -> impl Strategy<Value = CameraCapabilities> {
                     } else {
                         vec![Trigger::FreeRun]
                     },
+                    stamps,
                 }
             },
         )
@@ -142,10 +161,10 @@ fn pick<T: Copy>(items: &[T], t: f64) -> T {
 
 /// A camera, and a configuration made of what it offers.
 fn offered() -> impl Strategy<Value = (CameraCapabilities, CameraConfig)> {
-    let choices = prop::collection::vec(0.0..1.0f64, 14);
+    let choices = prop::collection::vec(0.0..1.0f64, 15);
     (capabilities(), choices).prop_map(|(caps, t)| {
         let mode = pick(&caps.modes.iter().collect::<Vec<_>>(), t[0]);
-        let format = pick(&mode.formats, t[1]).format;
+        let format = pick(&mode.formats, t[1]);
         let mut binnings = vec![Binning::NONE];
         binnings.extend(&caps.binnings);
         let roi = caps.roi.filter(|_| t[2] < 0.7).map(|steps| {
@@ -162,15 +181,19 @@ fn offered() -> impl Strategy<Value = (CameraCapabilities, CameraConfig)> {
             let (y, h) = fit(mode.height, oy, steps.size.1, steps.min.1, t[5], t[6]);
             Rect::new(x, y, w, h)
         });
-        let ms = within(&caps.exposure_ms, t[7]);
+        let ms = within(&format.exposure_ms, t[7]);
         let config = CameraConfig {
             mode: mode.id,
-            format,
+            format: format.format,
             binning: pick(&binnings, t[8]),
+            binning_mode: match caps.binning_modes.is_empty() {
+                true => BinningMode::default(),
+                false => pick(&caps.binning_modes, t[14]),
+            },
             roi,
             exposure: Duration::from_secs_f64(ms / 1e3),
             exposure_auto: pick(&caps.exposure_auto, t[9]),
-            gain: within(&caps.gain, t[10]),
+            gain: caps.gain.as_ref().map(|range| within(range, t[10])),
             white_balance: caps.white_balance.as_ref().map(|range| WhiteBalance {
                 red: within(&range.ratio, t[11]),
                 green: within(&range.ratio, 0.5),
@@ -190,11 +213,13 @@ fn anything() -> impl Strategy<Value = CameraConfig> {
     let roi = prop::option::of((0u32..3_000, 0u32..3_000, 0u32..3_000, 0u32..3_000));
     let balance = prop::option::of((-1.0..20.0f64, -1.0..20.0f64, -1.0..20.0f64));
     let auto = || prop::sample::select(vec![Auto::Off, Auto::Once, Auto::Continuous]);
+    let made = prop::sample::select(vec![BinningMode::Sum, BinningMode::Average]);
     let rest = (
         prop::option::of(-10.0..500.0f64),
         prop::sample::select(vec![Trigger::FreeRun, Trigger::Software]),
         auto(),
         auto(),
+        made,
     );
     (
         0u32..12,
@@ -202,16 +227,17 @@ fn anything() -> impl Strategy<Value = CameraConfig> {
         (1u8..=4, 1u8..=4),
         roi,
         0.0..20_000.0f64,
-        prop_oneof![-5.0..100.0f64, Just(f64::NAN)],
+        prop::option::of(prop_oneof![-5.0..100.0f64, Just(f64::NAN)]),
         balance,
         rest,
     )
         .prop_map(|(mode, format, (bx, by), roi, ms, gain, balance, rest)| {
-            let (frame_rate, trigger, exposure_auto, white_balance_auto) = rest;
+            let (frame_rate, trigger, exposure_auto, white_balance_auto, binning_mode) = rest;
             CameraConfig {
                 mode,
                 format,
                 binning: Binning { x: bx, y: by },
+                binning_mode,
                 roi: roi.map(|(x, y, w, h)| Rect::new(x, y, w, h)),
                 exposure: Duration::from_secs_f64(ms / 1e3),
                 exposure_auto,
@@ -223,7 +249,6 @@ fn anything() -> impl Strategy<Value = CameraConfig> {
             }
         })
 }
-
 proptest! {
     #[test]
     fn what_a_camera_offers_it_takes_and_lays_out((caps, config) in offered()) {
@@ -262,13 +287,15 @@ proptest! {
         prop_assert_eq!(&caps.rounded(&once), &once);
         prop_assert_eq!(caps.problems(&once), vec![]);
         prop_assert!(config.same_stream(&once));
-        if let Some(step) = caps.exposure_ms.step {
+        // Rounded to the steps of its own mode and format.
+        let exposures = caps.mode_format(&config).unwrap().exposure_ms;
+        if let Some(step) = exposures.step {
             let (was, now) = (config.exposure.as_secs_f64() * 1e3, once.exposure.as_secs_f64() * 1e3);
             // The nearest step, or the highest within the range when the next is past it.
-            let highest = now + step > caps.exposure_ms.span.max;
+            let highest = now + step > exposures.span.max;
             prop_assert!((was - now).abs() <= step / 2.0 + 1e-6 || highest, "{} to {}", was, now);
         }
-        if caps.gain.step.is_none() {
+        if caps.gain.is_none_or(|range| range.step.is_none()) {
             prop_assert_eq!(once.gain, config.gain);
         }
     }
@@ -285,11 +312,13 @@ proptest! {
                 "mode"
             }
             1 => {
-                bad.exposure = Duration::from_secs_f64(caps.exposure_ms.span.max * 2.0 / 1e3 + 1.0);
+                let most = caps.mode_format(&config).unwrap().exposure_ms.span.max;
+                bad.exposure = Duration::from_secs_f64(most * 2.0 / 1e3 + 1.0);
                 "exposure"
             }
             2 => {
-                bad.gain = caps.gain.span.min - 1.0;
+                // Below its range, or one at all where it has none.
+                bad.gain = Some(caps.gain.map_or(1.0, |range| range.span.min - 1.0));
                 "gain"
             }
             3 => match (&caps.frame_rate, &mut bad.frame_rate) {

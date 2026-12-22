@@ -4,7 +4,7 @@
 //! are ADR-0008's.
 
 use crate::event::Events;
-use crate::stage::{Problem, refuse};
+use crate::problem::{Problem, refuse};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use std::sync::mpsc::Receiver;
@@ -98,7 +98,7 @@ impl TurretCapabilities {
     /// problem ([`TurretCapabilities::problems`]) if they aren't. Every turret checks the
     /// objectives it is given with this.
     pub fn check(&self) -> Result<()> {
-        refuse(self.problems())
+        refuse(&self.problems())
     }
 
     /// The objective named `name`.
@@ -264,7 +264,7 @@ pub fn mitutoyo_plan_apo() -> Vec<Objective> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::contract::objective as contract;
+    use crate::contract::{WAIT, objective as contract};
 
     fn caps(positions: Vec<Objective>) -> TurretCapabilities {
         TurretCapabilities {
@@ -368,7 +368,8 @@ mod tests {
 
     #[test]
     fn the_user_says_which_objective_is_in_place() {
-        contract::all(&|| Box::new(ManualTurret::new("by hand", mitutoyo_plan_apo()).unwrap()));
+        let by_hand = || ManualTurret::new("by hand", mitutoyo_plan_apo()).unwrap();
+        contract::all(&|| Box::new(by_hand()), WAIT);
         let turret = ManualTurret::new("by hand", mitutoyo_plan_apo()).unwrap();
         assert!(!turret.capabilities().motorised);
         let events = turret.subscribe();

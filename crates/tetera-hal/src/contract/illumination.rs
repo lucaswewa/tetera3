@@ -2,31 +2,31 @@
 //! went wrong. Each light's tests run [`all`]: the fake and the manual light now, the
 //! virtual light and any driver later. As the stage's suite, it runs on the light's own
 //! time and never sleeps for a set time: it waits through [`Illumination::wait`], and
-//! checks that nothing more comes once a call or a wait has returned.
+//! checks that nothing more comes once a call or a wait has returned. A check that waits
+//! fails past the safety net it is given, `net`: [`WAIT`](super::WAIT) for a light that
+//! keeps its rules.
 
 use crate::illumination::{Illumination, IlluminationCapabilities, IlluminationEvent, LightState};
 use crate::span::Span;
 use std::time::Duration;
 use tetera_core::{Cancel, ErrorKind};
 
-/// How long the suite waits for a flash to end before it fails.
-const WAIT: Duration = Duration::from_secs(10);
 /// How long a flash lasts that the suite cancels a wait during, at most, in ms.
 const LONG_FLASH_MS: f64 = 100.0;
 
-/// Every check, each on a fresh light from `make`.
-pub fn all(make: &dyn Fn() -> Box<dyn Illumination>) {
-    capabilities_are_sound(&*make());
+/// Every check, each on a fresh light from `make`, each failing past `net`.
+pub fn all(make: &dyn Fn() -> Box<dyn Illumination>, net: Duration) {
+    capabilities_are_sound(&*make(), net);
     a_setting_is_kept_and_said(&*make());
-    a_setting_it_cant_take_is_refused(&*make());
-    a_flash_lights_its_channel_then_sets_it_back(&*make());
-    a_cancel_ends_a_wait(&*make());
+    a_setting_it_cant_take_is_refused(&*make(), net);
+    a_flash_lights_its_channel_then_sets_it_back(&*make(), net);
+    a_cancel_ends_a_wait(&*make(), net);
 }
 
 /// How each channel is set once no flash is under way, waited for, `after` what.
-fn still(light: &dyn Illumination, after: &str) -> Vec<LightState> {
+fn still(light: &dyn Illumination, net: Duration, after: &str) -> Vec<LightState> {
     light
-        .wait(WAIT, &Cancel::new())
+        .wait(net, &Cancel::new())
         .unwrap_or_else(|e| panic!("{after}, a wait: {e}"))
 }
 
@@ -53,7 +53,7 @@ fn a_state(caps: &IlluminationCapabilities, name: &str) -> LightState {
 
 /// It has a channel; each is named, once; its ranges are sound; how each is set now is one
 /// it takes; its capabilities survive JSON.
-pub fn capabilities_are_sound(light: &dyn Illumination) {
+pub fn capabilities_are_sound(light: &dyn Illumination, net: Duration) {
     let caps = light.capabilities();
     assert!(!caps.channels.is_empty(), "a light has a channel");
     for (i, c) in caps.channels.iter().enumerate() {
@@ -73,7 +73,7 @@ pub fn capabilities_are_sound(light: &dyn Illumination) {
         caps.check(&c.name, &state)
             .expect("how a channel is set is a state it takes");
     }
-    let states = still(light, "with nothing under way");
+    let states = still(light, net, "with nothing under way");
     let read: Vec<LightState> = caps
         .channels
         .iter()
@@ -138,7 +138,7 @@ pub fn a_setting_is_kept_and_said(light: &dyn Illumination) {
 /// A level beyond 0 to 1, a level between them for a channel that doesn't dim, a colour
 /// temperature it doesn't give, or a channel it doesn't have, is refused: nothing
 /// changes, and nothing is said.
-pub fn a_setting_it_cant_take_is_refused(light: &dyn Illumination) {
+pub fn a_setting_it_cant_take_is_refused(light: &dyn Illumination, net: Duration) {
     let caps = light.capabilities();
     let events = light.subscribe();
     assert_eq!(
@@ -187,14 +187,14 @@ pub fn a_setting_it_cant_take_is_refused(light: &dyn Illumination) {
         let after = light.state(&c.name).expect("its state");
         assert_eq!(after, before, "a refused setting changes nothing");
     }
-    still(light, "after refusals");
+    still(light, net, "after refusals");
     let seen: Vec<IlluminationEvent> = events.try_iter().collect();
     assert!(seen.is_empty(), "a refused setting says nothing: {seen:?}");
 }
 
 /// A flash lights its channel and says so, then sets it back as it was, once it ends; a
 /// channel that doesn't flash, or a flash longer than it gives, is refused.
-pub fn a_flash_lights_its_channel_then_sets_it_back(light: &dyn Illumination) {
+pub fn a_flash_lights_its_channel_then_sets_it_back(light: &dyn Illumination, net: Duration) {
     let caps = light.capabilities();
     for c in &caps.channels {
         let Some(span) = c.flash_ms else {
@@ -219,7 +219,7 @@ pub fn a_flash_lights_its_channel_then_sets_it_back(light: &dyn Illumination) {
         light
             .flash(&c.name, 1.0, Duration::from_secs_f64(ms / 1_000.0))
             .expect("a flash");
-        let after = still(light, "after a flash");
+        let after = still(light, net, "after a flash");
         let i = caps.index(&c.name).expect("its index");
         assert_eq!(after[i], before, "a flash sets {} back as it was", c.name);
         assert_eq!(
@@ -241,7 +241,7 @@ pub fn a_flash_lights_its_channel_then_sets_it_back(light: &dyn Illumination) {
 
 /// A wait whose cancel has come, during a flash, ends at once as cancelled; or, if the
 /// flash has ended by then, gives the channel set back.
-pub fn a_cancel_ends_a_wait(light: &dyn Illumination) {
+pub fn a_cancel_ends_a_wait(light: &dyn Illumination, net: Duration) {
     let caps = light.capabilities();
     let Some((i, c)) = caps
         .channels
@@ -260,8 +260,8 @@ pub fn a_cancel_ends_a_wait(light: &dyn Illumination) {
         .expect("a flash");
     let cancel = Cancel::new();
     cancel.cancel();
-    let waited = light.wait(WAIT, &cancel);
-    still(light, "after a flash");
+    let waited = light.wait(net, &cancel);
+    still(light, net, "after a flash");
     match waited {
         Err(e) => assert_eq!(
             e.kind(),
@@ -279,6 +279,7 @@ pub fn a_cancel_ends_a_wait(light: &dyn Illumination) {
 mod tests {
     //! The suite's own tests: a light flawed on purpose, in one way for each check, fails it.
     use super::*;
+    use crate::contract::WAIT;
     use crate::fake::illumination::FakeIllumination;
     use std::sync::Arc;
     use std::sync::mpsc::{Receiver, channel};
@@ -393,7 +394,7 @@ mod tests {
     #[test]
     #[should_panic(expected = "a light has a channel")]
     fn a_light_without_channels_fails() {
-        capabilities_are_sound(&flawed(Flaw::NoChannels));
+        capabilities_are_sound(&flawed(Flaw::NoChannels), WAIT);
     }
 
     #[test]
@@ -411,24 +412,24 @@ mod tests {
     #[test]
     #[should_panic(expected = "a level of 1.5 is refused")]
     fn a_light_that_clamps_its_level_fails() {
-        a_setting_it_cant_take_is_refused(&flawed(Flaw::Clamps));
+        a_setting_it_cant_take_is_refused(&flawed(Flaw::Clamps), WAIT);
     }
 
     #[test]
     #[should_panic(expected = "a flash sets transmitted back")]
     fn a_light_that_doesnt_set_a_flash_back_fails() {
-        a_flash_lights_its_channel_then_sets_it_back(&flawed(Flaw::NeverSetsBack));
+        a_flash_lights_its_channel_then_sets_it_back(&flawed(Flaw::NeverSetsBack), WAIT);
     }
 
     #[test]
     #[should_panic(expected = "a cancelled wait ends at once")]
     fn a_light_whose_cancelled_wait_reads_as_done_fails() {
-        a_cancel_ends_a_wait(&flawed(Flaw::CancelReadsAsDone));
+        a_cancel_ends_a_wait(&flawed(Flaw::CancelReadsAsDone), WAIT);
     }
 
     #[test]
     #[should_panic(expected = "a refused setting says nothing")]
     fn a_light_that_says_a_refused_setting_fails() {
-        a_setting_it_cant_take_is_refused(&flawed(Flaw::SaysRefusals));
+        a_setting_it_cant_take_is_refused(&flawed(Flaw::SaysRefusals), WAIT);
     }
 }

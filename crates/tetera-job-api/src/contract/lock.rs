@@ -1,7 +1,7 @@
 //! The lock's checks: what any [`InstrumentLock`] must do. [`all`] runs them; each panics
 //! with what went wrong. They take the lock as actions run outside any job.
 
-use super::{NEVER, WAIT, kind, until};
+use super::{NEVER, kind, until};
 use crate::lock::{Claim, InstrumentLock, LockEvent, LockGuard, LockStatus, WorkId};
 use std::sync::Arc;
 use std::sync::mpsc::channel;
@@ -12,12 +12,12 @@ use tetera_core::{Cancel, ErrorKind};
 const SHORT: Duration = Duration::from_millis(20);
 
 /// Every check, each on a fresh lock from `make`.
-pub fn all(make: &dyn Fn() -> Arc<dyn InstrumentLock>) {
+pub fn all(make: &dyn Fn() -> Arc<dyn InstrumentLock>, net: Duration) {
     a_holder_excludes_another(&*make());
     the_holder_may_take_it_again(&*make());
-    a_cancelled_wait_returns_at_once(&*make());
-    waiters_are_served_in_order(&*make());
-    a_wait_ends_at_its_timeout_as_busy(&*make());
+    a_cancelled_wait_returns_at_once(&*make(), net);
+    waiters_are_served_in_order(&*make(), net);
+    a_wait_ends_at_its_timeout_as_busy(&*make(), net);
 }
 
 fn claim(title: &str) -> Claim {
@@ -84,11 +84,11 @@ pub fn the_holder_may_take_it_again(lock: &dyn InstrumentLock) {
 
 /// A cancelled wait returns at once, as `Cancelled`, and leaves no trace; a token already
 /// cancelled wins, even over a free lock.
-pub fn a_cancelled_wait_returns_at_once(lock: &dyn InstrumentLock) {
+pub fn a_cancelled_wait_returns_at_once(lock: &dyn InstrumentLock, net: Duration) {
     let (a, b, c) = (claim("A"), claim("B"), claim("C"));
     let cancelled = Cancel::new();
     cancelled.cancel();
-    let taken = kind(lock.acquire(&c, WAIT, &cancelled));
+    let taken = kind(lock.acquire(&c, net, &cancelled));
     assert_eq!(
         taken,
         Some(ErrorKind::Cancelled),
@@ -103,13 +103,13 @@ pub fn a_cancelled_wait_returns_at_once(lock: &dyn InstrumentLock) {
         s.spawn(move || {
             let _ = tx.send(lock.acquire(b, NEVER, waits).map(drop));
         });
-        until("B waits for the lock", || {
+        until("B waits for the lock", net, || {
             lock.status().is_waiting(b.work).then_some(())
         });
         cancel.cancel();
         let got = rx
-            .recv_timeout(WAIT)
-            .unwrap_or_else(|_| panic!("a cancelled wait returns at once: not after {WAIT:?}"));
+            .recv_timeout(net)
+            .unwrap_or_else(|_| panic!("a cancelled wait returns at once: not after {net:?}"));
         assert_eq!(
             kind(got),
             Some(ErrorKind::Cancelled),
@@ -132,7 +132,7 @@ pub fn a_cancelled_wait_returns_at_once(lock: &dyn InstrumentLock) {
 
 /// Waiters are served in the order they came: when the holder lets go, the first waiter
 /// holds the lock before the guard's drop returns. Each change of holder is told, in order.
-pub fn waiters_are_served_in_order(lock: &dyn InstrumentLock) {
+pub fn waiters_are_served_in_order(lock: &dyn InstrumentLock, net: Duration) {
     let (a, b, c) = (claim("A"), claim("B"), claim("C"));
     let events = lock.subscribe();
     std::thread::scope(|s| {
@@ -143,7 +143,7 @@ pub fn waiters_are_served_in_order(lock: &dyn InstrumentLock) {
             s.spawn(move || {
                 let _ = tx.send((waiter.work, lock.acquire(waiter, NEVER, &Cancel::new())));
             });
-            until(&format!("{} waits for the lock", waiter.title), || {
+            until(&format!("{} waits for the lock", waiter.title), net, || {
                 lock.status().is_waiting(waiter.work).then_some(())
             });
         }
@@ -155,8 +155,8 @@ pub fn waiters_are_served_in_order(lock: &dyn InstrumentLock) {
         );
         let next = |what: &str| {
             let (work, got) = rx
-                .recv_timeout(WAIT)
-                .unwrap_or_else(|_| panic!("{what} has the lock: not after {WAIT:?}"));
+                .recv_timeout(net)
+                .unwrap_or_else(|_| panic!("{what} has the lock: not after {net:?}"));
             (work, got.unwrap_or_else(|e| panic!("{what}: {e}")))
         };
         drop(held);
@@ -196,7 +196,7 @@ pub fn waiters_are_served_in_order(lock: &dyn InstrumentLock) {
 
 /// A wait ends at its timeout, on the lock's own clock, as `Busy` naming the holder, and
 /// waits no more.
-pub fn a_wait_ends_at_its_timeout_as_busy(lock: &dyn InstrumentLock) {
+pub fn a_wait_ends_at_its_timeout_as_busy(lock: &dyn InstrumentLock, net: Duration) {
     let (a, b) = (claim("A"), claim("B"));
     std::thread::scope(|s| {
         let held = take(lock, &a, "A");
@@ -205,8 +205,8 @@ pub fn a_wait_ends_at_its_timeout_as_busy(lock: &dyn InstrumentLock) {
         s.spawn(move || {
             let _ = tx.send(lock.acquire(b, SHORT, &Cancel::new()).map(drop));
         });
-        let got = rx.recv_timeout(WAIT).unwrap_or_else(|_| {
-            panic!("a wait of {SHORT:?} ends at its timeout: not after {WAIT:?}")
+        let got = rx.recv_timeout(net).unwrap_or_else(|_| {
+            panic!("a wait of {SHORT:?} ends at its timeout: not after {net:?}")
         });
         let Err(err) = got else {
             panic!("B took the lock at its timeout while A holds it");
@@ -234,8 +234,13 @@ pub(crate) mod tests {
     //! The suite's own tests: the fair lock passes, and a lock flawed on purpose, in one way
     //! or more for each check, fails it.
     use super::*;
+    use crate::contract::WAIT;
     use crate::lock::{FairLock, Quirk};
     use tetera_core::{Error, Result, SystemClock};
+
+    /// The safety net for a lock flawed on purpose where its check fails by waiting: short,
+    /// so that the check fails soon, and long enough for what it waits for before the flaw.
+    pub(crate) const NET: Duration = Duration::from_millis(500);
 
     /// What is wrong with a flawed lock.
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -303,7 +308,10 @@ pub(crate) mod tests {
 
     #[test]
     fn the_fair_lock_passes_the_suite() {
-        all(&|| Arc::new(FairLock::new(Arc::new(SystemClock::new()))));
+        all(
+            &|| Arc::new(FairLock::new(Arc::new(SystemClock::new()))),
+            WAIT,
+        );
     }
 
     #[test]
@@ -321,30 +329,30 @@ pub(crate) mod tests {
     #[test]
     #[should_panic(expected = "a cancelled token wins over a free lock")]
     fn a_lock_a_cancelled_token_takes_fails() {
-        a_cancelled_wait_returns_at_once(&flawed(Flaw::CancelledTakesFree));
+        a_cancelled_wait_returns_at_once(&flawed(Flaw::CancelledTakesFree), WAIT);
     }
 
     #[test]
     #[should_panic(expected = "a cancelled wait returns at once")]
     fn a_lock_whose_wait_ignores_its_cancel_fails() {
-        a_cancelled_wait_returns_at_once(&flawed(Flaw::DeafWait));
+        a_cancelled_wait_returns_at_once(&flawed(Flaw::DeafWait), NET);
     }
 
     #[test]
     #[should_panic(expected = "a cancelled wait leaves no trace")]
     fn a_lock_that_keeps_a_cancelled_waiter_fails() {
-        a_cancelled_wait_returns_at_once(&quirky(Quirk::KeepsCancelled));
+        a_cancelled_wait_returns_at_once(&quirky(Quirk::KeepsCancelled), WAIT);
     }
 
     #[test]
     #[should_panic(expected = "B, the first waiter, holds it as A lets go")]
     fn a_lock_that_serves_the_last_waiter_first_fails() {
-        waiters_are_served_in_order(&quirky(Quirk::Lifo));
+        waiters_are_served_in_order(&quirky(Quirk::Lifo), WAIT);
     }
 
     #[test]
     #[should_panic(expected = "ends at its timeout")]
     fn a_lock_whose_wait_ignores_its_timeout_fails() {
-        a_wait_ends_at_its_timeout_as_busy(&flawed(Flaw::IgnoresTimeout));
+        a_wait_ends_at_its_timeout_as_busy(&flawed(Flaw::IgnoresTimeout), NET);
     }
 }

@@ -2,7 +2,7 @@
 //! asked. A flash ends when its time is up, seen whenever the light is read, and on time by
 //! a thread of its own, as the fake stage's motions do.
 
-use super::stage::{Look, on_time, wait};
+use super::{Look, on_time, wait};
 use crate::event::Events;
 use crate::illumination::{
     Illumination, IlluminationCapabilities, IlluminationEvent, LightChannel, LightState,
@@ -247,7 +247,7 @@ impl Drop for FakeIllumination {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::contract::illumination as contract;
+    use crate::contract::{WAIT, illumination as contract};
     use tetera_core::{ErrorKind, ManualClock, SystemClock};
 
     const SAFETY: Duration = Duration::from_secs(30);
@@ -258,7 +258,10 @@ mod tests {
 
     #[test]
     fn the_fake_light_keeps_the_contract() {
-        contract::all(&|| Box::new(FakeIllumination::new(Arc::new(SystemClock::new()))));
+        contract::all(
+            &|| Box::new(FakeIllumination::new(Arc::new(SystemClock::new()))),
+            WAIT,
+        );
     }
 
     #[test]

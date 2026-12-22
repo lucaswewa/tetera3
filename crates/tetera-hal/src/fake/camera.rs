@@ -4,9 +4,9 @@
 //! drives it frame by frame.
 
 use crate::camera::{
-    Auto, Camera, CameraCapabilities, CameraConfig, CameraEvent, CameraMode, DropReason, Feature,
-    FeatureKind, FrameSink, ModeField, ModeFormat, RoiSteps, Stepped, Trigger, WhiteBalance,
-    WhiteBalanceRange,
+    Auto, BinningMode, Camera, CameraCapabilities, CameraConfig, CameraEvent, CameraMode,
+    DropReason, Feature, FeatureKind, FrameSink, ModeField, ModeFormat, RoiSteps, Stamps, Stepped,
+    Trigger, WhiteBalance, WhiteBalanceRange,
 };
 use crate::event::Events;
 use crate::span::Span;
@@ -110,9 +110,21 @@ fn stepped(min: f64, max: f64, step: Option<f64>) -> Stepped {
     }
 }
 
-fn capabilities(max_fps: f64) -> CameraCapabilities {
+/// What [`FakeCamera::new`] can do: a 640 × 480 12-bit RGGB sensor, its full mode at up to
+/// `max_fps` frames a second and a binned mode at twice that, whose exposures come in
+/// steps half as long, as a sensor read out in rows has them. Each setting the HAL models
+/// is there: binning both ways, an ROI, a gain, a white balance, every automatic setting, a
+/// frame rate and a software trigger. Change them, and give them to
+/// [`FakeCamera::with_capabilities`], for a camera shaped as another is.
+pub fn capabilities(max_fps: f64) -> CameraCapabilities {
     let rggb = BayerPattern::Rggb;
-    let format = |format, max_fps| ModeFormat { format, max_fps };
+    let full = stepped(0.01, 2_000.0, Some(0.01));
+    let binned = stepped(0.005, 1_000.0, Some(0.005));
+    let format = |format, max_fps, exposure_ms| ModeFormat {
+        format,
+        max_fps,
+        exposure_ms,
+    };
     let raw12 = PixelFormat::Bayer16 {
         pattern: rggb,
         significant_bits: 12,
@@ -128,8 +140,8 @@ fn capabilities(max_fps: f64) -> CameraCapabilities {
                 height: 480,
                 field: ModeField::Full,
                 formats: vec![
-                    format(raw12, max_fps),
-                    format(PixelFormat::Bayer8 { pattern: rggb }, max_fps),
+                    format(raw12, max_fps, full),
+                    format(PixelFormat::Bayer8 { pattern: rggb }, max_fps, full),
                 ],
                 pixel_um: Some(2.4),
             },
@@ -142,27 +154,28 @@ fn capabilities(max_fps: f64) -> CameraCapabilities {
                     binning: Binning { x: 2, y: 2 },
                 },
                 formats: vec![
-                    format(raw12, max_fps * 2.0),
-                    format(PixelFormat::Mono8, max_fps * 2.0),
+                    format(raw12, max_fps * 2.0, binned),
+                    format(PixelFormat::Mono8, max_fps * 2.0, binned),
                 ],
                 pixel_um: Some(4.8),
             },
         ],
         binnings: vec![Binning { x: 2, y: 2 }],
+        binning_modes: vec![BinningMode::Sum, BinningMode::Average],
         roi: Some(RoiSteps {
             offset: (2, 2),
             size: (4, 2),
             min: (16, 8),
         }),
-        exposure_ms: stepped(0.01, 2_000.0, Some(0.01)),
         exposure_auto: vec![Auto::Off, Auto::Once, Auto::Continuous],
-        gain: stepped(1.0, 16.0, Some(0.1)),
+        gain: Some(stepped(1.0, 16.0, Some(0.1))),
         white_balance: Some(WhiteBalanceRange {
             ratio: stepped(0.25, 4.0, Some(0.01)),
             auto: vec![Auto::Off, Auto::Once, Auto::Continuous],
         }),
         frame_rate: Some(stepped(0.1, max_fps * 2.0, None)),
         triggers: vec![Trigger::FreeRun, Trigger::Software],
+        stamps: Stamps::Camera,
     }
 }
 
@@ -252,10 +265,26 @@ fn features() -> Vec<(Feature, Value)> {
 }
 
 impl FakeCamera {
-    /// A fake camera on `clock`, its full mode at up to `max_fps` frames a second and its
-    /// binned mode at twice that.
+    /// A fake camera on `clock`, as [`capabilities`] gives it: its full mode at up to
+    /// `max_fps` frames a second and its binned mode at twice that.
     pub fn new(clock: Arc<dyn Clock>, max_fps: f64) -> Self {
-        let caps = capabilities(max_fps);
+        Self::made(clock, capabilities(max_fps))
+    }
+
+    /// A fake camera on `clock` that can do what `caps` say, such as one without a gain or
+    /// a trigger, as a driver's camera may be. It draws its test pattern in any of the
+    /// formats; its automatic exposure settles on [`SCENE_EXPOSURE`] and its white balance
+    /// on [`SCENE_BALANCE`], each rounded as `caps` round them. An
+    /// [`ErrorKind::InvalidArgument`] error if the default configuration of `caps` is one
+    /// they refuse, or lays out no frame.
+    pub fn with_capabilities(clock: Arc<dyn Clock>, caps: CameraCapabilities) -> Result<Self> {
+        let config = caps.default_config();
+        caps.layout(&config)
+            .map_err(|e| e.context("the fake camera's capabilities refuse their own default"))?;
+        Ok(Self::made(clock, caps))
+    }
+
+    fn made(clock: Arc<dyn Clock>, caps: CameraCapabilities) -> Self {
         let (features, values): (Vec<_>, Vec<_>) = features().into_iter().unzip();
         let values = features
             .iter()
@@ -370,7 +399,7 @@ impl Shared {
         meta.exposure_start = at.start;
         meta.exposure_end = at.end;
         meta.exposure = config.exposure;
-        meta.gain = config.gain;
+        meta.gain = config.frame_gain();
         meta.roi = self.caps.sensor_region(config).unwrap_or_default();
         meta.binning = config.binning;
         meta.dropped_before = at.dropped;

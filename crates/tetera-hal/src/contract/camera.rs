@@ -3,12 +3,15 @@
 //! drivers (M2) in their own tests.
 //!
 //! The suite never waits a fixed time. A check that something comes waits for it, failing
-//! past [`WAIT`], a safety net and not a measure. A check that nothing more comes is made
-//! once [`Camera::stop`] has returned, which promises it.
+//! past the safety net it is given, `net`: [`WAIT`](super::WAIT) for a camera that keeps its
+//! rules, more for one whose frames take longer, and less for one flawed on purpose, so that
+//! its test fails without waiting out 10 s. The net is a safety net, not a measure. A check
+//! that nothing more comes is made once [`Camera::stop`] has returned, which promises it.
+//! The checks that wait for nothing take no net.
 
 use crate::camera::{
-    Auto, Camera, CameraCapabilities, CameraConfig, CameraEvent, Feature, FeatureKind, FrameSink,
-    Trigger,
+    Auto, BinningMode, Camera, CameraCapabilities, CameraConfig, CameraEvent, Feature, FeatureKind,
+    FrameSink, ModeFormat, Stepped, Trigger, describe,
 };
 use serde_json::json;
 use std::fmt::Debug;
@@ -18,21 +21,18 @@ use std::time::Duration;
 use tetera_core::frame::{Binning, PixelFormat};
 use tetera_core::{Cancel, ErrorKind, Frame, Rect, Result};
 
-/// The longest the suite waits for a frame, an event or a run to settle, before failing.
-pub const WAIT: Duration = Duration::from_secs(10);
-
-/// Every check, each on a fresh camera from `make`.
-pub fn all(make: &dyn Fn() -> Box<dyn Camera>) {
+/// Every check, each on a fresh camera from `make`, each failing past `net`.
+pub fn all(make: &dyn Fn() -> Box<dyn Camera>, net: Duration) {
     capabilities_are_sound(&*make());
-    configurations_round_trip(&*make());
+    configurations_round_trip(&*make(), net);
     bad_configurations_are_refused(&*make());
-    a_snap_is_the_configured_frame(&*make());
-    a_snap_keeps_its_timeout_and_its_cancel(&*make());
-    a_stream_runs_in_order_and_stops_dead(&*make());
+    a_snap_is_the_configured_frame(&*make(), net);
+    a_snap_keeps_its_timeout_and_its_cancel(&*make(), net);
+    a_stream_runs_in_order_and_stops_dead(&*make(), net);
     stopping_a_camera_not_streaming_does_nothing(&*make());
-    a_software_trigger_gives_one_frame_each(&*make());
-    automatic_settings_settle_once(&*make());
-    vendor_features_keep_to_their_schemas(&*make());
+    a_software_trigger_gives_one_frame_each(&*make(), net);
+    automatic_settings_settle_once(&*make(), net);
+    vendor_features_keep_to_their_schemas(&*make(), net);
 }
 
 /// A sink that sends each frame down a channel.
@@ -52,8 +52,33 @@ fn kind<T: Debug>(result: Result<T>, what: &str) -> ErrorKind {
     }
 }
 
+/// `ms` milliseconds.
+fn ms(ms: f64) -> Duration {
+    Duration::from_secs_f64(ms / 1e3)
+}
+
+/// That `range` runs up, between finite ends, in steps of more than nothing.
+fn sound(range: &Stepped, what: &str) {
+    let (min, max) = (range.span.min, range.span.max);
+    assert!(
+        min.is_finite() && max.is_finite() && min <= max,
+        "{what}: a range runs up: {range:?}"
+    );
+    assert!(
+        range.step.is_none_or(|s| s > 0.0 && s.is_finite()),
+        "{what}: a step is more than nothing: {range:?}"
+    );
+}
+
+/// The format of `config`'s mode: a panic if the camera hasn't it.
+fn format_of<'a>(caps: &'a CameraCapabilities, config: &CameraConfig) -> &'a ModeFormat {
+    (caps.mode_format(config))
+        .unwrap_or_else(|| panic!("mode {} gives {:?}", config.mode, config.format))
+}
+
 /// It has modes that give frames, sound ranges, a default configuration it takes, and a
-/// configuration now that it takes; and its capabilities and configuration survive JSON.
+/// configuration now that it takes; it says how it bins if it bins; and its capabilities
+/// and configuration survive JSON.
 pub fn capabilities_are_sound(camera: &dyn Camera) {
     let caps = camera.capabilities();
     assert!(!caps.modes.is_empty(), "a camera has a mode");
@@ -71,23 +96,30 @@ pub fn capabilities_are_sound(camera: &dyn Camera) {
                 "mode {m}'s rate is a number of frames a second, not {}",
                 f.max_fps
             );
+            let exposures = format!("mode {m}'s exposures in {}", describe(f.format));
+            sound(&f.exposure_ms, &exposures);
         }
     }
-    let ranges = [Some(caps.exposure_ms), Some(caps.gain), caps.frame_rate]
-        .into_iter()
-        .chain(caps.white_balance.as_ref().map(|w| Some(w.ratio)))
-        .flatten();
-    for range in ranges {
-        let (min, max) = (range.span.min, range.span.max);
-        assert!(
-            min.is_finite() && max.is_finite() && min <= max,
-            "a range runs up: {range:?}"
-        );
-        assert!(
-            range.step.is_none_or(|s| s > 0.0 && s.is_finite()),
-            "a step is more than nothing: {range:?}"
-        );
+    let ranges = [
+        ("the gain", caps.gain),
+        ("the frame rate", caps.frame_rate),
+        (
+            "the white balance",
+            caps.white_balance.as_ref().map(|w| w.ratio),
+        ),
+    ];
+    for (what, range) in ranges {
+        if let Some(range) = range {
+            sound(&range, what);
+        }
     }
+    assert_eq!(
+        caps.binnings.is_empty(),
+        caps.binning_modes.is_empty(),
+        "a camera that bins says how, and one that doesn't says nothing: {:?} by {:?}",
+        caps.binnings,
+        caps.binning_modes
+    );
     let config = caps.default_config();
     caps.check(&config)
         .expect("the default configuration is one it takes");
@@ -103,29 +135,35 @@ pub fn capabilities_are_sound(camera: &dyn Camera) {
     assert_eq!(back, camera.config(), "a configuration survives JSON");
 }
 
+/// An exposure `f` takes, near 10 ms, and between two of its steps if it has steps, so that
+/// it must be rounded.
+fn between_steps(f: &ModeFormat) -> Option<Duration> {
+    let range = f.exposure_ms;
+    let near = range.span.min.max(10.0).min(range.span.max);
+    let between = near + range.step.unwrap_or(0.0) * 0.4;
+    ([between, near].into_iter())
+        .filter_map(|v| Duration::try_from_secs_f64(v / 1e3).ok())
+        .find(|&e| f.takes_exposure(e))
+}
+
 /// Every mode in every format configures, reads back as [`CameraCapabilities::rounded`]
-/// gives it, and says so.
-pub fn configurations_round_trip(camera: &dyn Camera) {
+/// gives it, its exposure on that mode and format's own steps, and says so.
+pub fn configurations_round_trip(camera: &dyn Camera, net: Duration) {
     let caps = camera.capabilities();
     let events = camera.subscribe();
     let base = caps.default_config();
-    // Between two steps, where the exposure has steps, so that it must be rounded.
-    let ms = base.exposure.as_secs_f64() * 1e3 + caps.exposure_ms.step.unwrap_or(0.0) * 0.4;
-    let exposure = Duration::try_from_secs_f64(ms / 1e3)
-        .ok()
-        .filter(|&e| caps.takes_exposure(e))
-        .unwrap_or(base.exposure);
     for mode in &caps.modes {
         for f in &mode.formats {
+            let format = describe(f.format);
             let config = CameraConfig {
                 mode: mode.id,
                 format: f.format,
-                exposure,
+                exposure: (between_steps(f))
+                    .unwrap_or_else(|| panic!("mode {} in {format} takes an exposure", mode.id)),
                 ..base.clone()
             };
             let want = caps.rounded(&config);
             camera.configure(&config).expect("a configuration it takes");
-            let format = crate::camera::describe(f.format);
             assert_eq!(
                 camera.config(),
                 want,
@@ -133,7 +171,7 @@ pub fn configurations_round_trip(camera: &dyn Camera) {
                 mode.id
             );
             assert_eq!(
-                events.recv_timeout(WAIT).expect("an event"),
+                events.recv_timeout(net).expect("an event"),
                 CameraEvent::Configured { config: want },
                 "configuring says so"
             );
@@ -149,6 +187,7 @@ pub fn bad_configurations_are_refused(camera: &dyn Camera) {
     let base = caps.default_config();
     let ids: Vec<u32> = caps.modes.iter().map(|m| m.id).collect();
     let mode = caps.mode(base.mode).expect("the default mode");
+    let most = format_of(&caps, &base).exposure_ms.span.max;
     let mut bad = vec![
         CameraConfig {
             mode: (0..).find(|m| !ids.contains(m)).expect("a free number"),
@@ -163,15 +202,7 @@ pub fn bad_configurations_are_refused(camera: &dyn Camera) {
             ..base.clone()
         },
         CameraConfig {
-            exposure: Duration::from_secs_f64(caps.exposure_ms.span.max * 2.0 / 1e3 + 1.0),
-            ..base.clone()
-        },
-        CameraConfig {
-            gain: caps.gain.span.min - 1.0,
-            ..base.clone()
-        },
-        CameraConfig {
-            gain: f64::NAN,
+            exposure: ms(most * 2.0 + 1_000.0),
             ..base.clone()
         },
         CameraConfig {
@@ -182,10 +213,30 @@ pub fn bad_configurations_are_refused(camera: &dyn Camera) {
             ..base.clone()
         },
     ];
+    let gains = match caps.gain {
+        Some(range) => vec![Some(range.span.min - 1.0), Some(f64::NAN), None],
+        None => vec![Some(1.0)],
+    };
+    for gain in gains {
+        bad.push(CameraConfig {
+            gain,
+            ..base.clone()
+        });
+    }
     let unbinned = (2..=4).map(|n| Binning { x: n, y: n });
     if let Some(binning) = unbinned.into_iter().find(|b| !caps.binnings.contains(b)) {
         bad.push(CameraConfig {
             binning,
+            ..base.clone()
+        });
+    }
+    let unmade = [BinningMode::Sum, BinningMode::Average]
+        .into_iter()
+        .find(|m| !caps.binning_modes.contains(m));
+    if let (Some(&binning), Some(binning_mode)) = (caps.binnings.first(), unmade) {
+        bad.push(CameraConfig {
+            binning,
+            binning_mode,
             ..base.clone()
         });
     }
@@ -212,33 +263,28 @@ pub fn bad_configurations_are_refused(camera: &dyn Camera) {
 
 /// A snap is a frame of the configured layout, its metadata the configuration's and the
 /// camera's, each numbered after the last.
-pub fn a_snap_is_the_configured_frame(camera: &dyn Camera) {
+pub fn a_snap_is_the_configured_frame(camera: &dyn Camera, net: Duration) {
     let caps = camera.capabilities();
     let mode = caps.modes.last().expect("a mode");
-    let format = mode.formats.last().expect("a format").format;
-    let ms = caps
-        .exposure_ms
-        .span
-        .min
-        .max(1.0)
-        .min(caps.exposure_ms.span.max);
+    let f = mode.formats.last().expect("a format");
+    let span = f.exposure_ms.span;
     let config = caps.rounded(&CameraConfig {
         mode: mode.id,
-        format,
-        gain: caps.gain.span.max,
-        exposure: Duration::from_secs_f64(ms / 1e3),
+        format: f.format,
+        gain: caps.gain.map(|g| g.span.max),
+        exposure: ms(span.min.max(1.0).min(span.max)),
         ..caps.default_config()
     });
     camera.configure(&config).expect("a configuration it takes");
-    let a = camera.snap(WAIT, &Cancel::new()).expect("a snap");
-    let b = camera.snap(WAIT, &Cancel::new()).expect("another");
+    let a = camera.snap(net, &Cancel::new()).expect("a snap");
+    let b = camera.snap(net, &Cancel::new()).expect("another");
     let layout = caps.layout(&config).expect("its layout");
     assert_eq!(*a.layout(), layout, "the configured layout");
     let meta = a.meta();
     let region = caps.sensor_region(&config).expect("its region");
     assert_eq!(
         (meta.gain, meta.exposure, meta.binning, meta.roi),
-        (config.gain, config.exposure, config.binning, region),
+        (config.frame_gain(), config.exposure, config.binning, region),
         "the configured metadata"
     );
     assert!(meta.device.is_some(), "a camera's frames name it");
@@ -257,14 +303,13 @@ pub fn a_snap_is_the_configured_frame(camera: &dyn Camera) {
 
 /// A snap that can't end within its timeout fails as a timeout, and a cancelled one as
 /// cancelled.
-pub fn a_snap_keeps_its_timeout_and_its_cancel(camera: &dyn Camera) {
+pub fn a_snap_keeps_its_timeout_and_its_cancel(camera: &dyn Camera, net: Duration) {
     let caps = camera.capabilities();
-    let ms = caps
-        .exposure_ms
-        .nearest(caps.exposure_ms.span.max.min(100.0));
+    let base = caps.default_config();
+    let range = format_of(&caps, &base).exposure_ms;
     let config = caps.rounded(&CameraConfig {
-        exposure: Duration::from_secs_f64(ms / 1e3),
-        ..caps.default_config()
+        exposure: ms(range.nearest(range.span.max.min(100.0))),
+        ..base
     });
     camera.configure(&config).expect("a configuration it takes");
     let short = config.exposure / 4;
@@ -279,7 +324,7 @@ pub fn a_snap_keeps_its_timeout_and_its_cancel(camera: &dyn Camera) {
     let cancelled = Cancel::new();
     cancelled.cancel();
     assert_eq!(
-        kind(camera.snap(WAIT, &cancelled), "a cancelled snap"),
+        kind(camera.snap(net, &cancelled), "a cancelled snap"),
         ErrorKind::Cancelled,
         "a cancelled snap"
     );
@@ -303,7 +348,7 @@ fn another_stream(caps: &CameraCapabilities, config: &CameraConfig) -> Option<Ca
 
 /// Streaming delivers frames in order; refuses meanwhile what would change its frames, and
 /// takes what wouldn't; and once `stop` returns, delivers nothing more and holds no sink.
-pub fn a_stream_runs_in_order_and_stops_dead(camera: &dyn Camera) {
+pub fn a_stream_runs_in_order_and_stops_dead(camera: &dyn Camera, net: Duration) {
     let caps = camera.capabilities();
     let events = camera.subscribe();
     let (sink, frames) = channel_sink();
@@ -311,7 +356,7 @@ pub fn a_stream_runs_in_order_and_stops_dead(camera: &dyn Camera) {
     assert!(camera.is_streaming());
     let mut last: Option<Frame> = None;
     for _ in 0..5 {
-        let frame = frames.recv_timeout(WAIT).expect("a frame while streaming");
+        let frame = frames.recv_timeout(net).expect("a frame while streaming");
         if let Some(last) = last {
             let (a, b) = (last.meta(), frame.meta());
             assert!(
@@ -327,7 +372,7 @@ pub fn a_stream_runs_in_order_and_stops_dead(camera: &dyn Camera) {
     let busy = |result, what| assert_eq!(kind(result, what), ErrorKind::Busy, "{what}");
     busy(camera.start(sink.clone()), "a second start");
     busy(
-        camera.snap(WAIT, &Cancel::new()).map(drop),
+        camera.snap(net, &Cancel::new()).map(drop),
         "a snap while streaming",
     );
     if let Some(other) = another_stream(&caps, &config) {
@@ -336,11 +381,9 @@ pub fn a_stream_runs_in_order_and_stops_dead(camera: &dyn Camera) {
             "changing the frames while streaming",
         );
     }
-    let ms = caps
-        .exposure_ms
-        .nearest(config.exposure.as_secs_f64() * 1e3 * 0.5);
+    let range = format_of(&caps, &config).exposure_ms;
     let live = caps.rounded(&CameraConfig {
-        exposure: Duration::from_secs_f64(ms / 1e3),
+        exposure: ms(range.nearest(config.exposure.as_secs_f64() * 1e3 * 0.5)),
         ..config.clone()
     });
     if live.exposure != config.exposure {
@@ -348,7 +391,7 @@ pub fn a_stream_runs_in_order_and_stops_dead(camera: &dyn Camera) {
             .configure(&live)
             .expect("an exposure set while streaming");
         let reached = (0..100)
-            .map_while(|_| frames.recv_timeout(WAIT).ok())
+            .map_while(|_| frames.recv_timeout(net).ok())
             .any(|f| f.meta().exposure == live.exposure);
         assert!(
             reached,
@@ -368,7 +411,7 @@ pub fn a_stream_runs_in_order_and_stops_dead(camera: &dyn Camera) {
     assert_eq!(seen.last(), Some(&CameraEvent::Stopped), "{seen:?}");
     let (sink, frames) = channel_sink();
     camera.start(sink).expect("a second stream");
-    frames.recv_timeout(WAIT).expect("a frame");
+    frames.recv_timeout(net).expect("a frame");
     camera.stop().expect("and it stops");
 }
 
@@ -385,7 +428,7 @@ pub fn stopping_a_camera_not_streaming_does_nothing(camera: &dyn Camera) {
 
 /// On a software trigger, each trigger gives one frame, and none comes untriggered: once
 /// `stop` returns, as many came as were triggered. A trigger while free-running is refused.
-pub fn a_software_trigger_gives_one_frame_each(camera: &dyn Camera) {
+pub fn a_software_trigger_gives_one_frame_each(camera: &dyn Camera, net: Duration) {
     let caps = camera.capabilities();
     if !caps.triggers.contains(&Trigger::Software) {
         return;
@@ -399,7 +442,7 @@ pub fn a_software_trigger_gives_one_frame_each(camera: &dyn Camera) {
     camera.start(sink).expect("a stream");
     for _ in 0..3 {
         camera.trigger().expect("a trigger");
-        frames.recv_timeout(WAIT).expect("its frame");
+        frames.recv_timeout(net).expect("its frame");
     }
     camera.stop().expect("the stream stops");
     assert!(
@@ -422,10 +465,10 @@ pub fn a_software_trigger_gives_one_frame_each(camera: &dyn Camera) {
 /// `wait` returns at once with nothing under way. A run `Once` settles over frames: with
 /// none it neither settles nor ignores its timeout or its cancel; while frames come it
 /// settles, `Off` again, and says so.
-pub fn automatic_settings_settle_once(camera: &dyn Camera) {
+pub fn automatic_settings_settle_once(camera: &dyn Camera, net: Duration) {
     let caps = camera.capabilities();
     let now = camera
-        .wait(WAIT, &Cancel::new())
+        .wait(net, &Cancel::new())
         .expect("nothing to wait for");
     assert_eq!(
         now,
@@ -461,13 +504,12 @@ pub fn automatic_settings_settle_once(camera: &dyn Camera) {
     let cancelled = Cancel::new();
     cancelled.cancel();
     assert_eq!(
-        kind(camera.wait(WAIT, &cancelled), "a cancelled wait"),
+        kind(camera.wait(net, &cancelled), "a cancelled wait"),
         ErrorKind::Cancelled,
         "a cancelled wait"
     );
     camera.start(Arc::new(drop::<Frame>)).expect("a stream");
-    let settled =
-        (camera.wait(WAIT, &Cancel::new())).expect("a run Once settles while frames come");
+    let settled = (camera.wait(net, &Cancel::new())).expect("a run Once settles while frames come");
     assert_eq!(
         (settled.exposure_auto, settled.white_balance_auto),
         (Auto::Off, Auto::Off),
@@ -481,7 +523,7 @@ pub fn automatic_settings_settle_once(camera: &dyn Camera) {
     caps.check(&settled)
         .expect("what it settled on is a configuration it takes");
     let said = (0..100)
-        .map_while(|_| events.recv_timeout(WAIT).ok())
+        .map_while(|_| events.recv_timeout(net).ok())
         .any(|e| {
             e == CameraEvent::Settled {
                 config: settled.clone(),
@@ -494,7 +536,7 @@ pub fn automatic_settings_settle_once(camera: &dyn Camera) {
 /// Each vendor feature has a name of its own, a schema, and a value its schema takes. A
 /// writable one takes its own value back and says so, and refuses a value of the wrong
 /// type; a read-only one refuses any. An unknown name isn't found.
-pub fn vendor_features_keep_to_their_schemas(camera: &dyn Camera) {
+pub fn vendor_features_keep_to_their_schemas(camera: &dyn Camera, net: Duration) {
     let features = camera.features();
     let events = camera.subscribe();
     for (i, f) in features.iter().enumerate() {
@@ -526,7 +568,7 @@ pub fn vendor_features_keep_to_their_schemas(camera: &dyn Camera) {
             "{name} reads back"
         );
         assert_eq!(
-            events.recv_timeout(WAIT).expect("an event"),
+            events.recv_timeout(net).expect("an event"),
             CameraEvent::FeatureSet {
                 name: name.clone(),
                 value: value.clone()
@@ -569,13 +611,18 @@ pub fn vendor_features_keep_to_their_schemas(camera: &dyn Camera) {
 #[cfg(test)]
 mod tests {
     //! The suite's own tests: a camera flawed on purpose, in one way for each check, fails
-    //! it.
+    //! it, within a short safety net.
     use super::*;
 
+    use crate::contract::WAIT;
     use crate::fake::camera::FakeCamera;
     use serde_json::Value;
     use std::sync::Mutex;
     use tetera_core::SystemClock;
+
+    /// The safety net for a camera flawed on purpose: long enough for its frames, short
+    /// enough that a check it fails by waiting fails soon.
+    const NET: Duration = Duration::from_millis(500);
 
     /// A setting a flawed camera may ignore.
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -591,6 +638,10 @@ mod tests {
     enum Flaw {
         /// It has no modes.
         NoModes,
+        /// Its first format's exposures run down.
+        ExposuresRunDown,
+        /// It bins, and doesn't say how.
+        UnsaidBinning,
         /// It takes a configuration, and applies its default for one setting.
         Ignores(Setting),
         /// It reads back the configuration it was given, not rounded.
@@ -599,6 +650,8 @@ mod tests {
         RefusesAsAFault,
         /// Its snap waits past its timeout.
         SnapsPastItsTimeout,
+        /// It streams, and delivers nothing.
+        Silent,
         /// It keeps its sink after `stop`.
         KeepsItsSink,
         /// Stopping it when it isn't streaming is an error.
@@ -631,8 +684,14 @@ mod tests {
     impl Camera for Flawed {
         fn capabilities(&self) -> CameraCapabilities {
             let mut caps = self.camera.capabilities();
-            if self.flaw == Flaw::NoModes {
-                caps.modes.clear();
+            match self.flaw {
+                Flaw::NoModes => caps.modes.clear(),
+                Flaw::UnsaidBinning => caps.binning_modes.clear(),
+                Flaw::ExposuresRunDown => {
+                    let range = &mut caps.modes[0].formats[0].exposure_ms.span;
+                    (range.min, range.max) = (range.max, range.min);
+                }
+                _ => {}
             }
             caps
         }
@@ -682,6 +741,7 @@ mod tests {
         fn start(&self, sink: Arc<dyn FrameSink>) -> Result<()> {
             match self.flaw {
                 Flaw::KeepsItsSink => self.kept.lock().unwrap().push(sink.clone()),
+                Flaw::Silent => return self.camera.start(Arc::new(drop::<Frame>)),
                 Flaw::TwoFramesATrigger if self.config().trigger == Trigger::Software => {
                     let twice = move |frame: Frame| {
                         sink.deliver(frame.clone());
@@ -748,14 +808,15 @@ mod tests {
         }
     }
 
-    /// One of the suite's checks.
-    type Check = fn(&dyn Camera);
+    /// One of the suite's checks, given its net: those that wait for nothing drop it.
+    type Check = fn(&dyn Camera, Duration);
 
-    /// The message `check` panics with, on a camera with `flaw`.
+    /// The message `check` panics with, on a camera with `flaw`, within [`NET`].
     fn failure(check: Check, flaw: Flaw) -> String {
         let camera = flawed(flaw);
-        let panic = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| check(&camera)))
-            .expect_err("the flawed camera fails the check");
+        let checked = std::panic::AssertUnwindSafe(|| check(&camera, NET));
+        let panic =
+            std::panic::catch_unwind(checked).expect_err("the flawed camera fails the check");
         (panic.downcast_ref::<String>().cloned())
             .or_else(|| panic.downcast_ref::<&str>().map(|s| s.to_string()))
             .unwrap_or_default()
@@ -763,8 +824,22 @@ mod tests {
 
     #[test]
     fn each_flaw_fails_its_check_saying_what_is_wrong() {
-        let cases: [(Check, Flaw, &str); 13] = [
-            (capabilities_are_sound, Flaw::NoModes, "a camera has a mode"),
+        let cases: [(Check, Flaw, &str); 16] = [
+            (
+                |c, _| capabilities_are_sound(c),
+                Flaw::NoModes,
+                "a camera has a mode",
+            ),
+            (
+                |c, _| capabilities_are_sound(c),
+                Flaw::ExposuresRunDown,
+                "mode 0's exposures in Bayer16 RGGB, 12 bits: a range runs up",
+            ),
+            (
+                |c, _| capabilities_are_sound(c),
+                Flaw::UnsaidBinning,
+                "a camera that bins says how",
+            ),
             (
                 configurations_round_trip,
                 Flaw::Ignores(Setting::Mode),
@@ -791,7 +866,7 @@ mod tests {
                 "the configured metadata",
             ),
             (
-                bad_configurations_are_refused,
+                |c, _| bad_configurations_are_refused(c),
                 Flaw::RefusesAsAFault,
                 "refused as an invalid argument",
             ),
@@ -802,11 +877,16 @@ mod tests {
             ),
             (
                 a_stream_runs_in_order_and_stops_dead,
+                Flaw::Silent,
+                "a frame while streaming",
+            ),
+            (
+                a_stream_runs_in_order_and_stops_dead,
                 Flaw::KeepsItsSink,
                 "the camera holds no clone of its sink",
             ),
             (
-                stopping_a_camera_not_streaming_does_nothing,
+                |c, _| stopping_a_camera_not_streaming_does_nothing(c),
                 Flaw::FailsToStopWhenStill,
                 "nothing to stop",
             ),
@@ -835,6 +915,15 @@ mod tests {
     #[test]
     #[should_panic(expected = "a value of the wrong type")]
     fn the_suite_runs_every_check_to_the_last() {
-        all(&|| Box::new(flawed(Flaw::TakesAnyValue)));
+        all(&|| Box::new(flawed(Flaw::TakesAnyValue)), NET);
+    }
+
+    #[test]
+    fn the_short_net_is_long_enough_for_a_sound_camera() {
+        // So a flawed camera fails its check for its flaw, and not for the net.
+        all(
+            &|| Box::new(FakeCamera::new(Arc::new(SystemClock::new()), 500.0)),
+            NET,
+        );
     }
 }

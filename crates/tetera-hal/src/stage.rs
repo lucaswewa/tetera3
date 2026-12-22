@@ -6,50 +6,13 @@
 //! and its events say what it is doing. Positions are in µm, speeds in µm/s (ADR-0005). The
 //! states are grblHAL's (ADR-0024); the rules every device keeps are ADR-0008's.
 
+use crate::problem::{Problem, refuse};
 use crate::span::Span;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
-use std::fmt;
 use std::sync::mpsc::Receiver;
 use std::time::Duration;
 use tetera_core::{Cancel, Error, ErrorKind, Result, StagePos, Timestamp, Um};
-
-/// One thing wrong with a setting: the stage's, the light's or the turret's. It has the
-/// shape of the camera's, which P0.14 merges it with.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-pub struct Problem {
-    /// The setting, by its name in what was set: `x` in a [`Backlash`], `level` in a
-    /// [`LightState`](crate::illumination::LightState), and so on.
-    pub setting: String,
-    /// What is wrong with it.
-    pub message: String,
-}
-
-impl Problem {
-    /// What is wrong with `setting`.
-    pub fn new(setting: impl Into<String>, message: impl Into<String>) -> Self {
-        Self {
-            setting: setting.into(),
-            message: message.into(),
-        }
-    }
-}
-
-impl fmt::Display for Problem {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{}: {}", self.setting, self.message)
-    }
-}
-
-/// `Ok` if there are no `problems`; otherwise an [`ErrorKind::InvalidArgument`] error naming
-/// each, as `<setting>: <why>`, joined by `; `.
-pub(crate) fn refuse(problems: Vec<Problem>) -> Result<()> {
-    if problems.is_empty() {
-        return Ok(());
-    }
-    let said: Vec<String> = problems.iter().map(Problem::to_string).collect();
-    Err(Error::invalid_argument(said.join("; ")))
-}
 
 /// One of the stage's axes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
@@ -199,7 +162,7 @@ impl StageCapabilities {
     /// every problem ([`StageCapabilities::problems`]) if it doesn't. Every stage checks its
     /// backlash with this.
     pub fn check(&self, backlash: &Backlash) -> Result<()> {
-        refuse(self.problems(backlash))
+        refuse(&self.problems(backlash))
     }
 
     /// Whether `target` is within the travel of every axis: an
@@ -218,7 +181,7 @@ impl StageCapabilities {
             };
             problems.push(Problem::new(axis.name(), why));
         }
-        refuse(problems)
+        refuse(&problems)
     }
 
     /// Whether `speed`, in µm/s, is one a move can take: finite and above zero. The stage
@@ -227,7 +190,7 @@ impl StageCapabilities {
         if speed.is_finite() && speed > 0.0 {
             return Ok(());
         }
-        refuse(vec![Problem::new(
+        refuse(&[Problem::new(
             "speed",
             format!("{speed} µm/s isn't a speed above zero"),
         )])
@@ -238,7 +201,7 @@ impl StageCapabilities {
         if Axis::ALL.iter().all(|&a| v.of(a).is_finite()) && v.speed() > 0.0 {
             return Ok(());
         }
-        refuse(vec![Problem::new(
+        refuse(&[Problem::new(
             "velocity",
             format!(
                 "a jog moves, at a finite speed, not at ({}, {}, {}) µm/s",
@@ -713,7 +676,7 @@ mod tests {
         );
         let json = serde_json::to_string(&problems[0]).unwrap();
         assert_eq!(json, r#"{"setting":"x","message":"inf µm isn't a length"}"#);
-        assert_eq!(refuse(Vec::new()).map_err(|e| e.kind()), Ok(()));
+        assert_eq!(refuse(&[]).map_err(|e| e.kind()), Ok(()));
     }
 
     #[test]

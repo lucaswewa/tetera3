@@ -2,33 +2,31 @@
 //! what went wrong. Each turret's tests run [`all`]: the fake and the manual turret now, a
 //! motorised driver later. As the stage's suite, it runs on the turret's own time and never
 //! sleeps for a set time: it waits through [`ObjectiveTurret::wait`], and checks that
-//! nothing more comes once a wait has returned.
+//! nothing more comes once a wait has returned. A check fails past the safety net it is
+//! given, `net`: [`WAIT`](super::WAIT) for a turret that keeps its rules.
 
 use crate::objective::{ObjectiveTurret, TurretCapabilities, TurretEvent, TurretReading};
 use std::time::Duration;
 use tetera_core::{Cancel, ErrorKind};
 
-/// How long the suite waits for a turn to end before it fails.
-const WAIT: Duration = Duration::from_secs(10);
-
-/// Every check, each on a fresh turret from `make`.
-pub fn all(make: &dyn Fn() -> Box<dyn ObjectiveTurret>) {
-    capabilities_are_sound(&*make());
-    selecting_puts_each_objective_in_place(&*make());
-    an_objective_it_doesnt_have_is_refused(&*make());
-    a_cancel_ends_a_wait(&*make());
+/// Every check, each on a fresh turret from `make`, each failing past `net`.
+pub fn all(make: &dyn Fn() -> Box<dyn ObjectiveTurret>, net: Duration) {
+    capabilities_are_sound(&*make(), net);
+    selecting_puts_each_objective_in_place(&*make(), net);
+    an_objective_it_doesnt_have_is_refused(&*make(), net);
+    a_cancel_ends_a_wait(&*make(), net);
 }
 
 /// Its reading once it is still, waited for, `after` what.
-fn still(turret: &dyn ObjectiveTurret, after: &str) -> TurretReading {
+fn still(turret: &dyn ObjectiveTurret, net: Duration, after: &str) -> TurretReading {
     turret
-        .wait(WAIT, &Cancel::new())
+        .wait(net, &Cancel::new())
         .unwrap_or_else(|e| panic!("{after}, a wait: {e}"))
 }
 
 /// Its positions are sound, the objective in place is one of them, and its capabilities
 /// survive JSON.
-pub fn capabilities_are_sound(turret: &dyn ObjectiveTurret) {
+pub fn capabilities_are_sound(turret: &dyn ObjectiveTurret, net: Duration) {
     let caps = turret.capabilities();
     caps.check().expect("a turret's positions are sound");
     let json = serde_json::to_string(&caps).expect("capabilities are JSON");
@@ -36,7 +34,7 @@ pub fn capabilities_are_sound(turret: &dyn ObjectiveTurret) {
         serde_json::from_str::<TurretCapabilities>(&json).expect("and back"),
         caps
     );
-    let reading = still(turret, "to begin with");
+    let reading = still(turret, net, "to begin with");
     if let Some(o) = reading.objective {
         assert!(
             caps.positions.contains(&o),
@@ -47,12 +45,12 @@ pub fn capabilities_are_sound(turret: &dyn ObjectiveTurret) {
 
 /// Each objective selected is in place once the turret is still, and it says so; a
 /// motorised turret says it turned.
-pub fn selecting_puts_each_objective_in_place(turret: &dyn ObjectiveTurret) {
+pub fn selecting_puts_each_objective_in_place(turret: &dyn ObjectiveTurret, net: Duration) {
     let caps = turret.capabilities();
     for o in caps.positions.iter().rev() {
         let events = turret.subscribe();
         turret.select(&o.name).expect("a selection");
-        let reading = still(turret, "after a selection");
+        let reading = still(turret, net, "after a selection");
         assert_eq!(
             reading.objective.as_ref(),
             Some(o),
@@ -76,10 +74,10 @@ pub fn selecting_puts_each_objective_in_place(turret: &dyn ObjectiveTurret) {
 }
 
 /// A name it doesn't have is refused: nothing changes, and nothing is said.
-pub fn an_objective_it_doesnt_have_is_refused(turret: &dyn ObjectiveTurret) {
+pub fn an_objective_it_doesnt_have_is_refused(turret: &dyn ObjectiveTurret, net: Duration) {
     let caps = turret.capabilities();
     turret.select(&caps.positions[0].name).expect("a selection");
-    let before = still(turret, "after a selection");
+    let before = still(turret, net, "after a selection");
     let events = turret.subscribe();
     assert_eq!(
         turret.select("no such objective").err().map(|e| e.kind()),
@@ -87,7 +85,7 @@ pub fn an_objective_it_doesnt_have_is_refused(turret: &dyn ObjectiveTurret) {
         "an objective it doesn't have"
     );
     assert_eq!(
-        still(turret, "after a refusal"),
+        still(turret, net, "after a refusal"),
         before,
         "a refusal changes nothing"
     );
@@ -97,18 +95,18 @@ pub fn an_objective_it_doesnt_have_is_refused(turret: &dyn ObjectiveTurret) {
 
 /// A wait whose cancel has come, during a turn, ends at once as cancelled; or, if the turn
 /// has ended by then, gives the objective in place.
-pub fn a_cancel_ends_a_wait(turret: &dyn ObjectiveTurret) {
+pub fn a_cancel_ends_a_wait(turret: &dyn ObjectiveTurret, net: Duration) {
     let caps = turret.capabilities();
     let Some(last) = caps.positions.last() else {
         return;
     };
     turret.select(&caps.positions[0].name).expect("a selection");
-    still(turret, "after a selection");
+    still(turret, net, "after a selection");
     turret.select(&last.name).expect("a selection");
     let cancel = Cancel::new();
     cancel.cancel();
-    let waited = turret.wait(WAIT, &cancel);
-    still(turret, "after a selection");
+    let waited = turret.wait(net, &cancel);
+    still(turret, net, "after a selection");
     match waited {
         Err(e) => assert_eq!(
             e.kind(),
@@ -127,6 +125,7 @@ pub fn a_cancel_ends_a_wait(turret: &dyn ObjectiveTurret) {
 mod tests {
     //! The suite's own tests: a turret flawed on purpose, in one way for each check, fails it.
     use super::*;
+    use crate::contract::WAIT;
     use crate::fake::objective::FakeTurret;
     use std::sync::Arc;
     use std::sync::mpsc::{Receiver, channel};
@@ -219,36 +218,36 @@ mod tests {
     #[test]
     #[should_panic(expected = "a turret's positions are sound")]
     fn a_turret_without_positions_fails() {
-        capabilities_are_sound(&flawed(Flaw::NoPositions));
+        capabilities_are_sound(&flawed(Flaw::NoPositions), WAIT);
     }
 
     #[test]
     #[should_panic(expected = "the objective selected is in place")]
     fn a_turret_that_turns_to_the_wrong_objective_fails() {
-        selecting_puts_each_objective_in_place(&flawed(Flaw::OffByOne));
+        selecting_puts_each_objective_in_place(&flawed(Flaw::OffByOne), WAIT);
     }
 
     #[test]
     #[should_panic(expected = "it says 50x is in place")]
     fn a_silent_turret_fails() {
-        selecting_puts_each_objective_in_place(&flawed(Flaw::Silent));
+        selecting_puts_each_objective_in_place(&flawed(Flaw::Silent), WAIT);
     }
 
     #[test]
     #[should_panic(expected = "an objective it doesn't have")]
     fn a_turret_that_takes_any_name_fails() {
-        an_objective_it_doesnt_have_is_refused(&flawed(Flaw::TakesAnyName));
+        an_objective_it_doesnt_have_is_refused(&flawed(Flaw::TakesAnyName), WAIT);
     }
 
     #[test]
     #[should_panic(expected = "a refusal says nothing")]
     fn a_turret_that_says_a_refusal_fails() {
-        an_objective_it_doesnt_have_is_refused(&flawed(Flaw::SaysRefusals));
+        an_objective_it_doesnt_have_is_refused(&flawed(Flaw::SaysRefusals), WAIT);
     }
 
     #[test]
     #[should_panic(expected = "a cancelled wait ends at once")]
     fn a_turret_whose_cancelled_wait_reads_as_done_fails() {
-        a_cancel_ends_a_wait(&flawed(Flaw::CancelReadsAsDone));
+        a_cancel_ends_a_wait(&flawed(Flaw::CancelReadsAsDone), WAIT);
     }
 }
