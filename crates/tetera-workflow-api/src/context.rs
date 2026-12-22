@@ -247,7 +247,7 @@ impl<'a> Context<'a> {
     ///
     /// Refused, before it runs, as [`ErrorKind::NotFound`] if there is no workflow `id`;
     /// as [`ErrorKind::InvalidArgument`] if it is one this run is within, or its settings
-    /// don't pass its checks. Its outcome is judged as a job's is ([`run`](crate::run)).
+    /// don't pass its checks. Its outcome is judged as a job's is ([`run`]).
     pub fn run(&self, id: &str, settings: Values) -> Result<JobResult> {
         self.check()?;
         let workflow = (self.instrument.workflows.find(id))

@@ -24,7 +24,7 @@ use tetera_core::{Error, Result};
 #[serde(deny_unknown_fields)]
 pub struct Manifest {
     /// Its ID, reverse DNS in lower case, as `org.example.invert`
-    /// ([`check_id`](crate::extension::check_id)).
+    /// ([`check_id`]).
     pub id: String,
     /// Its name, for people.
     pub name: String,
