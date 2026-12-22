@@ -9,8 +9,16 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
+rusqlite.workspace = true
+serde.workspace = true
+serde_json.workspace = true
 tetera-core.workspace = true
 tetera-data-api.workspace = true
+tracing.workspace = true
+zarrs.workspace = true
+
+[dev-dependencies]
+proptest.workspace = true
 
 [lints]
 workspace = true
