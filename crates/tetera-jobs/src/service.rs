@@ -657,6 +657,38 @@ mod tests {
         })
     }
 
+    /// The service's wait for job `id`, on a thread of its own: what it gives comes through
+    /// the receiver, so that a test can wait for it within the safety net, rather than hang.
+    fn waiting(
+        jobs: &Arc<Jobs>,
+        id: JobId,
+        timeout: Duration,
+        cancel: &Cancel,
+    ) -> Receiver<Result<Job>> {
+        let (gives, given) = channel();
+        let (jobs, cancel) = (Arc::clone(jobs), cancel.clone());
+        std::thread::spawn(move || {
+            let waited = jobs.wait(id, timeout, &cancel);
+            drop(jobs);
+            let _ = gives.send(waited);
+        });
+        given
+    }
+
+    /// Stops the service on a thread of its own: a panic if it hasn't stopped within the
+    /// safety net, rather than a test that hangs.
+    fn stop(jobs: &Arc<Jobs>) {
+        let (stopped, said) = channel();
+        let jobs = Arc::clone(jobs);
+        std::thread::spawn(move || {
+            jobs.stop();
+            drop(jobs);
+            let _ = stopped.send(());
+        });
+        said.recv_timeout(SAFETY)
+            .expect("the service stops within the safety net");
+    }
+
     fn names(events: &Receiver<JobEvent>, id: JobId) -> Vec<&'static str> {
         let name = |e: &JobEvent| match e {
             JobEvent::Queued { .. } => "queued",
@@ -798,28 +830,28 @@ mod tests {
     #[test]
     fn a_wait_for_a_job_ends_at_its_cancel_at_once_or_at_its_timeout_on_the_clock() {
         let (clock, _scratch, jobs) = manual();
+        let jobs = Arc::new(jobs);
         let job = jobs
             .submit(spec("scan", LockUse::OptOut), sleeps())
             .unwrap();
         assert!(clock.wait_for_waiters(1, SAFETY));
         let cancel = Cancel::new();
-        std::thread::scope(|s| {
-            let waits = s.spawn(|| jobs.wait(job.id, NEVER, &cancel));
-            assert!(clock.wait_for_waiters(2, SAFETY));
-            cancel.cancel();
-            let refused = waits.join().unwrap().unwrap_err();
-            assert_eq!(refused.kind(), ErrorKind::Cancelled);
-            let waits = s.spawn(|| jobs.wait(job.id, Duration::from_secs(2), &Cancel::new()));
-            assert!(clock.wait_for_waiters(2, SAFETY));
-            assert!(clock.advance(Duration::from_millis(1_999)).is_empty());
-            clock.advance(Duration::from_millis(1));
-            let refused = waits.join().unwrap().unwrap_err();
-            assert_eq!(refused.kind(), ErrorKind::Timeout);
-            assert!(
-                refused.message().ends_with("was still running after 2s"),
-                "{refused}"
-            );
-        });
+        let waits = waiting(&jobs, job.id, NEVER, &cancel);
+        assert!(clock.wait_for_waiters(2, SAFETY));
+        cancel.cancel();
+        let refused = waits.recv_timeout(SAFETY).expect("woken by its cancel");
+        assert_eq!(refused.unwrap_err().kind(), ErrorKind::Cancelled);
+        let waits = waiting(&jobs, job.id, Duration::from_secs(2), &Cancel::new());
+        assert!(clock.wait_for_waiters(2, SAFETY));
+        assert!(clock.advance(Duration::from_millis(1_999)).is_empty());
+        clock.advance(Duration::from_millis(1));
+        let refused = waits.recv_timeout(SAFETY).expect("woken at its timeout");
+        let refused = refused.unwrap_err();
+        assert_eq!(refused.kind(), ErrorKind::Timeout);
+        assert!(
+            refused.message().ends_with("was still running after 2s"),
+            "{refused}"
+        );
         assert_eq!(jobs.get(job.id).unwrap().state, JobState::Running);
     }
 
@@ -848,6 +880,7 @@ mod tests {
     #[test]
     fn stopping_cancels_every_job_for_shutdown_writes_each_and_refuses_new_ones() {
         let (clock, _scratch, jobs) = manual();
+        let jobs = Arc::new(jobs);
         let other = reader(&jobs);
         let running = jobs
             .submit(spec("scan", LockUse::Exclusive), sleeps())
@@ -864,7 +897,7 @@ mod tests {
             .submit(spec("stitch", LockUse::OptOut), sleeps())
             .unwrap();
         assert!(clock.wait_for_waiters(3, SAFETY), "the stitch sleeps");
-        jobs.stop();
+        stop(&jobs);
         for (id, started) in [(running.id, true), (queued.id, false), (beside.id, true)] {
             let job = jobs.get(id).unwrap();
             assert_eq!(job.state, JobState::Cancelled, "{:?}", job.error);
