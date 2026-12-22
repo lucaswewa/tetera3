@@ -57,12 +57,8 @@ type Schema<A extends Api, Name extends string> = Name extends keyof A['schemas'
 type Reserved =
   'things' | 'thing_descriptions' | 'action_invocations' | 'blob' | 'docs' | 'redoc' | 'directory'
 
-/** The Thing whose description is at `K`, `{root}/{thing}/`. */
-type ThingAt<K> = K extends `${typeof API_ROOT}${infer T}/`
-  ? T
-  : K extends `/${infer T}/`
-    ? T
-    : never
+/** The Thing whose description is at `K`, `/api/v1/{thing}/`. */
+type ThingAt<K> = K extends `${typeof API_ROOT}${infer T}/` ? T : never
 
 /** The Things of `A`: each path that is a description's. */
 export type ThingName<A extends Api = Generated> = Exclude<
