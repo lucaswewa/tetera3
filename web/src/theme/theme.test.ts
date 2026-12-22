@@ -1,7 +1,7 @@
 import { createPinia, setActivePinia } from 'pinia'
 import { beforeEach, describe, expect, it } from 'vitest'
-import { nextTick } from 'vue'
 import page from '../../index.html?raw'
+import { until } from '../ui/testing'
 import { useLook } from './store'
 import { ACCENTS, applyLook, DEFAULT_LOOK, LOOK_KEY, readLook, THEMES } from './theme'
 
@@ -77,15 +77,15 @@ describe('the look store', () => {
     expect([look.theme, look.accent, look.scheme]).toEqual(['dark', 'harbor', 'dark'])
     look.theme = 'light'
     look.accent = 'mantis'
-    await nextTick()
-    expect(readLook(localStorage.getItem(LOOK_KEY) ?? undefined)).toEqual({
-      theme: 'light',
-      accent: 'mantis',
+    await until(() => {
+      expect(readLook(localStorage.getItem(LOOK_KEY) ?? undefined)).toEqual({
+        theme: 'light',
+        accent: 'mantis',
+      })
+      expect({ ...document.documentElement.dataset }).toEqual({ theme: 'light', accent: 'mantis' })
     })
-    expect({ ...document.documentElement.dataset }).toEqual({ theme: 'light', accent: 'mantis' })
     look.theme = 'system'
-    await nextTick()
-    expect(document.documentElement.dataset.theme).toBeUndefined()
+    await until(() => expect(document.documentElement.dataset.theme).toBeUndefined())
     expect(look.scheme).toBe(matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light')
   })
 })

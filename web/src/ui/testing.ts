@@ -1,6 +1,7 @@
 // Mounting a component in a unit test (ADR-0007), with Vue's own `createApp` on happy-dom, in
 // place of @vue/test-utils, whose tree carried advisories. What it emits is recorded, and a
 // `v-model` is kept, so a test reads it back as a page would.
+import { vi } from 'vitest'
 import { createApp, defineComponent, h, nextTick, reactive, type Component, type Slots } from 'vue'
 
 /** A component mounted in the document. */
@@ -66,7 +67,26 @@ export function mount(
   }
 }
 
-/** Vue's and the DOM's work done: twice, for what a first update starts. */
+/**
+ * How long `until` keeps trying, in milliseconds: the bound of a failure, never what a test waits.
+ * Under Vitest's own 5 s for a test, so that the failure said is the check's, not a timeout.
+ */
+const BOUND = 2_000
+
+/**
+ * `check` passed: tried at once, then every few milliseconds until it returns without throwing, and
+ * what it returns is given back. Still throwing after the bound, its last failure is thrown, so the
+ * test says what never came. For what should appear or change, however many turns it takes; to
+ * hold that something stays as it was, act, then `settle`.
+ */
+export function until<T>(check: () => T): Promise<T> {
+  return vi.waitFor(check, { timeout: BOUND, interval: 5 })
+}
+
+/**
+ * Vue's and the DOM's work done, twice, for what a first update starts. Only to hold that
+ * something stays absent or as it was: what should come is waited for with `until`.
+ */
 export async function settle(): Promise<void> {
   await nextTick()
   await new Promise((resolve) => setTimeout(resolve, 0))
