@@ -1686,6 +1686,11 @@ dependencies = [
 [[package]]
 name = "tetera-imaging"
 version = "0.1.0"
+dependencies = [
+ "proptest",
+ "rayon",
+ "tetera-core",
+]
 
 [[package]]
 name = "tetera-job-api"
