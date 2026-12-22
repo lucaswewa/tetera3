@@ -151,6 +151,9 @@ paths = [
 ]
 
 # M1: The virtual microscope (docs/phases/m1.md). Each phase's ADR is its own, as in M0.
+#
+# Each app phase's end-to-end tests are in web/e2e, in the folder named as its source's: the
+# orchestrator added them on 2026-12-22, as no row had one.
 
 # The kickoff runs alone, before wave 1, so its skeletons may take each crate's whole folder,
 # as P0.01's did. `docs/phases/m1.md` is for the sizes and any split only (the orchestrator's
@@ -232,17 +235,25 @@ paths = ["crates/tetera-api-core/", "docs/adr/0021-*"]
 
 # Not `generated/`, whose one file in git is P1.00's `.gitignore`: what `npm run gen` writes
 # there is never committed (plan §4.5). The patterns have no exclusion, so the row says so.
+# The dev server's and the end-to-end tests' configurations are P0.03's, and P1.10 adds the
+# service to them: the orchestrator's word, 2026-12-22.
 [phases."P1.10"]
 title = "The app's client"
-paths = ["web/src/api/", "docs/adr/0022-*"]
+paths = [
+    "web/src/api/",
+    "web/e2e/api/",
+    "web/vite.config.ts",
+    "web/playwright.config.ts",
+    "docs/adr/0022-*",
+]
 
 [phases."P1.11"]
 title = "The app's shell"
-paths = ["web/src/app/", "web/src/views/"]
+paths = ["web/src/app/", "web/src/views/", "web/e2e/app/"]
 
 [phases."P1.12"]
 title = "Server-described panels in the app"
-paths = ["web/src/server-ui/"]
+paths = ["web/src/server-ui/", "web/e2e/server-ui/"]
 
 [phases."P1.16"]
 title = "The Rust client and the test kit"
@@ -270,7 +281,11 @@ paths = ["crates/tetera-api-data/"]
 
 [phases."P1.20"]
 title = "The View tab"
-paths = ["web/src/features/live-image/", "web/src/views/View.vue"]
+paths = [
+    "web/src/features/live-image/",
+    "web/src/views/View.vue",
+    "web/e2e/features/live-image/",
+]
 
 [phases."P1.14"]
 title = "Stock nodes, on the CPU and the GPU"
@@ -288,13 +303,19 @@ paths = [
     "web/src/features/status/",
     "web/src/views/Logging.vue",
     "web/src/views/About.vue",
+    "web/e2e/features/logging/",
+    "web/e2e/features/about/",
+    "web/e2e/features/status/",
 ]
 
+# Each crate's Cargo.toml too, for its tetera-compute line (P1.02's notes).
 [phases."P1.22"]
 title = "The simulator on the GPU"
 paths = [
     "crates/tetera-sim-sample/src/gpu/",
+    "crates/tetera-sim-sample/Cargo.toml",
     "crates/tetera-sim-camera/src/gpu/",
+    "crates/tetera-sim-camera/Cargo.toml",
     "crates/tetera-compute/src/kernels/sim/",
     "docs/adr/0016-*",
 ]
@@ -305,11 +326,19 @@ paths = ["crates/tetera-api-sim/"]
 
 [phases."P1.26"]
 title = "The Control tab"
-paths = ["web/src/features/control/", "web/src/views/Control.vue"]
+paths = [
+    "web/src/features/control/",
+    "web/src/views/Control.vue",
+    "web/e2e/features/control/",
+]
 
 [phases."P1.27"]
 title = "The Gallery tab"
-paths = ["web/src/features/gallery/", "web/src/views/Gallery.vue"]
+paths = [
+    "web/src/features/gallery/",
+    "web/src/views/Gallery.vue",
+    "web/e2e/features/gallery/",
+]
 
 [phases."P1.29"]
 title = "Sample extensions"
@@ -325,7 +354,11 @@ paths = ["crates/tetera-wf-capture/"]
 
 [phases."P1.28"]
 title = "The Settings tab"
-paths = ["web/src/features/settings/", "web/src/views/Settings.vue"]
+paths = [
+    "web/src/features/settings/",
+    "web/src/views/Settings.vue",
+    "web/e2e/features/settings/",
+]
 
 [phases."P1.30"]
 title = "Checkpoint A"
