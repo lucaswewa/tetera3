@@ -1,0 +1,4 @@
+# grblHAL's simulator, which the owner builds with grblHAL's Web Builder and unpacks here.
+/sim/
+# The build, and the folders the simulators run in.
+/target/
