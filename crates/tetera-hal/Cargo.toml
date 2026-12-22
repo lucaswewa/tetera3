@@ -7,7 +7,16 @@ rust-version.workspace = true
 repository.workspace = true
 publish.workspace = true
 
+# Declared for both HAL phases at once (P0.08 the camera, P0.08b the rest), so that neither
+# edits this file while the other runs. A phase that needs another says so to the orchestrator.
 [dependencies]
+schemars.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tetera-core.workspace = true
+
+[dev-dependencies]
+proptest.workspace = true
 
 [lints]
 workspace = true

@@ -69,8 +69,38 @@ title = "The doctor"
 paths = ["xtask/src/doctor/"]
 
 [phases."P0.08"]
-title = "The HAL"
-paths = ["crates/tetera-hal/", "docs/hal-walkthrough.md", "docs/adr/0008-*"]
+title = "The HAL: the camera"
+paths = [
+    "crates/tetera-hal/src/camera.rs",
+    "crates/tetera-hal/src/contract/camera.rs",
+    "crates/tetera-hal/src/fake/camera.rs",
+    "crates/tetera-hal/examples/camera*",
+    "crates/tetera-hal/tests/camera*",
+    "docs/hal-walkthrough/camera.md",
+    "docs/adr/0008-*",
+]
+
+[phases."P0.08b"]
+title = "The HAL: the stage, illumination and objective"
+paths = [
+    "crates/tetera-hal/src/stage.rs",
+    "crates/tetera-hal/src/illumination.rs",
+    "crates/tetera-hal/src/objective.rs",
+    "crates/tetera-hal/src/contract/stage.rs",
+    "crates/tetera-hal/src/contract/illumination.rs",
+    "crates/tetera-hal/src/contract/objective.rs",
+    "crates/tetera-hal/src/fake/stage.rs",
+    "crates/tetera-hal/src/fake/illumination.rs",
+    "crates/tetera-hal/src/fake/objective.rs",
+    "crates/tetera-hal/examples/stage*",
+    "crates/tetera-hal/examples/illumination*",
+    "crates/tetera-hal/examples/objective*",
+    "crates/tetera-hal/tests/stage*",
+    "crates/tetera-hal/tests/illumination*",
+    "crates/tetera-hal/tests/objective*",
+    "docs/hal-walkthrough/stage.md",
+    "docs/adr/0024-*",
+]
 
 [phases."P0.09"]
 title = "Nodes, ports and recipes"
@@ -104,6 +134,8 @@ paths = [
     "crates/tetera-workflow-api/",
     "crates/tetera-ext-api/",
     "docs/adr/0008-*",
+    "docs/adr/0024-*",
+    "docs/hal-walkthrough/",
     "docs/hardware/README.md",
     "docs/notes/README.md",
     "docs/adr/README.md",

@@ -14,7 +14,7 @@ Tetera is microscope instrument software: a Rust service on Windows with a Vue a
 
 You were started for one phase, on its branch, in a worktree of your own (plan §7.1).
 
-1. **Find your phase** from your branch's name: `p/0.08-hal` is P0.08.
+1. **Find your phase** from your branch's name: `p/0.08-hal` is P0.08. If the app named it `claude/…`, rename it first, `git branch -m p/<id>-<name>`, and check that `cargo xtask owners` names your phase.
 2. **Read its spec** in `docs/phases/m<N>.md`, and its row in `docs/phases/owners.toml`.
 3. **Change only those paths,** plus your notes, `docs/notes/<id>.md`, and `Cargo.lock`. When you need something outside them, write it in your notes for the orchestrator instead of editing it. `gate pr` refuses a branch that strays.
 4. **Use only what the spec's Uses row names.** The interfaces of finished phases are in `crates/`; read their rustdoc.
@@ -58,6 +58,7 @@ Each gate writes `target/gates/<time>-<gate>/summary.md`; paste it into the pull
 
 - A new crate version must be **at least two weeks old**, checked against crates.io's release date (`https://crates.io/api/v1/crates/<name>/<version>`), for every crate it adds to `Cargo.lock`. Pin an older one with `cargo update -p <name> --precise <version>` if needed.
 - Its licence must be in `deny.toml`'s list. Anything else, and any ignored advisory, goes to the owner first.
+- **npm packages** follow the same two rules. Resolve them with `npm install --before=<date two weeks ago>`, and check every package in the lock against the registry's `time`. Their licences come in two tiers (ADR-0007): what ships follows `deny.toml`'s list, with 0BSD and MIT-0 read as public domain; the tools may also be MPL-2.0, unmodified, BlueOak-1.0.0 or Python-2.0.
 - **A new kind of dependency goes to the owner first.**
 - The milestone's dependencies are in the root `Cargo.toml`, put there at its kickoff. A phase that needs another adds it to its own crate's `Cargo.toml` and says so in its notes; the next kickoff moves it.
 
@@ -83,3 +84,4 @@ Spec-first phases open with **The behaviour**, in our own words.
 - One phase, one branch, `p/<id>-short-name`; the pull request's title is `P1.13: <title>`.
 - Commit messages say what changed and why, in plain words.
 - Pull requests go through `gh`. Their description: what the phase delivers, how it was tested, the gate's summary, and the notes' path.
+- **History is linear.** Before merging, the orchestrator rebases each branch onto `origin/main` and reruns `gate pr`, then merges with `gh pr merge --rebase`: no merge commits. A wave's pull requests go in one at a time.

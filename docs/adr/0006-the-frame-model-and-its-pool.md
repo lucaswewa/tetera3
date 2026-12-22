@@ -1,6 +1,6 @@
 # ADR-0006: The frame model and its pool
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2026-12-21
 - **Phase:** P0.02
 
