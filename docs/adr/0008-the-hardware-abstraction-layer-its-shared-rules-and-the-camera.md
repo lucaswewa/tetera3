@@ -4,6 +4,7 @@
 - **Date:** 2026-12-21
 - **Phase:** P0.08
 - **Amended:** 2026-12-21, after M0's wave 2. Rules 2, 3, 7 and 8 take in how P0.08b applied them ([ADR-0024](0024-the-stage-illumination-and-objective-in-the-hal.md#how-this-half-applies-adr-0008)), as the orchestrator agreed while both halves were written
+- **Amended:** 2026-12-22, by P0.14. Rule 3's `Problem` is one type for every kind; rule 7's suites take their safety net; and the camera takes in what P0.05's two SDKs and TUCam showed ([What P0.14 changed](#what-p014-changed))
 
 ## Context
 
@@ -35,7 +36,7 @@ Tetera's HAL (its P1.09a and P1.09b, its ADR-0013) is the start, ported. Here it
 3. **One check for a configuration.**
    - `XCapabilities::check(&config)` is the only check, and every implementation calls it before it applies anything.
    - It names every problem, each as `<setting>: <why>`, joined by `; `, in an `InvalidArgument` error.
-   - `XCapabilities::problems(&config)` gives the same problems as a list of `Problem { setting, message }`, so that the app can mark each field.
+   - `XCapabilities::problems(&config)` gives the same problems as a list of `Problem { setting, message }`, so that the app can mark each field. `Problem` is the shared `problem::Problem`, one type for every kind of device, and `problem::refuse` makes the error from a list.
    - The setting is named by its path in the configuration: a field, such as `exposure` or the backlash's `x`, or a place in a list, such as `positions[1].numerical_aperture`. A command's own check names its argument instead, such as the stage's `speed` or a flash's `duration`.
 4. **Events.**
    - Each device gives its events through `subscribe() -> Receiver<E>`, from the shared `event::Events`. A subscriber that has gone is dropped.
@@ -50,9 +51,10 @@ Tetera's HAL (its P1.09a and P1.09b, its ADR-0013) is the start, ported. Here it
    - All of a fake's time comes from its clock. It paces its work with `Clock::wait_until` and a `Cancel` that its stop, or its drop, cancels.
    - So a test on a `ManualClock` drives it step by step, and asserts no wall-clock time.
 7. **Contract suites.**
-   - A suite is a public `all(make: &dyn Fn() -> Box<dyn X>)`, plus its named checks. Each check is a `pub fn name(device: &dyn X)` that panics with what went wrong.
+   - A suite is a public `all(make: &dyn Fn() -> Box<dyn X>, net: Duration)`, plus its named checks. Each check is a `pub fn name(device: &dyn X)` that panics with what went wrong; a check that waits takes the net too, `pub fn name(device: &dyn X, net: Duration)`.
    - **A suite runs on the device's own time.** It holds only the device, so it can't advance a clock. In tests, the suites run on fakes built with a `SystemClock`. Each fake's own tests drive it with a `ManualClock`, deterministically.
-   - **No check sleeps a fixed time.** A positive check waits for its condition with a safety net of `WAIT` (10 s), and fails past it. It waits either through the device's own `wait(timeout, cancel)`, or on a channel's `recv_timeout(WAIT)`, or by polling the condition on a `SystemClock`. It never calls `Instant::now`.
+   - **No check sleeps a fixed time.** A positive check waits for its condition with the safety net it is given, `net`, and fails past it. It waits either through the device's own `wait(net, cancel)`, or on a channel's `recv_timeout(net)`, or by polling the condition on a `SystemClock`. It never calls `Instant::now`.
+   - **The net is the caller's.** `contract::WAIT`, 10 s, is the net for a device that keeps its rules. A device whose work takes longer, such as a real stage homing, is given more. A device flawed on purpose is given less, where its check fails by waiting, so that its test fails in half a second, not in ten. The net is a safety net, not a measure: no check asserts how long anything took.
    - **A negative check, that nothing more happens, is made at a point the trait promises, never over a span of time:**
      - the camera's: once `stop` has returned, nothing more is delivered, and the sink is released;
      - the stage's, the light's and the turret's (ADR-0024): once any `wait` has returned the device's state, the events up to it have been sent, a fresh reading equals it, and nothing says the device moves after the event that says it stopped, until a call starts more work. `halt` and `stop_jog` only start the stage stopping. A refused call, or halting a still stage, sends no event.
@@ -66,16 +68,20 @@ Tetera's HAL (its P1.09a and P1.09b, its ADR-0013) is the start, ported. Here it
 ### The camera
 
 - **What a camera can do** is `CameraCapabilities`:
-  - its modes, each with its size, its `ModeField` (`Full`, `Binned` or `Cropped`), its pixel formats with their fastest rate, and its pixel's size;
-  - the binnings beyond the modes;
+  - its modes, each with its size, its `ModeField` (`Full`, `Binned` or `Cropped`), its pixel formats, and its pixel's size. Each format, a `ModeFormat`, has its fastest rate and the exposures it takes;
+  - the binnings beyond the modes, and how they make a pixel of its sites, `BinningMode` `Sum` or `Average`: one way at least if it bins, none if it doesn't;
   - the ROI's steps (`RoiSteps`: the corner's step, the size's step and the least size);
-  - the exposure, gain, white balance and frame rate, each a `Stepped`, which is a `Span` and an optional step;
+  - the gain, if it has one, the white balance and the frame rate, each a `Stepped`, which is a `Span` and an optional step, as each format's exposures are;
   - the automatic settings it offers (`Off`, `Once`, `Continuous`);
-  - its triggers.
+  - its triggers;
+  - where its frames' times come from, `Stamps` `Camera` or `Arrival`.
 
-  A pixel format is core's `PixelFormat`, which carries the bit depth and the Bayer pattern. The gain and the white balance are factors, as `FrameMeta`'s gain is.
+  A pixel format is core's `PixelFormat`, which carries the bit depth and the Bayer pattern. It is the format that reaches the sink: a driver unpacks a packed format, such as GenICam's `Mono12p`, and offers RGB where a camera gives both RGB and BGR. The gain and the white balance are factors, as `FrameMeta`'s gain is.
+- **Exposures hang on the mode and the format.** A sensor read out in rows, as TUCam's is, exposes in steps of a row's time, from one row's time, and its mode and bit depth set that time. So each `ModeFormat` has its own `exposure_ms`, and the check and the rounding use the configuration's.
+- **A gain is a factor, or there is none.** A camera whose gain is in units of its own, with no factor known for each, has `gain: None` and gives its gain as a vendor feature until its factors are measured. A camera without a gain is configured with `gain: None`, and its frames' gain is 1.
+- **The binning's mode** counts only while a configuration bins: `CameraConfig::binning_mode` is then one of the camera's.
 - **Rounding is the HAL's.** `CameraCapabilities::rounded` puts the exposure, gain, white balance and frame rate each on its nearest step within its range. Every camera applies a configuration rounded so, and reads back what it applied: what `config()` gives is what the frames were taken with. An exposure's range is compared as durations, to the nanosecond, so that an end such as TUCam's 0.0184 ms holds exactly.
-- **Live changes.** While streaming, `configure` may change the exposure, gain, white balance, frame rate and automatic settings. These are what `CameraConfig::same_stream` leaves out. A change of mode, format, binning, ROI or trigger is `Busy`.
+- **Live changes.** While streaming, `configure` may change the exposure, gain, white balance, frame rate and automatic settings. These are what `CameraConfig::same_stream` leaves out. A change of mode, format, binning, the binning's mode while binned, ROI or trigger is `Busy`.
 - **Streaming.**
   - `start(sink)` streams frames from the camera's own `FramePool` into a `FrameSink`. A sink is any `Fn(Frame)`, and it must not block.
   - A sink that keeps its frames empties the pool, and the camera drops frames with `NoBuffer`.
@@ -90,19 +96,30 @@ Tetera's HAL (its P1.09a and P1.09b, its ADR-0013) is the start, ported. Here it
 - **Its events** are `CameraEvent`: `Configured`, `Settled`, `FeatureSet`, `Started`, `Dropped` (with a count and a `DropReason`), `Stopped`, `Disconnected`, `Reconnected` and `Error`.
 - **A frame's metadata** is core's `FrameMeta`:
   - its `roi` is the frame's region in the sensor's sites, which `CameraCapabilities::sensor_region` gives: a binned mode scales the ROI by its binning, and a cropped mode shifts it by its region;
-  - `seq` counts every frame the camera numbered, so a gap is `dropped_before` on the next frame.
+  - `seq` counts every frame the camera numbered, so a gap is `dropped_before` on the next frame;
+  - its times are always on the HAL's clock. A camera that stamps its frames in ticks of its own, at a rate the driver knows, has `Stamps::Camera`: the driver maps the ticks to the clock once, at the start, and keeps the camera's spacing. One that stamps nothing, or stamps every frame 0, has `Stamps::Arrival`: the driver takes when each frame came, less the frame's time.
+
+### What P0.14 changed
+
+P0.14 checked the camera's half against P0.05's spikes on pylon's emulator and Vimba X's simulator, and against TUCam as Tetera measured it ([the walk-through](../hal-walkthrough/camera.md#checked-against)). Before it:
+
+- the exposure's range was the camera's, `CameraCapabilities::exposure_ms`. TUCam's least exposure and its step are a row's time, which its mode and bit depth set, so the range moved into each `ModeFormat`;
+- the gain was a `Stepped` every camera had. Vimba X's simulated cameras have none, and TUCam's steps have no known factor, so it is an `Option`, and a configuration's gain an `Option<f64>`;
+- binning had no mode. pylon offers `Sum` and `Average`, which differ fourfold at 2 × 2, so `BinningMode` was added to both;
+- nothing said where a frame's times came from. pylon's emulator stamps every frame 0, and Vimba X's simulator in ticks of a rate no feature gives, so `Stamps` was added;
+- the camera's `Problem` and the stage's were two types of one shape. They are `problem::Problem` now.
+
+What needed no change: packed formats, which a driver unpacks; BGR and YCbCr, which a driver leaves out, offering RGB; `max_fps`, which a driver reads where its SDK gives it (Vimba X's `AcquisitionFrameRate`'s most, per format) or works out; and pylon's numbers written as text in forms of its own, which the driver reads with PylonC's typed calls.
 
 ## Consequences
 
-- **The fake passes the suite** at 30 and 1,000 frames a second, on the system's clock. Its own behaviour is tested frame by frame on a `ManualClock`. The simulator (P1.13) and each driver (M2) run the same suite in their own tests.
+- **The fake passes the suite** at 30 and 1,000 frames a second, on the system's clock, and so do fakes shaped as pylon's emulator, two of Vimba X's simulated cameras and the MIChrome 20, built with `FakeCamera::with_capabilities` (`tests/camera_shapes.rs`): the suite asks nothing of a camera that it lacks. The fake's own behaviour is tested frame by frame on a `ManualClock`. The simulator (P1.13) and each driver (M2) run the same suite in their own tests.
 - **Every driver rounds as the HAL does,** and sets the step it chose. It doesn't leave the rounding to the SDK, so that `config()` and the frames agree even where the SDK rounds otherwise, such as TUCam's gain, which is cut to the step below.
 - **Disconnection needs a watchdog** in every driver, since TUCam says nothing when it is unplugged ([the walk-through](../hal-walkthrough/camera.md)).
-- **The walk-through's gaps are P0.14's** to fold in:
-  - TUCam's gain has no known factor;
-  - TUCam has no automatic run `Once`;
-  - a hardware trigger isn't modelled;
-  - pylon's and Vimba X's names are to be checked against P0.05's tables.
-- **`Problem` stays in `camera.rs`,** as the orchestrator decided on 2026-12-21. The stage's half gives its devices a problem type of the same shape, so that neither half depends on the other while both are written. P0.14 merges the two into one shared type. `Stepped` is the camera's too, until P0.14 shows whether the stage wants it.
+- **TUCam's gain is a vendor feature** until each of its 240 steps' factors is measured on a flat field, on the camera: P0.04's, or M2's. Then the driver offers the factors as the HAL's gain, and the feature goes.
+- **What waits for the camera:** TUCam's columns of the walk-through are Tetera's measurements, not this phase's. P0.04, once the MIChrome 20 is attached, checks them, and what it finds reaches the HAL at P2.00 under plan §7.5.
+- **A hardware trigger, chunk data, sequencers and user sets** stay vendor features, or nothing, until a later ADR models them.
+- **`Stepped` stays the camera's.** The stage's ranges are `Span`s, and its resolution a tolerance; the light's level is a `Span`. Nothing else wants a step.
 
 ## Alternatives considered
 
@@ -110,4 +127,7 @@ Tetera's HAL (its P1.09a and P1.09b, its ADR-0013) is the start, ported. Here it
 - **`wait(timeout)` without a `Cancel`,** as Tetera's was. Rejected: a job's cancel must end a wait at once, not at its timeout.
 - **Vendor features as text,** as microscope's were. Rejected for the HAL: the app needs each feature's type and range to draw its panel. Text stays inside `GenicamSdk`, where the SDKs want it.
 - **An `External` trigger,** as Tetera had. Left out: none of the three cameras is wired to one. It is a vendor feature until a later ADR adds it.
-- **A gain in each camera's own units.** Kept a factor, for now, as `FrameMeta`'s is, so that one gain means one thing across cameras. TUCam's conversion is P0.14's question.
+- **A gain in each camera's own units,** with its capabilities saying which (the walk-through's gap 4). Rejected by P0.14: one gain should mean one thing across cameras, as `FrameMeta`'s does, and a frame's gain would mean nothing without its camera. A camera whose factors aren't known has no HAL gain, and its gain is a vendor feature meanwhile.
+- **An exposure range for each mode and the camera's,** whichever is narrower. Rejected: TUCam's step changes with the bit depth too, so the range is the format's.
+- **A camera's tick rate in its capabilities,** so the frame's time could be worked out above the driver. Rejected: `FrameMeta`'s times are already on the HAL's clock, and only the driver can map ticks to it. `Stamps` says how good the times are.
+- **A suite's net as a constant,** `WAIT`, as before P0.14. Rejected: a flawed device's test waited out 10 s where its check failed by waiting, three times in the job service's suite alone, and a real device may need longer.
