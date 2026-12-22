@@ -1,0 +1,46 @@
+{
+  "$schema": "../recipe.schema.json",
+  "name": "preview",
+  "summary": "A raw frame to a viewport-sized picture and its JPEG: demosaic, resize, levels, then encode.",
+  "inputs": {
+    "raw": { "kind": "raw" }
+  },
+  "nodes": [
+    {
+      "id": "rgb",
+      "node": "tetera.demosaic",
+      "version": "^1.0",
+      "parameters": { "method": "bilinear" },
+      "inputs": { "raw": "raw" }
+    },
+    {
+      "id": "small",
+      "node": "tetera.resize",
+      "parameters": { "width": 1280, "height": 960 },
+      "inputs": { "image": "rgb.image" }
+    },
+    {
+      "id": "display",
+      "node": "tetera.display",
+      "parameters": {
+        "levels": [
+          { "black": 0, "white": 4095 },
+          { "black": 0, "white": 4095 },
+          { "black": 0, "white": 4095 }
+        ],
+        "curve": "srgb"
+      },
+      "inputs": { "image": "small.image" }
+    },
+    {
+      "id": "jpeg",
+      "node": "tetera.jpeg",
+      "parameters": { "quality": 80 },
+      "inputs": { "image": "display.image" }
+    }
+  ],
+  "outputs": {
+    "picture": "display.image",
+    "jpeg": "jpeg.jpeg"
+  }
+}
