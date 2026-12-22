@@ -1,0 +1,18 @@
+[package]
+name = "tetera-acquire"
+description = "The frame bus, the previews and the capture buffer (P1.15)."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+tetera-core.workspace = true
+tetera-hal.workspace = true
+tetera-pipeline.workspace = true
+tetera-workflow-api.workspace = true
+
+[lints]
+workspace = true

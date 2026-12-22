@@ -1,0 +1,24 @@
+[package]
+name = "tetera-compute"
+description = "Compute backends: the CPU and CUDA, device buffers, kernels and their CPU twins (P1.03)."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+tetera-core.workspace = true
+
+# One of the crates allowed unsafe code (xtask/layers.toml), for CUDA's driver: it denies it
+# everywhere else, with `#[allow(unsafe_code)]` and a `// SAFETY:` comment where it is needed.
+# The rest are the workspace's lints.
+[lints.rust]
+unsafe_code = "deny"
+missing_docs = "warn"
+
+[lints.clippy]
+all = { level = "warn", priority = -1 }
+undocumented_unsafe_blocks = "warn"
+dbg_macro = "warn"

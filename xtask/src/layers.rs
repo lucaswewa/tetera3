@@ -5,6 +5,10 @@
 //! are exempt, as tests may use anything. The same check keeps restricted dependencies such
 //! as teta-wot to the crates allowed them, makes every crate take the workspace's lints
 //! unless it may write unsafe code, and names each crate's folder after it.
+//!
+//! A crate under `extensions/`, in `extensions/<group>/<crate>`, is an extension, and
+//! depends on `tetera-ext-api` alone, which re-exports what it needs (ADR-0013, ADR-0015).
+//! Its dev-dependencies are exempt here too.
 
 use crate::{Findings, glob, workspace};
 use serde::Deserialize;
@@ -12,6 +16,9 @@ use std::collections::BTreeMap;
 use std::path::Path;
 
 const TABLE: &str = "xtask/layers.toml";
+
+/// The one crate an extension depends on.
+const EXTENSION_API: &str = "tetera-ext-api";
 
 const LAYERS: [&str; 7] = [
     "core",
@@ -161,6 +168,9 @@ pub fn check(manifests: &[Manifest], table: &Table) -> Vec<String> {
                 m.dir, m.name
             ));
         }
+        if let Some(inside) = m.dir.strip_prefix("extensions/") {
+            problems.extend(extension(m, inside));
+        }
         if !m.workspace_lints && !table.unsafe_code.contains(&m.name) {
             problems.push(format!(
                 "{}: `{}` must take the workspace's lints, with `[lints] workspace = true`; \
@@ -216,6 +226,27 @@ pub fn check(manifests: &[Manifest], table: &Table) -> Vec<String> {
     problems
 }
 
+/// The problems of `m`, an extension in `extensions/<inside>`: its folder is
+/// `<group>/<crate>`, and it depends on `tetera-ext-api` alone.
+fn extension(m: &Manifest, inside: &str) -> Vec<String> {
+    let mut problems = Vec::new();
+    match inside.split_once('/') {
+        Some((_, folder)) if folder == m.name => {}
+        _ => problems.push(format!(
+            "{}: the crate is `{}`; an extension's folder is `extensions/<group>/{}`",
+            m.dir, m.name, m.name
+        )),
+    }
+    for dep in m.deps.iter().filter(|d| !d.dev && d.name != EXTENSION_API) {
+        problems.push(format!(
+            "{}: `{}` depends on `{}`, but an extension depends on `{EXTENSION_API}` alone, \
+             which re-exports the contracts, serde, serde_json, schemars and semver",
+            m.dir, m.name, dep.name
+        ));
+    }
+    problems
+}
+
 fn describe(layer: usize) -> String {
     format!("L{layer}, {}", LAYERS.get(layer).copied().unwrap_or("?"))
 }
@@ -248,6 +279,7 @@ tetera-hal = 1
 tetera-job-api = 1
 tetera-ext-api = 1
 tetera-compute = 2
+ext-invert = 3
 tetera-api-core = 4
 
 [allow]
@@ -271,6 +303,13 @@ teta-wot = ["tetera-api-*"]
 
     fn problems(manifests: &[Manifest]) -> Vec<String> {
         check(manifests, &table())
+    }
+
+    /// An extension in `extensions/samples/<name>`, as `member` makes a crate.
+    fn extension_member(name: &str, sections: &str) -> Manifest {
+        let text =
+            format!("[package]\nname = \"{name}\"\n\n{sections}\n\n[lints]\nworkspace = true\n");
+        parse_manifest(&format!("extensions/samples/{name}"), &text).unwrap()
     }
 
     #[test]
@@ -378,6 +417,47 @@ teta-wot = ["tetera-api-*"]
     }
 
     #[test]
+    fn an_extension_depends_on_the_extension_api_alone() {
+        let good = extension_member(
+            "ext-invert",
+            "[dependencies]\ntetera-ext-api.workspace = true\n\n\
+             [dev-dependencies]\ntetera-core.workspace = true\nproptest = \"1\"",
+        );
+        assert_eq!(problems(&[good]), Vec::<String>::new());
+        let bad = extension_member(
+            "ext-invert",
+            "[dependencies]\ntetera-ext-api.workspace = true\ntetera-core.workspace = true\n\
+             serde = \"1\"\n\n[build-dependencies]\ncc = \"1\"",
+        );
+        let found = problems(&[bad]);
+        assert_eq!(found.len(), 3, "{found:#?}");
+        for dep in ["tetera-core", "serde", "cc"] {
+            let said = format!(
+                "`ext-invert` depends on `{dep}`, but an extension depends on `tetera-ext-api` alone"
+            );
+            assert!(found.iter().any(|p| p.contains(&said)), "{dep}: {found:#?}");
+        }
+    }
+
+    #[test]
+    fn an_extensions_folder_is_in_a_group_and_named_after_it() {
+        let text = "[package]\nname = \"ext-invert\"\n\n[dependencies]\n\
+                    tetera-ext-api.workspace = true\n\n[lints]\nworkspace = true\n";
+        let good = parse_manifest("extensions/samples/ext-invert", text).unwrap();
+        assert_eq!(problems(&[good]), Vec::<String>::new());
+        for dir in [
+            "extensions/ext-invert",
+            "extensions/samples/invert",
+            "extensions/samples/more/ext-invert",
+        ] {
+            let found = problems(&[parse_manifest(dir, text).unwrap()]);
+            assert_eq!(found.len(), 1, "{dir}: {found:#?}");
+            let said = "an extension's folder is `extensions/<group>/ext-invert`";
+            assert!(found[0].contains(said), "{dir}: {found:#?}");
+        }
+    }
+
+    #[test]
     fn the_table_is_checked_too() {
         let bad = Table::parse(
             "unsafe-code = [\"tetera-gone\"]\n[crates]\na = 0\nb = 1\nc = 9\n[allow]\na = [\"b\", \"z\"]\n",
@@ -393,5 +473,7 @@ teta-wot = ["tetera-api-*"]
         assert_eq!(real.validate(), Vec::<String>::new());
         assert_eq!(real.crates.get("tetera-core"), Some(&0));
         assert_eq!(real.crates.get("tetera-server"), Some(&5));
+        assert_eq!(real.crates.get("ext-invert"), Some(&3));
+        assert_eq!(real.crates.get("ext-spiral-scan"), Some(&3));
     }
 }

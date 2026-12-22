@@ -1,0 +1,454 @@
+//! The assembly (ADR-0015): every crate's entry point, called in order, once, at start.
+//!
+//! 1. A [`Registrar`], with every built-in extension installed: the device providers, the
+//!    nodes, the workflows, and the samples when the server is built with `samples`. One
+//!    that is refused stops the server.
+//! 2. The settings store, `tetera_api_system::settings`, and the compute backend,
+//!    `tetera_compute::Compute::detect`.
+//! 3. The devices the configuration names, in [`Role::ORDER`], each from its provider with
+//!    its settings from the store. One that can't be made leaves its role empty: it is
+//!    logged as an error, and its [`Slot`] says why.
+//! 4. The job service, `tetera_jobs::open`, and the store, `tetera_store::open`.
+//! 5. The pipeline's engine, `tetera_pipeline::Engine::new`, over the nodes registered,
+//!    and the acquisition, `tetera_acquire::Acquisition::start`, on the camera.
+//! 6. The [`Instrument`] and the [`Host`], with the acquisition, the engine, the backend
+//!    and the [`Logs`] among its services.
+//! 7. Each API crate's `things(&host)`, and a teta-wot server of them all: a Thing's name
+//!    that two crates give is refused, naming both.
+
+use crate::API_TITLE;
+use crate::config::{self, Config, Folders};
+use crate::logging::TracingLog;
+use std::collections::BTreeMap;
+use std::sync::Arc;
+use teta_wot::server::{HttpOptions, ThingServer};
+use tetera_acquire::Acquisition;
+use tetera_api_core::{Backend, Host, Slot, ThingSet};
+use tetera_api_system::Logs;
+use tetera_compute::Compute;
+use tetera_ext_api::core::{Clock, Error, Result};
+use tetera_ext_api::devices::Setup;
+use tetera_ext_api::semver::Version;
+use tetera_ext_api::ui::SettingsStore;
+use tetera_ext_api::workflow::{Device, Devices, Instrument, Role};
+use tetera_ext_api::{About, Registrar, extension};
+use tetera_pipeline::Engine;
+
+/// A crate's entry point: what it registers.
+pub type Register = fn(&mut Registrar) -> Result<()>;
+
+/// An extension built into the server: who it is, and its entry point.
+#[derive(Debug, Clone, Copy)]
+pub struct Builtin {
+    /// Its ID, in reverse DNS: `tetera.sim-camera`.
+    pub id: &'static str,
+    /// Its name, for people.
+    pub name: &'static str,
+    /// Its crate's `register`.
+    pub register: Register,
+}
+
+/// The extensions built into the server, in the order they are installed: the device
+/// providers, the nodes and the workflows; then the samples, if it is built with them.
+pub fn builtins() -> Vec<Builtin> {
+    let first_party = [
+        Builtin {
+            id: "tetera.sim-stage",
+            name: "The simulated stage",
+            register: tetera_sim_stage::register,
+        },
+        Builtin {
+            id: "tetera.sim-camera",
+            name: "The simulated camera",
+            register: tetera_sim_camera::register,
+        },
+        Builtin {
+            id: "tetera.nodes-stock",
+            name: "The stock nodes",
+            register: tetera_nodes_stock::register,
+        },
+        Builtin {
+            id: "tetera.wf-capture",
+            name: "The capture workflow",
+            register: tetera_wf_capture::register,
+        },
+    ];
+    let mut builtins = first_party.to_vec();
+    builtins.extend(samples());
+    builtins
+}
+
+/// The sample extensions (P1.29), with the feature `samples`.
+#[cfg(feature = "samples")]
+fn samples() -> Vec<Builtin> {
+    vec![
+        Builtin {
+            id: "org.tetera.samples.invert",
+            name: "Invert, a sample node",
+            register: ext_invert::register,
+        },
+        Builtin {
+            id: "org.tetera.samples.spiral-scan",
+            name: "Spiral scan, a sample workflow",
+            register: ext_spiral_scan::register,
+        },
+    ]
+}
+
+/// The sample extensions: none, without the feature `samples`.
+#[cfg(not(feature = "samples"))]
+fn samples() -> Vec<Builtin> {
+    Vec::new()
+}
+
+/// The server's version, which its built-in extensions take as theirs.
+pub fn version() -> Version {
+    Version::parse(env!("CARGO_PKG_VERSION")).expect("the workspace's version is semver")
+}
+
+/// A registrar with `builtins` installed, in order: the first refused is the error, which
+/// names it.
+pub fn registrar(builtins: &[Builtin]) -> Result<Registrar> {
+    let mut registrar = Registrar::new();
+    for builtin in builtins {
+        let about = About::new(builtin.id, builtin.name, version());
+        registrar.install(&extension::from_fn(about, builtin.register))?;
+    }
+    Ok(registrar)
+}
+
+/// The devices `kinds` names, made in [`Role::ORDER`] by the providers `registrar` holds,
+/// each with its settings from `settings` and its time from `clock`: the devices made, and
+/// what came of each role named. A device that can't be made leaves its role empty, logged
+/// as an error.
+pub fn devices(
+    registrar: &Registrar,
+    kinds: &config::Devices,
+    settings: &dyn SettingsStore,
+    clock: &Arc<dyn Clock>,
+) -> (Devices, Vec<Slot>) {
+    let mut made = Devices::new();
+    let mut slots = Vec::new();
+    for (role, kind) in kinds.named() {
+        match device(registrar, role, kind, settings, clock, &made) {
+            Ok(device) => {
+                tracing::info!(%role, kind, "the device was made");
+                made.fit(device);
+                slots.push(Slot::made(role, kind));
+            }
+            Err(e) => {
+                tracing::error!(%role, kind, error = %e, "the device wasn't made: its role is empty");
+                slots.push(Slot::missing(role, kind, e.to_string()));
+            }
+        }
+    }
+    (made, slots)
+}
+
+/// The device of `kind`, for `role`, made after `made`.
+fn device(
+    registrar: &Registrar,
+    role: Role,
+    kind: &str,
+    settings: &dyn SettingsStore,
+    clock: &Arc<dyn Clock>,
+    made: &Devices,
+) -> Result<Device> {
+    let registered = (registrar.devices().get(kind))
+        .ok_or_else(|| Error::not_found(format!("no device `{kind}` is registered")))?;
+    let descriptor = registered.item.descriptor();
+    if descriptor.role != role {
+        return Err(Error::invalid_argument(format!(
+            "`{kind}` is a {}, not a {role}",
+            descriptor.role
+        )));
+    }
+    let values = (registered.item.settings()).read(settings, &descriptor.owner()?)?;
+    let setup = Setup {
+        clock: clock.clone(),
+        settings: values,
+        devices: made,
+    };
+    registrar.devices().create(kind, &setup)
+}
+
+/// The host of the instrument `config` describes, its files in `folders`, its time from
+/// `clock`, with `logs` among its services.
+pub fn host(
+    config: &Config,
+    folders: &Folders,
+    clock: Arc<dyn Clock>,
+    logs: Arc<Logs>,
+) -> Result<Host> {
+    std::fs::create_dir_all(&folders.root).map_err(|e| {
+        Error::internal(format!(
+            "the data root {} can't be made: {e}",
+            folders.root.display()
+        ))
+    })?;
+    let registrar = registrar(&builtins())?;
+    tracing::info!(
+        extensions = registrar.extensions().len(),
+        devices = registrar.devices().len(),
+        nodes = registrar.nodes().len(),
+        workflows = registrar.workflows().len(),
+        "the extensions were installed"
+    );
+    let settings = tetera_api_system::settings(&folders.settings)?;
+    let compute = Arc::new(Compute::detect(&folders.kernels)?);
+    tracing::info!(backend = %compute.kind(), why = compute.why(), "the compute backend");
+    let (made, slots) = devices(&registrar, &config.devices, &*settings, &clock);
+    let jobs = tetera_jobs::open(&folders.jobs, clock.clone())?;
+    let store = tetera_store::open(&folders.datasets, clock.clone())?;
+    let engine = Arc::new(Engine::new(registrar.nodes().clone(), compute.clone()));
+    let camera = made.camera().ok().cloned();
+    let acquisition = Arc::new(Acquisition::start(camera, engine.clone(), clock.clone())?);
+    let workflows = Arc::new(registrar.workflows().clone());
+    let mut instrument =
+        Instrument::new(store, settings, workflows, Arc::new(TracingLog)).with_devices(made);
+    if let Some(frames) = acquisition.frames() {
+        instrument = instrument.with_frames(frames);
+    }
+    let backend = Backend::new(compute.kind().to_string(), compute.why());
+    let mut host = Host::builder(Arc::new(registrar), instrument, jobs, clock)
+        .data_root(&folders.root)
+        .backend(backend)
+        .service(acquisition)
+        .service(engine)
+        .service(compute)
+        .service(logs);
+    for slot in slots {
+        host = host.slot(slot);
+    }
+    Ok(host.build())
+}
+
+/// Each API crate's Things for `host`, by crate, in the order they are served.
+pub fn things(host: &Host) -> Vec<(&'static str, ThingSet)> {
+    vec![
+        ("tetera-api-core", tetera_api_core::things(host)),
+        ("tetera-api-devices", tetera_api_devices::things(host)),
+        ("tetera-api-media", tetera_api_media::things(host)),
+        ("tetera-api-data", tetera_api_data::things(host)),
+        ("tetera-api-system", tetera_api_system::things(host)),
+        ("tetera-api-sim", tetera_api_sim::things(host)),
+    ]
+}
+
+/// The HTTP options the server is built with, which its OpenAPI document is made with too.
+pub fn http_options() -> HttpOptions {
+    HttpOptions {
+        api_title: API_TITLE.to_owned(),
+        api_version: env!("CARGO_PKG_VERSION").to_owned(),
+        ..HttpOptions::default()
+    }
+}
+
+/// A teta-wot server of `sets`, each a crate's: a Thing's name that two crates give is
+/// refused, naming both.
+pub fn server(sets: Vec<(&'static str, ThingSet)>) -> Result<ThingServer> {
+    let mut given: BTreeMap<String, &str> = BTreeMap::new();
+    for (by, set) in &sets {
+        for name in set.names() {
+            if let Some(first) = given.insert(name.to_owned(), by) {
+                return Err(Error::internal(format!(
+                    "the Thing `{name}` is given by both {first} and {by}"
+                )));
+            }
+        }
+    }
+    let options = http_options();
+    let mut builder = ThingServer::builder().api_info(options.api_title, options.api_version);
+    for (_, set) in sets {
+        builder = set.add_to(builder);
+    }
+    (builder.build()).map_err(|e| Error::internal(format!("the server won't build: {e}")))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use tetera_ext_api::core::ManualClock;
+    use tetera_ext_api::data::DatasetKind;
+    use tetera_ext_api::devices::{DeviceDescriptor, DeviceProvider};
+    use tetera_ext_api::hal::fake::stage::{FakeStage, Pace};
+    use tetera_ext_api::serde_json::json;
+    use tetera_ext_api::ui::{MemorySettings, Settings, SettingsSchema};
+
+    #[test]
+    fn every_builtin_installs_and_their_ids_are_distinct() {
+        let builtins = builtins();
+        let registrar = registrar(&builtins).unwrap();
+        let ids: Vec<_> = (registrar.extensions().iter())
+            .map(|a| a.id.clone())
+            .collect();
+        let named: Vec<_> = builtins.iter().map(|b| b.id.to_owned()).collect();
+        assert_eq!(ids, named);
+        assert_eq!(
+            &named[..4],
+            [
+                "tetera.sim-stage",
+                "tetera.sim-camera",
+                "tetera.nodes-stock",
+                "tetera.wf-capture"
+            ]
+        );
+        assert_eq!(named.len(), if cfg!(feature = "samples") { 6 } else { 4 });
+    }
+
+    #[test]
+    fn a_builtin_refused_stops_the_assembly_naming_it() {
+        fn twice(r: &mut Registrar) -> Result<()> {
+            let card = tetera_ext_api::data::CardType::standard(DatasetKind::Capture);
+            r.card_type(card)
+        }
+        let both = [
+            Builtin {
+                id: "tetera.first",
+                name: "First",
+                register: twice,
+            },
+            Builtin {
+                id: "tetera.second",
+                name: "Second",
+                register: twice,
+            },
+        ];
+        let e = registrar(&both).unwrap_err();
+        assert!(e.message().contains("`tetera.second` is refused"), "{e}");
+    }
+
+    /// A provider of fake stages, as `sim-stage` will be, that counts what it makes.
+    struct Stages {
+        descriptor: DeviceDescriptor,
+        settings: Settings,
+        made: AtomicUsize,
+    }
+
+    impl Stages {
+        fn new(kind: &str, role: Role) -> Arc<Self> {
+            let schema = SettingsSchema::new(1, json!({"type": "object"}), json!({})).unwrap();
+            Arc::new(Self {
+                descriptor: DeviceDescriptor::new(kind, role, "Fake", schema.clone())
+                    .blurb("A device for the assembly's tests."),
+                settings: Settings::new(schema),
+                made: AtomicUsize::new(0),
+            })
+        }
+    }
+
+    impl DeviceProvider for Stages {
+        fn descriptor(&self) -> &DeviceDescriptor {
+            &self.descriptor
+        }
+
+        fn settings(&self) -> &Settings {
+            &self.settings
+        }
+
+        fn create(&self, setup: &Setup) -> Result<Device> {
+            self.made.fetch_add(1, Ordering::SeqCst);
+            let stage = FakeStage::new(setup.clock.clone(), Pace::Timed);
+            Ok(Device::Stage(Arc::new(stage)))
+        }
+    }
+
+    /// A registrar with `stages` installed, as an extension of its own.
+    fn with(stages: &Arc<Stages>) -> Registrar {
+        let mut registrar = Registrar::new();
+        let provider = stages.clone();
+        let about = About::new("org.example.stages", "Stages", Version::new(0, 1, 0));
+        let extension = extension::from_fn(about, move |r| r.device(provider.clone()));
+        registrar.install(&extension).unwrap();
+        registrar
+    }
+
+    #[test]
+    fn the_devices_named_are_made_and_the_rest_left_empty_saying_why() {
+        let stage = Stages::new("fake-stage", Role::Stage);
+        let registrar = with(&stage);
+        let kinds = config::Devices {
+            stage: Some("fake-stage".to_owned()),
+            camera: Some("sim-camera".to_owned()),
+            ..config::Devices::default()
+        };
+        let clock: Arc<dyn Clock> = Arc::new(ManualClock::default());
+        let (made, slots) = devices(&registrar, &kinds, &MemorySettings::new(), &clock);
+        assert_eq!(made.roles(), [Role::Stage]);
+        assert_eq!(stage.made.load(Ordering::SeqCst), 1);
+        assert_eq!(
+            slots,
+            [
+                Slot::made(Role::Stage, "fake-stage"),
+                Slot::missing(
+                    Role::Camera,
+                    "sim-camera",
+                    "no device `sim-camera` is registered"
+                ),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_device_named_for_another_role_is_refused_and_not_made() {
+        let stage = Stages::new("fake-stage", Role::Stage);
+        let registrar = with(&stage);
+        let kinds = config::Devices {
+            camera: Some("fake-stage".to_owned()),
+            ..config::Devices::default()
+        };
+        let clock: Arc<dyn Clock> = Arc::new(ManualClock::default());
+        let (made, slots) = devices(&registrar, &kinds, &MemorySettings::new(), &clock);
+        assert!(made.roles().is_empty());
+        assert_eq!(stage.made.load(Ordering::SeqCst), 0);
+        assert_eq!(
+            slots[0].missing.as_deref(),
+            Some("`fake-stage` is a stage, not a camera")
+        );
+    }
+
+    #[test]
+    fn a_device_whose_settings_wont_read_is_left_out() {
+        let stage = Stages::new("fake-stage", Role::Stage);
+        let registrar = with(&stage);
+        let settings = MemorySettings::new();
+        let owner = stage.descriptor.owner().unwrap();
+        // Kept at a version the provider has no migration from.
+        let stored = tetera_ext_api::ui::Stored::new(9, json!({})).unwrap();
+        settings.save(&owner, stored).unwrap();
+        let kinds = config::Devices {
+            stage: Some("fake-stage".to_owned()),
+            ..config::Devices::default()
+        };
+        let clock: Arc<dyn Clock> = Arc::new(ManualClock::default());
+        let (made, slots) = devices(&registrar, &kinds, &settings, &clock);
+        assert!(made.roles().is_empty());
+        assert_eq!(stage.made.load(Ordering::SeqCst), 0);
+        assert!(!slots[0].is_made(), "{slots:?}");
+    }
+
+    #[test]
+    fn a_things_name_two_crates_give_is_refused_naming_both() {
+        #[derive(teta_wot::Thing)]
+        struct Probe {
+            #[property(default = 1)]
+            level: teta_wot::Prop<i64>,
+        }
+        let sets = vec![
+            (
+                "tetera-api-devices",
+                ThingSet::new().thing("camera", Probe::default()),
+            ),
+            (
+                "tetera-api-sim",
+                ThingSet::new().thing("camera", Probe::default()),
+            ),
+        ];
+        let e = server(sets).unwrap_err();
+        assert_eq!(
+            e.message(),
+            "the Thing `camera` is given by both tetera-api-devices and tetera-api-sim"
+        );
+    }
+}

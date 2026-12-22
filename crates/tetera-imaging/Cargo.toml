@@ -1,0 +1,12 @@
+[package]
+name = "tetera-imaging"
+description = "Imaging algorithms, the CPU's reference of each: demosaicing, binning, the display transform, statistics (P1.04)."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true

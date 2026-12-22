@@ -149,3 +149,186 @@ paths = [
     "docs/adr/README.md",
     "docs/demos/checkpoint-0.md",
 ]
+
+# M1: The virtual microscope (docs/phases/m1.md). Each phase's ADR is its own, as in M0.
+
+# The kickoff runs alone, before wave 1, so its skeletons may take each crate's whole folder,
+# as P0.01's did. `docs/phases/m1.md` is for the sizes and any split only (the orchestrator's
+# word, 2026-12-22).
+[phases."P1.00"]
+title = "Kickoff: skeletons, entry points and the assembly"
+paths = [
+    "crates/tetera-sim-stage/",
+    "crates/tetera-sim-sample/",
+    "crates/tetera-sim-camera/",
+    "crates/tetera-compute/",
+    "crates/tetera-imaging/",
+    "crates/tetera-jpeg/",
+    "crates/tetera-jobs/",
+    "crates/tetera-store/",
+    "crates/tetera-pipeline/",
+    "crates/tetera-acquire/",
+    "crates/tetera-nodes-stock/",
+    "crates/tetera-wf-capture/",
+    "crates/tetera-api-core/",
+    "crates/tetera-api-devices/",
+    "crates/tetera-api-media/",
+    "crates/tetera-api-data/",
+    "crates/tetera-api-system/",
+    "crates/tetera-api-sim/",
+    "crates/tetera-client/",
+    "crates/tetera-testkit/",
+    "extensions/samples/",
+    "crates/tetera-server/",
+    "configs/",
+    "docs/phases/owners.toml",
+    "docs/phases/m1.md",
+    "Cargo.toml",
+    "xtask/layers.toml",
+    "xtask/src/layers.rs",
+    "xtask/src/gate/mod.rs",
+    "web/package.json",
+    "web/src/api/generated/.gitignore",
+    "docs/adr/0015-*",
+]
+
+[phases."P1.01"]
+title = "The simulated stage"
+paths = ["crates/tetera-sim-stage/", "docs/adr/0016-*"]
+
+# ADR-0016 is P1.01's, in the same wave: what P1.02 adds to it goes in its notes, for P1.13
+# or the orchestrator to write in.
+[phases."P1.02"]
+title = "Simulated specimens, on the CPU"
+paths = ["crates/tetera-sim-sample/"]
+
+[phases."P1.03"]
+title = "Compute backends: the CPU and CUDA"
+paths = ["crates/tetera-compute/", "docs/adr/0017-*"]
+
+[phases."P1.04"]
+title = "Imaging algorithms"
+paths = ["crates/tetera-imaging/"]
+
+[phases."P1.05"]
+title = "JPEG encoding"
+paths = ["crates/tetera-jpeg/", "docs/adr/0018-*"]
+
+[phases."P1.06"]
+title = "The job service"
+paths = ["crates/tetera-jobs/"]
+
+[phases."P1.07"]
+title = "The dataset store"
+paths = ["crates/tetera-store/", "docs/adr/0019-*"]
+
+[phases."P1.09"]
+title = "API core: conventions, errors and generated Things"
+paths = ["crates/tetera-api-core/", "docs/adr/0021-*"]
+
+# Not `generated/`, whose one file in git is P1.00's `.gitignore`: what `npm run gen` writes
+# there is never committed (plan §4.5). The patterns have no exclusion, so the row says so.
+[phases."P1.10"]
+title = "The app's client"
+paths = ["web/src/api/", "docs/adr/0022-*"]
+
+[phases."P1.11"]
+title = "The app's shell"
+paths = ["web/src/app/", "web/src/views/"]
+
+[phases."P1.12"]
+title = "Server-described panels in the app"
+paths = ["web/src/server-ui/"]
+
+[phases."P1.16"]
+title = "The Rust client and the test kit"
+paths = ["crates/tetera-client/", "crates/tetera-testkit/"]
+
+[phases."P1.08"]
+title = "The pipeline engine"
+paths = ["crates/tetera-pipeline/", "docs/adr/0020-*"]
+
+[phases."P1.13"]
+title = "The simulated camera, on the CPU"
+paths = ["crates/tetera-sim-camera/", "docs/adr/0016-*"]
+
+[phases."P1.17"]
+title = "Device Things"
+paths = ["crates/tetera-api-devices/"]
+
+[phases."P1.18"]
+title = "System Things"
+paths = ["crates/tetera-api-system/"]
+
+[phases."P1.19"]
+title = "Gallery and dataset Things"
+paths = ["crates/tetera-api-data/"]
+
+[phases."P1.20"]
+title = "The View tab"
+paths = ["web/src/features/live-image/", "web/src/views/View.vue"]
+
+[phases."P1.14"]
+title = "Stock nodes, on the CPU and the GPU"
+paths = ["crates/tetera-nodes-stock/", "crates/tetera-compute/src/kernels/stock/"]
+
+[phases."P1.15"]
+title = "The frame bus, preview and the capture buffer"
+paths = ["crates/tetera-acquire/", "docs/adr/0023-*"]
+
+[phases."P1.21"]
+title = "Logging, About and the status indicator"
+paths = [
+    "web/src/features/logging/",
+    "web/src/features/about/",
+    "web/src/features/status/",
+    "web/src/views/Logging.vue",
+    "web/src/views/About.vue",
+]
+
+[phases."P1.22"]
+title = "The simulator on the GPU"
+paths = [
+    "crates/tetera-sim-sample/src/gpu/",
+    "crates/tetera-sim-camera/src/gpu/",
+    "crates/tetera-compute/src/kernels/sim/",
+    "docs/adr/0016-*",
+]
+
+[phases."P1.25"]
+title = "The simulation Thing"
+paths = ["crates/tetera-api-sim/"]
+
+[phases."P1.26"]
+title = "The Control tab"
+paths = ["web/src/features/control/", "web/src/views/Control.vue"]
+
+[phases."P1.27"]
+title = "The Gallery tab"
+paths = ["web/src/features/gallery/", "web/src/views/Gallery.vue"]
+
+[phases."P1.29"]
+title = "Sample extensions"
+paths = ["extensions/samples/"]
+
+[phases."P1.23"]
+title = "Media Things: streams and frames"
+paths = ["crates/tetera-api-media/"]
+
+[phases."P1.24"]
+title = "The capture workflow"
+paths = ["crates/tetera-wf-capture/"]
+
+[phases."P1.28"]
+title = "The Settings tab"
+paths = ["web/src/features/settings/", "web/src/views/Settings.vue"]
+
+[phases."P1.30"]
+title = "Checkpoint A"
+paths = [
+    "configs/",
+    "web/e2e/checkpoint-a/",
+    "docs/notes/README.md",
+    "docs/adr/README.md",
+    "docs/demos/checkpoint-a.md",
+]

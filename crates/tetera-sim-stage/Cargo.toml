@@ -1,0 +1,15 @@
+[package]
+name = "tetera-sim-stage"
+description = "The simulated stage: a Stage on the clock, with backlash, travel limits and faults (P1.01)."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+tetera-ext-api.workspace = true
+
+[lints]
+workspace = true

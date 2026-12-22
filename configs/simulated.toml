@@ -1,0 +1,19 @@
+# The simulated instrument: the simulated stage, and the simulated camera imaging a
+# specimen through it (plan §4.3). Run it with
+#
+#   cargo run -p tetera-server -- --config configs/simulated.toml
+#
+# and open http://127.0.0.1:5000/docs. Every key the server reads is in
+# crates/tetera-server/src/config.rs, with its default; a key it doesn't know is refused.
+# The devices' own settings are kept in the settings store, not here.
+
+[server]
+# On 127.0.0.1 alone in M1 (plan Q4). 5001 to 5009 are for runs beside the service's.
+port = 5000
+
+[log]
+filter = "info"
+
+[devices]
+stage = "sim-stage"
+camera = "sim-camera"

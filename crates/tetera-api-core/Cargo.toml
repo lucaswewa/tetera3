@@ -1,0 +1,19 @@
+[package]
+name = "tetera-api-core"
+description = "The API's core: the Host every API crate is given, ThingSet, conventions, errors and the workflow Things (P1.00, P1.09)."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+teta-wot.workspace = true
+tetera-core.workspace = true
+tetera-ext-api.workspace = true
+tetera-job-api.workspace = true
+tetera-workflow-api.workspace = true
+
+[lints]
+workspace = true

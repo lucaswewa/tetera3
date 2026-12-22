@@ -1,0 +1,15 @@
+[package]
+name = "tetera-sim-camera"
+description = "The simulated camera: the specimen under the stage, through optics, light and a Bayer sensor (P1.13, P1.22)."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+tetera-ext-api.workspace = true
+
+[lints]
+workspace = true

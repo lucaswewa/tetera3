@@ -143,9 +143,35 @@ fn pr<'a>(root: &'a Path, options: &Options) -> Vec<Step<'a>> {
             Outcome::Skipped("no app yet: P0.03 adds its steps".to_string())
         }));
     } else {
+        // The app's types come from the server's OpenAPI document, which its checks read
+        // (P1.00, ADR-0015).
+        steps.push(Step::new("the app's generated types", move || {
+            generate_types(&root.join("web"))
+        }));
         steps.extend(app);
     }
     steps
+}
+
+/// Runs `npm run gen` in the app's folder, `web`: the server writes its OpenAPI document,
+/// and the app's types are made from it, in `web/src/api/generated`.
+fn generate_types(web: &Path) -> Outcome {
+    if !web.join("node_modules").is_dir() {
+        return Outcome::Failed("web/node_modules is missing: run `npm ci` in web/".to_string());
+    }
+    // On Windows npm is a batch file, which `Command` finds only by its full name.
+    let npm = if cfg!(windows) { "npm.cmd" } else { "npm" };
+    match Command::new(npm)
+        .args(["run", "gen"])
+        .current_dir(web)
+        .status()
+    {
+        Ok(status) if status.success() => Outcome::Passed(String::new()),
+        Ok(status) => Outcome::Failed(format!("`npm run gen` ended with {status}")),
+        Err(error) => Outcome::Failed(format!(
+            "couldn't run npm: {error}; install Node 24 or later, with npm"
+        )),
+    }
 }
 
 /// Which crates' tests a change calls for.
@@ -180,6 +206,16 @@ fn test_scope(files: &[String], exists: impl Fn(&str) -> bool) -> Scope {
             if exists(&format!("crates/{folder}")) {
                 packages.insert(folder.to_string());
             }
+        } else if let Some((group, folder)) = extension_folder(file) {
+            // So is an extension's, in `extensions/<group>/<crate>`.
+            if exists(&format!("extensions/{group}/{folder}")) {
+                packages.insert(folder.to_string());
+            }
+        } else if file.starts_with("configs/") {
+            // The server's tests read the configurations.
+            if exists("crates/tetera-server") {
+                packages.insert("tetera-server".to_string());
+            }
         } else if file.starts_with("xtask/") {
             packages.insert("xtask".to_string());
         }
@@ -189,6 +225,14 @@ fn test_scope(files: &[String], exists: impl Fn(&str) -> bool) -> Scope {
     } else {
         Scope::Packages(packages.into_iter().collect())
     }
+}
+
+/// The group and folder of the extension `file` is in, if it is in one:
+/// `extensions/<group>/<folder>/...`.
+fn extension_folder(file: &str) -> Option<(&str, &str)> {
+    let (group, rest) = file.strip_prefix("extensions/")?.split_once('/')?;
+    let (folder, _) = rest.split_once('/')?;
+    Some((group, folder))
 }
 
 fn cargo() -> String {
@@ -330,6 +374,49 @@ mod tests {
         assert_eq!(
             test_scope(&files(&["docs/plan.md", "CLAUDE.md"]), |_| true),
             Scope::Nothing
+        );
+    }
+
+    #[test]
+    fn a_changed_extension_is_tested_by_its_folder() {
+        let changed = files(&[
+            "extensions/samples/ext-invert/src/lib.rs",
+            "extensions/samples/ext-invert/Cargo.toml",
+            "extensions/samples/ext-spiral-scan/tests/scan.rs",
+            "extensions/README.md",
+            "extensions/samples/README.md",
+        ]);
+        assert_eq!(
+            test_scope(&changed, |_| true),
+            Scope::Packages(strings(&["ext-invert", "ext-spiral-scan"]))
+        );
+        let gone = files(&["extensions/samples/ext-gone/src/lib.rs"]);
+        assert_eq!(test_scope(&gone, |_| false), Scope::Nothing);
+    }
+
+    #[test]
+    fn a_changed_configuration_tests_the_server() {
+        let changed = files(&["configs/simulated.toml"]);
+        assert_eq!(
+            test_scope(&changed, |_| true),
+            Scope::Packages(strings(&["tetera-server"]))
+        );
+        assert_eq!(test_scope(&changed, |_| false), Scope::Nothing);
+    }
+
+    #[test]
+    fn the_apps_types_are_made_before_its_checks_and_say_what_to_run_first() {
+        let root = crate::workspace::root();
+        let names: Vec<String> = pr(&root, &Options::parse(&[]).unwrap())
+            .into_iter()
+            .map(|s| s.name)
+            .collect();
+        let made = names.iter().position(|n| n == "the app's generated types");
+        let lint = names.iter().position(|n| n == "the app's lint");
+        assert!(made.is_some() && made < lint, "{names:#?}");
+        assert_eq!(
+            generate_types(Path::new("no-such-folder")),
+            Outcome::Failed("web/node_modules is missing: run `npm ci` in web/".to_string())
         );
     }
 

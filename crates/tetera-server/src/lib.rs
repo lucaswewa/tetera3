@@ -1,0 +1,329 @@
+//! Tetera's server, L5 (plan §4.1, ADR-0015): the binary that serves the instrument over
+//! HTTP, on this PC alone in M1 (plan Q4).
+//!
+//! It reads its configuration ([`config`]), with the command line's port over it; starts
+//! logging to standard error and to a file in the data root ([`logging`]); assembles the
+//! instrument from every crate's entry point ([`assembly`]); and serves each API crate's
+//! Things through teta-wot, with their OpenAPI document at `/openapi.json` and its pages at
+//! `/docs`, until it is asked to stop, when it stops gracefully. Once it serves, it prints
+//! `tetera-server: listening on http://<address>` on its standard output, so whoever asked
+//! for port 0 can read where it is.
+//!
+//! With `--emit-api <FILE>` it writes the OpenAPI document instead, and exits without
+//! serving: the app's types are made from it (`npm run gen` in `web/`).
+//!
+//! Exit codes: 0 when it stopped as asked; 1 when it failed; 2 when the command line or the
+//! configuration won't do.
+
+pub mod assembly;
+pub mod config;
+pub mod logging;
+
+use clap::Parser;
+use config::{Config, Folders};
+use std::future::Future;
+use std::io::Write;
+use std::net::{Ipv4Addr, SocketAddr};
+use std::path::{Path, PathBuf};
+use std::process::ExitCode;
+use std::sync::Arc;
+use std::task::Poll;
+use tetera_api_system::Logs;
+use tetera_ext_api::core::{Clock, Error, Result, SystemClock};
+use tokio::net::TcpListener;
+
+/// The API's title in its OpenAPI document.
+pub const API_TITLE: &str = "Tetera";
+
+/// What `--emit-api` takes for standard output.
+pub const STDOUT: &str = "-";
+
+/// The command line.
+#[derive(Debug, Clone, Default, Parser)]
+#[command(
+    name = "tetera-server",
+    version,
+    about = "Serves the Tetera instrument over HTTP, on this PC alone."
+)]
+pub struct Cli {
+    /// The configuration file; without one, C:\ProgramData\Tetera\tetera.toml if it is
+    /// there, else the defaults.
+    #[arg(short, long, value_name = "FILE")]
+    pub config: Option<PathBuf>,
+    /// The port to listen on, over the configuration's; 0 for one the system picks.
+    #[arg(short, long)]
+    pub port: Option<u16>,
+    /// Writes the API's OpenAPI document to FILE, `-` for standard output, and exits
+    /// without serving. The instrument is assembled as the configuration says, with a
+    /// data root of its own, removed after.
+    #[arg(long, value_name = "FILE")]
+    pub emit_api: Option<PathBuf>,
+}
+
+impl Cli {
+    /// The configuration it asks for: the file's, with the port over it.
+    pub fn config(&self) -> Result<Config> {
+        let (mut config, _) = Config::find(self.config.as_deref())?;
+        if let Some(port) = self.port {
+            config.server.port = port;
+        }
+        Ok(config)
+    }
+}
+
+/// Runs the server as `cli` asks, until it is asked to stop: its exit code.
+pub fn run(cli: &Cli) -> ExitCode {
+    let config = match cli.config() {
+        Ok(config) => config,
+        Err(e) => {
+            eprintln!("tetera-server: {e}");
+            return ExitCode::from(2);
+        }
+    };
+    if let Some(out) = &cli.emit_api {
+        return emit_api(&config, out);
+    }
+    let clock: Arc<dyn Clock> = Arc::new(SystemClock::new());
+    let folders = config.folders();
+    let logs = match start_logging(&config, &folders, clock.clone()) {
+        Ok(logs) => logs,
+        Err(e) => {
+            eprintln!("tetera-server: {e}");
+            return ExitCode::FAILURE;
+        }
+    };
+    let runtime = match tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+    {
+        Ok(runtime) => runtime,
+        Err(e) => {
+            tracing::error!(error = %e, "the runtime won't start");
+            return ExitCode::FAILURE;
+        }
+    };
+    // Loopback alone in M1 (plan Q4).
+    let address = SocketAddr::from((Ipv4Addr::LOCALHOST, config.server.port));
+    let served = runtime.block_on(async move {
+        let listener = TcpListener::bind(address)
+            .await
+            .map_err(|e| Error::invalid_argument(format!("{address} can't be listened on: {e}")))?;
+        serve(
+            config,
+            clock,
+            logs,
+            listener,
+            teta_wot::server::shutdown_signal(),
+        )
+        .await
+    });
+    match served {
+        Ok(()) => {
+            tracing::info!("stopped");
+            ExitCode::SUCCESS
+        }
+        Err(e) => {
+            tracing::error!(error = %e, "the server stopped on an error");
+            eprintln!("tetera-server: {e}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+/// Starts logging as `config` says, the file in `folders`' logs: the log, as the `logs`
+/// Thing will read it.
+fn start_logging(config: &Config, folders: &Folders, clock: Arc<dyn Clock>) -> Result<Arc<Logs>> {
+    let rust_log = std::env::var("RUST_LOG").ok();
+    let directives = logging::directives(&config.log.filter, rust_log.as_deref());
+    let (path, file) = if config.log.file {
+        let (path, file) = logging::open_file(&folders.logs)?;
+        (Some(path), Some(file))
+    } else {
+        (None, None)
+    };
+    let logs = Arc::new(Logs::new(path));
+    logging::init(&directives, clock, file, logs.layer())?;
+    Ok(logs)
+}
+
+/// Serves the instrument `config` describes on `listener` until `shutdown` completes:
+/// assembled, its Things served, and the listening line printed; then stopped gracefully,
+/// the Things first, then the devices.
+pub async fn serve(
+    config: Config,
+    clock: Arc<dyn Clock>,
+    logs: Arc<Logs>,
+    listener: TcpListener,
+    shutdown: impl Future<Output = ()> + Send + 'static,
+) -> Result<()> {
+    let folders = config.folders();
+    let local = listener
+        .local_addr()
+        .map_err(|e| Error::internal(format!("the listener has no address: {e}")))?;
+    // The devices and files open off the runtime's threads.
+    let assembled = tokio::task::spawn_blocking(move || {
+        let host = assembly::host(&config, &folders, clock, logs)?;
+        let server = assembly::server(assembly::things(&host))?;
+        Ok::<_, Error>((host, server))
+    });
+    let (host, server) = assembled
+        .await
+        .map_err(|e| Error::internal(format!("the assembly failed: {e}")))??;
+    tracing::info!(
+        url = %format!("http://{local}"),
+        data = %host.data_root().display(),
+        backend = %host.backend().name,
+        things = server.runtime().things().count(),
+        "serving"
+    );
+    // The signals' handlers are installed when `shutdown` is first polled: polled once
+    // here, a stop asked for as soon as the listening line is read is heard.
+    let mut shutdown = Box::pin(shutdown);
+    let asked = std::future::poll_fn(|cx| Poll::Ready(shutdown.as_mut().poll(cx).is_ready())).await;
+    if asked {
+        tracing::info!("asked to stop before serving");
+        return Ok(());
+    }
+    // Its port bound, its Things built, its signals heard: a connection made from now
+    // waits to be answered.
+    println!("tetera-server: listening on http://{local}");
+    let served = server
+        .serve_with(listener, shutdown)
+        .await
+        .map_err(|e| Error::internal(format!("the server failed: {e}")));
+    // The Things have stopped: the devices close as the host goes.
+    drop(host);
+    served
+}
+
+/// Writes the OpenAPI document of the instrument `config` describes to `out`, `-` for
+/// standard output: its exit code.
+fn emit_api(config: &Config, out: &Path) -> ExitCode {
+    // Only what goes wrong is logged, to standard error, unless RUST_LOG says otherwise.
+    let rust_log = std::env::var("RUST_LOG").ok();
+    let directives = logging::directives("warn", rust_log.as_deref());
+    let clock: Arc<dyn Clock> = Arc::new(SystemClock::new());
+    if let Err(e) = logging::init(&directives, clock, None, None) {
+        eprintln!("tetera-server: {e}");
+        return ExitCode::FAILURE;
+    }
+    let written = openapi(config).and_then(|document| write(out, &document));
+    match written {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(e) => {
+            eprintln!("tetera-server: the OpenAPI document: {e}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+/// `text` written to `out`, `-` for standard output, its folder made if it isn't there.
+fn write(out: &Path, text: &str) -> Result<()> {
+    let failed =
+        |e: std::io::Error| Error::internal(format!("{} won't take it: {e}", out.display()));
+    if out.as_os_str() == STDOUT {
+        let mut stdout = std::io::stdout().lock();
+        return (stdout.write_all(text.as_bytes()))
+            .and_then(|()| stdout.flush())
+            .map_err(failed);
+    }
+    if let Some(folder) = out.parent().filter(|f| !f.as_os_str().is_empty()) {
+        std::fs::create_dir_all(folder).map_err(failed)?;
+    }
+    std::fs::write(out, text).map_err(failed)
+}
+
+/// The OpenAPI document `/openapi.json` serves for the instrument `config` describes, made
+/// without serving, as pretty JSON. The instrument is assembled as for serving, with a data
+/// root of its own in the temporary folder, removed after: so the document is the same each
+/// time, and on every computer. The routes merged in beside the Things aren't in it.
+pub fn openapi(config: &Config) -> Result<String> {
+    let scratch =
+        Scratch::new(std::env::temp_dir().join(format!("tetera-emit-api-{}", std::process::id())))?;
+    let mut config = config.clone();
+    config.data.root = scratch.0.clone();
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .map_err(|e| Error::internal(format!("the runtime won't start: {e}")))?;
+    let _entered = runtime.enter();
+    let clock: Arc<dyn Clock> = Arc::new(SystemClock::new());
+    let host = assembly::host(&config, &config.folders(), clock, Arc::new(Logs::new(None)))?;
+    let server = assembly::server(assembly::things(&host))?;
+    let document = teta_wot::server::openapi(server.runtime(), &assembly::http_options());
+    let text = serde_json::to_string_pretty(&document)
+        .map_err(|e| Error::internal(format!("the document won't write: {e}")))?;
+    drop(server);
+    drop(host);
+    Ok(text + "\n")
+}
+
+/// A folder of its own, made empty, and removed when it drops.
+struct Scratch(PathBuf);
+
+impl Scratch {
+    fn new(path: PathBuf) -> Result<Self> {
+        let _ = std::fs::remove_dir_all(&path);
+        std::fs::create_dir_all(&path)
+            .map_err(|e| Error::internal(format!("{} can't be made: {e}", path.display())))?;
+        Ok(Self(path))
+    }
+}
+
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_command_lines_port_is_read_over_the_configurations() {
+        let cli = Cli::parse_from(["tetera-server", "--port", "5004"]);
+        let named = Cli {
+            config: Some(PathBuf::from(concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/../../configs/simulated.toml"
+            ))),
+            ..cli
+        };
+        let config = named.config().unwrap();
+        assert_eq!(config.server.port, 5004);
+        assert_eq!(config.devices.camera.as_deref(), Some("sim-camera"));
+    }
+
+    #[test]
+    fn the_command_line_takes_its_three_options() {
+        let cli = Cli::parse_from(["tetera-server", "-c", "lab.toml", "--emit-api", "-"]);
+        assert_eq!(cli.config.as_deref(), Some(Path::new("lab.toml")));
+        assert_eq!(cli.emit_api.as_deref(), Some(Path::new(STDOUT)));
+        assert_eq!(cli.port, None);
+        assert!(Cli::try_parse_from(["tetera-server", "--port", "port"]).is_err());
+        assert!(Cli::try_parse_from(["tetera-server", "--address", "0.0.0.0"]).is_err());
+    }
+
+    #[test]
+    fn the_document_is_the_same_each_time_and_leaves_no_folder() {
+        let config = Config::default();
+        let first = openapi(&config).unwrap();
+        let document: serde_json::Value = serde_json::from_str(&first).unwrap();
+        assert_eq!(document["openapi"], "3.1.0");
+        assert_eq!(document["info"]["title"], API_TITLE);
+        assert_eq!(document["info"]["version"], env!("CARGO_PKG_VERSION"));
+        assert_eq!(openapi(&config).unwrap(), first);
+        let scratch = std::env::temp_dir().join(format!("tetera-emit-api-{}", std::process::id()));
+        assert!(!scratch.exists(), "{} was left", scratch.display());
+    }
+
+    #[test]
+    fn the_document_goes_where_it_is_asked_to() {
+        let dir = std::env::temp_dir().join(format!("tetera-write-test-{}", std::process::id()));
+        let out = dir.join("generated").join("openapi.json");
+        write(&out, "{}\n").unwrap();
+        assert_eq!(std::fs::read_to_string(&out).unwrap(), "{}\n");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+}
