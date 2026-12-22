@@ -30,6 +30,16 @@ Tetera's P1.09b had the stage, a catalogue of objectives and a manual light, wit
 - **The turret:** positions, each an objective with its magnification, numerical aperture, working distance and pixel size, selected by name. Whether it turns itself is in its capabilities; a turret turned by hand records what the user says. The objectives are a serde type with a check: whoever reads the instrument's configuration parses the file, and the HAL does no file I/O.
 - **Time is the device's clock's.** The fakes work out where they are from the clock whenever they are read, so a test on a `ManualClock` sees them exactly; a thread for each timed piece of work also ends it on time, so events come without anyone reading. The suites run on the device's own time, as a real device has no other: they wait through its `wait`, or poll for what they wait for, and never sleep for a set time; nothing is watched over a span of time.
 
+### How this half applies ADR-0008
+
+ADR-0008's rules were written while both halves were, and this half reads them so. The orchestrator agreed all five on 2026-12-22, and amends ADR-0008's rules 2, 7 and 8 to match after this wave.
+
+1. **A stage that has gone is no state of its own** (rule 8 says it has a state `Disconnected`). Under rule 2, as for the camera, every call that needs it answers `Hardware`, its `reading` too, while `capabilities` and `backlash` still answer. The events `Disconnected` and `Reconnected`, each with `at`, say when it went and came back, and a `State` event says it is in alarm.
+2. **The promise is wider than rule 7's.** `halt` and `stop_jog` start the stage stopping. Once any `wait` has returned a reading, not only after a halt, its events have been sent, a fresh reading equals it, and nothing says the stage moves after the event that says it stopped. A refused call, or a halt of a still stage, sends no event at all. The light's and the turret's `wait` promise the same.
+3. **A setting is named by its path, or by its argument** (rule 3 names a configuration's field). The backlash's are its fields, `x`, `y` and `z`, and a light state's, `level` and `colour_temperature_k`. The turret's objectives are a list, so a path names them, `positions[1].numerical_aperture`. The checks of a command name its argument: `x` for a target's coordinate, `speed`, `velocity`, a flash's `duration`, and `channel` for one the light doesn't have.
+4. **A channel or an objective the device doesn't have is `NotFound`** (rule 2 doesn't list it), as the camera's `feature(name)` is: a name the device doesn't know, not a value it refuses.
+5. **The light's `wait` gives every channel's state,** a `Vec<LightState>` in the order of its capabilities' channels: the device's state, as rule 1 asks.
+
 ## Consequences
 
 - Every stage driver has the same jog geometry and backlash compensation, and the property tests check them once, for any travel.
