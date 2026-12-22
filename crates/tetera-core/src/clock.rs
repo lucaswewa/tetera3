@@ -333,6 +333,16 @@ impl Clock for ManualClock {
         self.shared.origin.saturating_add(self.now().as_duration())
     }
 
+    /// Both clocks from one reading, so an advance on another thread can't come between
+    /// them, as it could between [`Clock::now`] and [`Clock::utc`].
+    fn stamp(&self) -> Timestamp {
+        let mono = self.now();
+        Timestamp {
+            mono,
+            utc: self.shared.origin.saturating_add(mono.as_duration()),
+        }
+    }
+
     fn wait_until(&self, deadline: MonoTime, cancel: &Cancel) -> Result<MonoTime, Cancelled> {
         let waker = Arc::clone(&self.shared);
         let _wake = cancel.on_cancel(move || {
@@ -409,6 +419,40 @@ mod tests {
         );
         clock.clone().advance_to(ms(120_000));
         assert_eq!(clock.now(), ms(120_000), "a clone is the same clock");
+    }
+
+    /// Stops a loop on another thread when dropped, so when an assertion fails inside a
+    /// thread scope, the loop ends and the test fails instead of hanging.
+    struct StopOnDrop<'a>(&'a AtomicBool);
+
+    impl Drop for StopOnDrop<'_> {
+        fn drop(&mut self) {
+            self.0.store(true, Ordering::Relaxed);
+        }
+    }
+
+    #[test]
+    fn a_manual_stamp_is_one_reading_while_another_thread_advances() {
+        let clock = ManualClock::default();
+        let stop = AtomicBool::new(false);
+        std::thread::scope(|s| {
+            s.spawn(|| {
+                while !stop.load(Ordering::Relaxed) {
+                    clock.advance(Duration::from_nanos(1));
+                }
+            });
+            let _stop = StopOnDrop(&stop);
+            // Until the other thread has advanced 100,000 times: each a chance to come
+            // between the two clocks.
+            while clock.now() < MonoTime(100_000) {
+                let stamp = clock.stamp();
+                assert_eq!(
+                    stamp.utc,
+                    UtcTime::UNIX_EPOCH.saturating_add(stamp.mono.as_duration()),
+                    "{stamp:?}"
+                );
+            }
+        });
     }
 
     #[test]
