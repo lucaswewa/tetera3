@@ -24,11 +24,15 @@ fn the_simulator_greets_describes_itself_and_jogs() {
     p.read_settings().unwrap();
     let refused: Vec<&String> = p.found.iter().filter(|f| f.contains("refused")).collect();
     assert!(refused.is_empty(), "{refused:?}");
+    p.unlock().unwrap();
     let before = p.here().unwrap();
     assert_eq!(before.state, "Idle");
-    p.a.send("$J=G91 G21 X1 F300").unwrap();
-    let end = p.settle(ANSWER * 3, &mut Vec::new()).unwrap();
+    let x = before.pos[0] + p.away;
+    let sent = p.a.send(&format!("$J=G53 G21 X{x:.3} F300")).unwrap();
+    let ok = p.answered(sent).unwrap();
+    assert!(ok.starts_with("ok "), "{ok}");
+    let end = p.arrived(ANSWER * 3, &mut Vec::new()).unwrap();
     assert_eq!(end.state, "Idle");
-    let moved = end.pos[0] - before.pos[0];
+    let moved = (end.pos[0] - before.pos[0]) * p.away;
     assert!((moved - 1.0).abs() < 0.01, "moved {moved} mm");
 }

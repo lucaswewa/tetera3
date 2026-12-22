@@ -77,6 +77,25 @@ fn last(seen: &[(Duration, Report)]) -> Duration {
     seen.last().map_or(Duration::ZERO, |(at, _)| *at)
 }
 
+/// Whether the stage is still again, once a motion's line is answered: a report says Idle
+/// or Alarm, after one has shown it moving. A report asked for just after the answer can
+/// come before the motion starts; five, Idle and unmoved, say it ended unseen or never began.
+#[derive(Default)]
+struct Arrival {
+    moved: bool,
+    seen: usize,
+    from: Option<f64>,
+}
+
+impl Arrival {
+    fn still(&mut self, r: &Report) -> bool {
+        let x = r.pos[0];
+        self.moved |= !r.is("Idle", None) || *self.from.get_or_insert(x) != x;
+        self.seen += 1;
+        r.is("Alarm", None) || (r.is("Idle", None) && (self.moved || self.seen >= 5))
+    }
+}
+
 /// A probe of one simulator, over link `a`.
 pub struct Probe {
     /// What it found, a line each, each also noted in the session.
@@ -87,14 +106,15 @@ pub struct Probe {
     pub settings: Settings,
     /// The port for a second simulator, beside the first.
     pub second_port: u16,
+    /// Which way X moves away from its home switch, by `$23`: -1 or 1. Motions go that way
+    /// first from where the simulator starts, so soft limits, if on, don't refuse them.
+    pub away: f64,
     rec: Arc<Recorder>,
     exe: PathBuf,
     work: PathBuf,
     sim: Sim,
     /// X's settings, grbl's defaults until `$$` is read.
     x: AxisSettings,
-    /// Which way X moves away from its home switch, by `$23`: -1 or 1.
-    away: f64,
 }
 
 impl Probe {
@@ -178,7 +198,38 @@ impl Probe {
         Ok(link.report_by(byte, HELLO)?.map(|r| r.state_text()))
     }
 
-    /// Waits until a report says the stage is still, Idle or in alarm, within `within`.
+    /// Waits for the answer to the line sent at `sent`, `ok` or `error:N`, and shows it with
+    /// how long it took.
+    pub fn answered(&mut self, sent: Duration) -> Step<String> {
+        let done = |l: &Line| matches!(l, Line::Ok | Line::Error(_));
+        let line = self.a.take_until(sent + ANSWER, done).ok_or("no answer")?;
+        let at = self.a.log.last().map_or(sent, |(at, _)| *at);
+        Ok(format!("{} after {}", show(&line), ms(at - sent)))
+    }
+
+    /// Once a motion's line is answered, waits until a report says the stage is still
+    /// again ([`Arrival`]), within `within`.
+    pub fn arrived(&mut self, within: Duration, seen: &mut Seen) -> Step<Report> {
+        let mut arrival = Arrival::default();
+        let r = self.a.until(within, PACE, seen, |r| arrival.still(r))?;
+        Ok(r.ok_or("never still")?)
+    }
+
+    /// If a report says the stage is in alarm, as grblHAL starts with homing needed at
+    /// start, sends `$X`, and gives the state and what came; otherwise None.
+    pub fn unlock(&mut self) -> Step<Option<String>> {
+        let r = self.here()?;
+        if !r.is("Alarm", None) {
+            return Ok(None);
+        }
+        let from = self.a.now();
+        let ok = self.answer("$X")?;
+        let said = self.said(from);
+        Ok(Some(format!("{}: $X {ok}; said {said:?}", r.state_text())))
+    }
+
+    /// Waits until a report says the stage is still, Idle or in alarm, within `within`. Only
+    /// from a state that isn't, such as a hold: after a line, [`Probe::arrived`].
     pub fn settle(&mut self, within: Duration, seen: &mut Seen) -> Step<Report> {
         let still = |r: &Report| r.is("Idle", None) || r.is("Alarm", None);
         Ok(self
@@ -312,13 +363,14 @@ impl Probe {
         } else {
             1.0
         };
+        // Backlash's, $160 to $162, are a community reference's, not the wiki's.
         let named = [
-            10, 13, 20, 21, 22, 23, 24, 25, 26, 27, 40, 43, 44, 45, 46, 481,
+            10, 13, 20, 21, 22, 23, 24, 25, 26, 27, 40, 43, 44, 45, 46, 160, 161, 162, 481,
         ];
         let get = |n: &u16| Some(format!("${n}={}", self.settings.0.get(n)?));
         let named: Vec<String> = named.iter().filter_map(get).collect();
         self.found(format!(
-            "for reports, limits and homing: {}",
+            "for reports, limits, homing and backlash: {}",
             named.join(" ")
         ));
         let names = self.a.command("$ES", ANSWER)?;
@@ -367,21 +419,18 @@ impl Probe {
         Ok(())
     }
 
-    /// A 1 mm move, `G53 G1`, until a report says Idle; then `G53 G0` back.
+    /// A 1 mm move, `G53 G1`, until a report says Idle; then `G53 G0` back. If the simulator
+    /// is in alarm, `$X` first.
     pub fn move_and_back(&mut self) -> Step {
+        if let Some(text) = self.unlock()? {
+            self.found(format!("before moving, in {text}"));
+        }
         let (feed, x0) = (self.feed(), self.here()?.pos[0]);
         let there = format!("G53 G1 X{:.3} F{feed:.0}", x0 + self.away);
         for (cmd, rate) in [(there, feed), (format!("G53 G0 X{x0:.3}"), self.x.max_rate)] {
             let (mut seen, sent) = (Vec::new(), self.a.send(&cmd)?);
-            let end = self.settle(self.time_for(1.0, rate), &mut seen)?;
-            let ok = self
-                .a
-                .log
-                .iter()
-                .find(|(at, l)| *at >= sent && *l == Line::Ok);
-            let ok = ok.map_or("no ok".into(), |(at, _)| {
-                format!("ok after {}", ms(*at - sent))
-            });
+            let ok = self.answered(sent)?;
+            let end = self.arrived(self.time_for(1.0, rate), &mut seen)?;
             let (took, x) = (ms(last(&seen) - sent), end.pos[0]);
             self.found(format!(
                 "{cmd}: {ok}; {}; still after {took}, X {x:.3}",
@@ -415,20 +464,22 @@ impl Probe {
     }
 
     /// A 1 mm jog to its end; a long one cancelled by 0x85 once 1 mm along; and a long one
-    /// with 0x85 sent at once after it.
+    /// with 0x85 sent at once after it. Each goes away from X's home switch, to a target in
+    /// machine coordinates, as the HAL's driver jogs.
     pub fn jogs(&mut self) -> Step {
         let (feed, long) = (self.feed(), self.long());
-        let jog = |mm: f64| format!("$J=G91 G21 X{mm:.3} F{feed:.0}");
+        let jog = |x: f64| format!("$J=G53 G21 X{x:.3} F{feed:.0}");
         let (x0, mut seen) = (self.here()?.pos[0], Vec::new());
-        let sent = self.a.send(&jog(self.away))?;
-        let end = self.settle(self.time_for(1.0, feed), &mut seen)?;
+        let sent = self.a.send(&jog(x0 + self.away))?;
+        let ok = self.answered(sent)?;
+        let end = self.arrived(self.time_for(1.0, feed), &mut seen)?;
         let (took, on) = (ms(last(&seen) - sent), (end.pos[0] - x0).abs());
         self.found(format!(
-            "$J= 1 mm at {feed} mm/min: {}; still after {took}, {on:.3} mm on",
+            "$J= 1 mm at {feed} mm/min: {ok}; {}; still after {took}, {on:.3} mm on",
             states(&seen)
         ));
         let within = self.time_for(long, feed);
-        self.a.send(&jog(self.away * long))?;
+        self.a.send(&jog(end.pos[0] + self.away * long))?;
         let along = self.moved(end.pos[0], within)?;
         let (cancel, mut stop) = (self.a.real_time(0x85)?, Vec::new());
         let end = self.wait_for("Idle", None, within, &mut stop)?;
@@ -438,12 +489,14 @@ impl Probe {
             "$J= {long} mm, 0x85 in {was}: {went}; Idle {took} after, {on:.3} mm on"
         ));
         self.still(&end, "after 0x85")?;
-        let (sent, x0) = (self.a.send(&jog(-self.away * long))?, end.pos[0]);
+        let x0 = end.pos[0];
+        let sent = self.a.send(&jog(x0 + self.away * long))?;
         let (cancel, mut seen) = (self.a.real_time(0x85)?, Vec::new());
-        let end = self.settle(within, &mut seen)?;
+        let ok = self.answered(sent)?;
+        let end = self.arrived(within, &mut seen)?;
         let (gap, on) = (ms(cancel - sent), (end.pos[0] - x0).abs());
         self.found(format!(
-            "$J= {long} mm, 0x85 {gap} after it: {}; {on:.3} mm on",
+            "$J= {long} mm, 0x85 {gap} after it: {ok}; {}; {on:.3} mm on",
             states(&seen)
         ));
         Ok(())
@@ -648,6 +701,26 @@ mod tests {
             (last(&seen), states(&[])),
             (Duration::from_millis(6), String::new())
         );
+    }
+
+    #[test]
+    fn a_motion_is_over_once_a_report_has_shown_it_and_one_says_still() {
+        let still_at = |texts: &[&str]| {
+            let mut arrival = Arrival::default();
+            let mut reports = texts.iter().map(|t| Report::parse(t, 3).unwrap());
+            reports.position(|r| arrival.still(&r))
+        };
+        let (idle, run) = ("<Idle|MPos:0,0,0>", "<Run|MPos:0.5,0,0>");
+        // An Idle report from before the motion started isn't its end.
+        assert_eq!(still_at(&[idle, run, run, "<Idle|MPos:1,0,0>"]), Some(3));
+        // A motion that began and ended between two reports.
+        assert_eq!(still_at(&[idle, "<Idle|MPos:1,0,0>"]), Some(1));
+        // One a report showed under way before it had moved: a jog cancelled at once.
+        assert_eq!(still_at(&[idle, "<Jog|MPos:0,0,0>", idle]), Some(2));
+        // One that never began, or ended before the first report: five, unmoved.
+        assert_eq!(still_at(&[idle; 6]), Some(4));
+        assert_eq!(still_at(&[run, "<Alarm|MPos:0.5,0,0>"]), Some(1));
+        assert_eq!(still_at(&[idle, idle, "<Hold:0|MPos:0.2,0,0>"]), None);
     }
 
     #[test]

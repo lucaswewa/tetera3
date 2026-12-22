@@ -551,7 +551,8 @@ mod tests {
 
     const SETTINGS: &str = "$0=10.0\n$10=511\n$22=0\n$23=0\n$27=1.500\n$100=250.000\n\
         $101=250.000\n$102=250.000\n$110=500.000\n$111=500.000\n$112=500.000\n$120=10.000\n\
-        $121=10.000\n$122=10.000\n$130=200.000\n$131=200.000\n$132=0.000\n$341=0\nok";
+        $121=10.000\n$122=10.000\n$130=200.000\n$131=200.000\n$132=0.000\n$300=grblHAL\n\
+        $341=0\nok";
 
     /// `SETTINGS`, with setting `n`'s line changed to `line`, or left out if it is empty.
     fn with(n: u16, line: &str) -> Settings {
@@ -565,7 +566,12 @@ mod tests {
         let s = Settings::parse(SETTINGS.lines()).unwrap();
         assert_eq!(
             (s.0.len(), s.mask(10), s.number(27)),
-            (18, Ok(511), Ok(1.5))
+            (19, Ok(511), Ok(1.5))
+        );
+        let name = s.number(300).unwrap_err().to_string();
+        assert_eq!(
+            (s.0[&300].as_str(), name.as_str()),
+            ("grblHAL", "$300: 'grblHAL' isn't a number")
         );
         let x = AxisSettings {
             steps_per_mm: 250.0,
