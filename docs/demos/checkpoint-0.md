@@ -36,13 +36,14 @@ cargo xtask doctor
 Everything needed now is here.
 ```
 
-A `MISSING` or `warn` line says which phase needs it, or that the change is the owner's. On 2026-12-22 these were:
+A `MISSING` or `warn` line says which phase needs it, or that the change is the owner's. In a new PowerShell window on 2026-12-22, every Tools line was `ok`, and these weren't:
 
-- `MISSING`: `python` (needed from M2); `tucsen sdk` and `michrome 20` (from P0.04, which waits for the camera); `grbl simulator` (from P0.06, until the owner builds it); and `serial ports` (from P2.20).
+- `MISSING`: `tucsen sdk` and `michrome 20` (from P0.04, which waits for the camera); `grbl simulator` (from P0.06, until the owner builds it); and `serial ports` (from P2.20).
 - `warn`:
-  - `cmake`, needed from P1.05;
   - `memory`, as it is;
   - `pylon emulator`, `build folder` and `long paths`, each a change for the owner to make if they choose.
+
+**Use a window opened after the installs.** The installs and user-level settings of 2026-12-21 and -22 made `python`, `cmake`, `nasm`, `gh` and `sccache` `ok`. A window opened before them keeps the environment it started with: it shows `python`, `nasm`, `gh` and `sccache` as `MISSING`, ends "Needed now and missing: gh.", and exits 1. Open a new one.
 
 ## 2. The quick gate
 
@@ -112,6 +113,8 @@ In a second PowerShell window:
 ```powershell
 Start-Process "http://localhost:5080/#/dev/gallery"
 ```
+
+Open the address in a new tab, as this does, or reload after changing it. Until P1.11's router, the page picks the gallery only as it loads, so typing `#/dev/gallery` into a tab already open at `/` keeps the placeholder.
 
 **Shows** the default browser at the **Component gallery**:
 
