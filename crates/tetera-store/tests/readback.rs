@@ -233,3 +233,39 @@ fn everything_is_there_after_a_restart() {
     assert!(again.get(result.id).is_err());
     assert_eq!(again.list(&Query::default()).unwrap().total, 1);
 }
+
+#[test]
+fn a_records_numbers_read_back_exactly() {
+    // Awkward ones: the first is what P0.11 found serde_json's quick parser reads a unit off.
+    let awkward = [
+        9.847734256070459e26,
+        0.1 + 0.2,
+        -1234.5678901234567,
+        f64::MIN_POSITIVE,
+    ];
+    let store = OnDisk::new(ManualClock::new(ORIGIN));
+    let project = store.ensure_project("Slides").unwrap();
+    let spec = DatasetSpec::new("burst", DatasetKind::Burst).with_shape(shape());
+    let mut writer = store.begin(project.id, spec).unwrap();
+    let mut written = Vec::new();
+    for (n, x) in (0..).zip(awkward) {
+        let mut kept = record(Place::burst(n));
+        kept.stage = Some(tetera_core::StagePos {
+            x: Um(x),
+            y: Um(-x),
+            z: Um(x / 3.0),
+        });
+        writer.write(&frame(shape(), n), kept.clone()).unwrap();
+        written.push(kept);
+    }
+    let done = writer.finish().unwrap();
+    drop(writer);
+    let again = store.restart(ManualClock::new(ORIGIN));
+    let read = again.read(done.id).unwrap().frames(0, 9).unwrap();
+    for (entry, kept) in read.iter().zip(&written) {
+        assert_eq!(&entry.record, kept);
+        let (got, want) = (entry.record.stage.unwrap(), kept.stage.unwrap());
+        assert_eq!(got.x.0.to_bits(), want.x.0.to_bits());
+    }
+    assert_eq!(read.len(), awkward.len());
+}

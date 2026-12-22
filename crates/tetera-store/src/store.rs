@@ -395,4 +395,28 @@ mod tests {
         let notes = std::fs::read(scratch.path().join("Slides").join("notes.txt")).unwrap();
         assert_eq!(notes, b"mine", "what was there is left");
     }
+
+    #[test]
+    fn a_project_or_dataset_the_index_refuses_leaves_nothing() {
+        let scratch = Scratch::new();
+        let clock = Arc::new(ManualClock::default());
+        let store = DiskStore::open(scratch.path(), clock).unwrap();
+        let project = store.ensure_project("Slides").unwrap();
+        let index = |refuse| store.shared.state().index.refuse_changes(refuse);
+        index(true);
+        assert!(store.create_project("Blood").is_err());
+        let spec = DatasetSpec::new("burst", tetera_data_api::DatasetKind::Burst);
+        assert!(store.begin(project.id, spec).is_err());
+        index(false);
+        let names = |folder: &std::path::Path| {
+            let entries = std::fs::read_dir(folder).unwrap();
+            let mut names: Vec<_> = entries.map(|e| e.unwrap().file_name()).collect();
+            names.sort();
+            names
+        };
+        assert_eq!(names(scratch.path()), [".tetera", "Slides"]);
+        assert_eq!(names(&scratch.path().join("Slides")), ["project.json"]);
+        assert_eq!(store.projects().unwrap().len(), 1);
+        assert_eq!(store.list(&Query::default()).unwrap().total, 0);
+    }
 }

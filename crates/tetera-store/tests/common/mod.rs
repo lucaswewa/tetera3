@@ -26,11 +26,12 @@ impl Scratch {
         Self(dir)
     }
 
-    /// A new folder past 260 characters: `what`'s, its path made long by folders inside it.
-    pub fn long(what: &str) -> (Self, PathBuf) {
+    /// A new folder whose path is past `past` characters, past Windows' 260: `what`'s, its
+    /// path made long by folders inside it.
+    pub fn long(what: &str, past: usize) -> (Self, PathBuf) {
         let scratch = Self::new(what);
         let mut deep = scratch.0.clone();
-        while deep.as_os_str().len() <= 300 {
+        while deep.as_os_str().len() <= past {
             deep.push("a folder to make the path longer than Windows' 260 characters");
         }
         (scratch, deep)

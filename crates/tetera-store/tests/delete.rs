@@ -134,5 +134,12 @@ fn a_dataset_whose_files_were_changed_by_hand_is_said_to_be_damaged() {
     ] {
         assert_eq!(damaged.kind(), ErrorKind::Internal, "{damaged}");
     }
-    assert!(reader.pixels(0).is_ok(), "what is whole reads");
+    // What is whole reads.
+    assert_eq!(reader.frames(0, 1).unwrap().len(), 1);
+    assert!(reader.pixels(0).is_ok());
+    // An artifact's record cut by hand, too.
+    std::fs::write(folder.join("artifacts.jsonl"), b"").unwrap();
+    let reader = store.read(source.id).unwrap();
+    let cut = reader.artifacts().unwrap_err();
+    assert_eq!(cut.kind(), ErrorKind::Internal, "{cut}");
 }

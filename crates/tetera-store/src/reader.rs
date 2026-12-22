@@ -34,14 +34,15 @@ impl DiskReader {
         }
     }
 
-    /// Its frames' entries' offsets: as many as it holds frames, and where the last ends.
+    /// Its frames' entries' offsets: as many as it holds frames, and where the last ends, of
+    /// those its file holds. Reading what the file doesn't hold is refused then.
     fn offsets(&self) -> Result<Arc<Vec<u64>>> {
         let mut offsets = self.offsets.lock().unwrap_or_else(PoisonError::into_inner);
         if let Some(offsets) = &*offsets {
             return Ok(Arc::clone(offsets));
         }
         let path = self.folder.join(FRAMES);
-        let read = offsets_of(&path, self.dataset.frames).map_err(|e| self.gone(e))?;
+        let read = crate::folder::offsets(&path, self.dataset.frames).map_err(|e| self.gone(e))?;
         let read = Arc::new(read);
         *offsets = Some(Arc::clone(&read));
         Ok(read)
@@ -72,19 +73,6 @@ impl DiskReader {
             self.dataset.id
         ))
     }
-}
-
-/// The offsets of the first `frames` entries in `path`, which must hold them.
-fn offsets_of(path: &std::path::Path, frames: u64) -> Result<Vec<u64>> {
-    let found = offsets(path, frames)?;
-    if (found.len() as u64) < frames + 1 {
-        return Err(Error::internal(format!(
-            "{} holds {} frames' entries, not the {frames} written",
-            path.display(),
-            found.len() - 1
-        )));
-    }
-    Ok(found)
 }
 
 impl DatasetReader for DiskReader {
@@ -132,13 +120,6 @@ impl DatasetReader for DiskReader {
         }
         let path = self.folder.join(ARTIFACTS);
         let offsets = offsets(&path, artifacts).map_err(|e| self.gone(e))?;
-        if (offsets.len() as u64) < artifacts + 1 {
-            return Err(self.gone(Error::internal(format!(
-                "{} holds {} artifacts' records, not the {artifacts} attached",
-                path.display(),
-                offsets.len() - 1
-            ))));
-        }
         read_lines(&path, &offsets, 0, artifacts as usize).map_err(|e| self.gone(e))
     }
 
