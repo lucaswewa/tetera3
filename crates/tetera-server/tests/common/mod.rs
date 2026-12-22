@@ -1,5 +1,6 @@
-//! What the server's tests share: the binary run with a limit, a server in this process,
-//! a request over a connection of its own, and a folder of a test's own.
+//! What the server's tests share: the binary run with a limit, on the CPU alone unless the
+//! test run asks for the GPU; a server in this process; a request over a connection of its
+//! own; and a folder of a test's own.
 
 #![allow(dead_code)]
 
@@ -12,10 +13,75 @@ use std::thread::JoinHandle;
 use std::time::Duration;
 use tetera_api_core::ThingSet;
 use tetera_ext_api::core::{Cancel, Clock, SystemClock};
+use tetera_server::web::WebRoot;
 
 /// How long a run may take before it is killed: it assembles the instrument first, on a
 /// loaded machine.
 pub const LIMIT: Duration = Duration::from_secs(120);
+
+/// What asks a test run for the GPU, as for P1.03's tests: CLAUDE.md has hardware touched
+/// only when its variable is set.
+pub const GPU: &str = "TETERA_CUDA";
+
+/// What keeps the compute backend on the CPU, so that an assembly makes no CUDA context
+/// and loads none of CUDA's DLLs (P1.03's `Compute::detect`).
+pub const FORCE_CPU: &str = "TETERA_FORCE_CPU";
+
+/// What a test run again on the CPU alone has: its name ([`rerun_on_the_cpu`]).
+const RERUN: &str = "TETERA_TEST_RERUN";
+
+/// Whether `value` turns a switch on, as P1.03 reads them: `1`, `true`, `yes` or `on`,
+/// in any case.
+pub fn on(value: Option<&str>) -> bool {
+    value.is_some_and(|v| {
+        ["1", "true", "yes", "on"]
+            .iter()
+            .any(|on| v.trim().eq_ignore_ascii_case(on))
+    })
+}
+
+/// Whether the test run asks for the GPU: `TETERA_CUDA=1`.
+pub fn gpu_asked() -> bool {
+    on(std::env::var(GPU).ok().as_deref())
+}
+
+/// Whether this process keeps the compute backend on the CPU: `TETERA_FORCE_CPU=1`.
+pub fn on_the_cpu_here() -> bool {
+    on(std::env::var(FORCE_CPU).ok().as_deref())
+}
+
+/// `command`, with `TETERA_FORCE_CPU=1` unless the test run asks for the GPU.
+pub fn on_the_cpu(command: &mut Command) -> &mut Command {
+    if !gpu_asked() {
+        command.env(FORCE_CPU, "1");
+    }
+    command
+}
+
+/// Whether the test `name` was run again in a process of its own, on the CPU alone, and
+/// passed there: so a test that assembles the instrument in its own process keeps off the
+/// GPU, as the binary's runs do. False when this process is on the CPU alone already, or
+/// the test run asks for the GPU: then the caller runs the test itself.
+pub fn rerun_on_the_cpu(name: &str) -> bool {
+    if gpu_asked() || on_the_cpu_here() {
+        return false;
+    }
+    // A rerun that isn't on the CPU would run again, and again: it fails instead.
+    assert!(
+        std::env::var_os(RERUN).is_none(),
+        "the rerun of {name} isn't on the CPU alone"
+    );
+    let mut command = Command::new(std::env::current_exe().expect("the test's own binary"));
+    command.args([name, "--exact"]).env(RERUN, name);
+    on_the_cpu(&mut command);
+    let (status, out, said) = Run::spawn(command).finish();
+    let out = String::from_utf8_lossy(&out);
+    assert!(
+        status.success() && out.contains("test result: ok. 1 passed"),
+        "{name}, run again on the CPU alone: {status}\n{out}\n{said}"
+    );
+    true
+}
 
 /// The server, running with `args`, killed if it is still running after [`LIMIT`] on the
 /// system's clock, or when it drops: so a test whose server hangs fails, and none is left
@@ -29,10 +95,23 @@ pub struct Run {
 }
 
 impl Run {
-    /// Starts `tetera-server` with `args`.
+    /// Starts `tetera-server` with `args`, on the CPU alone unless the test run asks for the
+    /// GPU ([`Run::server`]).
     pub fn start(args: &[&str]) -> Self {
-        let mut child = Command::new(env!("CARGO_BIN_EXE_tetera-server"))
-            .args(args)
+        Self::spawn(Self::server(args))
+    }
+
+    /// The command [`Run::start`] runs: `tetera-server` with `args`, [`on_the_cpu`].
+    pub fn server(args: &[&str]) -> Command {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_tetera-server"));
+        command.args(args);
+        on_the_cpu(&mut command);
+        command
+    }
+
+    /// Starts `command` as it is, with its standard output and error piped to the test.
+    pub fn spawn(mut command: Command) -> Self {
+        let mut child = command
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
@@ -65,6 +144,11 @@ impl Run {
             cancel,
             watchdog: Some(watchdog),
         }
+    }
+
+    /// Its process's ID.
+    pub fn id(&self) -> u32 {
+        self.child.lock().unwrap().id()
     }
 
     /// Its listening line's address, read from its standard output as it comes; or, if it
@@ -204,8 +288,9 @@ pub fn request(address: &str, method: &str, path: &str) -> Answer {
     }
 }
 
-/// A server of the sets `make` gives, built by the assembly's `server` in a runtime of its
-/// own, on a port the system picked: stopped, and waited for, when it drops.
+/// A server of the sets `make` gives, under the API's prefix, and of an app at the root,
+/// built by the assembly's `server` in a runtime of its own, on a port the system picked:
+/// stopped, and waited for, when it drops.
 pub struct Served {
     /// Where it listens.
     pub address: String,
@@ -214,8 +299,11 @@ pub struct Served {
 }
 
 impl Served {
-    /// Serves the sets `make` gives.
-    pub fn new(make: impl FnOnce() -> Vec<(&'static str, ThingSet)> + Send + 'static) -> Self {
+    /// Serves the sets `make` gives, and `app` if it is given.
+    pub fn new(
+        make: impl FnOnce() -> Vec<(&'static str, ThingSet)> + Send + 'static,
+        app: Option<WebRoot>,
+    ) -> Self {
         // Bound now: a connection made before the server answers waits for it.
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         listener.set_nonblocking(true).unwrap();
@@ -227,7 +315,8 @@ impl Served {
                 .build()
                 .unwrap();
             runtime.block_on(async move {
-                let server = tetera_server::assembly::server(make()).expect("the server builds");
+                let server =
+                    tetera_server::assembly::server(make(), app).expect("the server builds");
                 let listener = tokio::net::TcpListener::from_std(listener).unwrap();
                 let stopped = async move {
                     let _ = stopped.await;

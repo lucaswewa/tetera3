@@ -13,19 +13,19 @@
 //!    and the acquisition, `tetera_acquire::Acquisition::start`, on the camera.
 //! 6. The [`Instrument`] and the [`Host`], with the acquisition, the engine, the backend
 //!    and the [`Logs`] among its services.
-//! 7. Each API crate's `things(&host)`, and a teta-wot server of them all: a Thing's name
-//!    that two crates give is refused, naming both, and so is one the app's routes would
-//!    hide (`web::RESERVED`). The server adds the app's routes, when it is built.
+//! 7. Each API crate's `things(&host)`, and a teta-wot server of them all, under
+//!    [`API_PREFIX`]: a Thing's name that two crates give is refused, naming both. The app's
+//!    routes, when it is built, are at the root, beside teta-wot's own pages.
 
 use crate::API_TITLE;
 use crate::config::{self, Config, Folders};
 use crate::logging::TracingLog;
-use crate::web;
+use crate::web::{self, WebRoot};
 use std::collections::BTreeMap;
 use std::sync::Arc;
 use teta_wot::server::{HttpOptions, ThingServer};
 use tetera_acquire::Acquisition;
-use tetera_api_core::{Backend, Host, Slot, ThingSet};
+use tetera_api_core::{API_PREFIX, Backend, Host, Slot, ThingSet};
 use tetera_api_system::Logs;
 use tetera_compute::Compute;
 use tetera_ext_api::core::{Clock, Error, Result};
@@ -237,26 +237,24 @@ pub fn things(host: &Host) -> Vec<(&'static str, ThingSet)> {
     ]
 }
 
-/// The HTTP options the server is built with, which its OpenAPI document is made with too.
+/// The HTTP options the server is built with, which its OpenAPI document is made with too:
+/// so the document's paths are the ones served, under [`API_PREFIX`].
 pub fn http_options() -> HttpOptions {
     HttpOptions {
+        api_prefix: API_PREFIX.to_owned(),
         api_title: API_TITLE.to_owned(),
         api_version: env!("CARGO_PKG_VERSION").to_owned(),
         ..HttpOptions::default()
     }
 }
 
-/// A teta-wot server of `sets`, each a crate's: a Thing's name that two crates give is
-/// refused, naming both, and so is one the app's routes would hide.
-pub fn server(sets: Vec<(&'static str, ThingSet)>) -> Result<ThingServer> {
+/// A teta-wot server of `sets`, each a crate's, their Things and routes under
+/// [`API_PREFIX`], and of `app`'s routes, if it is given, at the root: a Thing's name that
+/// two crates give is refused, naming both.
+pub fn server(sets: Vec<(&'static str, ThingSet)>, app: Option<WebRoot>) -> Result<ThingServer> {
     let mut given: BTreeMap<String, &str> = BTreeMap::new();
     for (by, set) in &sets {
         for name in set.names() {
-            if web::RESERVED.contains(&name) {
-                return Err(Error::internal(format!(
-                    "the Thing `{name}`, which {by} gives, would be hidden by the app's files, served under /{name}/"
-                )));
-            }
             if let Some(first) = given.insert(name.to_owned(), by) {
                 return Err(Error::internal(format!(
                     "the Thing `{name}` is given by both {first} and {by}"
@@ -265,9 +263,14 @@ pub fn server(sets: Vec<(&'static str, ThingSet)>) -> Result<ThingServer> {
         }
     }
     let options = http_options();
-    let mut builder = ThingServer::builder().api_info(options.api_title, options.api_version);
+    let mut builder = ThingServer::builder()
+        .api_prefix(options.api_prefix)
+        .api_info(options.api_title, options.api_version);
     for (_, set) in sets {
         builder = set.add_to(builder);
+    }
+    if let Some(app) = app {
+        builder = builder.merge(web::routes(app));
     }
     (builder.build()).map_err(|e| Error::internal(format!("the server won't build: {e}")))
 }
@@ -453,23 +456,10 @@ mod tests {
                 ThingSet::new().thing("camera", Probe::default()),
             ),
         ];
-        let e = server(sets).unwrap_err();
+        let e = server(sets, None).unwrap_err();
         assert_eq!(
             e.message(),
             "the Thing `camera` is given by both tetera-api-devices and tetera-api-sim"
-        );
-    }
-
-    #[test]
-    fn a_thing_the_apps_routes_would_hide_is_refused() {
-        let sets = vec![(
-            "tetera-api-media",
-            ThingSet::new().thing("assets", Probe::default()),
-        )];
-        let e = server(sets).unwrap_err();
-        assert_eq!(
-            e.message(),
-            "the Thing `assets`, which tetera-api-media gives, would be hidden by the app's files, served under /assets/"
         );
     }
 }
