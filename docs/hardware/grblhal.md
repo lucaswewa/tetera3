@@ -75,7 +75,7 @@ Bytes from 0x80 up go as raw bytes, not encoded. grblHAL's `$39` turns the print
 | `$40` | grblHAL's: jogs kept within the travel of homed axes |
 | `$43`, `$44`–`$49` | grblHAL's: homing's locate cycles, and which axes home in each pass |
 
-grblHAL lists every setting it has with `$ES`, the alarms with `$EA` and the errors with `$EE`. Backlash compensation isn't on the wiki's pages; whether this build has it shows in `$ES`.
+grblHAL lists every setting it has with `$ES`, the alarms with `$EA` and the errors with `$EE`. Backlash compensation isn't on the wiki's pages. Whether this build has it shows in `$ES`, and in `$$` if it has the `$160`–`$162` a community reference gives (the walk-through).
 
 ## Status reports
 
@@ -92,11 +92,15 @@ grblHAL lists every setting it has with `$ES`, the alarms with `$EA` and the err
 - **Jogs:** `$J=` and G-code words: axis words and `F`, with `G20`/`G21`, `G90`/`G91` and `G53` for that line alone; anything else is `error:16`. Taken only in `Idle` or `Jog`. A target past the soft limits is `error:15`, with no alarm. Jogs queue. grbl's wiki jogs continuously by streaming short jogs and sending 0x85 on release; after a cancel, `G4P0`'s `ok` comes once it is done.
 - **A soft reset:** while still, the position is kept and no alarm follows; while moving, `ALARM:3`, as the position can't be vouched for; in `Hold:1`, an alarm, which the wiki doesn't number; while homing, `ALARM:6`.
 - **Alarms:** `ALARM:1` a hard limit; `2` a target past the soft limits, the position kept; `3` a reset in motion; `4` and `5` probing; `6` to `9` homing failed: a reset, the door, the pull-off not clearing the switch, the switch not found. grblHAL's `10` is the e-stop, and `11` homing needed at start. A limit's alarm needs a reset first, after `[MSG:Reset to continue]`.
+- **Homing** ([grbl 1.1's homing page](https://github.com/gnea/grbl/wiki/Set-up-the-Homing-Cycle), [its configuration page](https://github.com/gnea/grbl/wiki/Grbl-v1.1-Configuration)): `$22=1`, and switches at fixed places on the limit inputs. By default Z homes first, then X and Y together, each towards positive unless its bit in `$23` is set. Each axis seeks fast at `$25` until its switch trips, backs off by `$27`, locates slowly at `$24`, and backs off by `$27` again. An axis that finds no switch within 1.5 times its travel fails the cycle (`ALARM:9`), and a pull-off that doesn't clear the switch fails it too (`ALARM:8`). **Neither page says** what `MPos` homing leaves, which way the travel runs from there, or whether the switch or the pulled-off point is the origin: the session shows it.
+- **Soft limits:** `$20` needs homing on. `$130`–`$132` are each axis's travel from end to end, used only for soft limits. A G-code target past them holds the feed and alarms (`ALARM:2`), keeping the position; a jog past them is refused (`error:15`).
 - **Unlocking:** `$X` gives `[MSG:Caution: Unlocked]`, then `ok`. `$H` homes, and only if `$22` turns it on; otherwise `error:5`. grbl 1.1 starts in alarm when homing is on (its `L` option); grblHAL when `$22`'s bit 2 asks for homing at start, as `ALARM:11`.
 
 ## The session
 
-*Waiting for the simulator.* The probe records, for P0.14's list in [the walk-through](../hal-walkthrough/stage.md#for-p014): the sign of the travel and where homing ends; a long jog stopped by 0x85; `!`, then 0x18 at `Hold:0`; backlash settings in `$ES`; the states during a jog, a move, homing and a hold; reconnecting after the process is killed; and whether `MPos` holds still once a report says `Idle`.
+*Waiting for the simulator.* The probe records, for P0.14's list in [the walk-through](../hal-walkthrough/stage.md#for-p014): the sign of the travel and where homing ends; a long jog stopped by 0x85; `!`, then 0x18 at `Hold:0`; backlash settings in `$$` and `$ES`; the states during a jog, a move, homing and a hold; reconnecting after the process is killed; and whether `MPos` holds still once a report says `Idle`. [P0.06's notes](../notes/P0.06.md#for-p014) give each check, what the documentation says of it, and the `found:` line that will answer it.
+
+It also answers plan §7.4's two questions for the stand-ins: whether two simulators run at once, on different ports, and whether a second client can connect to one.
 
 ## What the simulator can't show
 
