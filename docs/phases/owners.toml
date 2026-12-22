@@ -136,6 +136,11 @@ paths = [
     "crates/tetera-job-api/",
     "crates/tetera-workflow-api/",
     "crates/tetera-ext-api/",
+    # The JSON Schema subset that node parameters and settings are both checked against,
+    # moved from tetera-node-api into tetera-core, and ADR-0009's and ADR-0011's lines on it.
+    "crates/tetera-core/",
+    "docs/adr/0009-*",
+    "docs/adr/0011-*",
     "docs/adr/0008-*",
     "docs/adr/0024-*",
     "docs/hal-walkthrough/",
