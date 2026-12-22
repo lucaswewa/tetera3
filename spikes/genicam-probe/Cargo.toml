@@ -1,0 +1,28 @@
+[package]
+name = "genicam-probe"
+description = "P0.05's spike: pylon and Vimba X through their C APIs, loaded at run time, measured on their simulated cameras."
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.100"
+publish = false
+
+# Outside the workspace (spikes/README.md), so its own lock and build folder.
+[workspace]
+
+[dependencies]
+# The version M0's kickoff vetted, as the root's Cargo.toml has it; the lock holds 0.9.0
+# itself (`cargo update -p libloading --precise 0.9.0`), though 0.9.1 is out (P0.05's notes).
+libloading = "0.9.0"
+
+# The workspace's lints, but unsafe code is denied rather than forbidden, so that the two
+# SDKs' modules can allow it, as tetera-pylon and tetera-vimba will (CLAUDE.md).
+[lints.rust]
+unsafe_code = "deny"
+unsafe_op_in_unsafe_fn = "deny"
+missing_docs = "warn"
+
+[lints.clippy]
+all = { level = "warn", priority = -1 }
+undocumented_unsafe_blocks = "warn"
+multiple_unsafe_ops_per_block = "warn"
+dbg_macro = "warn"
