@@ -1,0 +1,7 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc 8a8944e08ad044f6753148bb2c3fa1c5d30b964bd417524fc864e857ce79bf43 # shrinks to (caps, config) = (CameraCapabilities { model: "Any", serial: None, modes: [CameraMode { id: 1, name: "mode 1", width: 32, height: 32, field: Full, formats: [ModeFormat { format: Rgb8, max_fps: 1.0 }], pixel_um: None }], binnings: [], roi: None, exposure_ms: Stepped { span: Span { min: 0.001, max: 104.08149654752773 }, step: Some(0.42850226229733307) }, exposure_auto: [Off], gain: Stepped { span: Span { min: 1.0, max: 1.0 }, step: None }, white_balance: None, frame_rate: None, triggers: [FreeRun] }, CameraConfig { mode: 1, format: Rgb8, binning: Binning { x: 1, y: 1 }, roi: None, exposure: 103.952715ms, exposure_auto: Off, gain: 1.0, white_balance: None, white_balance_auto: Off, frame_rate: None, trigger: FreeRun })
