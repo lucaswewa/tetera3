@@ -15,6 +15,7 @@ use crate::stage::{
     Axis, AxisCapabilities, Backlash, Stage, StageCapabilities, StageEvent, StageReading,
     StageState, Velocity,
 };
+use std::any::Any;
 use std::sync::mpsc::Receiver;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
@@ -498,6 +499,11 @@ impl Stage for FakeStage {
 
     fn subscribe(&self) -> Receiver<StageEvent> {
         self.shared.events.subscribe()
+    }
+
+    /// Itself, so that a test reaches [`FakeStage::inject`] through the trait object.
+    fn as_any(&self) -> Option<&dyn Any> {
+        Some(self)
     }
 }
 

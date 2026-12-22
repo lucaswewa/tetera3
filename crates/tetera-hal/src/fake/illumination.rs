@@ -8,6 +8,7 @@ use crate::illumination::{
     Illumination, IlluminationCapabilities, IlluminationEvent, LightChannel, LightState,
 };
 use crate::span::Span;
+use std::any::Any;
 use std::sync::mpsc::Receiver;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
@@ -231,6 +232,11 @@ impl Illumination for FakeIllumination {
 
     fn subscribe(&self) -> Receiver<IlluminationEvent> {
         self.shared.events.subscribe()
+    }
+
+    /// Itself, so that a test reaches [`FakeIllumination::inject`] through the trait object.
+    fn as_any(&self) -> Option<&dyn Any> {
+        Some(self)
     }
 }
 

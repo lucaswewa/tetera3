@@ -10,6 +10,7 @@ use crate::problem::{Problem, refuse};
 use crate::span::Span;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
+use std::any::Any;
 use std::sync::mpsc::Receiver;
 use std::time::Duration;
 use tetera_core::{Cancel, Error, ErrorKind, Result, StagePos, Timestamp, Um};
@@ -453,6 +454,32 @@ pub trait Stage: Send + Sync {
 
     /// A channel of its events from now on.
     fn subscribe(&self) -> Receiver<StageEvent>;
+
+    /// The stage as its own type, for a crate that knows its kind: a simulator's controls,
+    /// or a driver's own features. `None` unless the implementation offers it, as
+    /// `Some(self)`, which [`FakeStage`](crate::fake::FakeStage) does. Never for what this
+    /// trait already says (ADR-0008, rule 9): a position, a state or an event is the
+    /// trait's, so that every stage serves it.
+    ///
+    /// A test reaches the fake's faults through the trait object a host holds:
+    ///
+    /// ```
+    /// use std::sync::Arc;
+    /// use tetera_core::{ErrorKind, ManualClock};
+    /// use tetera_hal::Stage;
+    /// use tetera_hal::fake::{FakeStage, Pace, StageFault};
+    ///
+    /// let stage: Arc<dyn Stage> =
+    ///     Arc::new(FakeStage::new(Arc::new(ManualClock::default()), Pace::Instant));
+    /// let fake = (stage.as_any())
+    ///     .and_then(|any| any.downcast_ref::<FakeStage>())
+    ///     .expect("the fake, as its own type");
+    /// fake.inject(StageFault::Disconnect);
+    /// assert_eq!(stage.reading().unwrap_err().kind(), ErrorKind::Hardware);
+    /// ```
+    fn as_any(&self) -> Option<&dyn Any> {
+        None
+    }
 }
 
 #[cfg(test)]

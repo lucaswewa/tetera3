@@ -7,6 +7,7 @@ use crate::event::Events;
 use crate::problem::{Problem, refuse};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
+use std::any::Any;
 use std::sync::mpsc::Receiver;
 use std::sync::{Mutex, PoisonError};
 use std::time::Duration;
@@ -178,6 +179,15 @@ pub trait ObjectiveTurret: Send + Sync {
 
     /// A channel of its events from now on.
     fn subscribe(&self) -> Receiver<TurretEvent>;
+
+    /// The turret as its own type, for a crate that knows its kind: a simulator's controls,
+    /// or a driver's own features. `None` unless the implementation offers it, as
+    /// `Some(self)`, which [`FakeTurret`](crate::fake::FakeTurret) does, and
+    /// [`ManualTurret`] doesn't. Never for what this trait already says (ADR-0008, rule 9);
+    /// [`Stage::as_any`](crate::Stage::as_any) shows its use.
+    fn as_any(&self) -> Option<&dyn Any> {
+        None
+    }
 }
 
 /// A turret turned by hand, or a single mount whose objectives are swapped by hand: the user

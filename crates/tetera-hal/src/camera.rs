@@ -22,6 +22,7 @@ use crate::span::Span;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+use std::any::Any;
 use std::sync::Arc;
 use std::sync::mpsc::Receiver;
 use std::time::Duration;
@@ -955,6 +956,15 @@ pub trait Camera: Send + Sync {
 
     /// Its events, from now on.
     fn subscribe(&self) -> Receiver<CameraEvent>;
+
+    /// The camera as its own type, for a crate that knows its kind: a simulator's controls,
+    /// or a driver's own features. `None` unless the implementation offers it, as
+    /// `Some(self)`, which [`FakeCamera`](crate::fake::FakeCamera) does. Never for what
+    /// this trait already says (ADR-0008, rule 9); [`Stage::as_any`](crate::Stage::as_any)
+    /// shows its use.
+    fn as_any(&self) -> Option<&dyn Any> {
+        None
+    }
 }
 
 #[cfg(test)]
