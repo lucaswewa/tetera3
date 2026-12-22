@@ -63,8 +63,9 @@ tetera-testkit = { path = "crates/tetera-testkit" }
 # where serde_json would sort them: teta-wot turns it on for serde_json and schemars, so it
 # is on here too, and every crate builds alike, alone or beside the server (P1.00).
 serde_json = { version = "1.0.157", features = ["float_roundtrip", "preserve_order"] }
-# Tetera's 1.0.229 has since been yanked; 1.0.230 came out on 2026-12-08, two weeks before
-# P1.00 took it, as teta-wot asks for 1.0.229 or later.
+# 1.0.230, as teta-wot's crates ask for 1.0.229 or later, and 1.0.229 has been yanked. It came
+# out at 22:29 UTC on 2026-12-08, so it is two weeks old from 22:29 UTC on 2026-12-22, and
+# P1.00 merges after that (its notes); 1.0.228 is 2025-09-27's.
 serde = { version = "1.0.230", features = ["derive"] }
 # `uuid1` gives `Uuid` its schema, for what a crate names by its UUID (P0.12), and
 # `preserve_order` keeps a schema's keys in declaration order, as teta-wot has it (P1.00).
