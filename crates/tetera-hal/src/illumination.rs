@@ -1,16 +1,17 @@
 //! Illumination: a light's channels, each on or off at a level, and a flash for a capture;
 //! the trait every light implements; and [`ManualIllumination`], a light set by hand, which
-//! records what the user says of it.
+//! records what the user says of it. The rules every device keeps are ADR-0008's.
 
 use crate::event::Events;
 use crate::span::Span;
+use crate::stage::{Problem, refuse};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use std::sync::mpsc::Receiver;
 use std::sync::{Mutex, PoisonError};
 use std::time::Duration;
 use tetera_core::units::duration_ms;
-use tetera_core::{Error, ErrorKind, Result};
+use tetera_core::{Cancel, Error, ErrorKind, Result};
 
 /// One of a light's channels.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
@@ -68,51 +69,78 @@ impl IlluminationCapabilities {
             .ok_or_else(|| Error::not_found(format!("the light has no channel named {name:?}")))
     }
 
-    /// Whether `level` is one the channel takes.
-    fn check_level(channel: &LightChannel, level: f64) -> Result<()> {
-        let bad = |what: String| Err(Error::invalid_argument(format!("{}: {what}", channel.name)));
-        if !(0.0..=1.0).contains(&level) {
-            return bad(format!("a level of {level}; it is from 0 to 1"));
-        }
-        if !channel.dimmable && level != 0.0 && level != 1.0 {
-            return bad(format!(
-                "a level of {level}; it isn't dimmable, so it is 0 or 1"
-            ));
-        }
-        Ok(())
+    /// What is wrong with `level` for `channel`, if anything.
+    fn level_problem(channel: &LightChannel, level: f64) -> Option<Problem> {
+        let why = if !(0.0..=1.0).contains(&level) {
+            format!("{level} isn't a level, from 0 to 1")
+        } else if !channel.dimmable && level != 0.0 && level != 1.0 {
+            format!(
+                "{} isn't dimmable, so it is 0 or 1, not {level}",
+                channel.name
+            )
+        } else {
+            return None;
+        };
+        Some(Problem::new("level", why))
     }
 
-    /// Whether `state` is one the channel named `channel` takes, saying what is wrong.
-    pub fn check(&self, channel: &str, state: &LightState) -> Result<()> {
-        let c = self.channel(channel)?;
-        Self::check_level(c, state.level)?;
-        match (state.colour_temperature_k, c.colour_temperature_k) {
-            (Some(k), Some(span)) if !span.holds(k) => Err(Error::invalid_argument(format!(
-                "{channel}: {k} K; its colour temperature is from {} to {} K",
+    /// Everything wrong with `state` for the channel named `channel`, each by its name in
+    /// [`LightState`]: `level` or `colour_temperature_k`; a channel it doesn't have is
+    /// `channel`. None if it takes it.
+    pub fn problems(&self, channel: &str, state: &LightState) -> Vec<Problem> {
+        let Ok(c) = self.channel(channel) else {
+            return vec![Problem::new(
+                "channel",
+                format!("the light has no channel named {channel:?}"),
+            )];
+        };
+        let mut problems: Vec<Problem> = Self::level_problem(c, state.level).into_iter().collect();
+        let why = match (state.colour_temperature_k, c.colour_temperature_k) {
+            (Some(k), Some(span)) if !span.holds(k) => Some(format!(
+                "{k} K is beyond {channel}'s colour temperatures, {} to {} K",
                 span.min, span.max
-            ))),
-            (Some(k), None) => Err(Error::invalid_argument(format!(
-                "{channel}: {k} K; its colour temperature isn't set"
-            ))),
-            _ => Ok(()),
-        }
+            )),
+            (Some(k), None) => Some(format!(
+                "{channel}'s colour temperature isn't set, so not to {k} K"
+            )),
+            _ => None,
+        };
+        problems.extend(why.map(|why| Problem::new("colour_temperature_k", why)));
+        problems
     }
 
-    /// Whether the channel named `channel` gives a flash at `level` for `duration`.
+    /// Whether the channel named `channel` takes `state`: [`ErrorKind::NotFound`] if it
+    /// has no such channel, as for the camera's features; an [`ErrorKind::InvalidArgument`]
+    /// error naming every problem ([`IlluminationCapabilities::problems`]) if it doesn't
+    /// take it. Every light checks its settings with this.
+    pub fn check(&self, channel: &str, state: &LightState) -> Result<()> {
+        self.channel(channel)?;
+        refuse(self.problems(channel, state))
+    }
+
+    /// Whether the channel named `channel` gives a flash at `level` for `duration`:
+    /// `NotFound` if it has no such channel, and otherwise an `InvalidArgument` error naming
+    /// every problem, as `channel`, `level` or `duration`.
     pub fn check_flash(&self, channel: &str, level: f64, duration: Duration) -> Result<()> {
         let c = self.channel(channel)?;
         let Some(span) = c.flash_ms else {
-            return Err(Error::invalid_argument(format!("{channel} doesn't flash")));
+            return refuse(vec![Problem::new(
+                "channel",
+                format!("{channel} doesn't flash"),
+            )]);
         };
-        Self::check_level(c, level)?;
+        let mut problems: Vec<Problem> = Self::level_problem(c, level).into_iter().collect();
         let ms = duration_ms(duration);
         if !span.holds(ms) {
-            return Err(Error::invalid_argument(format!(
-                "{channel}: a flash of {ms} ms; its flashes are from {} to {} ms",
-                span.min, span.max
-            )));
+            problems.push(Problem::new(
+                "duration",
+                format!(
+                    "{ms} ms is beyond {channel}'s flashes, {} to {} ms",
+                    span.min, span.max
+                ),
+            ));
         }
-        Ok(())
+        refuse(problems)
     }
 }
 
@@ -147,8 +175,13 @@ pub enum IlluminationEvent {
     },
 }
 
-/// A light, by channel. Its methods block only as long as the light takes to answer, except
-/// `wait`, and it is shared by every thread that uses it.
+/// A light, by channel, shared by every thread that uses it. Its methods block only as long
+/// as the light takes to answer, except `wait`.
+///
+/// Errors: a channel it doesn't have is [`ErrorKind::NotFound`]; a setting or a flash the
+/// capabilities refuse is [`ErrorKind::InvalidArgument`]; a setting or a flash during a
+/// flash is [`ErrorKind::Busy`]; a fault, or a light that has gone, is
+/// [`ErrorKind::Hardware`]. A refused call changes nothing, and sends no event.
 pub trait Illumination: Send + Sync {
     /// What it can do.
     fn capabilities(&self) -> IlluminationCapabilities;
@@ -182,9 +215,11 @@ pub trait Illumination: Send + Sync {
     /// it was. One it can't give is refused, as is a flash during another (`Busy`).
     fn flash(&self, channel: &str, level: f64, duration: Duration) -> Result<()>;
 
-    /// Waits until no flash is under way: an error if `timeout` passes first, by the light's
-    /// clock.
-    fn wait(&self, timeout: Duration) -> Result<()>;
+    /// Waits until no flash is under way, and gives how each channel is set then, in the
+    /// order of its capabilities' channels; at once if none is. Past `timeout`, by the
+    /// light's clock, it is [`ErrorKind::Timeout`]; once `cancel` is cancelled,
+    /// [`ErrorKind::Cancelled`]. Once it has returned, the events up to it have been sent.
+    fn wait(&self, timeout: Duration, cancel: &Cancel) -> Result<Vec<LightState>>;
 
     /// A channel of its events from now on.
     fn subscribe(&self) -> Receiver<IlluminationEvent>;
@@ -238,8 +273,12 @@ impl Illumination for ManualIllumination {
         self.capabilities.check_flash(channel, level, duration)
     }
 
-    fn wait(&self, _timeout: Duration) -> Result<()> {
-        Ok(())
+    fn wait(&self, _timeout: Duration, _cancel: &Cancel) -> Result<Vec<LightState>> {
+        Ok(self
+            .states
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone())
     }
 
     fn subscribe(&self) -> Receiver<IlluminationEvent> {
@@ -303,56 +342,87 @@ mod tests {
             (
                 "transmitted",
                 lit(1.5, None),
-                "transmitted: a level of 1.5; it is from 0 to 1",
+                "level: 1.5 isn't a level, from 0 to 1",
             ),
-            ("transmitted", lit(-0.1, None), "from 0 to 1"),
-            ("transmitted", lit(f64::NAN, None), "from 0 to 1"),
+            ("transmitted", lit(-0.1, None), "level: -0.1 isn't"),
+            ("transmitted", lit(f64::NAN, None), "level: NaN isn't"),
             (
                 "ring",
                 lit(0.5, None),
-                "ring: a level of 0.5; it isn't dimmable",
+                "level: ring isn't dimmable, so it is 0 or 1, not 0.5",
             ),
             (
                 "transmitted",
                 lit(0.5, Some(2_600.0)),
-                "2600 K; its colour temperature is from 2700 to 6500 K",
+                "colour_temperature_k: 2600 K is beyond transmitted's colour temperatures, 2700 to 6500 K",
             ),
             (
                 "transmitted",
                 lit(0.5, Some(6_600.0)),
-                "from 2700 to 6500 K",
+                "colour_temperature_k: 6600 K is beyond",
             ),
             (
                 "ring",
                 lit(1.0, Some(3_000.0)),
-                "ring: 3000 K; its colour temperature isn't set",
+                "colour_temperature_k: ring's colour temperature isn't set, so not to 3000 K",
+            ),
+            (
+                "transmitted",
+                lit(2.0, Some(1.0)),
+                "level: 2 isn't a level, from 0 to 1; colour_temperature_k: 1 K is beyond",
             ),
         ] {
             let e = caps.check(channel, &state).unwrap_err();
             assert_eq!(e.kind(), ErrorKind::InvalidArgument);
-            assert!(e.message().contains(says), "{e}");
+            assert!(e.message().starts_with(says), "{e}");
         }
+        let settings: Vec<String> = caps
+            .problems("ring", &lit(0.5, Some(3_000.0)))
+            .into_iter()
+            .map(|p| p.setting)
+            .collect();
+        assert_eq!(settings, ["level", "colour_temperature_k"]);
+        assert!(caps.problems("ring", &lit(1.0, None)).is_empty());
         let e = caps.check("uv", &lit(1.0, None)).unwrap_err();
         assert_eq!(e.kind(), ErrorKind::NotFound);
+        assert_eq!(
+            caps.problems("uv", &lit(1.0, None)),
+            [Problem::new(
+                "channel",
+                "the light has no channel named \"uv\""
+            )]
+        );
         caps.check_flash("transmitted", 0.5, Duration::from_millis(500))
             .unwrap();
         for (channel, level, ms, says) in [
-            ("ring", 1.0, 10, "ring doesn't flash"),
-            ("transmitted", 2.0, 10, "a level of 2"),
+            ("ring", 1.0, 10, "channel: ring doesn't flash"),
+            ("transmitted", 2.0, 10, "level: 2 isn't a level"),
             (
                 "transmitted",
                 1.0,
                 0,
-                "a flash of 0 ms; its flashes are from 1 to 500 ms",
+                "duration: 0 ms is beyond transmitted's flashes, 1 to 500 ms",
             ),
-            ("transmitted", 1.0, 501, "a flash of 501 ms"),
+            ("transmitted", 1.0, 501, "duration: 501 ms"),
+            (
+                "transmitted",
+                -1.0,
+                501,
+                "level: -1 isn't a level, from 0 to 1; duration: 501 ms",
+            ),
         ] {
             let e = caps
                 .check_flash(channel, level, Duration::from_millis(ms))
                 .unwrap_err();
             assert_eq!(e.kind(), ErrorKind::InvalidArgument);
-            assert!(e.message().contains(says), "{e}");
+            assert!(e.message().starts_with(says), "{e}");
         }
+        assert_eq!(
+            caps.check_flash("uv", 1.0, Duration::from_millis(1))
+                .unwrap_err()
+                .kind(),
+            ErrorKind::NotFound
+        );
     }
 
     #[test]
@@ -374,6 +444,11 @@ mod tests {
         light.set("transmitted", lit(0.8, Some(3_200.0))).unwrap();
         light.off("transmitted").unwrap();
         assert_eq!(light.state("ring").unwrap(), lit(1.0, None));
+        assert_eq!(
+            light.wait(Duration::ZERO, &Cancel::new()).unwrap()[1],
+            lit(1.0, None),
+            "nothing to wait for, so how each is set"
+        );
         let off = light.state("transmitted").unwrap();
         assert_eq!((off.on, off.level), (false, 0.8), "off, keeping its level");
         assert!(light.set("ring", lit(0.5, None)).is_err());

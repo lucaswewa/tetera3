@@ -1,20 +1,29 @@
 //! The objective turret's contract suite: what any turret must do, as checks that panic with
 //! what went wrong. Each turret's tests run [`all`]: the fake and the manual turret now, a
-//! motorised driver later. As the stage's suite, it runs on the turret's own time, and waits
-//! through [`ObjectiveTurret::wait`].
+//! motorised driver later. As the stage's suite, it runs on the turret's own time and never
+//! sleeps for a set time: it waits through [`ObjectiveTurret::wait`], and checks that
+//! nothing more comes once a wait has returned.
 
-use crate::objective::{ObjectiveTurret, TurretCapabilities, TurretEvent};
+use crate::objective::{ObjectiveTurret, TurretCapabilities, TurretEvent, TurretReading};
 use std::time::Duration;
-use tetera_core::ErrorKind;
+use tetera_core::{Cancel, ErrorKind};
 
-/// How long the suite waits for a turn to end.
-const WAIT: Duration = Duration::from_secs(30);
+/// How long the suite waits for a turn to end before it fails.
+const WAIT: Duration = Duration::from_secs(10);
 
 /// Every check, each on a fresh turret from `make`.
 pub fn all(make: &dyn Fn() -> Box<dyn ObjectiveTurret>) {
     capabilities_are_sound(&*make());
     selecting_puts_each_objective_in_place(&*make());
     an_objective_it_doesnt_have_is_refused(&*make());
+    a_cancel_ends_a_wait(&*make());
+}
+
+/// Its reading once it is still, waited for, `after` what.
+fn still(turret: &dyn ObjectiveTurret, after: &str) -> TurretReading {
+    turret
+        .wait(WAIT, &Cancel::new())
+        .unwrap_or_else(|e| panic!("{after}, a wait: {e}"))
 }
 
 /// Its positions are sound, the objective in place is one of them, and its capabilities
@@ -27,7 +36,7 @@ pub fn capabilities_are_sound(turret: &dyn ObjectiveTurret) {
         serde_json::from_str::<TurretCapabilities>(&json).expect("and back"),
         caps
     );
-    let reading = turret.wait(WAIT).expect("a reading");
+    let reading = still(turret, "to begin with");
     if let Some(o) = reading.objective {
         assert!(
             caps.positions.contains(&o),
@@ -43,7 +52,7 @@ pub fn selecting_puts_each_objective_in_place(turret: &dyn ObjectiveTurret) {
     for o in caps.positions.iter().rev() {
         let events = turret.subscribe();
         turret.select(&o.name).expect("a selection");
-        let reading = turret.wait(WAIT).expect("still");
+        let reading = still(turret, "after a selection");
         assert_eq!(
             reading.objective.as_ref(),
             Some(o),
@@ -66,21 +75,52 @@ pub fn selecting_puts_each_objective_in_place(turret: &dyn ObjectiveTurret) {
     }
 }
 
-/// A name it doesn't have is refused, and nothing changes.
+/// A name it doesn't have is refused: nothing changes, and nothing is said.
 pub fn an_objective_it_doesnt_have_is_refused(turret: &dyn ObjectiveTurret) {
     let caps = turret.capabilities();
     turret.select(&caps.positions[0].name).expect("a selection");
-    let before = turret.wait(WAIT).expect("still");
+    let before = still(turret, "after a selection");
+    let events = turret.subscribe();
     assert_eq!(
         turret.select("no such objective").err().map(|e| e.kind()),
         Some(ErrorKind::NotFound),
         "an objective it doesn't have"
     );
     assert_eq!(
-        turret.wait(WAIT).expect("still"),
+        still(turret, "after a refusal"),
         before,
         "a refusal changes nothing"
     );
+    let seen: Vec<TurretEvent> = events.try_iter().collect();
+    assert!(seen.is_empty(), "a refusal says nothing: {seen:?}");
+}
+
+/// A wait whose cancel has come, during a turn, ends at once as cancelled; or, if the turn
+/// has ended by then, gives the objective in place.
+pub fn a_cancel_ends_a_wait(turret: &dyn ObjectiveTurret) {
+    let caps = turret.capabilities();
+    let Some(last) = caps.positions.last() else {
+        return;
+    };
+    turret.select(&caps.positions[0].name).expect("a selection");
+    still(turret, "after a selection");
+    turret.select(&last.name).expect("a selection");
+    let cancel = Cancel::new();
+    cancel.cancel();
+    let waited = turret.wait(WAIT, &cancel);
+    still(turret, "after a selection");
+    match waited {
+        Err(e) => assert_eq!(
+            e.kind(),
+            ErrorKind::Cancelled,
+            "a cancelled wait ends at once, as cancelled: {e}"
+        ),
+        Ok(reading) => assert_eq!(
+            (reading.objective.as_ref(), reading.turning_to),
+            (Some(last), None),
+            "a cancelled wait ends at once, as cancelled, while the turret turns"
+        ),
+    }
 }
 
 #[cfg(test)]
@@ -88,10 +128,9 @@ mod tests {
     //! The suite's own tests: a turret flawed on purpose, in one way for each check, fails it.
     use super::*;
     use crate::fake::objective::FakeTurret;
-    use crate::objective::TurretReading;
     use std::sync::Arc;
     use std::sync::mpsc::{Receiver, channel};
-    use tetera_core::{Result, SystemClock};
+    use tetera_core::{Cancel, Result, SystemClock};
 
     /// What is wrong with a flawed turret.
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -104,6 +143,10 @@ mod tests {
         Silent,
         /// It takes a name it doesn't have as its first.
         TakesAnyName,
+        /// A cancelled wait gives its reading, as if the turn had ended.
+        CancelReadsAsDone,
+        /// It says it turned to the objective in place, when refusing a name.
+        SaysRefusals,
     }
 
     struct Flawed {
@@ -147,12 +190,22 @@ mod tests {
                 Flaw::TakesAnyName if !names.iter().any(|n| n == name) => {
                     self.turret.select(&names[0])
                 }
+                Flaw::SaysRefusals if !names.iter().any(|n| n == name) => {
+                    if let Some(o) = self.turret.reading()?.objective {
+                        self.turret.select(&o.name)?;
+                        self.turret.wait(WAIT, &Cancel::new())?;
+                    }
+                    self.turret.select(name)
+                }
                 _ => self.turret.select(name),
             }
         }
 
-        fn wait(&self, timeout: Duration) -> Result<TurretReading> {
-            self.turret.wait(timeout)
+        fn wait(&self, timeout: Duration, cancel: &Cancel) -> Result<TurretReading> {
+            if self.flaw == Flaw::CancelReadsAsDone && cancel.is_cancelled() {
+                return self.turret.reading();
+            }
+            self.turret.wait(timeout, cancel)
         }
 
         fn subscribe(&self) -> Receiver<TurretEvent> {
@@ -185,5 +238,17 @@ mod tests {
     #[should_panic(expected = "an objective it doesn't have")]
     fn a_turret_that_takes_any_name_fails() {
         an_objective_it_doesnt_have_is_refused(&flawed(Flaw::TakesAnyName));
+    }
+
+    #[test]
+    #[should_panic(expected = "a refusal says nothing")]
+    fn a_turret_that_says_a_refusal_fails() {
+        an_objective_it_doesnt_have_is_refused(&flawed(Flaw::SaysRefusals));
+    }
+
+    #[test]
+    #[should_panic(expected = "a cancelled wait ends at once")]
+    fn a_turret_whose_cancelled_wait_reads_as_done_fails() {
+        a_cancel_ends_a_wait(&flawed(Flaw::CancelReadsAsDone));
     }
 }

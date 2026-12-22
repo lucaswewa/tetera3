@@ -1,6 +1,7 @@
 //! The fake stage driven through the `Stage` trait, in real time: its capabilities, a move
 //! as fast as it goes, a move by, a jog stopped partway, a compensated move, a target
-//! beyond its travel refused, a stall into alarm and homing out of it, and its events.
+//! beyond its travel refused, a stall into alarm and homing out of it, a disconnection, and
+//! its events.
 //!
 //! Run it with `cargo run -p tetera-hal --example stage-fake`.
 
@@ -34,11 +35,13 @@ fn main() -> Result<()> {
         );
     }
     let wait = Duration::from_secs(5);
+    // Nothing here cancels a wait.
+    let never = Cancel::new();
 
     let start = clock.now().as_duration();
     stage.move_to(StagePos::new(Um(2_000.0), Um(1_000.0), Um(300.0)), None)?;
     let during = stage.reading()?;
-    let end = stage.wait(wait)?;
+    let end = stage.wait(wait, &never)?;
     println!(
         "\nMoved to {} in {:.2} s, as fast as it goes; {:?} at {} as it set off",
         at(&end.position),
@@ -48,7 +51,7 @@ fn main() -> Result<()> {
     );
     let start = clock.now().as_duration();
     stage.move_by(StagePos::new(Um(-1_000.0), Um(0.0), Um(0.0)), Some(5_000.0))?;
-    let end = stage.wait(wait)?;
+    let end = stage.wait(wait, &never)?;
     println!(
         "Moved by -1 mm in x at 5 mm/s: at {} in {:.2} s",
         at(&end.position),
@@ -60,7 +63,7 @@ fn main() -> Result<()> {
     stage.stop_jog()?;
     println!(
         "Jogged in x at 1 mm/s for a quarter of a second: at {}",
-        at(&stage.reading()?.position)
+        at(&stage.wait(wait, &never)?.position)
     );
 
     stage.set_backlash(Backlash {
@@ -68,7 +71,7 @@ fn main() -> Result<()> {
         ..Backlash::NONE
     })?;
     stage.move_to(StagePos::new(Um(1_000.0), Um(1_000.0), Um(100.0)), None)?;
-    let end = stage.wait(wait)?;
+    let end = stage.wait(wait, &never)?;
     println!(
         "With 20 µm of backlash in z, down to {}: by way of 20 µm below, so it arrives from below",
         at(&end.position)
@@ -82,7 +85,7 @@ fn main() -> Result<()> {
     );
     stage.inject(StageFault::Stall);
     stage.move_to(home, None)?;
-    let stalled = stage.wait(wait).unwrap_err();
+    let stalled = stage.wait(wait, &never).unwrap_err();
     let reading = stage.reading()?;
     println!(
         "Stalled on the way back: \"{stalled}\", {:?} at {}",
@@ -90,8 +93,17 @@ fn main() -> Result<()> {
         at(&reading.position)
     );
     stage.home()?;
-    let homed = stage.wait(wait)?;
+    let homed = stage.wait(wait, &never)?;
     println!("Homed: {:?} at {}", homed.state, at(&homed.position));
+    stage.inject(StageFault::Disconnect);
+    println!(
+        "Disconnected: a reading is \"{}\"",
+        stage.reading().unwrap_err()
+    );
+    stage.inject(StageFault::Reconnect);
+    println!("Back: {:?}, so homed again", stage.reading()?.state);
+    stage.home()?;
+    stage.wait(wait, &never)?;
 
     println!("\nIts events:");
     for event in events.try_iter() {

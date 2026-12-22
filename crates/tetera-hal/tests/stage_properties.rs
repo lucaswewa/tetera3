@@ -146,7 +146,7 @@ proptest! {
                 Axis::Z => Backlash { z: v, ..bl },
             }
         });
-        backlash.check(&caps).unwrap();
+        caps.check(&backlash).unwrap();
         let (from, to) = (along(&caps, from), along(&caps, to));
         let path = backlash.path(&caps, &from, &to);
         prop_assert!(matches!(path.len(), 1 | 2), "{:?}", path);

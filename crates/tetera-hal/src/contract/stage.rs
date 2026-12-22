@@ -2,23 +2,23 @@
 //! wrong. Each stage's tests run [`all`]: the fake now, the virtual stage and the grblHAL
 //! driver later. The checks move each axis a little from where it is.
 //!
-//! A suite runs on the stage's own time, as a real stage has no other. It never sleeps for a
-//! set time: it waits through [`Stage::wait`], or polls for what it waits for, with a safety
-//! net on a [`SystemClock`]; where a check watches over a span, as for a stage that must stay
-//! put, the span is on the stage's clock, by its readings' timestamps.
+//! A suite runs on the stage's own time, as a real stage has no other, and never sleeps for
+//! a set time (ADR-0008). A check that waits for something waits through [`Stage::wait`],
+//! or polls for it, with a safety net of [`WAIT`]. A check that nothing more happens, that
+//! the stage stays put and says nothing more of a motion, is made where [`Stage`] promises
+//! it: once `wait` has returned a reading.
 
 use crate::stage::{
     Axis, Backlash, Stage, StageCapabilities, StageEvent, StageReading, StageState, Velocity,
 };
+use std::sync::mpsc::Receiver;
 use std::time::Duration;
 use tetera_core::{Cancel, Clock, ErrorKind, StagePos, SystemClock, Um};
 
-/// How long the suite waits for anything, in the host's time, before it fails.
-const WAIT: Duration = Duration::from_secs(30);
+/// How long the suite waits for anything before it fails.
+const WAIT: Duration = Duration::from_secs(10);
 /// How often it looks again, while it polls.
 const POLL: Duration = Duration::from_millis(1);
-/// How long, by the stage's clock, a still stage must stay put.
-const SETTLE: Duration = Duration::from_millis(50);
 /// How far the suite moves each axis, in µm: within any stage's travel.
 const STEP: f64 = 100.0;
 /// A speed any stage goes at, in µm/s, slow enough to be stopped partway.
@@ -32,6 +32,7 @@ pub fn all(make: &dyn Fn() -> Box<dyn Stage>) {
     targets_beyond_the_travel_are_refused(&*make());
     a_halt_stills_a_move(&*make());
     a_jog_runs_until_stopped(&*make());
+    a_cancel_ends_a_wait(&*make());
     homing_takes_it_home(&*make());
     backlash_is_kept_and_its_moves_end_on_target(&*make());
     halting_a_still_stage_does_nothing(&*make());
@@ -60,6 +61,46 @@ fn until<T>(waiting_for: &str, mut what: impl FnMut() -> Option<T>) -> T {
     }
 }
 
+/// The stage's reading once it is still, waited for, `after` what.
+fn still(stage: &dyn Stage, after: &str) -> StageReading {
+    stage
+        .wait(WAIT, &Cancel::new())
+        .unwrap_or_else(|e| panic!("{after}, a wait: {e}"))
+}
+
+/// Whether `event` says the stage is in motion.
+fn in_motion(event: &StageEvent) -> bool {
+    matches!(event, StageEvent::State { state, .. } if !state.is_still())
+}
+
+/// The checks at the point [`Stage`] promises, once `wait` has given `waited`: a fresh
+/// reading is the same, and among `events`, nothing says the stage is in motion after the
+/// first event that says it is still. The events, and where that first is among them.
+fn settled(
+    stage: &dyn Stage,
+    waited: &StageReading,
+    events: &Receiver<StageEvent>,
+    after: &str,
+) -> (Vec<StageEvent>, Option<usize>) {
+    let fresh = stage.reading().expect("a reading");
+    assert_eq!(
+        (fresh.position, fresh.state),
+        (waited.position, waited.state),
+        "{after}, it stays as its wait gave it"
+    );
+    let seen: Vec<StageEvent> = events.try_iter().collect();
+    let stopped = seen
+        .iter()
+        .position(|e| matches!(e, StageEvent::State { state, .. } if state.is_still()));
+    if let Some(i) = stopped {
+        assert!(
+            !seen[i + 1..].iter().any(in_motion),
+            "{after}, nothing says it moves once it says it stopped: {seen:?}"
+        );
+    }
+    (seen, stopped)
+}
+
 /// Ready to move, homed first if it is in alarm: its reading then.
 fn ready(stage: &dyn Stage) -> StageReading {
     let reading = stage.reading().expect("a reading");
@@ -67,7 +108,7 @@ fn ready(stage: &dyn Stage) -> StageReading {
         return reading;
     }
     stage.home().expect("homing, out of alarm");
-    stage.wait(WAIT).expect("homed")
+    still(stage, "homing out of alarm")
 }
 
 /// `STEP` from `here` along each axis, back where its travel ends.
@@ -101,19 +142,6 @@ fn close(caps: &StageCapabilities, a: &StagePos, b: &StagePos) -> bool {
         .all(|axis| (axis.of(a) - axis.of(b)).abs() <= caps.resolution)
 }
 
-/// Still, and staying put for [`SETTLE`] of the stage's time: its last reading.
-fn stays_put(stage: &dyn Stage, after: &str) -> StageReading {
-    let first = stage.reading().expect("a reading");
-    assert!(first.state.is_still(), "{after}, still: {:?}", first.state);
-    until(&format!("{after}, {SETTLE:?} by the stage's clock"), || {
-        let then = stage.reading().expect("another reading");
-        assert!(then.state.is_still(), "{after}, still: {:?}", then.state);
-        assert_eq!(then.position, first.position, "{after}, it stays put");
-        assert!(then.at.mono >= first.at.mono, "readings in time order");
-        (then.at.mono.saturating_since(first.at.mono) >= SETTLE).then_some(then)
-    })
-}
-
 /// It has x, y and z; home and where it is are within its travel; its capabilities survive
 /// JSON.
 pub fn capabilities_are_sound(stage: &dyn Stage) {
@@ -144,15 +172,14 @@ pub fn a_move_ends_where_it_was_sent(stage: &dyn Stage) {
     let events = stage.subscribe();
     let target = step_from(&caps, here);
     stage.move_to(target, None).expect("a move");
-    let end = stage.wait(WAIT).expect("the move ends");
+    let end = still(stage, "after a move");
     assert!(
         close(&caps, &end.position, &target),
         "a move ends where it was sent, {target:?}, not {:?}",
         end.position
     );
     assert_eq!(end.state, StageState::Idle, "idle at its end");
-    stays_put(stage, "after a move");
-    let seen: Vec<StageEvent> = events.try_iter().collect();
+    let (seen, _) = settled(stage, &end, &events, "after a move");
     assert!(
         matches!(
             seen.first(),
@@ -174,11 +201,11 @@ pub fn a_move_by_is_relative(stage: &dyn Stage) {
     let caps = stage.capabilities();
     let start = step_from(&caps, ready(stage).position);
     stage.move_to(start, None).expect("a move");
-    let here = stage.wait(WAIT).expect("the move ends").position;
+    let here = still(stage, "after a move").position;
     let target = step_from(&caps, here);
     let delta = StagePos::new(target.x - here.x, target.y - here.y, target.z - here.z);
     stage.move_by(delta, None).expect("a move by");
-    let end = stage.wait(WAIT).expect("it ends").position;
+    let end = still(stage, "after a move by").position;
     assert!(
         close(&caps, &end, &target),
         "a move by {delta:?} from {here:?} ends at {target:?}, not {end:?}"
@@ -186,10 +213,11 @@ pub fn a_move_by_is_relative(stage: &dyn Stage) {
 }
 
 /// A target beyond the travel, a speed at or below zero, or a jog that doesn't move, is
-/// refused, and nothing moves.
+/// refused: nothing moves, and nothing is said.
 pub fn targets_beyond_the_travel_are_refused(stage: &dyn Stage) {
     let caps = stage.capabilities();
     let before = ready(stage);
+    let events = stage.subscribe();
     for axis in Axis::ALL {
         let travel = caps.axis(axis).expect("an axis").travel;
         for beyond in [travel.max.next_up(), travel.min.next_down(), f64::NAN] {
@@ -214,31 +242,40 @@ pub fn targets_beyond_the_travel_are_refused(stage: &dyn Stage) {
             "a jog at {velocity:?}"
         );
     }
-    let after = stays_put(stage, "after refusals");
+    let after = still(stage, "after refusals");
     assert_eq!(
-        after.position, before.position,
+        (after.position, after.state),
+        (before.position, before.state),
         "a refused move changes nothing"
     );
+    let (seen, _) = settled(stage, &after, &events, "after refusals");
+    assert!(seen.is_empty(), "a refused call says nothing: {seen:?}");
 }
 
-/// Once `halt` returns, the stage is still, wherever the move had got to.
+/// Once a halt has been waited for, the stage is idle wherever the move had got to, and
+/// stays there: it said it stopped, and says nothing more of the move.
 pub fn a_halt_stills_a_move(stage: &dyn Stage) {
     let caps = stage.capabilities();
     let here = ready(stage).position;
     let far = Axis::X.with(here, Um(far_x(&caps, &here)));
+    let events = stage.subscribe();
     stage.move_to(far, Some(SLOW)).expect("a slow move");
     until("the slow move under way", || {
         (stage.reading().expect("a reading").position != here).then_some(())
     });
     stage.halt().expect("a halt");
-    stays_put(stage, "after a halt");
-    stage.wait(WAIT).expect("nothing to wait for");
+    let halted = still(stage, "after a halt");
+    assert_eq!(halted.state, StageState::Idle, "after a halt, idle");
+    let (seen, stopped) = settled(stage, &halted, &events, "after a halt");
+    assert!(stopped.is_some(), "it says it stopped: {seen:?}");
 }
 
-/// A jog moves until it is stopped, refusing a move meanwhile.
+/// A jog moves until it is stopped, refusing a move meanwhile; once its stop has been
+/// waited for, it is idle and stays there.
 pub fn a_jog_runs_until_stopped(stage: &dyn Stage) {
     let caps = stage.capabilities();
     let here = ready(stage).position;
+    let events = stage.subscribe();
     let speed = (far_x(&caps, &here) - here.x.um()).signum() * SLOW;
     stage.jog(Velocity::along(Axis::X, speed)).expect("a jog");
     let jogging = until("the jog under way", || {
@@ -252,8 +289,28 @@ pub fn a_jog_runs_until_stopped(stage: &dyn Stage) {
         "a move while jogging"
     );
     stage.stop_jog().expect("the jog stops");
-    let after = stays_put(stage, "after a jog");
-    assert_eq!(after.state, StageState::Idle, "idle after a jog");
+    let stopped = still(stage, "after a jog");
+    assert_eq!(stopped.state, StageState::Idle, "idle after a jog");
+    let (seen, at) = settled(stage, &stopped, &events, "after a jog");
+    assert!(at.is_some(), "it says the jog stopped: {seen:?}");
+}
+
+/// A wait whose cancel has come ends at once, as cancelled, while the stage jogs.
+pub fn a_cancel_ends_a_wait(stage: &dyn Stage) {
+    let caps = stage.capabilities();
+    let here = ready(stage).position;
+    let speed = (far_x(&caps, &here) - here.x.um()).signum() * SLOW;
+    stage.jog(Velocity::along(Axis::X, speed)).expect("a jog");
+    let cancel = Cancel::new();
+    cancel.cancel();
+    let waited = stage.wait(WAIT, &cancel).map(|r| r.state);
+    stage.stop_jog().expect("the jog stops");
+    still(stage, "after a jog");
+    assert_eq!(
+        waited.map_err(|e| e.kind()),
+        Err(ErrorKind::Cancelled),
+        "a cancelled wait ends at once, as cancelled, while the stage jogs"
+    );
 }
 
 /// Homing ends at home, idle; a stage that doesn't home refuses to.
@@ -266,9 +323,9 @@ pub fn homing_takes_it_home(stage: &dyn Stage) {
     stage
         .move_to(step_from(&caps, ready(stage).position), None)
         .expect("a move away");
-    stage.wait(WAIT).expect("moved away");
+    still(stage, "after a move away");
     stage.home().expect("homing");
-    let homed = stage.wait(WAIT).expect("homed");
+    let homed = still(stage, "after homing");
     assert!(
         close(&caps, &homed.position, &home),
         "homing ends at home, {home:?}, not {:?}",
@@ -310,7 +367,7 @@ pub fn backlash_is_kept_and_its_moves_end_on_target(stage: &dyn Stage) {
     assert_eq!(stage.backlash(), set, "a refused backlash changes nothing");
     for target in [step_from(&caps, here), here] {
         stage.move_to(target, None).expect("a compensated move");
-        let end = stage.wait(WAIT).expect("it ends").position;
+        let end = still(stage, "after a compensated move").position;
         assert!(
             close(&caps, &end, &target),
             "a compensated move ends where it was sent, {target:?}, not {end:?}"
@@ -319,14 +376,20 @@ pub fn backlash_is_kept_and_its_moves_end_on_target(stage: &dyn Stage) {
     stage.set_backlash(was).expect("the backlash as it was");
 }
 
-/// Halting a still stage, or stopping a jog that isn't there, does nothing and isn't an
-/// error.
+/// Halting a still stage, or stopping a jog that isn't there, does nothing, says nothing,
+/// and isn't an error.
 pub fn halting_a_still_stage_does_nothing(stage: &dyn Stage) {
     let before = ready(stage);
+    let events = stage.subscribe();
     stage.halt().expect("nothing to halt");
     stage.stop_jog().expect("no jog to stop");
-    let after = stays_put(stage, "after halting a still stage");
+    let after = still(stage, "after halting a still stage");
     assert_eq!(after.position, before.position, "nothing moved");
+    let (seen, _) = settled(stage, &after, &events, "after halting a still stage");
+    assert!(
+        seen.is_empty(),
+        "halting a still stage says nothing: {seen:?}"
+    );
 }
 
 #[cfg(test)]
@@ -337,6 +400,14 @@ mod tests {
     use std::sync::Arc;
     use std::sync::mpsc::{Receiver, channel};
     use tetera_core::{Error, Result};
+
+    /// Whether `flaw` makes `wait` say the stage is idle at once, whatever it does.
+    fn lies(flaw: Flaw) -> bool {
+        matches!(
+            flaw,
+            Flaw::ReportsDoneEarly | Flaw::HaltIgnored | Flaw::StopJogIgnored
+        )
+    }
 
     /// What is wrong with a flawed stage.
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -351,10 +422,14 @@ mod tests {
         MovesByAsTo,
         /// It moves to the end of its travel when sent beyond it.
         Clamps,
-        /// `halt` doesn't.
+        /// `halt` doesn't, and `wait` says it did.
         HaltIgnored,
-        /// `stop_jog` doesn't.
+        /// After a halt, it sets off again, if only for nothing.
+        SetsOffAfterHalt,
+        /// `stop_jog` doesn't, and `wait` says it did.
         StopJogIgnored,
+        /// A cancelled wait gives a reading, as if it had ended.
+        CancelReadsAsDone,
         /// Homing does nothing.
         HomingIgnored,
         /// It forgets the backlash it is set to.
@@ -424,6 +499,11 @@ mod tests {
         fn halt(&self) -> Result<()> {
             match self.flaw {
                 Flaw::HaltIgnored => Ok(()),
+                Flaw::SetsOffAfterHalt => {
+                    self.stage.halt()?;
+                    let here = self.stage.reading()?.position;
+                    self.stage.move_to(here, None)
+                }
                 Flaw::FailsToHaltWhenStill if self.reading()?.state.is_still() => {
                     Err(Error::invalid_argument("the stage isn't moving"))
                 }
@@ -438,14 +518,17 @@ mod tests {
             self.stage.home()
         }
 
-        fn wait(&self, timeout: Duration) -> Result<StageReading> {
-            if self.flaw != Flaw::ReportsDoneEarly {
-                return self.stage.wait(timeout);
+        fn wait(&self, timeout: Duration, cancel: &Cancel) -> Result<StageReading> {
+            if lies(self.flaw) {
+                return Ok(StageReading {
+                    state: StageState::Idle,
+                    ..self.stage.reading()?
+                });
             }
-            Ok(StageReading {
-                state: StageState::Idle,
-                ..self.stage.reading()?
-            })
+            if self.flaw == Flaw::CancelReadsAsDone && cancel.is_cancelled() {
+                return self.stage.reading();
+            }
+            self.stage.wait(timeout, cancel)
         }
 
         fn backlash(&self) -> Backlash {
@@ -530,15 +613,27 @@ mod tests {
     }
 
     #[test]
-    #[should_panic(expected = "after a halt, still")]
+    #[should_panic(expected = "after a halt, it stays as its wait gave it")]
     fn a_stage_that_doesnt_halt_fails() {
         a_halt_stills_a_move(&flawed(Flaw::HaltIgnored));
     }
 
     #[test]
-    #[should_panic(expected = "after a jog, still")]
+    #[should_panic(expected = "after a halt, nothing says it moves once it says it stopped")]
+    fn a_stage_that_sets_off_after_a_halt_fails() {
+        a_halt_stills_a_move(&flawed(Flaw::SetsOffAfterHalt));
+    }
+
+    #[test]
+    #[should_panic(expected = "after a jog, it stays as its wait gave it")]
     fn a_stage_that_doesnt_stop_jogging_fails() {
         a_jog_runs_until_stopped(&flawed(Flaw::StopJogIgnored));
+    }
+
+    #[test]
+    #[should_panic(expected = "a cancelled wait ends at once")]
+    fn a_stage_whose_cancelled_wait_reads_as_done_fails() {
+        a_cancel_ends_a_wait(&flawed(Flaw::CancelReadsAsDone));
     }
 
     #[test]
@@ -557,5 +652,11 @@ mod tests {
     #[should_panic(expected = "nothing to halt")]
     fn a_stage_that_cant_halt_when_still_fails() {
         halting_a_still_stage_does_nothing(&flawed(Flaw::FailsToHaltWhenStill));
+    }
+
+    #[test]
+    #[should_panic(expected = "halting a still stage says nothing")]
+    fn a_stage_that_sets_off_when_halted_still_fails() {
+        halting_a_still_stage_does_nothing(&flawed(Flaw::SetsOffAfterHalt));
     }
 }

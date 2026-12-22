@@ -6,7 +6,7 @@
 
 use std::sync::Arc;
 use std::time::Duration;
-use tetera_core::{Clock, Result, SystemClock};
+use tetera_core::{Cancel, Clock, Result, SystemClock};
 use tetera_hal::fake::illumination::FakeIllumination;
 use tetera_hal::fake::objective::FakeTurret;
 use tetera_hal::illumination::{
@@ -75,7 +75,7 @@ fn main() -> Result<()> {
     let fake = FakeTurret::new(clock.clone());
     let start = clock.now();
     fake.select("50x")?;
-    let reading = fake.wait(Duration::from_secs(5))?;
+    let reading = fake.wait(Duration::from_secs(5), &Cancel::new())?;
     println!(
         "\nThe fake turret turned to the {} in {:.2} s",
         reading.objective.map(|o| o.name).unwrap_or_default(),
@@ -84,7 +84,7 @@ fn main() -> Result<()> {
     let fake = FakeIllumination::new(clock.clone());
     let events = fake.subscribe();
     fake.flash("transmitted", 1.0, Duration::from_millis(30))?;
-    fake.wait(Duration::from_secs(5))?;
+    fake.wait(Duration::from_secs(5), &Cancel::new())?;
     println!("The fake light flashed for 30 ms. Its events:");
     for event in events.try_iter() {
         println!("  {}", serde_json::to_string(&event).expect("JSON"));

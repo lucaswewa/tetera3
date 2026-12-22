@@ -2,7 +2,7 @@
 //! asked. A flash ends when its time is up, seen whenever the light is read, and on time by
 //! a thread of its own, as the fake stage's motions do.
 
-use super::stage::on_time;
+use super::stage::{Look, on_time, wait};
 use crate::event::Events;
 use crate::illumination::{
     Illumination, IlluminationCapabilities, IlluminationEvent, LightChannel, LightState,
@@ -213,26 +213,20 @@ impl Illumination for FakeIllumination {
         )
     }
 
-    fn wait(&self, timeout: Duration) -> Result<()> {
-        let clock = &self.shared.clock;
-        let deadline = clock.now().saturating_add(timeout);
-        loop {
-            let (wake, until) = {
-                let (mut s, now) = self.now();
-                let Some(end) = s.flash.as_ref().map(|f| f.end) else {
-                    return Ok(());
-                };
-                if now >= deadline {
-                    return Err(Error::timeout(format!(
-                        "the light was still flashing after {timeout:?}"
-                    )));
-                }
-                let wake = Cancel::new();
-                s.waits.push(wake.clone());
-                (wake, end.min(deadline))
+    fn wait(&self, timeout: Duration, cancel: &Cancel) -> Result<Vec<LightState>> {
+        wait(&self.shared.clock, "light", timeout, cancel, || {
+            let (mut s, _) = self.now();
+            let Some(end) = s.flash.as_ref().map(|f| f.end) else {
+                return Look::Done(Ok(s.states.clone()));
             };
-            let _ = clock.wait_until(until, &wake);
-        }
+            let wake = Cancel::new();
+            s.waits.push(wake.clone());
+            Look::NotYet {
+                doing: "flashing".into(),
+                end,
+                wake,
+            }
+        })
     }
 
     fn subscribe(&self) -> Receiver<IlluminationEvent> {
@@ -255,6 +249,8 @@ mod tests {
     use super::*;
     use crate::contract::illumination as contract;
     use tetera_core::{ErrorKind, ManualClock, SystemClock};
+
+    const SAFETY: Duration = Duration::from_secs(30);
 
     fn ms(n: u64) -> Duration {
         Duration::from_millis(n)
@@ -280,16 +276,34 @@ mod tests {
         ] {
             assert_eq!(busy.unwrap_err().kind(), ErrorKind::Busy);
         }
+        let cancel = Cancel::new();
         std::thread::scope(|scope| {
-            let waiting = scope.spawn(|| light.wait(ms(5)));
-            assert!(clock.wait_for_waiters(2, Duration::from_secs(30)));
+            let waiting = scope.spawn(|| light.wait(ms(5), &Cancel::new()));
+            assert!(clock.wait_for_waiters(2, SAFETY));
             clock.advance(ms(5));
             let e = waiting.join().unwrap().unwrap_err();
             assert_eq!(e.kind(), ErrorKind::Timeout, "no longer than asked");
-            let waiting = scope.spawn(|| light.wait(ms(100)));
-            assert!(clock.wait_for_waiters(2, Duration::from_secs(30)));
+            assert!(e.message().contains("still flashing after 5ms"), "{e}");
+            let waiting = scope.spawn(|| light.wait(SAFETY, &cancel));
+            assert!(clock.wait_for_waiters(2, SAFETY));
+            cancel.cancel();
+            let e = waiting.join().unwrap().unwrap_err();
+            assert_eq!(e.kind(), ErrorKind::Cancelled, "a cancel ends a wait");
+            let waiting = scope.spawn(|| light.wait(ms(100), &Cancel::new()));
+            assert!(clock.wait_for_waiters(2, SAFETY));
             clock.advance(ms(15));
-            waiting.join().unwrap().unwrap();
+            let states = waiting.join().unwrap().unwrap();
+            assert_eq!(
+                states,
+                [
+                    LightState {
+                        on: false,
+                        level: 0.2,
+                        colour_temperature_k: None
+                    },
+                    LightState::OFF
+                ]
+            );
         });
         let after = light.state("transmitted").unwrap();
         assert_eq!((after.on, after.level), (false, 0.2), "back as it was");
@@ -312,7 +326,7 @@ mod tests {
         let e = light.flash("transmitted", 1.0, ms(1)).unwrap_err();
         assert_eq!(e.kind(), ErrorKind::Hardware);
         light.set_level("reflected", 1.0).unwrap();
-        light.wait(Duration::ZERO).unwrap();
+        light.wait(Duration::ZERO, &Cancel::new()).unwrap();
         assert!(format!("{light:?}").contains("FakeIllumination"));
     }
 }

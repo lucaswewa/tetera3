@@ -1,15 +1,18 @@
 //! The illumination's contract suite: what any light must do, as checks that panic with what
 //! went wrong. Each light's tests run [`all`]: the fake and the manual light now, the
 //! virtual light and any driver later. As the stage's suite, it runs on the light's own
-//! time, and waits through [`Illumination::wait`].
+//! time and never sleeps for a set time: it waits through [`Illumination::wait`], and
+//! checks that nothing more comes once a call or a wait has returned.
 
 use crate::illumination::{Illumination, IlluminationCapabilities, IlluminationEvent, LightState};
 use crate::span::Span;
 use std::time::Duration;
-use tetera_core::ErrorKind;
+use tetera_core::{Cancel, ErrorKind};
 
-/// How long the suite waits for a flash to end.
-const WAIT: Duration = Duration::from_secs(30);
+/// How long the suite waits for a flash to end before it fails.
+const WAIT: Duration = Duration::from_secs(10);
+/// How long a flash lasts that the suite cancels a wait during, at most, in ms.
+const LONG_FLASH_MS: f64 = 100.0;
 
 /// Every check, each on a fresh light from `make`.
 pub fn all(make: &dyn Fn() -> Box<dyn Illumination>) {
@@ -17,6 +20,14 @@ pub fn all(make: &dyn Fn() -> Box<dyn Illumination>) {
     a_setting_is_kept_and_said(&*make());
     a_setting_it_cant_take_is_refused(&*make());
     a_flash_lights_its_channel_then_sets_it_back(&*make());
+    a_cancel_ends_a_wait(&*make());
+}
+
+/// How each channel is set once no flash is under way, waited for, `after` what.
+fn still(light: &dyn Illumination, after: &str) -> Vec<LightState> {
+    light
+        .wait(WAIT, &Cancel::new())
+        .unwrap_or_else(|e| panic!("{after}, a wait: {e}"))
 }
 
 /// The kind of error `result` is, if it is one.
@@ -62,6 +73,16 @@ pub fn capabilities_are_sound(light: &dyn Illumination) {
         caps.check(&c.name, &state)
             .expect("how a channel is set is a state it takes");
     }
+    let states = still(light, "with nothing under way");
+    let read: Vec<LightState> = caps
+        .channels
+        .iter()
+        .map(|c| light.state(&c.name).expect("its state"))
+        .collect();
+    assert_eq!(
+        states, read,
+        "a wait gives how each channel is set, in order"
+    );
     let json = serde_json::to_string(&caps).expect("capabilities are JSON");
     assert_eq!(
         serde_json::from_str::<IlluminationCapabilities>(&json).expect("and back"),
@@ -115,10 +136,11 @@ pub fn a_setting_is_kept_and_said(light: &dyn Illumination) {
 }
 
 /// A level beyond 0 to 1, a level between them for a channel that doesn't dim, a colour
-/// temperature it doesn't give, or a channel it doesn't have, is refused, and nothing
-/// changes.
+/// temperature it doesn't give, or a channel it doesn't have, is refused: nothing
+/// changes, and nothing is said.
 pub fn a_setting_it_cant_take_is_refused(light: &dyn Illumination) {
     let caps = light.capabilities();
+    let events = light.subscribe();
     assert_eq!(
         kind(light.set("no such channel", LightState::OFF)),
         Some(ErrorKind::NotFound),
@@ -165,6 +187,9 @@ pub fn a_setting_it_cant_take_is_refused(light: &dyn Illumination) {
         let after = light.state(&c.name).expect("its state");
         assert_eq!(after, before, "a refused setting changes nothing");
     }
+    still(light, "after refusals");
+    let seen: Vec<IlluminationEvent> = events.try_iter().collect();
+    assert!(seen.is_empty(), "a refused setting says nothing: {seen:?}");
 }
 
 /// A flash lights its channel and says so, then sets it back as it was, once it ends; a
@@ -194,12 +219,13 @@ pub fn a_flash_lights_its_channel_then_sets_it_back(light: &dyn Illumination) {
         light
             .flash(&c.name, 1.0, Duration::from_secs_f64(ms / 1_000.0))
             .expect("a flash");
-        light.wait(WAIT).expect("the flash ends");
+        let after = still(light, "after a flash");
+        let i = caps.index(&c.name).expect("its index");
+        assert_eq!(after[i], before, "a flash sets {} back as it was", c.name);
         assert_eq!(
             light.state(&c.name).expect("its state"),
             before,
-            "a flash sets {} back as it was",
-            c.name
+            "once a flash has been waited for, it stays set back"
         );
         let seen: Vec<IlluminationEvent> = events.try_iter().collect();
         assert!(
@@ -213,6 +239,42 @@ pub fn a_flash_lights_its_channel_then_sets_it_back(light: &dyn Illumination) {
     }
 }
 
+/// A wait whose cancel has come, during a flash, ends at once as cancelled; or, if the
+/// flash has ended by then, gives the channel set back.
+pub fn a_cancel_ends_a_wait(light: &dyn Illumination) {
+    let caps = light.capabilities();
+    let Some((i, c)) = caps
+        .channels
+        .iter()
+        .enumerate()
+        .find(|(_, c)| c.flash_ms.is_some())
+    else {
+        return;
+    };
+    let span = c.flash_ms.expect("it flashes");
+    light.off(&c.name).expect("off");
+    let before = light.state(&c.name).expect("its state");
+    let ms = LONG_FLASH_MS.min(span.max).max(span.min);
+    light
+        .flash(&c.name, 1.0, Duration::from_secs_f64(ms / 1_000.0))
+        .expect("a flash");
+    let cancel = Cancel::new();
+    cancel.cancel();
+    let waited = light.wait(WAIT, &cancel);
+    still(light, "after a flash");
+    match waited {
+        Err(e) => assert_eq!(
+            e.kind(),
+            ErrorKind::Cancelled,
+            "a cancelled wait ends at once, as cancelled: {e}"
+        ),
+        Ok(states) => assert_eq!(
+            states[i], before,
+            "a cancelled wait ends at once, as cancelled, while the light flashes"
+        ),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     //! The suite's own tests: a light flawed on purpose, in one way for each check, fails it.
@@ -220,7 +282,7 @@ mod tests {
     use crate::fake::illumination::FakeIllumination;
     use std::sync::Arc;
     use std::sync::mpsc::{Receiver, channel};
-    use tetera_core::{Result, SystemClock};
+    use tetera_core::{Cancel, Result, SystemClock};
 
     /// What is wrong with a flawed light.
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -235,6 +297,10 @@ mod tests {
         NeverSetsBack,
         /// It says nothing.
         Silent,
+        /// A cancelled wait gives how it is set, as if the flash had ended.
+        CancelReadsAsDone,
+        /// It says it set what it refuses, as it was.
+        SaysRefusals,
     }
 
     struct Flawed {
@@ -267,6 +333,13 @@ mod tests {
         }
 
         fn set(&self, channel: &str, state: LightState) -> Result<()> {
+            if self.flaw == Flaw::SaysRefusals
+                && let Err(e) = self.light.capabilities().check(channel, &state)
+            {
+                let was = self.light.state(channel)?;
+                self.light.set(channel, was)?;
+                return Err(e);
+            }
             if self.flaw == Flaw::Clamps && state.level > 1.0 {
                 return self.light.set(
                     channel,
@@ -297,8 +370,16 @@ mod tests {
             self.light.flash(channel, level, duration)
         }
 
-        fn wait(&self, timeout: Duration) -> Result<()> {
-            self.light.wait(timeout)
+        fn wait(&self, timeout: Duration, cancel: &Cancel) -> Result<Vec<LightState>> {
+            if self.flaw == Flaw::CancelReadsAsDone && cancel.is_cancelled() {
+                let caps = self.light.capabilities();
+                return caps
+                    .channels
+                    .iter()
+                    .map(|c| self.light.state(&c.name))
+                    .collect();
+            }
+            self.light.wait(timeout, cancel)
         }
 
         fn subscribe(&self) -> Receiver<IlluminationEvent> {
@@ -337,5 +418,17 @@ mod tests {
     #[should_panic(expected = "a flash sets transmitted back")]
     fn a_light_that_doesnt_set_a_flash_back_fails() {
         a_flash_lights_its_channel_then_sets_it_back(&flawed(Flaw::NeverSetsBack));
+    }
+
+    #[test]
+    #[should_panic(expected = "a cancelled wait ends at once")]
+    fn a_light_whose_cancelled_wait_reads_as_done_fails() {
+        a_cancel_ends_a_wait(&flawed(Flaw::CancelReadsAsDone));
+    }
+
+    #[test]
+    #[should_panic(expected = "a refused setting says nothing")]
+    fn a_light_that_says_a_refused_setting_fails() {
+        a_setting_it_cant_take_is_refused(&flawed(Flaw::SaysRefusals));
     }
 }
