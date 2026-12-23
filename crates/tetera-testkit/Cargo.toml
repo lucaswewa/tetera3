@@ -8,5 +8,20 @@ repository.workspace = true
 license.workspace = true
 publish.workspace = true
 
+[dependencies]
+tetera-client.workspace = true
+tetera-core.workspace = true
+tokio.workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true
+
+# A stand-in for the server, for the kit's own tests of how a start fails.
+[[bin]]
+name = "tetera-testkit-fake-server"
+path = "src/bin/fake_server.rs"
+test = false
+doc = false
+
 [lints]
 workspace = true
