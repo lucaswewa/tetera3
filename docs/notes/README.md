@@ -31,4 +31,8 @@ One file per phase, `<id>.md`, in the shape [CLAUDE.md](../../CLAUDE.md) gives: 
 | P1.09 | [API core: conventions, errors and generated Things](P1.09.md) |
 | P1.10 | [The app's client](P1.10.md) |
 | P1.11 | [The app's shell](P1.11.md) |
+| P1.12 | [Server-described panels in the app](P1.12.md) |
 | P1.13 | [The simulated camera, on the CPU](P1.13.md) |
+| P1.14 | [Stock nodes, on the CPU and the GPU](P1.14.md) |
+| P1.15 | [The frame bus, preview and the capture buffer](P1.15.md) |
+| P1.17 | [Device Things](P1.17.md) |
