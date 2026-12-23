@@ -14,8 +14,8 @@
 //!    and the acquisition, `tetera_acquire::Acquisition::start`, on the camera, its
 //!    previews made by the stock nodes' recipe, `tetera_nodes_stock::preview::recipe`
 //!    (ADR-0023).
-//! 6. The [`Instrument`] and the [`Host`], with the acquisition, the engine, the backend
-//!    and the [`Logs`] among its services.
+//! 6. The [`Instrument`] and the [`Host`], with the acquisition, the engine, the backend,
+//!    the [`Logs`], and where the server listens, [`Listening`], among its services.
 //! 7. Each API crate's `things(&host)`, and a teta-wot server of them all, under
 //!    [`API_PREFIX`]: a Thing's name that two crates give is refused, naming both. The app's
 //!    routes, when it is built, are at the root, beside teta-wot's own pages.
@@ -30,7 +30,7 @@ use std::sync::Arc;
 use teta_wot::server::{HttpOptions, ThingServer};
 use tetera_acquire::{Acquisition, Shape};
 use tetera_api_core::{API_PREFIX, Backend, Host, Slot, ThingSet};
-use tetera_api_system::Logs;
+use tetera_api_system::{Listening, Logs};
 use tetera_compute::Compute;
 use tetera_ext_api::core::{Clock, Error, Result};
 use tetera_ext_api::devices::Setup;
@@ -185,14 +185,16 @@ fn device(
 }
 
 /// The host of the instrument `config` describes, its files in `folders`, its time from
-/// `clock`, with `logs` among its services, on the compute backend this machine has.
+/// `clock`, with `logs` and `listening`, where the server listens, among its services, on
+/// the compute backend this machine has.
 pub fn host(
     config: &Config,
     folders: &Folders,
     clock: Arc<dyn Clock>,
     logs: Arc<Logs>,
+    listening: Arc<Listening>,
 ) -> Result<Host> {
-    host_with(config, folders, clock, logs, Compute::detect)
+    host_with(config, folders, clock, logs, listening, Compute::detect)
 }
 
 /// [`host`], its compute backend made by `compute` from the folder its kernels are kept in:
@@ -202,6 +204,7 @@ pub fn host_with(
     folders: &Folders,
     clock: Arc<dyn Clock>,
     logs: Arc<Logs>,
+    listening: Arc<Listening>,
     compute: impl FnOnce(&Path) -> Result<Compute>,
 ) -> Result<Host> {
     std::fs::create_dir_all(&folders.root).map_err(|e| {
@@ -245,7 +248,8 @@ pub fn host_with(
         .service(acquisition)
         .service(engine)
         .service(compute)
-        .service(logs);
+        .service(logs)
+        .service(listening);
     for slot in slots {
         host = host.slot(slot);
     }

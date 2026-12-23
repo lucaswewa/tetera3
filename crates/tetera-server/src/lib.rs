@@ -33,7 +33,8 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::sync::Arc;
 use std::task::Poll;
-use tetera_api_system::Logs;
+use tetera_api_system::ring::RING_CAPACITY;
+use tetera_api_system::{Listening, Logs};
 use tetera_compute::Compute;
 use tetera_ext_api::core::{Clock, Error, Result, SystemClock};
 use tokio::net::TcpListener;
@@ -147,14 +148,17 @@ fn start_logging(config: &Config, folders: &Folders, clock: Arc<dyn Clock>) -> R
     } else {
         (None, None)
     };
-    let logs = Arc::new(Logs::new(path));
+    // The ring's times are the clock's, as the file's are.
+    let logs = Arc::new(Logs::keeping(path, clock.clone(), RING_CAPACITY));
     logging::init(&directives, clock, file, logs.layer())?;
     Ok(logs)
 }
 
 /// Serves the instrument `config` describes on `listener` until `shutdown` completes:
 /// assembled, its Things served with the app beside them if it is built, and the listening
-/// line printed; then stopped gracefully, the Things first, then the devices.
+/// line printed; then stopped gracefully, the Things first, then the devices. Its host knows
+/// where it listens, and `logs` names the Thing and the action of each record logged in an
+/// action.
 pub async fn serve(
     config: Config,
     clock: Arc<dyn Clock>,
@@ -168,9 +172,12 @@ pub async fn serve(
         .map_err(|e| Error::internal(format!("the listener has no address: {e}")))?;
     // The devices and files open off the runtime's threads.
     let assembled = tokio::task::spawn_blocking(move || {
-        let host = assembly::host(&config, &folders, clock, logs)?;
+        // Bound already: the system Thing's port is known before the Things are built.
+        let listening = Arc::new(Listening::on(local));
+        let host = assembly::host(&config, &folders, clock, logs.clone(), listening)?;
         let app = web::find(&config.web.folder());
         let server = assembly::server(assembly::things(&host), app.clone())?;
+        logs.attach(server.runtime().invocations());
         Ok::<_, Error>((host, server, app))
     });
     let (host, server, app) = assembled
@@ -259,7 +266,15 @@ pub fn openapi(config: &Config) -> Result<String> {
     let _entered = runtime.enter();
     let clock: Arc<dyn Clock> = Arc::new(SystemClock::new());
     let logs = Arc::new(Logs::new(None));
-    let host = assembly::host_with(&config, &config.folders(), clock, logs, emit_compute)?;
+    let listening = Arc::new(Listening::new());
+    let host = assembly::host_with(
+        &config,
+        &config.folders(),
+        clock,
+        logs,
+        listening,
+        emit_compute,
+    )?;
     let server = assembly::server(assembly::things(&host), None)?;
     let document = teta_wot::server::openapi(server.runtime(), &assembly::http_options());
     let text = serde_json::to_string_pretty(&document)

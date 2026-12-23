@@ -9,7 +9,7 @@ use std::sync::Arc;
 use std::sync::mpsc;
 use std::time::Duration;
 use tetera_acquire::{Acquisition, PreviewParams};
-use tetera_api_system::Logs;
+use tetera_api_system::{Listening, Logs};
 use tetera_compute::Compute;
 use tetera_ext_api::core::{Clock, Result, SystemClock};
 use tetera_server::assembly;
@@ -65,7 +65,9 @@ fn the_simulated_cameras_frames_become_previews_through_the_stock_nodes() {
     let _entered = runtime.enter();
     let clock: Arc<dyn Clock> = Arc::new(SystemClock::new());
     let logs = Arc::new(Logs::new(None));
-    let host = assembly::host_with(&config, &config.folders(), clock, logs, compute).unwrap();
+    let listening = Arc::new(Listening::new());
+    let host =
+        assembly::host_with(&config, &config.folders(), clock, logs, listening, compute).unwrap();
     let acquisition = (host.services().get::<Acquisition>()).expect("the host holds it");
     assert!(acquisition.has_preview_recipe());
 

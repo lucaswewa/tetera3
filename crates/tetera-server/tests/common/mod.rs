@@ -265,13 +265,20 @@ impl Answer {
 
 /// `method path` on `address`, over a connection of its own, closed after.
 pub fn request(address: &str, method: &str, path: &str) -> Answer {
+    send(address, method, path, "")
+}
+
+/// [`request`], with `body`, a JSON document, unless it is empty.
+pub fn send(address: &str, method: &str, path: &str, body: &str) -> Answer {
     let mut stream = TcpStream::connect(address).unwrap();
-    let length = match method {
-        "GET" | "HEAD" => "",
-        _ => "Content-Length: 0\r\n",
+    let length = match (method, body.len()) {
+        ("GET" | "HEAD", 0) => String::new(),
+        (_, 0) => "Content-Length: 0\r\n".to_owned(),
+        (_, n) => format!("Content-Type: application/json\r\nContent-Length: {n}\r\n"),
     };
-    let request =
-        format!("{method} {path} HTTP/1.1\r\nHost: {address}\r\n{length}Connection: close\r\n\r\n");
+    let request = format!(
+        "{method} {path} HTTP/1.1\r\nHost: {address}\r\n{length}Connection: close\r\n\r\n{body}"
+    );
     stream.write_all(request.as_bytes()).unwrap();
     let mut answer = Vec::new();
     stream.read_to_end(&mut answer).unwrap();
@@ -286,6 +293,41 @@ pub fn request(address: &str, method: &str, path: &str) -> Answer {
         headers: headers.to_lowercase(),
         body,
     }
+}
+
+/// How often [`act`] asks after an invocation that hasn't ended.
+const POLL: Duration = Duration::from_millis(10);
+
+/// Invokes the action at `path` on `address` with `body`, and follows its invocation until
+/// it ends, asking after it every [`POLL`] for up to [`LIMIT`] on the system's clock: its
+/// record, as the API gives it.
+pub fn act(address: &str, path: &str, body: &str) -> serde_json::Value {
+    let answer = send(address, "POST", path, body);
+    assert!(
+        answer.status.ends_with("201 Created"),
+        "POST {path}: {}: {}",
+        answer.status,
+        answer.text()
+    );
+    let mut record: serde_json::Value = serde_json::from_slice(&answer.body).unwrap();
+    let id = record["id"]
+        .as_str()
+        .expect("its invocation's ID")
+        .to_owned();
+    let clock = SystemClock::new();
+    let deadline = clock.now().saturating_add(LIMIT);
+    let never = Cancel::new();
+    let ended = |record: &serde_json::Value| {
+        let status = record["status"].as_str().unwrap_or_default();
+        ["completed", "error", "cancelled"].contains(&status)
+    };
+    while !ended(&record) {
+        assert!(clock.now() < deadline, "{path} didn't end: {record}");
+        let _ = clock.wait_for(POLL, &never);
+        let answer = request(address, "GET", &format!("/api/v1/action_invocations/{id}"));
+        record = serde_json::from_slice(&answer.body).unwrap();
+    }
+    record
 }
 
 /// A server of the sets `make` gives, under the API's prefix, and of an app at the root,

@@ -2,12 +2,13 @@
 //! line; and in this process, stopped when asked. M1's first wave has no Things yet: the
 //! server serves the API's description and its pages, which load everything from it, and
 //! the app when it is built; and it logs to its file. A crate's Things and routes are under
-//! `/api/v1`, and teta-wot's pages and the app at the root.
+//! `/api/v1`, and teta-wot's pages and the app at the root. Its `system` Thing says where it
+//! listens, and its log names the Thing and the action each record was logged in.
 
 mod common;
 
-use common::{Run, Scratch, Served, request};
-use serde_json::Value;
+use common::{Run, Scratch, Served, act, request};
+use serde_json::{Value, json};
 use std::sync::Arc;
 use teta_wot::http::axum::Router;
 use teta_wot::http::axum::extract::Path;
@@ -96,6 +97,37 @@ fn the_binary_serves_the_apis_description_and_logs_to_its_file() {
         said.contains("serving"),
         "standard error has it too: {said}"
     );
+}
+
+#[test]
+fn the_binary_says_where_it_listens_and_logs_each_actions_thing_and_name() {
+    let scratch = Scratch::new("serve-system");
+    let config = scratch
+        .config("[server]\nport = 0\n[log]\nfile = false\n[devices]\nstage = \"sim-stage\"\n");
+    let mut command = Run::server(&["--config", config.to_str().unwrap()]);
+    // The stage's records are at info, whatever the test run's RUST_LOG says.
+    command.env_remove("RUST_LOG");
+    let mut server = Run::spawn(command);
+    let address = server.address().expect("it serves");
+    let port = address.rsplit(':').next().unwrap().to_owned();
+    // The port the system picked, which the server knew only once it was bound.
+    let (status, _, body) = get(&address, "/api/v1/system/port");
+    assert!(status.ends_with("200 OK"), "{status}");
+    assert_eq!(body, port, "the system Thing's port");
+    // Setting the stage's origin logs where it is, in the invocation, and moves nothing.
+    let zeroed = act(&address, "/api/v1/stage/set_zero_position", "");
+    assert_eq!(zeroed["status"], "completed", "{zeroed}");
+    let query = json!({ "invocation": zeroed["id"] }).to_string();
+    let found = act(&address, "/api/v1/logs/search", &query);
+    assert_eq!(found["status"], "completed", "{found}");
+    let entries = found["output"]["entries"].as_array().expect("a page");
+    let origin = (entries.iter())
+        .find(|e| (e["message"].as_str()).is_some_and(|m| m.contains("origin is now")))
+        .unwrap_or_else(|| panic!("the invocation's records say nothing of the origin: {found}"));
+    assert_eq!(origin["invocation"], zeroed["id"], "{origin}");
+    assert_eq!(origin["thing"], "stage", "{origin}");
+    assert_eq!(origin["action"], "set_zero_position", "{origin}");
+    server.kill();
 }
 
 #[test]
