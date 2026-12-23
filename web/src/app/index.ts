@@ -1,10 +1,11 @@
 // The shell (P1.11), as `main.ts` mounts it (ADR-0007): its root, and what it adds to the app,
-// which `main.ts` gives Pinia first. The router, on the URL's hash; the connection's state, which
-// stays connected until P1.10's client is wired in `unwired`'s place; and the status indicator,
-// P1.21's, once its file is there.
-import type { App, Component } from 'vue'
+// which `main.ts` gives Pinia first. The router, on the URL's hash; P1.10's client, provided for
+// the whole app, and its connection, started, whose state the banner shows (ADR-0022); and the
+// status indicator, P1.21's, once its file is there.
+import { computed, type App, type Component } from 'vue'
+import { provideClient, useClient, useConnectionStore, type Client } from '../api'
 import AppShell from './AppShell.vue'
-import { CONNECTION, unwired } from './connection'
+import { CONNECTION } from './connection'
 import { createAppRouter } from './router'
 import { STATUS_INDICATOR } from './status'
 
@@ -16,9 +17,19 @@ const indicators = import.meta.glob<Component>('../features/status/StatusIndicat
 /** The shell's root: the rail, and the tab the route names. */
 export const root: Component = AppShell
 
-/** Adds the shell's router, the connection's state and the status indicator to `app`. */
-export function install(app: App): void {
+/**
+ * Adds the shell's router, the client, the connection's state and the status indicator to `app`.
+ * The client is the page's own, P1.10's `useClient` outside a component, so that whatever asks for
+ * one has the same; a test gives its own.
+ */
+export function install(app: App, client: Client = useClient()): void {
   app.use(createAppRouter())
-  app.provide(CONNECTION, unwired)
+  provideClient(app, client)
+  // In the app's context, so that the store finds the app's Pinia and the client provided.
+  const connection = app.runWithContext(() => useConnectionStore())
+  app.provide(
+    CONNECTION,
+    computed(() => connection.shown),
+  )
   app.provide(STATUS_INDICATOR, Object.values(indicators)[0])
 }
