@@ -18,7 +18,7 @@ Only for decisions that are hard to undo (ADR-0001). Each number is assigned to 
 | [0012](0012-jobs-and-the-instrument-lock.md) | Jobs and the instrument lock | P0.12 | Accepted; amended for P1.06 and P1.08 |
 | [0013](0013-the-extension-api-and-its-registries.md) | The extension API and its registries | P0.13 | Accepted; amended for P0.14 and 1.0.0-alpha.2 |
 | [0014](0014-workflows.md) | Workflows | P0.13 | Accepted; amended for P0.14 |
-| [0015](0015-assembly-and-wiring.md) | Assembly and wiring | P1.00 | Accepted; amended for P1.08, after wave 1, and for P1.15 and P1.18 |
+| [0015](0015-assembly-and-wiring.md) | Assembly and wiring | P1.00 | Accepted; amended for P1.08, after wave 1, for P1.15 and P1.18, and for the stage's frame |
 | [0016](0016-the-simulator.md) | The simulator | P1.01, with P1.02 and P1.13 | Accepted |
 | [0017](0017-compute-backends-and-cuda-on-windows.md) | Compute backends, and CUDA on Windows | P1.03 | Accepted |
 | [0018](0018-jpeg-encoding.md) | JPEG encoding | P1.05 | Accepted |
