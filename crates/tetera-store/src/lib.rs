@@ -51,7 +51,8 @@
 //! let dataset = writer.finish()?;
 //! assert_eq!((dataset.state, dataset.frames), (DatasetState::Complete, 1));
 //! assert_eq!(store.read(dataset.id)?.pixels(0)?.len(), 64 * 48);
-//! drop(store);
+//! // A writer keeps the store open, finished or not, so the folder goes once both have.
+//! drop((writer, store));
 //! std::fs::remove_dir_all(&folder).ok();
 //! # Ok::<(), tetera_core::Error>(())
 //! ```

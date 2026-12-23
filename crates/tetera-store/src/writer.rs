@@ -7,7 +7,7 @@
 
 use crate::folder::{Lines, Metadata, write_json, write_new};
 use crate::image::Image;
-use crate::layout::{ARTIFACTS, FILES, FORMAT, FRAMES, METADATA, check_device, io, json};
+use crate::layout::{ARTIFACTS, FILES, FORMAT, FRAMES, METADATA, io, json};
 use crate::store::Shared;
 use std::collections::HashSet;
 use std::path::PathBuf;
@@ -240,7 +240,6 @@ impl DatasetWriter for DiskWriter {
     fn attach(&mut self, artifact: NewArtifact, bytes: &[u8]) -> Result<Artifact> {
         self.check_taking()?;
         artifact.check()?;
-        check_device("an artifact", &artifact.name)?;
         let id = self.dataset.id;
         let refuse = |why: &str| {
             Err(Error::invalid_argument(format!(
