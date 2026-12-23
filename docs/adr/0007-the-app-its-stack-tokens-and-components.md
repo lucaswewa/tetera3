@@ -3,6 +3,7 @@
 - **Status:** Accepted
 - **Date:** 2026-12-21
 - **Phase:** P0.03
+- **Amended:** 2026-12-22, by P0.03, for P1.10. M1's client is P1.10's own, over the Thing Descriptions and `fetch` (ADR-0022), so `openapi-fetch` went; `openapi-typescript` stays, for `npm run gen`.
 
 ## Context
 
