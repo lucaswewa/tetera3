@@ -2219,10 +2219,20 @@ dependencies = [
 name = "tetera-api-system"
 version = "0.1.0"
 dependencies = [
+ "anyhow",
+ "schemars",
+ "serde",
+ "serde_json",
+ "teta-wot",
  "tetera-api-core",
  "tetera-core",
+ "tetera-ext-api",
+ "tetera-job-api",
  "tetera-ui-api",
+ "tokio",
+ "tracing",
  "tracing-subscriber",
+ "uuid",
 ]
 
 [[package]]
