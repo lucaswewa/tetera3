@@ -1,20 +1,24 @@
 //! What every device's Thing shares (ADR-0021): the provider that made its device, whose
-//! panel it serves as `settings_ui`; its own affordances, by which a panel's bindings are
-//! known to be served or not; and its actions' waits on the device, off the async threads,
-//! ended when their invocations are cancelled.
+//! panel it serves as `settings_ui` and whose settings it serves as properties; its own
+//! affordances, by which a panel's bindings are known to be served or not; and its actions'
+//! waits on the device, off the async threads, ended when their invocations are cancelled.
 
-use std::sync::{Mutex, MutexGuard, OnceLock, PoisonError};
+use crate::extra::Extra;
+use serde_json::Value;
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 use teta_wot::PropValue;
-use teta_wot::prelude::{ActionCtx, FunctionalProperty, Server};
-use tetera_api_core::Host;
+use teta_wot::prelude::{ActionCtx, FunctionalProperty, PropertyError, Server};
 use tetera_api_core::panels::{self, ServedPanel};
+use tetera_api_core::{Host, error};
 use tetera_core::Cancel;
-use tetera_ext_api::ui::{Affordance, AffordanceKind, Panel};
+use tetera_ext_api::devices::DeviceProvider;
+use tetera_ext_api::ui::{
+    Affordance, AffordanceKind, OwnerId, Panel, SettingsSchema, SettingsStore,
+};
 use tetera_ext_api::workflow::Role;
 
-/// The provider that made a Thing's device, as the Thing shows it: its kind, its name and
-/// blurb, and its devices' panel.
-#[derive(Debug, Clone)]
+/// The provider that made a Thing's device, as the Thing shows it: its kind, its name, its
+/// devices' panel, and their settings, as they are kept.
 pub(crate) struct Provider {
     /// Its kind, as the configuration names it: `sim-stage`.
     pub(crate) kind: String,
@@ -22,6 +26,12 @@ pub(crate) struct Provider {
     pub(crate) name: String,
     /// The panel its devices' settings are shown in.
     pub(crate) panel: Panel,
+    /// The provider, which reads and checks its devices' settings.
+    item: Arc<dyn DeviceProvider>,
+    /// Whom its devices' settings are kept for: `device.<kind>`.
+    owner: OwnerId,
+    /// Where they are kept.
+    store: Arc<dyn SettingsStore>,
 }
 
 impl Provider {
@@ -31,11 +41,40 @@ impl Provider {
         let slot = host.slot(role)?;
         let registered = host.registrar().devices().get(&slot.kind)?;
         let descriptor = registered.item.descriptor();
-        (descriptor.role == role).then(|| Self {
+        if descriptor.role != role {
+            return None;
+        }
+        // A kind that isn't one is never registered: its descriptor's check refuses it.
+        let owner = descriptor.owner().ok()?;
+        Some(Self {
             kind: descriptor.kind.clone(),
             name: descriptor.name.clone(),
             panel: descriptor.panel.clone(),
+            item: registered.item.clone(),
+            owner,
+            store: host.settings().clone(),
         })
+    }
+
+    /// Its devices' settings' schema: their version, schema and defaults.
+    pub(crate) fn schema(&self) -> &SettingsSchema {
+        &self.item.descriptor().settings
+    }
+
+    /// The setting `name`, as it is kept, or its default.
+    pub(crate) fn read(&self, name: &str) -> Result<Value, PropertyError> {
+        let settings = self.item.settings();
+        let mut values =
+            (settings.read(&*self.store, &self.owner)).map_err(|e| error::property(e, None))?;
+        Ok(values.remove(name).unwrap_or(Value::Null))
+    }
+
+    /// Keeps `value` as the setting `name`, as the provider's settings check it.
+    pub(crate) fn write(&self, name: &str, value: Value) -> Result<(), PropertyError> {
+        let settings = self.item.settings();
+        (settings.set(&*self.store, &self.owner, name, value.clone()))
+            .map(drop)
+            .map_err(|e| error::property(e, Some(&value)))
     }
 }
 
@@ -63,6 +102,13 @@ impl Affordances {
             actions: owned(actions),
             server: OnceLock::new(),
         }
+    }
+
+    /// The same, with `extras` among its properties.
+    pub(crate) fn with(mut self, extras: &[Extra]) -> Self {
+        let named = extras.iter().map(|extra| extra.name().to_owned());
+        self.properties.extend(named);
+        self
     }
 
     /// Whether `affordance` is served: one of the Thing's own, if it names no other Thing,

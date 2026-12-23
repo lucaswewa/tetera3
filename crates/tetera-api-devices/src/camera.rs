@@ -11,10 +11,14 @@
 //! - **`manual_camera_settings`** is a panel of the exposure, the gain and the mode, the
 //!   camera's vendor features, and its provider's panel, each element bound to what isn't
 //!   served marked broken, as `settings_ui` is the provider's alone.
+//! - **Each vendor feature is a property,** named as the camera names it, and so is each of
+//!   its provider's settings ([`extra`](crate::extra)). Setting a feature takes the
+//!   instrument lock.
 //! - **`configured`** tells each configuration the camera applies, and **`feature_set`**
 //!   each vendor feature set, so that the app reads its properties again.
 
 use crate::device::{self, Affordances, Provider};
+use crate::extra::{self, Claimed, Extended, Made, Source};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -22,12 +26,13 @@ use std::future::Future;
 use std::sync::{Arc, Weak};
 use std::time::Duration;
 use teta_wot::prelude::{
-    Event, EventSpec, FunctionalProperty, PropertyError, Server, Thing, ThingCtx, ThingDefinition,
+    Event, EventSpec, FromConfig, FunctionalProperty, PropertyError, Server, Thing, ThingCtx,
+    ThingDefinition,
 };
 use tetera_api_core::forward::Forwarder;
 use tetera_api_core::{Host, error, lock, names, units};
 use tetera_core::{Error, Result};
-use tetera_ext_api::job::{Claim, InstrumentLock};
+use tetera_ext_api::job::{Claim, InstrumentLock, LockGuard};
 use tetera_ext_api::ui::{
     Element, Group, Help, Input, Integer, Number, Panel, ReadOnly, Select, TextField, Toggle,
 };
@@ -46,6 +51,9 @@ const PROPERTIES: &[&str] = &[
     names::SETTINGS_UI,
     MANUAL,
 ];
+
+/// Its events, as its definition gives them.
+const EVENTS: &[&str] = &["configured", "feature_set"];
 
 /// A vendor feature, as it was set.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
@@ -70,18 +78,28 @@ pub(crate) struct CameraThing {
 }
 
 impl CameraThing {
-    /// The Thing of `host`'s camera, `camera`.
-    pub(crate) fn new(host: &Host, camera: Arc<dyn Camera>) -> Self {
-        Self {
+    /// The Thing of `host`'s camera, `camera`, with its provider's settings and its vendor
+    /// features, as the properties its definition is to have.
+    pub(crate) fn new(host: &Host, camera: Arc<dyn Camera>) -> Made<Self> {
+        let provider = Provider::of(host, Role::Camera);
+        let mut taken = extra::taken(&[PROPERTIES, EVENTS]);
+        let mut extras = extra::settings(names::CAMERA, provider.as_ref(), &mut taken);
+        extras.extend(extra::features(
+            names::CAMERA,
+            &camera.features(),
+            &mut taken,
+        ));
+        let thing = Self {
             caps: camera.capabilities(),
             camera,
             lock: host.jobs().lock(),
-            provider: Provider::of(host, Role::Camera),
-            affordances: Affordances::new(names::CAMERA, PROPERTIES, &[]),
+            provider,
+            affordances: Affordances::new(names::CAMERA, PROPERTIES, &[]).with(&extras),
             configured: Event::new(),
             feature_set: Event::new(),
             forwarder: Forwarder::new(),
-        }
+        };
+        Made::new(thing, extras)
     }
 
     /// The provider's panel: an empty one, for a camera no provider made.
@@ -94,6 +112,14 @@ impl CameraThing {
         self.camera.config().exposure.as_secs_f64() * 1e3
     }
 
+    /// The instrument lock, taken to set the camera's `what` to `value`: busy, a 409, while
+    /// another holds it.
+    fn hold(&self, what: &str, value: &Value) -> std::result::Result<LockGuard, PropertyError> {
+        let title = format!("Setting the camera's {what}");
+        let claim = Claim::action(format!("camera.{what}"), title, "app");
+        lock::take(&*self.lock, &claim).map_err(|e| error::property(e, Some(value)))
+    }
+
     /// Changes the camera's `what` to `value`, as `change` changes its configuration, taking
     /// the instrument lock for it.
     fn reconfigure(
@@ -103,9 +129,7 @@ impl CameraThing {
         change: impl FnOnce(&mut CameraConfig, &CameraCapabilities) -> Result<()>,
     ) -> std::result::Result<(), PropertyError> {
         let refused = |e: Error| error::property(e, Some(value));
-        let title = format!("Setting the camera's {what}");
-        let claim = Claim::action(format!("camera.{what}"), title, "app");
-        let _held = lock::take(&*self.lock, &claim).map_err(refused)?;
+        let _held = self.hold(what, value)?;
         let mut config = self.camera.config();
         change(&mut config, &self.caps).map_err(refused)?;
         self.camera.configure(&config).map_err(refused)
@@ -146,6 +170,12 @@ impl CameraThing {
             config.exposure = format.nearest_exposure(config.exposure);
             Ok(())
         })
+    }
+
+    /// Sets the vendor feature `name` to `value`, taking the instrument lock for it.
+    fn set_feature(&self, name: &str, value: &Value) -> std::result::Result<(), PropertyError> {
+        let _held = self.hold(name, value)?;
+        (self.camera.set_feature(name, value)).map_err(|e| error::property(e, Some(value)))
     }
 
     /// The panel the Settings tab draws: the exposure, the gain and the mode, the vendor
@@ -286,6 +316,37 @@ fn feature(f: &Feature) -> Element {
     }
 }
 
+impl FromConfig for CameraThing {
+    type Config = Claimed<Self>;
+
+    fn from_config(config: Claimed<Self>) -> Self {
+        config.thing()
+    }
+}
+
+impl Extended for CameraThing {
+    fn read_extra(&self, source: Source, name: &str) -> std::result::Result<Value, PropertyError> {
+        match source {
+            Source::Setting => extra::provider(self.provider.as_ref(), source, name)?.read(name),
+            Source::Feature => (self.camera.feature(name)).map_err(|e| error::property(e, None)),
+        }
+    }
+
+    fn write_extra(
+        &self,
+        source: Source,
+        name: &str,
+        value: Value,
+    ) -> std::result::Result<(), PropertyError> {
+        match source {
+            Source::Setting => {
+                extra::provider(self.provider.as_ref(), source, name)?.write(name, value)
+            }
+            Source::Feature => self.set_feature(name, &value),
+        }
+    }
+}
+
 impl Thing for CameraThing {
     fn definition() -> ThingDefinition<Self> {
         let exposure = FunctionalProperty::<CameraThing, f64>::blocking_getter(|t| {
@@ -332,7 +393,7 @@ impl Thing for CameraThing {
         );
         let feature_set = EventSpec::new(|t: &CameraThing| &t.feature_set)
             .doc("A vendor feature was set.\n\nIts name, and its value now.");
-        ThingDefinition::new("Camera")
+        let definition = ThingDefinition::new("Camera")
             .description(
                 "The camera, whatever camera fills the role: its exposure, gain and mode, and \
                  its settings' panels.",
@@ -344,7 +405,8 @@ impl Thing for CameraThing {
             .property(names::SETTINGS_UI, settings_ui)
             .property(MANUAL, manual)
             .event("configured", configured)
-            .event("feature_set", feature_set)
+            .event("feature_set", feature_set);
+        extra::extended(definition)
     }
 
     fn start(self: Arc<Self>, ctx: ThingCtx) -> impl Future<Output = anyhow::Result<()>> + Send {
