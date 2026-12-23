@@ -9,10 +9,19 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
+schemars.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tetera-compute.workspace = true
 tetera-core.workspace = true
 tetera-hal.workspace = true
+tetera-imaging.workspace = true
+tetera-node-api.workspace = true
 tetera-pipeline.workspace = true
 tetera-workflow-api.workspace = true
+
+[dev-dependencies]
+tetera-ext-api.workspace = true
 
 [lints]
 workspace = true
