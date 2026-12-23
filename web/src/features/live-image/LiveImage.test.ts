@@ -11,6 +11,7 @@ import {
   FIRST_RETRY,
   FRAMES_LINGER,
   HEARTBEAT,
+  LINGER,
   LONGEST_CONTACT_RETRY,
   LONGEST_RETRY,
 } from '../../api'
@@ -450,6 +451,9 @@ describe('the flash', () => {
     show(service)
     await until(() => expect(service.followed()).toBe(true))
     useLiveImagePreferences().streamOff = true
+    // The events' stream stops `LINGER` after its last follower has left: on the clock, not
+    // on `until`'s tries, which move it a few milliseconds each.
+    await vi.advanceTimersByTimeAsync(LINGER)
     await until(() => expect(service.followed()).toBe(false))
   })
 })
