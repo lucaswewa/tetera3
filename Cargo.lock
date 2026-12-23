@@ -2145,8 +2145,15 @@ dependencies = [
 name = "tetera-acquire"
 version = "0.1.0"
 dependencies = [
+ "schemars",
+ "serde",
+ "serde_json",
+ "tetera-compute",
  "tetera-core",
+ "tetera-ext-api",
  "tetera-hal",
+ "tetera-imaging",
+ "tetera-node-api",
  "tetera-pipeline",
  "tetera-workflow-api",
 ]
