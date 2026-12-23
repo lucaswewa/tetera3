@@ -102,6 +102,10 @@ impl Layout {
 /// `path`, absolute, as Windows takes a path of any length: `\\?\C:\…`, or `\\?\UNC\…` for a
 /// share. The standard library does this itself for a path past 247 characters, so only what
 /// opens files without it needs it: SQLite. A path that is already so is left as it is.
+///
+/// Through such a path a folder can be named as one of Windows' devices, `CON` or `COM0`, and
+/// then nothing else opens it: `tetera-data-api`'s check of a project's or an artifact's name
+/// refuses them all, the newer ones since the extension API's 1.0.0-alpha.2.
 pub(crate) fn verbatim(path: &Path) -> PathBuf {
     if !cfg!(windows) {
         return path.to_path_buf();
@@ -130,40 +134,6 @@ pub(crate) fn verbatim(path: &Path) -> PathBuf {
         _ => return path.to_path_buf(),
     }
     PathBuf::from(out)
-}
-
-/// The names Windows keeps for devices beyond those `tetera-data-api` refuses: `COM0`, `LPT0`,
-/// and `COM` or `LPT` with a superscript 1, 2 or 3, with or without an extension. Folders of
-/// these names are made through a long path's `\\?\`, and then nothing else opens them.
-const DEVICES: [&str; 8] = [
-    "COM0",
-    "LPT0",
-    "COM\u{b9}",
-    "COM\u{b2}",
-    "COM\u{b3}",
-    "LPT\u{b9}",
-    "LPT\u{b2}",
-    "LPT\u{b3}",
-];
-
-/// Whether `name`, a project's or an artifact's (`what`), already checked as a file's name,
-/// is also none of [`DEVICES`].
-pub(crate) fn check_device(what: &str, name: &str) -> Result<()> {
-    let stem = name.split('.').next().unwrap_or(name).trim_end();
-    let device = DEVICES
-        .iter()
-        .any(|d| d.chars().map(fold).eq(stem.chars().map(fold)));
-    if device {
-        return Err(Error::invalid_argument(format!(
-            "{what}'s name, {name:?}, is one Windows keeps for a device"
-        )));
-    }
-    Ok(())
-}
-
-/// `c` in ASCII upper case: device names differ in case alone.
-fn fold(c: char) -> char {
-    c.to_ascii_uppercase()
 }
 
 /// An I/O error, met doing `what`. A name Windows can't hold is the caller's to change; the
@@ -218,24 +188,6 @@ mod tests {
         let id = Id::new();
         let dataset = layout.dataset("Slides", id);
         assert!(dataset.ends_with(Path::new("Slides").join(id.to_string())));
-    }
-
-    #[test]
-    fn the_devices_windows_keeps_beyond_the_data_apis_are_refused() {
-        for name in [
-            "COM0",
-            "lpt0",
-            "COM\u{b9}",
-            "com\u{b2}.txt",
-            "LPT\u{b3} .csv",
-            "Lpt\u{b9}.tar.gz",
-        ] {
-            let refused = check_device("a project", name).unwrap_err();
-            assert!(refused.to_string().contains("device"), "{name}: {refused}");
-        }
-        for name in ["COM10", "COM0x", "LPT", "Slides", "COM\u{b9}0", "c\u{b9}"] {
-            assert!(check_device("a project", name).is_ok(), "{name}");
-        }
     }
 
     #[test]

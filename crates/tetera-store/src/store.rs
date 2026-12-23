@@ -9,7 +9,7 @@
 use crate::folder::{Metadata, ProjectFile, write_json};
 use crate::image::Image;
 use crate::index::{Entry, Index};
-use crate::layout::{FORMAT, Layout, check_device, io};
+use crate::layout::{FORMAT, Layout, io};
 use crate::reader::DiskReader;
 use crate::recover;
 use crate::writer::DiskWriter;
@@ -159,16 +159,9 @@ fn lock(layout: &Layout) -> Result<File> {
     }
 }
 
-/// Whether `name` may name a project: as `tetera-data-api` says, and none of the devices it
-/// misses.
-fn check_project_name(name: &str) -> Result<()> {
-    Project::check_name(name)?;
-    check_device("a project", name)
-}
-
 impl Store for DiskStore {
     fn create_project(&self, name: &str) -> Result<Project> {
-        check_project_name(name)?;
+        Project::check_name(name)?;
         let mut state = self.shared.state();
         let projects = state.index.projects()?;
         if let Some(other) = projects.iter().find(|p| same_name(&p.name, name)) {
@@ -181,7 +174,7 @@ impl Store for DiskStore {
     }
 
     fn ensure_project(&self, name: &str) -> Result<Project> {
-        check_project_name(name)?;
+        Project::check_name(name)?;
         let mut state = self.shared.state();
         let projects = state.index.projects()?;
         match projects.into_iter().find(|p| same_name(&p.name, name)) {
