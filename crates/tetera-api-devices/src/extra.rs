@@ -21,9 +21,14 @@
 //! properties it is to have wait here until the server's builder makes it. The
 //! configuration's reading takes them out, and `from_config` gives the properties to the
 //! type's `definition`, which teta-wot calls next, in the same thread. This is how
-//! `tetera-api-core` gives each workflow's Thing its settings. A set dropped before it is
-//! built leaves its Things waiting, which costs their memory, and nothing else, until the
-//! process ends.
+//! `tetera-api-core` gives each workflow's Thing its settings, ported. A configuration whose
+//! Thing doesn't wait is refused, and so is the server, as teta-wot's `InvalidConfig`.
+//!
+//! **A set dropped unbuilt.** `thing_from_config` takes its kwargs as they are, so there is
+//! no ticket, as the workflows' Things have, to take a Thing back out when its set is
+//! dropped before a server is built of it. Such a Thing waits until the process ends, which
+//! costs its memory, and keeps the device it holds from being closed until then. The server
+//! builds the set it makes.
 
 use crate::device::{Provider, locked};
 use serde::de::Error as _;
@@ -413,6 +418,8 @@ pub(crate) fn extended<T: Extended>(definition: ThingDefinition<T>) -> ThingDefi
 #[cfg(test)]
 mod tests {
     use super::*;
+    use teta_wot::prelude::ThingServer;
+    use tetera_api_core::API_PREFIX;
 
     /// A Thing, for the tests.
     struct One;
@@ -429,6 +436,14 @@ mod tests {
     impl Thing for Another {
         fn definition() -> ThingDefinition<Self> {
             ThingDefinition::new("Another")
+        }
+    }
+
+    impl FromConfig for One {
+        type Config = Claimed<Self>;
+
+        fn from_config(config: Claimed<Self>) -> Self {
+            config.thing()
         }
     }
 
@@ -460,6 +475,21 @@ mod tests {
         };
         locked(&WAITING).insert(token, Box::new(made));
         token
+    }
+
+    #[test]
+    fn a_configuration_whose_thing_isnt_waiting_is_refused_and_the_server_isnt_built() {
+        let read = serde_json::from_value::<Claimed<One>>(json!({"token": u64::MAX}));
+        let refused = read.err().map(|e| e.to_string()).unwrap_or_default();
+        assert!(refused.contains("no device's Thing waits"), "{refused}");
+        assert!(serde_json::from_value::<Claimed<One>>(json!({"token": null})).is_err());
+        let set = ThingSet::new().thing_from_config::<One>("one", json!({"token": u64::MAX}));
+        let built = set
+            .add_to(ThingServer::builder().api_prefix(API_PREFIX))
+            .build();
+        let refused = built.err().map(|e| e.to_string()).unwrap_or_default();
+        assert!(refused.contains("no device's Thing waits"), "{refused}");
+        assert!(refused.contains("one"), "it names the Thing: {refused}");
     }
 
     #[test]
