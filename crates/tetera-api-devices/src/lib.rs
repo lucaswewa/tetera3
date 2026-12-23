@@ -9,6 +9,8 @@
 //!   the panel of those, its vendor features and its provider's settings.
 //! - **[`illumination`](mod@illumination):** `led_on`, `set_led` and `flash`.
 //! - **[`objective`](mod@objective):** its objectives, the one in place, and `select`.
+//! - **[`frame`]:** the frame the stage counts in, shared by the `stage` Thing and the
+//!   workflows: the server frames the stage it gives the instrument with it.
 //!
 //! Each serves its provider's panel as `settings_ui` (ADR-0021), with what isn't served
 //! marked broken, and its provider's settings as properties, as the camera does its vendor
@@ -18,6 +20,7 @@
 mod camera;
 mod device;
 mod extra;
+pub mod frame;
 mod illumination;
 mod objective;
 mod stage;

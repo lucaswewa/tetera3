@@ -1,10 +1,11 @@
 //! The `stage` Thing (ADR-0021), over the host's [`Stage`], whatever stage it is: microscope's
 //! `stage` Thing, ported onto the HAL's moves, with Tetera's waits until the stage is still.
 //!
-//! - **Its frame:** positions are in µm, counted from the point `set_zero_position` set, the
-//!   stage's own origin until then, along each axis the other way from the stage where
-//!   `axis_inverted` says so. The stage itself, and the workflows that drive it, keep the
-//!   stage's own frame.
+//! - **Its frame** ([`frame`](crate::frame)): positions are in µm, counted from the point
+//!   `set_zero_position` set, the stage's own origin until then, along each axis the other
+//!   way from the stage's own where `axis_inverted` says so. The Thing counts in the frame
+//!   among the host's services, the one the server's stage counts in, so that the workflows
+//!   share it; without one there, in a frame of its own, the workflows keeping the stage's.
 //! - **Moves** (`move_relative`, `move_absolute`, `move_to_origin`, and `home`) take the
 //!   instrument lock and wait until the stage is still: they give where it stopped.
 //!   Cancelling one halts the stage. One that a jog or a halt stops ends where it stopped,
@@ -21,6 +22,7 @@
 
 use crate::device::{self, Affordances, Provider, locked};
 use crate::extra::{self, Claimed, Extended, Made, Source};
+use crate::frame::{FramedStage, StageFrame, along};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -138,7 +140,7 @@ pub(crate) struct AxisInverted {
 
 impl AxisInverted {
     /// Whether `axis` counts the other way.
-    fn of(&self, axis: Axis) -> bool {
+    pub(crate) fn of(&self, axis: Axis) -> bool {
         match axis {
             Axis::X => self.x,
             Axis::Y => self.y,
@@ -196,40 +198,6 @@ struct Kept {
     axis_inverted: AxisInverted,
 }
 
-/// The Thing's frame over the stage's own: the point it counts from, in the stage's own
-/// coordinates, and the axes it counts the other way.
-#[derive(Debug, Clone, Copy, Default)]
-struct Frame {
-    origin: StagePos,
-    inverted: AxisInverted,
-}
-
-impl Frame {
-    fn sign(&self, axis: Axis) -> f64 {
-        if self.inverted.of(axis) { -1.0 } else { 1.0 }
-    }
-
-    /// `at`, in the stage's own coordinates, as the Thing shows it.
-    fn shown(&self, at: StagePos) -> StagePos {
-        along(|axis| self.sign(axis) * (axis.of(&at).0 - axis.of(&self.origin).0))
-    }
-
-    /// `shown`, as the Thing shows it, in the stage's own coordinates.
-    fn stage(&self, shown: StagePos) -> StagePos {
-        along(|axis| axis.of(&self.origin).0 + self.sign(axis) * axis.of(&shown).0)
-    }
-
-    /// The displacement `by`, as the Thing shows it, in the stage's own coordinates.
-    fn displacement(&self, by: StagePos) -> StagePos {
-        along(|axis| self.sign(axis) * axis.of(&by).0)
-    }
-}
-
-/// The position whose coordinate along each axis `of` gives, in µm.
-fn along(of: impl Fn(Axis) -> f64) -> StagePos {
-    StagePos::new(Um(of(Axis::X)), Um(of(Axis::Y)), Um(of(Axis::Z)))
-}
-
 /// `a` and `b`, added.
 fn plus(a: StagePos, b: StagePos) -> StagePos {
     along(|axis| axis.of(&a).0 + axis.of(&b).0)
@@ -250,14 +218,16 @@ fn put<V: PropValue + PartialEq>(prop: &Prop<V>, value: V) {
 
 /// The stage, served as a Thing.
 pub(crate) struct StageThing {
+    /// The stage, counting in `frame`.
     stage: Arc<dyn Stage>,
-    /// What it can do, as it said when the Thing was made.
+    /// What it can do, in its own frame, as it said when the Thing was made: its axes and its
+    /// step, which no frame changes, and its travel and home, which the frame does.
     caps: StageCapabilities,
     lock: Arc<dyn InstrumentLock>,
     store: Arc<dyn SettingsStore>,
     owner: OwnerId,
     settings: Settings,
-    frame: Mutex<Frame>,
+    frame: Arc<StageFrame>,
     provider: Option<Provider>,
     affordances: Affordances,
     position: Prop<StagePos>,
@@ -272,7 +242,9 @@ pub(crate) struct StageThing {
 
 impl StageThing {
     /// The Thing of `host`'s stage, `stage`: its own settings, as kept, read now; with its
-    /// provider's settings, as the properties its definition is to have.
+    /// provider's settings, as the properties its definition is to have. It counts in the
+    /// frame among `host`'s services, the server's, which the host's stage counts in too; or,
+    /// without one, in a frame of its own over `stage`.
     pub(crate) fn new(host: &Host, stage: Arc<dyn Stage>) -> Result<Made<Self>> {
         let settings = Settings::typed::<Kept>(1)?;
         let owner = OwnerId::new(OWNER)?;
@@ -285,17 +257,18 @@ impl StageThing {
         let mut taken = extra::taken(&[PROPERTIES, ACTIONS, EVENTS]);
         let extras = extra::settings(names::STAGE, provider.as_ref(), &mut taken);
         let affordances = Affordances::new(names::STAGE, PROPERTIES, ACTIONS).with(&extras);
+        let frame = (host.services().get::<StageFrame>())
+            .unwrap_or_else(|| Arc::new(StageFrame::new(stage)));
+        // The origin isn't kept: it is the stage's own again at each start.
+        frame.set_inverted(kept.axis_inverted);
         let thing = Self {
-            caps: stage.capabilities(),
-            stage,
+            caps: frame.stage().capabilities(),
+            stage: Arc::new(FramedStage::new(frame.clone())),
             lock: host.jobs().lock(),
             store,
             owner,
             settings,
-            frame: Mutex::new(Frame {
-                origin: StagePos::default(),
-                inverted: kept.axis_inverted,
-            }),
+            frame,
             provider,
             affordances,
             position: Prop::new(StagePos::default()),
@@ -306,10 +279,6 @@ impl StageThing {
             follower: Mutex::new(None),
         };
         Ok(Made::new(thing, extras))
-    }
-
-    fn frame(&self) -> Frame {
-        *locked(&self.frame)
     }
 
     /// The provider's panel: an empty one, for a stage no provider made.
@@ -347,9 +316,10 @@ impl StageThing {
         }
     }
 
-    /// `target`, kept within each axis's travel, as a jog is.
+    /// `target`, kept within each axis's travel in the frame, as a jog is.
     fn within_travel(&self, target: StagePos) -> StagePos {
-        (self.caps.axes.iter()).fold(target, |at, a| {
+        let caps = self.stage.capabilities();
+        (caps.axes.iter()).fold(target, |at, a| {
             let to = a.axis.of(&at).0.max(a.travel.min).min(a.travel.max);
             a.axis.with(at, Um(to))
         })
@@ -361,17 +331,16 @@ impl StageThing {
         (self.caps.axes.iter()).all(|a| (a.axis.of(at).0 - a.axis.of(target).0).abs() <= near)
     }
 
-    /// Puts what was seen of the stage, `at` in its own coordinates and in `state`: its
-    /// position, whether it moves, and, once it has come to rest, that it arrived.
+    /// Puts what was seen of the stage, `at` and in `state`: its position, whether it moves,
+    /// and, once it has come to rest, that it arrived.
     fn saw(&self, at: StagePos, state: StageState) {
         let _seeing = locked(&self.seeing);
-        let shown = self.frame().shown(at);
         let was_moving = self.moving.get();
-        put(&self.position, shown);
+        put(&self.position, at);
         put(&self.state, state);
         put(&self.moving, !state.is_still());
         if was_moving && state.is_still() {
-            self.arrived.emit(shown);
+            self.arrived.emit(at);
         }
     }
 
@@ -440,8 +409,8 @@ impl StageThing {
     }
 
     /// Takes the instrument lock for `kind`, titled `title`, starts the motion `start`
-    /// starts, which gives its target in the stage's own coordinates if it has one, and
-    /// waits until the stage is still: where it is then, as the Thing shows it.
+    /// starts, which gives its target if it has one, and waits until the stage is still:
+    /// where it is then.
     async fn motion<F>(
         self: Arc<Self>,
         ctx: ActionCtx,
@@ -463,11 +432,11 @@ impl StageThing {
             {
                 tracing::info!(
                     "the stage stopped short of {}, at {}",
-                    said(&thing.frame().shown(target)),
-                    said(&thing.frame().shown(reading.position))
+                    said(&target),
+                    said(&reading.position)
                 );
             }
-            Ok(thing.frame().shown(reading.position))
+            Ok(reading.position)
         });
         ended.await.map_err(error::action)
     }
@@ -496,11 +465,11 @@ impl StageThing {
     ) -> std::result::Result<StagePos, ActionError> {
         let title = "Moving the stage";
         self.motion(ctx, "stage.move_relative", title, move |t| {
-            let by = t.frame().displacement(along(|axis| match axis {
+            let by = along(|axis| match axis {
                 Axis::X => by.x,
                 Axis::Y => by.y,
                 Axis::Z => by.z,
-            }));
+            });
             let target = plus(t.stage.reading()?.position, by);
             t.stage.move_to(target, None)?;
             Ok(Some(target))
@@ -515,9 +484,8 @@ impl StageThing {
     ) -> std::result::Result<StagePos, ActionError> {
         let title = "Moving the stage";
         self.motion(ctx, "stage.move_absolute", title, move |t| {
-            let frame = t.frame();
-            let here = frame.shown(t.stage.reading()?.position);
-            let shown = along(|axis| {
+            let here = t.stage.reading()?.position;
+            let target = along(|axis| {
                 let given = match axis {
                     Axis::X => to.x,
                     Axis::Y => to.y,
@@ -525,7 +493,6 @@ impl StageThing {
                 };
                 given.unwrap_or(axis.of(&here).0)
             });
-            let target = frame.stage(shown);
             t.stage.move_to(target, None)?;
             Ok(Some(target))
         })
@@ -538,7 +505,7 @@ impl StageThing {
     ) -> std::result::Result<StagePos, ActionError> {
         let title = "Moving the stage to its origin";
         self.motion(ctx, "stage.move_to_origin", title, |t| {
-            let target = t.frame().stage(StagePos::default());
+            let target = StagePos::default();
             t.stage.move_to(target, None)?;
             Ok(Some(target))
         })
@@ -548,7 +515,7 @@ impl StageThing {
     async fn home(self: Arc<Self>, ctx: ActionCtx) -> std::result::Result<StagePos, ActionError> {
         self.motion(ctx, "stage.home", "Homing the stage", |t| {
             t.stage.home()?;
-            Ok(t.caps.home)
+            Ok(t.stage.capabilities().home)
         })
         .await
     }
@@ -562,11 +529,11 @@ impl StageThing {
         let _held = lock::hold(self.lock.clone(), LockUse::Exclusive, claim).await?;
         let thing = self.clone();
         let set = device::blocking(&ctx, move |_| -> Result<StagePos> {
+            let origin = thing.frame.zero_here()?;
             let reading = thing.stage.reading()?;
-            locked(&thing.frame).origin = reading.position;
             thing.saw(reading.position, reading.state);
-            tracing::info!("the stage's origin is now its {}", said(&reading.position));
-            Ok(thing.frame().shown(reading.position))
+            tracing::info!("the stage's origin is now its {}", said(&origin));
+            Ok(reading.position)
         });
         set.await.map_err(error::action)
     }
@@ -581,21 +548,19 @@ impl StageThing {
         started.await.map_err(error::action)
     }
 
-    /// Starts `jog`, halting what is under way first: where the stage is then, as the Thing
-    /// shows it.
+    /// Starts `jog`, halting what is under way first: where the stage is then.
     fn jog_now(&self, jog: Jog, cancel: &Cancel) -> Result<StagePos> {
-        let frame = self.frame();
         if jog.stop {
             self.stage.halt()?;
-            return Ok(frame.shown(self.stage.reading()?.position));
+            return Ok(self.stage.reading()?.position);
         }
-        let by = frame.displacement(along(|axis| match axis {
+        let by = along(|axis| match axis {
             Axis::X => jog.x,
             Axis::Y => jog.y,
             Axis::Z => jog.z,
-        }));
+        });
         if by == StagePos::default() {
-            return Ok(frame.shown(self.stage.reading()?.position));
+            return Ok(self.stage.reading()?.position);
         }
         for _ in 0..JOG_TRIES {
             let mut reading = self.stage.reading()?;
@@ -613,7 +578,7 @@ impl StageThing {
                 // Another motion started meanwhile: it is halted in turn.
                 Err(e) if e.kind() == ErrorKind::Busy => {}
                 Err(e) => return Err(e),
-                Ok(()) => return Ok(frame.shown(self.stage.reading()?.position)),
+                Ok(()) => return Ok(self.stage.reading()?.position),
             }
         }
         Err(Error::busy(
@@ -627,7 +592,7 @@ impl StageThing {
         halted.await.map_err(error::action)
     }
 
-    /// Halts the stage, and waits until it is still: where it is then, as the Thing shows it.
+    /// Halts the stage, and waits until it is still: where it is then.
     fn halt_now(&self, cancel: &Cancel) -> Result<StagePos> {
         self.stage.halt()?;
         let at = match self.stage.wait(HALT_WAIT, cancel) {
@@ -636,7 +601,7 @@ impl StageThing {
             Err(e) if e.kind() == ErrorKind::Hardware => self.stage.reading()?.position,
             Err(e) => return Err(e),
         };
-        Ok(self.frame().shown(at))
+        Ok(at)
     }
 
     /// Sets the stage's backlash compensation to `steps`, and keeps it for the next start.
@@ -659,7 +624,7 @@ impl StageThing {
             .settings
             .set(&*self.store, &self.owner, "axis_inverted", value.clone());
         kept.map_err(|e| error::property(e, Some(&value)))?;
-        locked(&self.frame).inverted = inverted;
+        self.frame.set_inverted(inverted);
         self.refresh();
         Ok(())
     }
@@ -767,7 +732,7 @@ impl Thing for StageThing {
              put back on the stage when the server starts.",
         );
         let axis_inverted = FunctionalProperty::<StageThing, AxisInverted>::blocking_getter(|t| {
-            Ok(t.frame().inverted)
+            Ok(t.frame.inverted())
         })
         .blocking_setter(|t, inverted| t.set_axis_inverted(inverted))
         .doc(
@@ -875,33 +840,5 @@ impl Drop for StageThing {
         if let Some((stop, _)) = following {
             stop.cancel();
         }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn the_frame_counts_from_its_origin_each_axis_the_way_it_is_told() {
-        let frame = Frame {
-            origin: StagePos::new(Um(100.0), Um(200.0), Um(10.0)),
-            inverted: AxisInverted {
-                x: false,
-                y: true,
-                z: false,
-            },
-        };
-        let at = StagePos::new(Um(150.0), Um(150.0), Um(10.0));
-        let shown = frame.shown(at);
-        assert_eq!(shown, StagePos::new(Um(50.0), Um(50.0), Um(0.0)));
-        assert_eq!(frame.stage(shown), at);
-        let by = StagePos::new(Um(1.0), Um(1.0), Um(-1.0));
-        assert_eq!(
-            frame.displacement(by),
-            StagePos::new(Um(1.0), Um(-1.0), Um(-1.0))
-        );
-        // With no origin set and nothing inverted, it is the stage's own.
-        assert_eq!(Frame::default().shown(at), at);
     }
 }
