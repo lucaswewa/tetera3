@@ -1,0 +1,156 @@
+{
+  "elements": [
+    {
+      "kind": "help",
+      "text": [
+        { "text": "Every element a panel may have, bound to the " },
+        { "text": "fixture", "bold": true },
+        { "text": " Thing and the ones it names. See " },
+        { "text": "the panels' guide", "href": "https://example.org/panels" },
+        { "text": "." }
+      ],
+      "bullets": [
+        [{ "text": "A field is written once its changes stop." }],
+        [{ "text": "A button runs its action", "italic": true }, { "text": " with its input." }]
+      ]
+    },
+    {
+      "kind": "group",
+      "title": "Camera",
+      "elements": [
+        {
+          "kind": "group",
+          "layout": "row",
+          "elements": [
+            {
+              "kind": "number",
+              "property": "exposure_ms",
+              "label": "Exposure",
+              "help": "How long each frame collects light.",
+              "read_back_ms": 200,
+              "unit": "ms",
+              "min": 0.01,
+              "max": 1000.0,
+              "step": 0.01
+            },
+            {
+              "kind": "integer",
+              "property": "frames",
+              "label": "Frames",
+              "unit": "frames",
+              "min": 1,
+              "max": 100,
+              "step": 1
+            }
+          ]
+        },
+        {
+          "kind": "slider",
+          "property": "gamma",
+          "label": "Gamma",
+          "min": 0.5,
+          "max": 2.5,
+          "step": 0.1
+        },
+        {
+          "kind": "toggle",
+          "property": "denoise",
+          "label": "Reduce noise",
+          "help": "Each pixel averaged with its neighbours."
+        },
+        {
+          "kind": "select",
+          "property": "mode",
+          "label": "Mode",
+          "options": [
+            { "label": "Live", "value": "live" },
+            { "label": "Still", "value": "still" },
+            { "label": "Stack", "value": "stack" }
+          ]
+        },
+        { "kind": "stream", "label": "The fixture camera's live image" }
+      ]
+    },
+    {
+      "kind": "group",
+      "title": "Dataset",
+      "elements": [
+        {
+          "kind": "text",
+          "property": "dataset_name",
+          "label": "Name",
+          "help": "What the dataset is called.",
+          "max_length": 64
+        },
+        { "kind": "text", "property": "notes", "label": "Notes", "multiline": true },
+        {
+          "kind": "number",
+          "property": "interval_s",
+          "label": "Interval",
+          "min": 1.0,
+          "max": 86400.0,
+          "input": "duration_hms"
+        }
+      ]
+    },
+    {
+      "kind": "group",
+      "title": "Progress",
+      "elements": [
+        { "kind": "progress", "property": "fraction_done", "label": "Stitching" },
+        { "kind": "progress", "property": "sites_done", "label": "Sites", "max": 40.0 },
+        {
+          "kind": "value",
+          "property": "sensor_temperature",
+          "label": "Sensor",
+          "unit": "°C",
+          "decimals": 1,
+          "help": "The sensor's temperature, which the camera cools."
+        },
+        { "kind": "value", "thing": "stage", "property": "position", "label": "Position" },
+        { "kind": "value", "property": "firmware", "label": "Firmware", "broken": true }
+      ]
+    },
+    {
+      "kind": "group",
+      "title": "Advanced",
+      "fold": "closed",
+      "elements": [
+        { "kind": "toggle", "property": "keep_preview", "label": "Keep the preview running" }
+      ]
+    },
+    {
+      "kind": "group",
+      "layout": "row",
+      "elements": [
+        {
+          "kind": "button",
+          "action": "autofocus",
+          "label": "Autofocus",
+          "input": { "range_um": 200.0 },
+          "confirm": "Move the stage to focus?",
+          "progress": "dialog",
+          "stream": "camera",
+          "success": { "message": "In focus." }
+        },
+        {
+          "kind": "button",
+          "action": "capture",
+          "label": "Capture",
+          "input": { "frames": 2 },
+          "success": "output",
+          "secondary": true
+        },
+        {
+          "kind": "button",
+          "thing": "stage",
+          "action": "halt",
+          "label": "Halt",
+          "when": { "equals": { "thing": "stage", "property": "moving", "value": true } }
+        },
+        { "kind": "button", "action": "calibrate", "label": "Calibrate", "broken": true }
+      ]
+    },
+    { "kind": "gauge", "property": "sensor_temperature", "label": "Sensor" }
+  ]
+}
