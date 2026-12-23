@@ -35,4 +35,8 @@ One file per phase, `<id>.md`, in the shape [CLAUDE.md](../../CLAUDE.md) gives: 
 | P1.13 | [The simulated camera, on the CPU](P1.13.md) |
 | P1.14 | [Stock nodes, on the CPU and the GPU](P1.14.md) |
 | P1.15 | [The frame bus, preview and the capture buffer](P1.15.md) |
+| P1.16 | [The Rust client and the test kit](P1.16.md) |
 | P1.17 | [Device Things](P1.17.md) |
+| P1.18 | [System Things](P1.18.md) |
+| P1.19 | [Gallery and dataset Things](P1.19.md) |
+| P1.20 | [The View tab](P1.20.md) |
