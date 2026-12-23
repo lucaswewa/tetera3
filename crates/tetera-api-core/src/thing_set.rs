@@ -7,11 +7,12 @@
 //! Things and the routes are served under [`API_PREFIX`].
 
 use crate::API_PREFIX;
+use serde_json::Value;
 use std::fmt;
 use std::sync::Arc;
-use teta_wot::Thing;
 use teta_wot::http::axum::Router;
 use teta_wot::server::ThingServerBuilder;
+use teta_wot::{FromConfig, Thing};
 
 /// Adds one Thing to a server's builder.
 pub(crate) type Add = Box<dyn FnOnce(ThingServerBuilder) -> ThingServerBuilder + Send>;
@@ -57,6 +58,21 @@ impl ThingSet {
         let add: Add = Box::new(move |builder| builder.thing_arc(named, thing));
         self.things.push((name, add));
         self
+    }
+
+    /// The same, with a Thing as `name` that the server's builder makes from `kwargs`, as
+    /// teta-wot's [`thing_from_config`](ThingServerBuilder::thing_from_config) does: they are
+    /// read into `T::Config` as the server is built, and refused then if they don't read.
+    ///
+    /// A Thing whose properties are known only at run time is added so, as a workflow's is
+    /// ([`workflow`](crate::workflow)): teta-wot asks a Thing's type for its definition with
+    /// no instance to ask, so the configuration carries what the type's `definition` needs,
+    /// through `from_config`, which teta-wot calls just before it, in the same thread.
+    pub fn thing_from_config<T: FromConfig>(self, name: impl Into<String>, kwargs: Value) -> Self {
+        let name = name.into();
+        let named = name.clone();
+        let add: Add = Box::new(move |builder| builder.thing_from_config::<T>(named, kwargs));
+        self.add(name, add)
     }
 
     /// The same, with a Thing as `name` that `add` adds to the server's builder: one made
@@ -127,6 +143,7 @@ impl fmt::Debug for ThingSet {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
     use teta_wot::Prop;
     use teta_wot::http::axum::routing::get;
     use teta_wot::server::{HttpOptions, ThingServer};
@@ -136,6 +153,21 @@ mod tests {
     struct Probe {
         /// How bright it is.
         #[property(default = 1)]
+        level: Prop<i64>,
+    }
+
+    /// What a configured probe starts at, for the tests.
+    #[derive(serde::Deserialize)]
+    struct ProbeConfig {
+        level: i64,
+    }
+
+    /// A Thing made from its configuration, for the tests.
+    #[derive(teta_wot::Thing)]
+    #[thing(config = ProbeConfig)]
+    struct Configured {
+        /// How bright it is.
+        #[property(default = config.level)]
         level: Prop<i64>,
     }
 
@@ -160,6 +192,31 @@ mod tests {
         assert!(!set.has_routes());
         assert_eq!(served(set), ["probe", "shared_probe"]);
         assert_eq!(shared.level.get(), 1);
+    }
+
+    #[test]
+    fn a_thing_is_made_from_its_configuration_as_the_server_is_built() {
+        let set = ThingSet::new()
+            .thing("probe", Probe::default())
+            .thing_from_config::<Configured>("configured", json!({ "level": 7 }));
+        assert_eq!(set.names(), ["probe", "configured"]);
+        assert_eq!(set.len(), 2);
+        let builder = ThingServer::builder().api_prefix(API_PREFIX);
+        let server = set.add_to(builder).build().unwrap();
+        let made = server.runtime().thing("configured").unwrap();
+        assert_eq!(made.instance::<Configured>().unwrap().level.get(), 7);
+        assert!(made.property("level").is_some());
+    }
+
+    #[test]
+    fn a_configuration_that_doesnt_read_is_refused_when_the_server_is_built() {
+        for kwargs in [json!({ "level": "bright" }), json!({}), json!([7])] {
+            let set = ThingSet::new().thing_from_config::<Configured>("configured", kwargs.clone());
+            let builder = ThingServer::builder().api_prefix(API_PREFIX);
+            let built = set.add_to(builder).build();
+            let refused = built.err().map(|e| e.to_string()).unwrap_or_default();
+            assert!(refused.contains("configured"), "{kwargs}: {refused:?}");
+        }
     }
 
     #[test]
