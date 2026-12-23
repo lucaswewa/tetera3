@@ -20,3 +20,15 @@ One file per phase, `<id>.md`, in the shape [CLAUDE.md](../../CLAUDE.md) gives: 
 | P0.13 | [Workflows and the extension API](P0.13.md) |
 | P0.14 | [The HAL against the spikes, and Checkpoint 0](P0.14.md) |
 | P1.00 | [Kickoff: skeletons, entry points and the assembly](P1.00.md) |
+| P1.01 | [The simulated stage](P1.01.md) |
+| P1.02 | [Simulated specimens, on the CPU](P1.02.md) |
+| P1.03 | [Compute backends: the CPU and CUDA](P1.03.md) |
+| P1.04 | [Imaging algorithms](P1.04.md) |
+| P1.05 | [JPEG encoding](P1.05.md) |
+| P1.06 | [The job service](P1.06.md) |
+| P1.07 | [The dataset store](P1.07.md) |
+| P1.08 | [The pipeline engine](P1.08.md) |
+| P1.09 | [API core: conventions, errors and generated Things](P1.09.md) |
+| P1.10 | [The app's client](P1.10.md) |
+| P1.11 | [The app's shell](P1.11.md) |
+| P1.13 | [The simulated camera, on the CPU](P1.13.md) |

@@ -1,6 +1,6 @@
 # ADR-0021: Thing names and API conventions
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2026-12-22
 - **Phase:** P1.09
 

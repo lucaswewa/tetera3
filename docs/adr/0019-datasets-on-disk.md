@@ -1,8 +1,9 @@
 # ADR-0019: Datasets on disk
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2026-12-22
 - **Phase:** P1.07
+- **Amended:** 2026-12-22, by P0.01, for the extension API's `1.0.0-alpha.2`. The data API refuses the device names newer Windows keeps, as this store does, so every store refuses the same names.
 
 ## Context
 

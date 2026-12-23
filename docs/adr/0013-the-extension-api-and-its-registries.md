@@ -4,6 +4,7 @@
 - **Date:** 2026-12-21
 - **Phase:** P0.13
 - **Amended:** 2026-12-22, by P0.01, for P0.14. The `devices` registry also calls `Settings::check_schema`, as a workflow's check does (ADR-0014): settings given as a JSON Schema alone that can't be checked are refused as their owner registers (ADR-0011).
+- **Amended:** 2026-12-22, by P0.01, for the extension API's `1.0.0-alpha.2`. The version moves by an alpha for each change to the contracts since P0.14's freeze, and `version`'s documentation lists them.
 
 ## Context
 
