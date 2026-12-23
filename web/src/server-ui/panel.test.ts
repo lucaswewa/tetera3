@@ -4,6 +4,7 @@
 // its links; a progress bar, a value and a small live stream; and a Thing's own panel, read
 // when it is drawn and when a button asks, with a notice when there is none to draw.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { FRAMES_LINGER } from '../api'
 import type { DataSchema } from '../api/td'
 import { jpeg } from '../api/testing'
 import { until } from '../ui/testing'
@@ -389,6 +390,9 @@ describe('a small live stream', () => {
       await until(() => expect(canvas.dataset.frames).toBe('1'))
       hidden = true
       document.dispatchEvent(new Event('visibilitychange'))
+      // The stream stops `FRAMES_LINGER` after its last viewer has left: on the clock, not on
+      // `until`'s tries, which move it a few milliseconds each.
+      await vi.advanceTimersByTimeAsync(FRAMES_LINGER)
       await until(() => expect(asked[0]?.signal?.aborted).toBe(true))
       hidden = false
       document.dispatchEvent(new Event('visibilitychange'))
