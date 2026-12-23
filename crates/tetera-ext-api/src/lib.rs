@@ -17,7 +17,7 @@
 //! - [`registrar`]: the [`Registrar`], which installs an extension whole or not at all;
 //! - [`devices`], [`nodes`], [`workflows`], [`panels`] and [`cards`]: what each kind of
 //!   thing is, and its registry, each with an example;
-//! - [`version`]: the API's version, `1.0.0-alpha.1`, and its range check;
+//! - [`version`]: the API's version, `1.0.0-alpha.2`, and its range check;
 //! - [`manifest`]: a package's manifest, read in two steps.
 //!
 //! An extension of one workflow, installed, and a second refused for registering it again:

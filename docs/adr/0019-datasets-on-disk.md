@@ -130,7 +130,7 @@ When the store opens, it empties the trash. Then it settles each dataset that th
 ### Names
 
 - **ADR-0010's rules, through the data API's checks.**
-- **The store also refuses the device names that newer Windows keeps:** `COM0` and `LPT0`, and `COM` and `LPT` followed by `¹`, `²` or `³`, with or without an extension. The data API's check lets these by: its list is the older one, and `char::is_alphanumeric` takes `¹`.
+- **The store also refuses the device names that newer Windows keeps:** `COM0` and `LPT0`, and `COM` and `LPT` followed by `¹`, `²` or `³`, with or without an extension. The data API's check let these by, as its list was the older one and `char::is_alphanumeric` takes `¹`; since the extension API's 1.0.0-alpha.2 it refuses them too, and the store's own check repeats it.
 
 ### Long paths
 
@@ -146,7 +146,7 @@ When the store opens, it empties the trash. Then it settles each dataset that th
 - **The index could be rebuilt from the folders,** and nothing does yet. A store whose index is lost opens with no projects or datasets, while their folders are still there.
 - **Each frame costs two syncs,** its chunk and its line. A commit to the index isn't synced under `synchronous = NORMAL`. `cargo xtask perf` can measure what that costs at a camera's rate.
 - **A stack's planes, a scan's sites and a sequence's points go along `t`.** A viewer finds each frame's place in its entry. An axis of their own, such as `z` for a stack, as Tetera had, is left for when a viewer needs one.
-- **The data API's list of device names misses the newer ones,** so a store kept in memory takes names this one refuses. That is a change to a contract (plan §7.5).
+- **The data API's list of device names missed the newer ones,** so a store kept in memory took names this one refuses. That was a change to a contract (plan §7.5), made at the extension API's 1.0.0-alpha.2: every store now refuses the same names.
 - **Datasets sort by their IDs,** which carry the system's wall time. `tetera-core` makes each later than every ID its process made before, so a list's order holds while the service runs, whatever the clock does. A wall clock stepped back between two runs would put the later run's datasets after the earlier's in a newest-first list.
 
 ## Alternatives considered

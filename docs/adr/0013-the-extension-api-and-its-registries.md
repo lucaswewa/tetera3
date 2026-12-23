@@ -68,8 +68,8 @@ Its registrations came through a C ABI, from Rust libraries and Python modules. 
 
 ### The API's version
 
-- **The API is versioned apart from Tetera,** as `1.0.0-alpha.1`. An extension's range is checked before anything else of it, and a refusal names both versions: "it needs the extension API ^1.0, and this Tetera offers 1.0.0-alpha.1".
-- **Ranges are semver's, as Cargo reads them.** A prerelease is in a range only if the range names a prerelease of the same version. So during the alpha an extension asks for `^1.0.0-alpha.1`, which `About::new` and `version::compatible()` give; `^1.0` waits for 1.0.0 itself.
+- **The API is versioned apart from Tetera:** `1.0.0-alpha.1` at P0.14's freeze, and a later alpha for each change since, which `version`'s documentation lists; `1.0.0-alpha.2` is the first. An extension's range is checked before anything else of it, and a refusal names both versions: "it needs the extension API ^1.0, and this Tetera offers 1.0.0-alpha.2".
+- **Ranges are semver's, as Cargo reads them.** A prerelease is in a range only if the range names a prerelease of the same version. So during the alpha an extension asks for `^` and the alpha it was built against, which `About::new` and `version::compatible()` give: `^1.0.0-alpha.1` takes `1.0.0-alpha.2` and every later 1.x, and `^1.0` waits for 1.0.0 itself.
 
 ### The manifest
 

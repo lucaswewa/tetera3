@@ -8,10 +8,14 @@ use tetera_core::{Error, Result};
 pub const MAX_NAME: usize = 64;
 
 /// The names Windows keeps for devices, which no file or folder may take, with or without an
-/// extension.
-const RESERVED: [&str; 22] = [
-    "CON", "PRN", "AUX", "NUL", "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8",
-    "COM9", "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9",
+/// extension, as Microsoft's "Naming Files, Paths, and Namespaces" lists them. Since the
+/// extension API's 1.0.0-alpha.2 they include `COM0` and `LPT0`, and `COM` and `LPT` with a
+/// superscript 1, 2 or 3, which only this list keeps out: `char::is_alphanumeric` takes a
+/// superscript digit.
+const RESERVED: [&str; 30] = [
+    "CON", "PRN", "AUX", "NUL", "COM0", "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7",
+    "COM8", "COM9", "COM¹", "COM²", "COM³", "LPT0", "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6",
+    "LPT7", "LPT8", "LPT9", "LPT¹", "LPT²", "LPT³",
 ];
 
 /// Whether `name` may name a dataset: 1 to [`MAX_NAME`] characters, no control characters,
@@ -136,6 +140,30 @@ mod tests {
             check_file_name("a project", "CONSOLE").is_ok(),
             "only the name itself"
         );
+    }
+
+    #[test]
+    fn the_device_names_newer_windows_keeps_are_refused_too() {
+        for name in [
+            "COM0",
+            "lpt0",
+            "COM¹",
+            "com².txt",
+            "LPT³ .csv",
+            "Lpt¹.tar.gz",
+        ] {
+            let refused = check_file_name("an artifact", name)
+                .err()
+                .unwrap_or_else(|| panic!("{name:?}, a device's name, was taken"));
+            assert!(
+                refused.to_string().contains("keeps for a device"),
+                "{name}: {refused}"
+            );
+        }
+        // Only those: a superscript 4 is no device's, nor is a superscript beside more.
+        for name in ["COM10", "COM0x", "LPT", "COM¹0", "c¹", "LPT⁴"] {
+            assert!(check_file_name("an artifact", name).is_ok(), "{name}");
+        }
     }
 
     #[test]
