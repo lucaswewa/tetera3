@@ -218,15 +218,21 @@ impl Shared {
         Some((token, asked))
     }
 
-    fn start(&self, id: JobId) {
+    /// Starts the job `id`, unless it was asked to stop first: then it doesn't start, and the
+    /// reason it was asked for is given back. `stop` and `cancel` record that a job is asked
+    /// to stop before they cancel its token, outside the service's lock: a job that takes the
+    /// instrument lock between the two, as the job ahead of it lets go, still never starts.
+    fn start(&self, id: JobId) -> Option<CancelReason> {
         let mut state = self.state();
         let at = self.clock.stamp();
-        let Some(entry) = state.jobs.get_mut(&id) else {
-            return;
-        };
+        let entry = state.jobs.get_mut(&id)?;
+        if let Some(reason) = &entry.job.cancel {
+            return Some(reason.clone());
+        }
         entry.job.start(at.utc);
         state.save(id);
         state.tell(&JobEvent::Started { id, at });
+        None
     }
 
     /// Takes in what the job `id`'s work reports: progress is kept in memory and told; an
@@ -303,7 +309,12 @@ impl Shared {
             drop(guard);
             return self.end(id, Ending::NotRun(cancel.error().context("before it ran")));
         }
-        self.start(id);
+        if let Some(reason) = self.start(id) {
+            // As its token will say once cancelled.
+            drop(guard);
+            let error = Error::cancelled(reason.to_string()).context("before it ran");
+            return self.end(id, Ending::NotRun(error));
+        }
         let update = {
             let shared = Arc::clone(self);
             Arc::new(move |u| shared.apply(id, u))
@@ -917,6 +928,51 @@ mod tests {
             .submit(spec("move", LockUse::OptOut), done())
             .unwrap_err();
         assert_eq!(refused.kind(), ErrorKind::Busy);
+        assert_eq!(jobs.lock().status(), LockStatus::default());
+        jobs.stop();
+    }
+
+    #[test]
+    fn a_job_asked_to_stop_before_it_runs_never_starts_though_it_takes_the_lock() {
+        let (clock, _scratch, jobs) = manual();
+        let running = jobs
+            .submit(spec("scan", LockUse::Exclusive), sleeps())
+            .unwrap();
+        assert!(clock.wait_for_waiters(1, SAFETY), "the scan sleeps");
+        let queued = jobs
+            .submit(spec("move", LockUse::Exclusive), sleeps())
+            .unwrap();
+        assert!(
+            clock.wait_for_waiters(2, SAFETY),
+            "the move waits for the lock"
+        );
+        // The move is asked to stop, as `stop` and `cancel` ask first, its token not yet
+        // cancelled: then the scan lets go of the lock, and the move takes it.
+        let (token, _) = {
+            let mut state = jobs.shared.state();
+            let asked = CancelReason::requested("app");
+            jobs.shared.ask_to_cancel(&mut state, queued.id, asked)
+        }
+        .expect("the move is waiting");
+        let events = jobs.subscribe();
+        jobs.cancel(running.id, CancelReason::requested("app"))
+            .unwrap();
+        let ended = loop {
+            match events.recv_timeout(SAFETY) {
+                Ok(JobEvent::Started { id, .. }) if id == queued.id => {
+                    token.cancel(CancelReason::requested("app"));
+                    panic!("the move started, though it was asked to stop before it ran");
+                }
+                Ok(JobEvent::Ended { job }) if job.id == queued.id => break *job,
+                Ok(_) => {}
+                Err(e) => panic!("the move didn't end: {e}"),
+            }
+        };
+        assert_eq!(ended.state, JobState::Cancelled, "{:?}", ended.error);
+        assert_eq!(ended.started, None);
+        assert_eq!(ended.cancel, Some(CancelReason::requested("app")));
+        let error = ended.error.unwrap();
+        assert!(error.message.contains("cancelled by app"), "{error:?}");
         assert_eq!(jobs.lock().status(), LockStatus::default());
         jobs.stop();
     }
