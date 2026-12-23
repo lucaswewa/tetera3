@@ -338,6 +338,10 @@ paths = [
     "web/src/features/gallery/",
     "web/src/views/Gallery.vue",
     "web/e2e/features/gallery/",
+    # The test kit's seeding bin, for the tab's end-to-end tests (P0.01's notes, wave 3).
+    "crates/tetera-testkit/src/bin/seed.rs",
+    "crates/tetera-testkit/tests/seed.rs",
+    "crates/tetera-testkit/Cargo.toml",
 ]
 
 [phases."P1.29"]

@@ -7,6 +7,7 @@
 - **Amended:** 2026-12-22, by P0.01, after M1's wave 1: which entry points their phases have filled, after the table.
 - **Amended:** 2026-12-22, by P0.01, after P1.15 and the server's wiring of its recipe (#45): P1.15 has filled its entry point, after the table.
 - **Amended:** 2026-12-23, by P0.01, after P1.18 and the server's wiring of its Things (#55): P1.18 has filled its entry points, after the table.
+- **Amended:** 2026-12-23, by P0.01, after P1.17's shared frame (#61) and the server's wiring of it (#62): the stage the instrument is given counts in the frame among the host's services.
 
 ## Context
 
@@ -57,7 +58,7 @@ Each crate has one entry point of a fixed signature. P1.00 wrote each as a stub,
 - a `Slot` for each role the configuration names: its kind, and why no device fills it, if none does;
 - the **services**: what the server gives beyond the contracts, by type.
 
-The server puts four services in: `Acquisition`, `Engine`, `Compute` and `Logs`.
+The server puts these services in: `Acquisition`, `Engine`, `Compute`, `Logs`, `Listening`, and the stage's `StageFrame` when there is a stage.
 - A crate takes a service only if its Uses row names the service's crate, as `tetera-api-media` takes `tetera_acquire::Acquisition`.
 - `tetera-api-core` uses the contracts and teta-wot alone, so it names none of them. That is why the services are kept by type, and the backend as plain words.
 
@@ -90,6 +91,7 @@ Once, at start, off the runtime's threads:
 3. **The devices the configuration names,** in `Role::ORDER`: stage, objective, illumination, camera.
    - Each comes from its provider, with its settings from the store, kept for the owner `device.<kind>`.
    - Each is given the devices made before it, so the simulated camera finds the stage it images through.
+   - Then the stage is framed. The instrument is given a `FramedStage` in the stage's place, over a `StageFrame`, which goes among the services. The `stage` Thing finds the frame there and sets it, so that the workflows count from the origin and along the axes the Control tab shows (P1.17's notes, #61, #62). The devices made after the stage keep the stage itself.
 4. **The job service and the store.**
 5. **The engine,** over every node registered, and **the acquisition,** on the camera.
 6. **The `Instrument` and the `Host`.**
