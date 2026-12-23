@@ -3,10 +3,20 @@
 // window's warning and the connection's banner. Then the shell's baselines in both themes, kept to
 // the shell: each tab's view and the status indicator's place masked, and the dialog drawn with the
 // shell's own shortcuts alone, as the feature phases fill the one and add to the other. And axe on
-// every route, the banner, the narrow window and the dialog, in both themes.
+// every route, the banner, the narrow window and the dialog, in both themes. The service is a stub
+// (service.ts) that answers at once; the banner's states come from its stopping, as P1.10's client
+// finds it, on the page's clock, which the banner's tests pause and run on themselves.
 import { fileURLToPath } from 'node:url'
 import AxeBuilder from '@axe-core/playwright'
-import { expect, test, type Page } from '@playwright/test'
+import type { Page } from '@playwright/test'
+import {
+  HEARTBEAT,
+  LONGEST_CONTACT_RETRY,
+  LOST_AFTER,
+  expect,
+  test,
+  type StubService,
+} from './service.js'
 
 /** The tabs, by id and label, in the rail's order. */
 const TABS = [
@@ -30,7 +40,10 @@ const rail = (page: Page) => page.getByRole('navigation', { name: 'Tabs' })
 const link = (page: Page, label: string) =>
   rail(page).getByRole('link', { name: label, exact: true })
 
-/** The app at `#/<route>` in `look`, kept before it starts, once the rail shows the tab. */
+/**
+ * The app at `#/<route>` in `look`, kept before it starts, once the rail shows the tab and the
+ * connection has made contact, so that no banner comes while the test looks.
+ */
 async function open(page: Page, route: string, look?: Look) {
   if (look !== undefined) {
     await page.addInitScript(
@@ -40,6 +53,7 @@ async function open(page: Page, route: string, look?: Look) {
   }
   await page.goto(`/#/${route}`)
   await shown(page, TABS.find(([id]) => id === route)?.[1] ?? 'View')
+  await contacted(page)
 }
 
 /** The tab `label` shown: chosen in the rail, named in the window's title and the main's. */
@@ -50,11 +64,34 @@ async function shown(page: Page, label: string) {
   await expect(page).toHaveTitle(`${label} – Tetera`)
 }
 
-/** The connection's state set as P1.10's client will set it, through the shell's own module. */
-async function connection(page: Page, state: 'connected' | 'reconnecting' | 'lost') {
-  await page.evaluate(
-    `import('/src/app/connection.ts').then((m) => { m.unwired.value = '${state}' })`,
-  )
+/**
+ * The page's clock, paused from before the app starts: the connection's timers run only as the test
+ * runs them on, so that each of the banner's states stays until the test moves on.
+ */
+async function pauseClock(page: Page) {
+  const now = Date.now()
+  await page.clock.install({ time: now })
+  await page.clock.pauseAt(now + 1_000)
+}
+
+/** Waits until the page's connection has made contact, as P1.10's store has it. */
+async function contacted(page: Page) {
+  await expect
+    .poll(() =>
+      page.evaluate("import('/src/api/store.ts').then((m) => m.useConnectionStore().state)"),
+    )
+    .toBe('connected')
+}
+
+/** The service stops, and the next heartbeat finds it gone: the connection is reconnecting. */
+async function goesAway(page: Page, service: StubService) {
+  service.stop()
+  await page.clock.runFor(HEARTBEAT)
+}
+
+/** Five seconds go by without an answer: the connection is lost. */
+async function staysAway(page: Page) {
+  await page.clock.runFor(LOST_AFTER)
 }
 
 /** What axe finds on the page, or only in `within`, for what hides the rest, as a dialog does. */
@@ -64,6 +101,18 @@ async function axe(page: Page, within?: string) {
   expect(
     results.violations.map((v) => `${v.id}: ${v.nodes.map((n) => n.target).join(', ')}`),
   ).toEqual([])
+}
+
+/**
+ * What axe finds while the page's clock is paused. Axe waits on timers of its own, of no delay, as
+ * it goes from rule to rule, so the clock is run on a millisecond at a time while it works: some
+ * 50 ms in all, where the connection's next change is 3 s away.
+ */
+async function axeOnPausedClock(page: Page) {
+  let done = false
+  const found = axe(page).finally(() => (done = true))
+  while (!done) await page.clock.runFor(1)
+  await found
 }
 
 /** What other phases fill: each tab's view, and the status indicator's place. */
@@ -212,17 +261,27 @@ test('a narrow window is warned of, and a wide one isn’t', async ({ page }) =>
 
 test('the banner says when the microscope doesn’t answer, and goes when it does', async ({
   page,
+  service,
 }) => {
+  await pauseClock(page)
   await open(page, 'control')
   const alert = page.getByRole('main').getByRole('alert')
   await expect(alert).toHaveCount(0)
-  await connection(page, 'reconnecting')
+  await goesAway(page, service)
   await expect(alert).toContainText('Reconnecting to the microscope…')
-  await connection(page, 'lost')
+  await staysAway(page)
   await expect(alert).toContainText('Lost the connection to the microscope')
-  await expect(page.getByRole('heading', { level: 1, name: 'Control' })).toBeVisible()
-  await connection(page, 'connected')
-  await expect(alert).toHaveCount(0)
+  // The tab stays under it.
+  await shown(page, 'Control')
+  await expect(page.locator('main .view')).not.toBeEmpty()
+  service.restart()
+  // Contact is tried again at its own waits, as long as the clock is run on.
+  await expect
+    .poll(async () => {
+      await page.clock.runFor(LONGEST_CONTACT_RETRY)
+      return alert.count()
+    })
+    .toBe(0)
 })
 
 test('every tab fits the rail at OpenFlexure’s 1280 × 800, and a short window scrolls it', async ({
@@ -252,14 +311,22 @@ for (const theme of ['light', 'dark'] as const) {
       await axe(page)
     })
 
-    test('the banner looks as its baselines, and axe finds nothing', async ({ page }) => {
+    test('the banner looks as its baselines, and axe finds nothing', async ({ page, service }) => {
+      await pauseClock(page)
       await open(page, 'workspace', look)
       await page.mouse.move(1279, 799)
-      for (const state of ['reconnecting', 'lost'] as const) {
-        await connection(page, state)
-        await expect(page.locator(`.connection-banner[data-state="${state}"]`)).toBeVisible()
+      const states = [
+        ['reconnecting', () => goesAway(page, service)],
+        ['lost', () => staysAway(page)],
+      ] as const
+      for (const [state, reach] of states) {
+        await reach()
+        const banner = page.locator(`.connection-banner[data-state="${state}"]`)
+        await expect(banner).toBeVisible()
         await expect(page).toHaveScreenshot(`banner-${state}-${theme}.png`, { mask: theirs(page) })
-        await axe(page)
+        await axeOnPausedClock(page)
+        // Axe read the state it was run for.
+        await expect(banner).toBeVisible()
       }
     })
 

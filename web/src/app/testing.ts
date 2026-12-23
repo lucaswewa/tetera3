@@ -6,8 +6,9 @@
 import { createPinia } from 'pinia'
 import { createApp, defineComponent, h, ref, type Component, type Ref } from 'vue'
 import { createMemoryHistory, type Router } from 'vue-router'
+import type { ShownState } from '../api'
 import AppShell from './AppShell.vue'
-import { CONNECTION, type ConnectionState } from './connection'
+import { CONNECTION } from './connection'
 import { createAppRouter, type Views } from './router'
 import { STATUS_INDICATOR } from './status'
 import { TABS, type TabId } from './tabs'
@@ -26,7 +27,7 @@ export interface MountedShell {
   readonly root: HTMLElement
   readonly router: Router
   /** The connection's state it shows, which the test may change. */
-  readonly connection: Ref<ConnectionState>
+  readonly connection: Ref<ShownState>
   unmount(): void
 }
 
@@ -47,7 +48,7 @@ export async function mountShell(
   for (const route of options.routes ?? []) router.addRoute(route)
   // Before the router is given to the app, so the app starts there.
   await router.push(path)
-  const connection = ref<ConnectionState>('connected')
+  const connection = ref<ShownState>('connected')
   const app = createApp(AppShell)
   app.use(createPinia())
   app.use(router)
