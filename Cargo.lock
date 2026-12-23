@@ -2334,7 +2334,16 @@ dependencies = [
 name = "tetera-nodes-stock"
 version = "0.1.0"
 dependencies = [
+ "schemars",
+ "serde",
+ "serde_json",
+ "tetera-compute",
  "tetera-ext-api",
+ "tetera-imaging",
+ "tetera-jpeg",
+ "tetera-node-api",
+ "tetera-pipeline",
+ "tetera-sim-camera",
 ]
 
 [[package]]

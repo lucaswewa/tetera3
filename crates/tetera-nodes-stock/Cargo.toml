@@ -10,6 +10,19 @@ publish.workspace = true
 
 [dependencies]
 tetera-ext-api.workspace = true
+tetera-node-api.workspace = true
+tetera-compute.workspace = true
+tetera-imaging.workspace = true
+tetera-jpeg.workspace = true
+schemars.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+
+[dev-dependencies]
+# The engine and the simulated camera, to run the preview recipe live on the camera's full
+# frame, as P1.14's spec has it done.
+tetera-pipeline.workspace = true
+tetera-sim-camera.workspace = true
 
 [lints]
 workspace = true

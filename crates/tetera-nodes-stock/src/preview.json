@@ -1,0 +1,43 @@
+{
+  "name": "preview",
+  "summary": "A raw frame binned, demosaiced, resized to its viewport and shown through the display transform, as a JPEG.",
+  "inputs": { "frame": { "kind": "raw" } },
+  "nodes": [
+    {
+      "id": "bin",
+      "node": "tetera.bin",
+      "version": "^1",
+      "parameters": { "factor": 1, "mode": "mean" },
+      "inputs": { "raw": "frame" }
+    },
+    {
+      "id": "rgb",
+      "node": "tetera.demosaic",
+      "version": "^1",
+      "parameters": { "method": "malvar_he_cutler" },
+      "inputs": { "raw": "bin.raw" }
+    },
+    {
+      "id": "fit",
+      "node": "tetera.resize",
+      "version": "^1",
+      "parameters": { "width": 960, "height": 720 },
+      "inputs": { "image": "rgb.image" }
+    },
+    {
+      "id": "display",
+      "node": "tetera.display",
+      "version": "^1",
+      "parameters": { "levels": [{ "black": 0, "white": 4095 }], "curve": "srgb" },
+      "inputs": { "image": "fit.image" }
+    },
+    {
+      "id": "jpeg",
+      "node": "tetera.jpeg",
+      "version": "^1",
+      "parameters": { "quality": 80, "subsampling": "4:2:0" },
+      "inputs": { "image": "display.image" }
+    }
+  ],
+  "outputs": { "jpeg": "jpeg.jpeg" }
+}
