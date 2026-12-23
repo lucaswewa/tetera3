@@ -3,6 +3,7 @@
 - **Status:** Accepted
 - **Date:** 2026-12-21
 - **Phase:** P0.12
+- **Amended:** 2026-12-22, by P0.01, for P1.06 and P1.08. The work that uses the GPU keeps to its VRAM budget, not the job service: each user reserves one from `CudaBackend::budgets()`, and P1.08's engine grants a plan's values on the GPU from it. `JobSpec` has no field for a budget.
 
 ## Context
 

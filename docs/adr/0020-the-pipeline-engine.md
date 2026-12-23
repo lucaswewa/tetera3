@@ -1,6 +1,6 @@
 # ADR-0020: The pipeline engine
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2026-12-22
 - **Phase:** P1.08
 

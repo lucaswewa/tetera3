@@ -186,6 +186,7 @@ Vue 3, TypeScript, Vite, Pinia, Vue Router, reka-ui, Material Symbols, Vitest an
 - **Sizing a phase by what similar phases landed at,** not by its port alone:
   - **A port** lands at about 1.1 times its source's lines, tests included. Wave 1 measured it: P0.02 ported 3,881 lines and landed at 4,187; P0.07 ported 1,087 and landed at 1,192.
   - **A contract phase** also writes what its sources lacked: the fakes, the suites, a device flawed on purpose for every check, and the property tests. Wave 2's six contract crates landed at 1.3 to 3.4 times their specs' estimates, and all between 3,600 and 5,300 lines: P0.08 at 3,886, P0.08b at 5,010, P0.09 at 5,267, P0.10 at 3,623, P0.11 at 3,706 and P0.12 at 3,686.
+  - **M1's wave 1,** sized this way, landed at 1.2 times its estimates in all, from 0.7 times (P1.09) to 2.4 times (P1.02), and no phase passed 7,500 ([m1.md's sizes](phases/m1.md#sizes)).
   - A phase whose estimate passes 7,500 is split in its spec, before it starts, as the HAL was into P0.08 and P0.08b. Each kickoff sizes its milestone's phases this way.
 
 ### 6.2 What each phase delivers

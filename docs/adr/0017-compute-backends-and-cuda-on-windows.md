@@ -1,6 +1,6 @@
 # ADR-0017: Compute backends, and CUDA on Windows
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2026-12-22
 - **Phase:** P1.03
 

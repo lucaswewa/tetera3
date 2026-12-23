@@ -1,6 +1,6 @@
 # ADR-0022: The app's client and its generated types
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2026-12-22
 - **Phase:** P1.10
 

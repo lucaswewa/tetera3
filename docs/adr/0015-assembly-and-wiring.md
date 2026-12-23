@@ -3,6 +3,8 @@
 - **Status:** Accepted
 - **Date:** 2026-12-22
 - **Phase:** P1.00
+- **Amended:** 2026-12-22, by P1.00, for P1.08. `tetera-pipeline` registers its glue nodes, as the extension `tetera.pipeline`, before the stock nodes; and `--emit-api` assembles the instrument on the CPU alone, whatever the machine has.
+- **Amended:** 2026-12-22, by P0.01, after M1's wave 1: which entry points their phases have filled, after the table.
 
 ## Context
 
@@ -40,7 +42,7 @@ Each crate has one entry point of a fixed signature. P1.00 wrote each as a stub,
   | `tetera_pipeline::Engine::new(nodes, compute) -> Engine` | holds them | P1.08 |
   | `tetera_acquire::Acquisition::start(camera, engine, clock) -> Result<Acquisition>`, and `frames()` | no frames | P1.15 |
 
-  Each stub stands on its contract's stand-in, so the server runs from wave 1.
+  Each stub stands on its contract's stand-in, so the server runs from wave 1. By wave 1's end, P1.03, P1.06, P1.07 and P1.08 had filled theirs; P1.15 and P1.18 fill the rest.
 - **A phase keeps its entry point's signature.** The server calls it, and the server is P1.00's. A change goes through the orchestrator.
 
 ### The `Host`

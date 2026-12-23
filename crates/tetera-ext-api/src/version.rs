@@ -8,7 +8,7 @@
 //!
 //! Its changes since the freeze:
 //!
-//! - **`1.0.0-alpha.2`,** on 2026-12-23: a project's or an artifact's name can't be one of
+//! - **`1.0.0-alpha.2`,** on 2026-12-22: a project's or an artifact's name can't be one of
 //!   the device names newer Windows keeps, `COM0`, `LPT0`, and `COM` and `LPT` with a
 //!   superscript 1, 2 or 3 (`tetera-data-api`'s `name::check_file_name`).
 //!

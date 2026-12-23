@@ -1,3 +1,9 @@
 # `cargo xtask <command>` runs the workspace's own tooling (CLAUDE.md, "Gates").
 [alias]
 xtask = "run --package xtask --quiet --"
+
+# libjpeg-turbo on the C run-time DLL, as Rust links, so that no link warns (LNK4098;
+# ADR-0018). A target directory built before keeps its old build until
+# `cargo clean -p turbojpeg-sys`.
+[env]
+CMAKE_TOOLCHAIN_FILE_x86_64-pc-windows-msvc = { value = "crates/tetera-jpeg/libjpeg-turbo.cmake", relative = true }
