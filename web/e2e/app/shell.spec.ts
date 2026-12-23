@@ -94,9 +94,12 @@ async function staysAway(page: Page) {
   await page.clock.runFor(LOST_AFTER)
 }
 
-/** What axe finds on the page, or only in `within`, for what hides the rest, as a dialog does. */
-async function axe(page: Page, within?: string) {
-  const builder = new AxeBuilder({ page })
+/**
+ * What axe finds on the page, or only in `within`, for what hides the rest, as a dialog does. In
+ * `legacy` mode axe runs in the page alone, rather than finishing in a blank page of its own.
+ */
+async function axe(page: Page, within?: string, legacy = false) {
+  const builder = new AxeBuilder({ page }).setLegacyMode(legacy)
   const results = await (within === undefined ? builder : builder.include(within)).analyze()
   expect(
     results.violations.map((v) => `${v.id}: ${v.nodes.map((n) => n.target).join(', ')}`),
@@ -107,10 +110,14 @@ async function axe(page: Page, within?: string) {
  * What axe finds while the page's clock is paused. Axe waits on timers of its own, of no delay, as
  * it goes from rule to rule, so the clock is run on a millisecond at a time while it works: some
  * 50 ms in all, where the connection's next change is 3 s away.
+ *
+ * It runs in legacy mode. Otherwise axe finishes in a blank page it opens in the page's context,
+ * whose clock `runFor` runs, and the blank page closing while a `runFor` ran it failed the test,
+ * saying the target was closed, one run in ten.
  */
 async function axeOnPausedClock(page: Page) {
   let done = false
-  const found = axe(page).finally(() => (done = true))
+  const found = axe(page, undefined, true).finally(() => (done = true))
   while (!done) await page.clock.runFor(1)
   await found
 }
