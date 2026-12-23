@@ -8,10 +8,15 @@
 //! time they are asked for: Windows says its version in `CurrentVersion`, and each display
 //! adapter its name, its driver and its memory in the display class. An adapter whose driver
 //! doesn't say its memory, such as a DisplayLink dock or the remote desktop's, is no GPU.
+//! The class is asked for its text by type and its memory by name, never for every value:
+//! some drivers keep large binary values there, which took `reg` half a minute to read on
+//! the laptop. And `reg` runs from the system folder: Windows leaves a killed server's
+//! children running, and one would keep the folder it ran in from being removed.
 
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use std::net::SocketAddr;
+use std::path::PathBuf;
 use std::process::{Command, Stdio};
 use std::sync::{Arc, OnceLock};
 use teta_wot::prelude::{FunctionalProperty, Thing, ThingCtx, ThingDefinition};
@@ -25,6 +30,25 @@ const CURRENT_VERSION: &str = r"HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersio
 /// what it is.
 const DISPLAY_ADAPTERS: &str =
     r"HKLM\SYSTEM\CurrentControlSet\Control\Class\{4d36e968-e325-11ce-bfc1-08002be10318}";
+
+/// What `reg query` is asked, to read the GPUs: the text values of the class and every key
+/// under it, by their type, then the two values that say an adapter's memory, by name. Each
+/// takes a fraction of a second, where every value at once took half a minute.
+const GPU_QUERIES: [&[&str]; 3] = [
+    &[DISPLAY_ADAPTERS, "/s", "/t", "REG_SZ"],
+    &[
+        DISPLAY_ADAPTERS,
+        "/s",
+        "/v",
+        "HardwareInformation.qwMemorySize",
+    ],
+    &[
+        DISPLAY_ADAPTERS,
+        "/s",
+        "/v",
+        "HardwareInformation.MemorySize",
+    ],
+];
 
 /// The first build of Windows 11, which still calls itself Windows 10 in `ProductName`.
 const WINDOWS_11: u32 = 22_000;
@@ -74,8 +98,11 @@ impl Machine {
             .ok()
             .filter(|name| !name.is_empty())
             .unwrap_or_else(|| "unknown".to_owned());
-        let windows = reg_query(CURRENT_VERSION, false).and_then(|out| windows_of(&out));
-        let gpus = reg_query(DISPLAY_ADAPTERS, true).map_or_else(Vec::new, |out| gpus_of(&out));
+        let windows = reg_query(&[CURRENT_VERSION]).and_then(|out| windows_of(&out));
+        if windows.is_none() {
+            tracing::warn!("Windows' version can't be read from the registry: it isn't shown");
+        }
+        let gpus = gpus_by(reg_query);
         Self {
             hostname,
             windows,
@@ -84,13 +111,22 @@ impl Machine {
     }
 }
 
-/// What `reg query key` prints, and with `/s` every key under it too, if it runs.
-fn reg_query(key: &str, recursive: bool) -> Option<String> {
-    let mut command = Command::new("reg");
-    command.arg("query").arg(key);
-    if recursive {
-        command.arg("/s");
-    }
+/// `reg query` with `args`: `reg.exe` by its full path, run from the system folder. Windows
+/// leaves a killed process's children running, and a running process keeps the folder it
+/// runs in from being removed: a `reg` the server leaves holds none of the server's folders,
+/// such as a test's data root.
+fn reg(args: &[&str]) -> Command {
+    let system = std::env::var_os("SystemRoot").map(|root| PathBuf::from(root).join("System32"));
+    let mut command = match &system {
+        Some(system) => Command::new(system.join("reg.exe")),
+        None => Command::new("reg"),
+    };
+    command
+        .arg("query")
+        .args(args)
+        .current_dir(system.unwrap_or_else(std::env::temp_dir))
+        .stdin(Stdio::null())
+        .stderr(Stdio::null());
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
@@ -98,20 +134,24 @@ fn reg_query(key: &str, recursive: bool) -> Option<String> {
         const CREATE_NO_WINDOW: u32 = 0x0800_0000;
         command.creation_flags(CREATE_NO_WINDOW);
     }
-    let output = command.stdin(Stdio::null()).stderr(Stdio::null()).output();
-    match output {
+    command
+}
+
+/// What `reg query` prints with `args`, if it runs and finds what they ask for. One that
+/// asks for a value no key has fails, as one for `qwMemorySize` does where no driver says it.
+fn reg_query(args: &[&str]) -> Option<String> {
+    match reg(args).output() {
         Ok(output) if output.status.success() => {
             Some(String::from_utf8_lossy(&output.stdout).into_owned())
         }
         Ok(output) => {
-            tracing::warn!(
-                "`reg query {key}` failed, {}: it isn't shown",
-                output.status
-            );
+            let args = args.join(" ");
+            tracing::debug!("`reg query {args}` found nothing, {}", output.status);
             None
         }
         Err(e) => {
-            tracing::warn!("`reg query {key}` won't run: {e}: it isn't shown");
+            let args = args.join(" ");
+            tracing::warn!("`reg query {args}` won't run: {e}: what it reads isn't shown");
             None
         }
     }
@@ -153,12 +193,20 @@ impl RegValue {
     }
 }
 
-/// The keys `reg query` printed, each with its values, in order.
+/// The keys `reg query` printed, each once with all its values, in the order first printed:
+/// what several queries printed, one after another, reads as one.
 fn keys_of(out: &str) -> Vec<(String, Vec<RegValue>)> {
     let mut keys: Vec<(String, Vec<RegValue>)> = Vec::new();
+    // The place among `keys` of the key whose values follow.
+    let mut current = None;
     for line in out.lines() {
         if line.starts_with("HKEY_") {
-            keys.push((line.trim_end().to_owned(), Vec::new()));
+            let key = line.trim_end();
+            let seen = keys.iter().position(|(k, _)| k.eq_ignore_ascii_case(key));
+            current = Some(seen.unwrap_or_else(|| {
+                keys.push((key.to_owned(), Vec::new()));
+                keys.len() - 1
+            }));
             continue;
         }
         let Some(value) = line.strip_prefix("    ") else {
@@ -169,7 +217,7 @@ fn keys_of(out: &str) -> Vec<(String, Vec<RegValue>)> {
             continue;
         };
         let data = parts.next().unwrap_or_default();
-        if let Some((_, values)) = keys.last_mut() {
+        if let Some((_, values)) = current.and_then(|at| keys.get_mut(at)) {
             values.push(RegValue {
                 name: name.to_owned(),
                 kind: kind.trim().to_owned(),
@@ -215,8 +263,15 @@ fn windows_of(out: &str) -> Option<Windows> {
     })
 }
 
-/// The GPUs, from what `reg query /s` printed of the display adapters' class: each adapter
-/// directly under it whose driver says its memory, once for each name.
+/// The GPUs, as `query` reads the registry: what each of [`GPU_QUERIES`] prints, where it
+/// finds anything, one after another, read as one.
+fn gpus_by(query: impl FnMut(&[&str]) -> Option<String>) -> Vec<Gpu> {
+    let printed: String = GPU_QUERIES.into_iter().filter_map(query).collect();
+    gpus_of(&printed)
+}
+
+/// The GPUs, from what `reg query` printed of the display adapters' class and the keys under
+/// it: each adapter directly under it whose driver says its memory, once for each name.
 fn gpus_of(out: &str) -> Vec<Gpu> {
     let class = DISPLAY_ADAPTERS.rsplit('\\').next().unwrap_or_default();
     let mut gpus: Vec<Gpu> = Vec::new();
@@ -531,6 +586,88 @@ HKEY_LOCAL_MACHINE\\SYSTEM\\CurrentControlSet\\Control\\Class\\{4d36e968-e325-11
             ]
         );
         assert!(gpus_of("").is_empty());
+    }
+
+    /// What `reg query` prints with `args`, as [`GPU_QUERIES`] ask it, of a registry that
+    /// holds what `all` prints: the keys at and under the one asked for, each with its values
+    /// of the type or the name asked for, and no key without one. None, as `reg` fails, where
+    /// no key has one.
+    fn asked(all: &str, args: &[&str]) -> Option<String> {
+        let [key, "/s", how, what] = args else {
+            panic!("asked what the GPUs' queries don't: {args:?}");
+        };
+        let under = key.replacen(r"HKLM\", r"HKEY_LOCAL_MACHINE\", 1);
+        let (mut out, mut found) = (String::new(), 0);
+        for (name, values) in keys_of(all) {
+            let kept: Vec<_> = (values.iter())
+                .filter(|v| match *how {
+                    "/t" => v.kind == *what,
+                    "/v" => v.name.eq_ignore_ascii_case(what),
+                    _ => panic!("asked what the GPUs' queries don't: {args:?}"),
+                })
+                .collect();
+            if !name.starts_with(&under) || kept.is_empty() {
+                continue;
+            }
+            out.push_str(&format!("\r\n{name}\r\n"));
+            for v in &kept {
+                out.push_str(&format!("    {}    {}    {}\r\n", v.name, v.kind, v.data));
+            }
+            found += kept.len();
+        }
+        out.push_str(&format!("\r\nEnd of search: {found} match(es) found.\r\n"));
+        (found > 0).then_some(out)
+    }
+
+    #[test]
+    fn the_gpus_are_read_by_the_values_types_and_names_never_all_at_once() {
+        let gpus = gpus_by(|args| asked(ADAPTERS, args));
+        assert_eq!(gpus.len(), 2, "{gpus:#?}");
+        assert_eq!(
+            gpus,
+            gpus_of(ADAPTERS),
+            "as every value at once says, in order"
+        );
+        for args in GPU_QUERIES {
+            assert!(
+                args.contains(&"/t") || args.contains(&"/v"),
+                "{args:?} reads every value"
+            );
+        }
+        // Where no driver says `qwMemorySize`, the query for it finds nothing and fails, and
+        // the others still find each GPU, by `MemorySize`.
+        let older = ADAPTERS.replace("HardwareInformation.qwMemorySize", "Other");
+        assert_eq!(asked(&older, GPU_QUERIES[1]), None);
+        let gpus = gpus_by(|args| asked(&older, args));
+        assert_eq!(gpus.len(), 2, "{gpus:#?}");
+        assert_eq!(gpus[1].memory_bytes, 0xfff0_0000, "as `MemorySize` says");
+    }
+
+    #[test]
+    fn keys_printed_again_read_as_one() {
+        let again = format!("{ADAPTERS}{ADAPTERS}");
+        assert_eq!(keys_of(&again).len(), keys_of(ADAPTERS).len());
+        let (_, values) = &keys_of(&again)[2];
+        assert_eq!(
+            values.len(),
+            2 * 4,
+            "the Intel adapter's four values, twice"
+        );
+    }
+
+    #[test]
+    fn reg_runs_by_its_full_path_from_the_system_folder() {
+        let command = reg(&[CURRENT_VERSION]);
+        let args: Vec<_> = command.get_args().collect();
+        assert_eq!(args, ["query", CURRENT_VERSION]);
+        let Some(root) = std::env::var_os("SystemRoot") else {
+            let temp = std::env::temp_dir();
+            assert_eq!(command.get_current_dir(), Some(temp.as_path()));
+            return;
+        };
+        let system = PathBuf::from(root).join("System32");
+        assert_eq!(command.get_program(), system.join("reg.exe"));
+        assert_eq!(command.get_current_dir(), Some(system.as_path()));
     }
 
     #[test]
