@@ -293,7 +293,9 @@ impl Server {
         self.running.as_ref().map(|r| r.child.id())
     }
 
-    /// What it has said last, on its standard output and error, as it came.
+    /// What it has said last, on its standard output and error: each stream's lines in its
+    /// order, and the two streams' interleaved as they were read, which needn't be the order
+    /// the server wrote them in.
     pub fn said(&self) -> String {
         self.output.text()
     }
@@ -421,20 +423,21 @@ impl Running {
         };
         let clock = SystemClock::new();
         let deadline = clock.now().saturating_add(launch.net);
-        let said = |running: &Running| running.output.last(30);
+        // What it said is read once it has stopped, and its readers have read all of it.
+        let output = running.output.clone();
         match running.output.wait_listening(&clock, deadline) {
             Listening::At(address) => running.address = address,
             Listening::Ended => {
-                let output = running.output.clone();
                 let ended = running.stop();
                 return Err(stopped_early(&launch.name, ended, &output.last(30)));
             }
             Listening::Late => {
-                let last = said(&running);
                 running.stop();
                 return Err(Error::timeout(format!(
-                    "the server `{}` didn't say where it listens within {:?}; it said, last:\n{last}",
-                    launch.name, launch.net
+                    "the server `{}` didn't say where it listens within {:?}; it said, last:\n{}",
+                    launch.name,
+                    launch.net,
+                    output.last(30)
                 )));
             }
         }
@@ -465,8 +468,8 @@ impl Running {
                 return Err(stopped_early(name, ended, &output.last(30)));
             }
             if clock.now() >= deadline {
-                let last = self.output.last(30);
                 self.stop_in_place();
+                let last = self.output.last(30);
                 let answered = match answered {
                     Ok(status) => format!("it answered {status}"),
                     Err(e) => e,

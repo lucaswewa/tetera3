@@ -1,5 +1,8 @@
 //! What a server says: its standard output and error, each read by a thread of its own as it
 //! comes, the last lines kept; and where it listens, from the line it prints once it serves.
+//!
+//! Each stream's lines are kept in the order it said them. The two streams' interleave as
+//! their readers kept them, which needn't be the order the server wrote them in.
 
 use std::collections::VecDeque;
 use std::io::{BufRead, BufReader, Read};
@@ -139,7 +142,7 @@ impl Output {
         }
     }
 
-    /// The lines kept, as they came, one a line.
+    /// The lines kept, one a line, as their readers kept them: each stream's in its order.
     pub(crate) fn text(&self) -> String {
         let said = lock(&self.shared.0);
         let lines: Vec<&str> = said.lines.iter().map(String::as_str).collect();
@@ -165,23 +168,64 @@ mod tests {
     use std::time::Duration;
     use tetera_core::{ManualClock, UtcTime};
 
+    /// Reads `streams`, each a name and what it says, into one output: at once, as a server's
+    /// are, or, `one_by_one`, each to its end before the next is read. The output, and the
+    /// readers not yet joined.
+    fn read_all(
+        streams: [(&str, &'static [u8]); 2],
+        one_by_one: bool,
+    ) -> (Output, Vec<JoinHandle<()>>) {
+        let output = Output::new();
+        let mut readers = Vec::new();
+        for (name, said) in streams {
+            let reader = output.read(said, name);
+            if one_by_one {
+                reader.join().unwrap();
+            } else {
+                readers.push(reader);
+            }
+        }
+        (output, readers)
+    }
+
     #[test]
     fn the_listening_line_says_where_and_every_line_is_kept() {
-        let output = Output::new();
-        let stdout = output.read(
-            &b"tetera-server: listening on http://127.0.0.1:5003\r\n"[..],
+        let listening = "tetera-server: listening on http://127.0.0.1:5003";
+        let stdout = (
             "stdout",
+            &b"tetera-server: listening on http://127.0.0.1:5003\r\n"[..],
         );
-        let stderr = output.read(&b" INFO serving\nlast, unended"[..], "stderr");
+        let stderr = ("stderr", &b" INFO serving\nlast, unended"[..]);
         let clock = ManualClock::new(UtcTime::UNIX_EPOCH);
-        let at = output.wait_listening(&clock, clock.now().saturating_add(Duration::from_secs(60)));
-        assert_eq!(at, Listening::At("127.0.0.1:5003".parse().unwrap()));
-        stdout.join().unwrap();
-        stderr.join().unwrap();
-        assert!(output.text().contains(" INFO serving"));
-        assert_eq!(output.last(1), "last, unended");
-        let line = output.wait_line(&clock, clock.now(), "serving");
-        assert_eq!(line.as_deref(), Some(" INFO serving"));
+        let later = clock.now().saturating_add(Duration::from_secs(60));
+        // Read at once, the two readers keep their lines in an order of their own. Read one
+        // by one, each first in turn, they keep them in each order there is.
+        let ways = [
+            ([stdout, stderr], false),
+            ([stdout, stderr], true),
+            ([stderr, stdout], true),
+        ];
+        for (streams, one_by_one) in ways {
+            let (output, readers) = read_all(streams, one_by_one);
+            let heard = output.wait_listening(&clock, later);
+            assert_eq!(heard, Listening::At("127.0.0.1:5003".parse().unwrap()));
+            readers.into_iter().for_each(|r| r.join().unwrap());
+            // Every line is kept whole, without its CR or LF, the last one, unended, too; and
+            // a stream's lines in its order, however the two streams' interleave.
+            let text = output.text();
+            let lines: Vec<&str> = text.lines().collect();
+            let mut kept = lines.clone();
+            kept.sort_unstable();
+            assert_eq!(
+                kept,
+                [" INFO serving", "last, unended", listening],
+                "{text}"
+            );
+            let place = |line: &str| lines.iter().position(|kept| *kept == line);
+            assert!(place(" INFO serving") < place("last, unended"), "{text}");
+            let line = output.wait_line(&clock, clock.now(), "serving");
+            assert_eq!(line.as_deref(), Some(" INFO serving"));
+        }
     }
 
     #[test]
@@ -208,5 +252,8 @@ mod tests {
         }
         assert_eq!(output.text().lines().count(), KEPT);
         assert_eq!(output.text().lines().next(), Some("5"));
+        // The last of them as they were said, here by one thread alone.
+        assert_eq!(output.last(2), format!("{}\n{}", KEPT + 3, KEPT + 4));
+        assert_eq!(output.last(KEPT + 1), output.text());
     }
 }
