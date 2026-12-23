@@ -11,7 +11,9 @@
 //!    logged as an error, and its [`Slot`] says why.
 //! 4. The job service, `tetera_jobs::open`, and the store, `tetera_store::open`.
 //! 5. The pipeline's engine, `tetera_pipeline::Engine::new`, over the nodes registered,
-//!    and the acquisition, `tetera_acquire::Acquisition::start`, on the camera.
+//!    and the acquisition, `tetera_acquire::Acquisition::start`, on the camera, its
+//!    previews made by the stock nodes' recipe, `tetera_nodes_stock::preview::recipe`
+//!    (ADR-0023).
 //! 6. The [`Instrument`] and the [`Host`], with the acquisition, the engine, the backend
 //!    and the [`Logs`] among its services.
 //! 7. Each API crate's `things(&host)`, and a teta-wot server of them all, under
@@ -26,7 +28,7 @@ use std::collections::BTreeMap;
 use std::path::Path;
 use std::sync::Arc;
 use teta_wot::server::{HttpOptions, ThingServer};
-use tetera_acquire::Acquisition;
+use tetera_acquire::{Acquisition, Shape};
 use tetera_api_core::{API_PREFIX, Backend, Host, Slot, ThingSet};
 use tetera_api_system::Logs;
 use tetera_compute::Compute;
@@ -225,6 +227,11 @@ pub fn host_with(
     let engine = Arc::new(Engine::new(registrar.nodes().clone(), compute.clone()));
     let camera = made.camera().ok().cloned();
     let acquisition = Arc::new(Acquisition::start(camera, engine.clone(), clock.clone())?);
+    // The stock nodes' recipe, made for each preview's shape: the acquisition, a layer below
+    // them, takes it from here (ADR-0023).
+    acquisition.set_preview_recipe(|shape: &Shape| {
+        tetera_nodes_stock::preview::recipe(shape.format, shape.size, shape.bin, shape.quality)
+    });
     let workflows = Arc::new(registrar.workflows().clone());
     let mut instrument =
         Instrument::new(store, settings, workflows, Arc::new(TracingLog)).with_devices(made);
