@@ -481,9 +481,12 @@ mod tests {
         shorter_header[4..6].copy_from_slice(&60u16.to_le_bytes());
         let mut png = message.clone();
         png[6] = 2;
+        let mut trailing = message.clone();
+        trailing.push(0);
         for bad in [
             &message[..HEADER_LEN - 1],
             &message[..message.len() - 1],
+            &trailing[..],
             &bad_magic[..],
             &shorter_header[..],
             &png[..],
