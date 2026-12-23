@@ -8,11 +8,11 @@ import { test as base, type Route } from '@playwright/test'
 /** How often the connection's heartbeat reads `things/`, ms: P1.10's `HEARTBEAT`. */
 export const HEARTBEAT = 2_000
 
+/** How long the heartbeat waits for its answer, ms: P1.10's `HEARTBEAT_LIMIT`. */
+export const HEARTBEAT_LIMIT = 2_000
+
 /** How long after the last contact the connection is lost, ms: P1.10's `LOST_AFTER`. */
 export const LOST_AFTER = 5_000
-
-/** The longest wait before contact is tried again, ms: P1.10's `LONGEST_CONTACT_RETRY`. */
-export const LONGEST_CONTACT_RETRY = 4_000
 
 /** The answers, by path: the connection's two reads, of a service that serves no Thing. */
 const ANSWERS: ReadonlyMap<string, unknown> = new Map([

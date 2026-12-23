@@ -11,7 +11,7 @@ import AxeBuilder from '@axe-core/playwright'
 import type { Page } from '@playwright/test'
 import {
   HEARTBEAT,
-  LONGEST_CONTACT_RETRY,
+  HEARTBEAT_LIMIT,
   LOST_AFTER,
   expect,
   test,
@@ -275,12 +275,18 @@ test('the banner says when the microscope doesn’t answer, and goes when it doe
   await shown(page, 'Control')
   await expect(page.locator('main .view')).not.toBeEmpty()
   service.restart()
-  // Contact is tried again at its own waits, as long as the clock is run on.
+  // Contact is tried again at its own waits, as long as the clock is run on. It is run on in steps
+  // shorter than a heartbeat's time limit, as the stub's answers come in the browser's own time: in
+  // a longer step, a heartbeat begun in it could reach its limit before its answer came, and the
+  // banner would come back.
   await expect
-    .poll(async () => {
-      await page.clock.runFor(LONGEST_CONTACT_RETRY)
-      return alert.count()
-    })
+    .poll(
+      async () => {
+        await page.clock.runFor(HEARTBEAT_LIMIT / 2)
+        return alert.count()
+      },
+      { intervals: [100] },
+    )
     .toBe(0)
 })
 
