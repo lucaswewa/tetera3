@@ -166,8 +166,14 @@ mod tests {
     use tetera_hal::camera::Camera;
     use tetera_hal::fake::camera::FakeCamera;
 
-    /// How long a flawed source's check waits: enough for a frame, little enough to fail fast.
-    const NET: Duration = Duration::from_millis(500);
+    /// How long a flawed source's check waits. A check the flaw doesn't touch waits for a frame
+    /// from a fake camera on the system's clock, which a machine busy with builds can hold back
+    /// past half a second, so the net is a few seconds. A check the flaw fails ends at the net,
+    /// well before the deaf and endless sources' own wait, `WAIT`, could end it some other way.
+    const NET: Duration = Duration::from_secs(4);
+
+    // A deaf or endless source is caught at the net, not by the end of its own wait.
+    const _: () = assert!(NET.as_millis() * 2 <= WAIT.as_millis());
 
     /// A fake camera streaming on a `SystemClock` into what `wrap` makes of [`FakeFrames`].
     fn streamed(
