@@ -1,6 +1,7 @@
 //! The acquisition on the fake camera, on a manual clock: preview sessions at their own
-//! sizes and rates, a client that stops reading, the defaults, the stream turned off and
-//! on, the capture buffer, recipes that won't do, and a lossless reader that falls behind.
+//! sizes and rates, a client that stops reading, a new rate, the defaults, the stream turned
+//! off and on, the capture buffer, recipes that won't do, and a lossless reader that falls
+//! behind.
 
 mod common;
 
@@ -161,11 +162,14 @@ fn a_client_that_stops_reading_holds_up_no_other() {
         rig.acquisition.preview(PreviewParams::default(), move |_| {
             if delivered.fetch_add(1, Ordering::SeqCst) == 0 {
                 stuck_tx.send(()).unwrap();
-                release_rx.recv().unwrap();
+                let _ = release_rx.recv();
             }
         })
     }
     .unwrap();
+    // Bound after the session, so a test that fails lets the stuck client go before it drops
+    // the session, which waits for its thread.
+    let release_tx = release_tx;
     rig.run_to(ms(EXPOSURE - 1), &[&quick, &stuck]);
     rig.clock.advance(Duration::from_millis(1));
     stuck_rx
@@ -198,6 +202,33 @@ fn a_client_that_stops_reading_holds_up_no_other() {
     assert_eq!(stuck.stats().previews, 2);
     stuck.stop();
     quick.stop();
+}
+
+#[test]
+fn a_new_rate_holds_at_once_not_after_the_old_rates_wait() {
+    let rig = rig();
+    let (tx, rx) = mpsc::channel();
+    let clock = rig.clock.clone();
+    let session = rig
+        .acquisition
+        .preview(params(640, 480, 1.0), move |p: Preview| {
+            let _ = tx.send((clock.now(), p.meta.exposure_start.mono));
+        })
+        .unwrap();
+    // The first frame, done at 37 ms, makes a preview. At 1 a second, the next would wait
+    // until 1,037 ms, while frames come every 37 ms.
+    rig.run_to(ms(100), &[&session]);
+    assert_eq!(rx.try_iter().collect::<Vec<_>>(), [(ms(37), ms(0))]);
+    // At 20 a second, the wait since the first is over: the newest frame, at once, with the
+    // clock where it is.
+    session.set_params(params(640, 480, 20.0)).unwrap();
+    let got = rx.recv_timeout(SAFETY).expect("a preview at the new rate");
+    assert_eq!(got, (ms(100), ms(37)), "the frame done at 74 ms");
+    // Then one each 50 ms.
+    rig.run_to(ms(300), &[&session]);
+    let at: Vec<MonoTime> = rx.try_iter().map(|(t, _)| t).collect();
+    assert_eq!(at, [ms(150), ms(200), ms(250), ms(300)]);
+    assert_eq!(session.stats().previews, 6);
 }
 
 #[test]

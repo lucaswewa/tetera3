@@ -519,9 +519,11 @@ mod tests {
             bus.publish(frame(&pool, seq, ms(seq)));
         }
         assert_eq!((lossless.len(), lossless.most()), (20, 20));
-        let seen: Vec<u64> = std::iter::from_fn(|| lossless.try_recv())
-            .map(|f| f.meta().seq)
-            .collect();
+        // Half waited for, half taken if there: both read the oldest first.
+        let cancel = Cancel::new();
+        let waited = (0..10).map(|_| lossless.recv(Duration::ZERO, &cancel).unwrap());
+        let taken = std::iter::from_fn(|| lossless.try_recv());
+        let seen: Vec<u64> = waited.chain(taken).map(|f| f.meta().seq).collect();
         assert_eq!(seen, (0..20).collect::<Vec<_>>(), "every frame, in order");
         assert!(lossless.is_empty());
         assert_eq!(
@@ -636,7 +638,17 @@ mod tests {
             4,
             "the first since 0 has gone: the newest of those since"
         );
-        let e = at_once(ms(149)).unwrap_err();
+        // On a thread of its own, so that a wait of no time that never ends fails the test.
+        let (b, (tx, none)) = (bus.clone(), mpsc::channel());
+        std::thread::spawn(move || {
+            let _ = tx.send(
+                b.first_after(ms(149), Duration::ZERO, &Cancel::new())
+                    .map(drop),
+            );
+        });
+        let e = (none.recv_timeout(SAFETY))
+            .expect("a wait of no time ends at once")
+            .unwrap_err();
         assert_eq!(e.kind(), ErrorKind::Timeout, "{e}");
         assert!(e.to_string().contains("no frame exposed since"), "{e}");
         // A wait for a frame that never comes ends at its timeout, on the clock; a cancel ends
