@@ -1,0 +1,361 @@
+//! The `camera` Thing (ADR-0021), over the host's [`Camera`], whatever camera it is: Tetera's
+//! camera Thing's exposure, gain and mode, on the HAL's configuration, and microscope's
+//! `manual_camera_settings`, the panel the Settings tab draws.
+//!
+//! - **`exposure`, `gain` and `mode`** are read from the configuration the camera applied,
+//!   and written through it, taking the instrument lock: a value it rounds reads back
+//!   rounded, and one it refuses is a 422. A mode is one of its capabilities' modes; it
+//!   keeps the pixel format where the mode gives it, takes the mode's first otherwise, reads
+//!   out the whole mode, and takes the exposure nearest the one it had. While the camera
+//!   streams, a change of mode is busy, a 409: the acquisition owns the stream (P1.15).
+//! - **`manual_camera_settings`** is a panel of the exposure, the gain and the mode, the
+//!   camera's vendor features, and its provider's panel, each element bound to what isn't
+//!   served marked broken, as `settings_ui` is the provider's alone.
+//! - **`configured`** tells each configuration the camera applies, and **`feature_set`**
+//!   each vendor feature set, so that the app reads its properties again.
+
+use crate::device::{self, Affordances, Provider};
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use std::future::Future;
+use std::sync::{Arc, Weak};
+use std::time::Duration;
+use teta_wot::prelude::{
+    Event, EventSpec, FunctionalProperty, PropertyError, Server, Thing, ThingCtx, ThingDefinition,
+};
+use tetera_api_core::forward::Forwarder;
+use tetera_api_core::{Host, error, lock, names, units};
+use tetera_core::{Error, Result};
+use tetera_ext_api::job::{Claim, InstrumentLock};
+use tetera_ext_api::ui::{
+    Element, Group, Help, Input, Integer, Number, Panel, ReadOnly, Select, TextField, Toggle,
+};
+use tetera_ext_api::workflow::Role;
+use tetera_hal::{Camera, CameraCapabilities, CameraConfig, CameraEvent, Feature, FeatureKind};
+
+/// The property of the panel the Settings tab draws, as microscope named it.
+const MANUAL: &str = "manual_camera_settings";
+
+/// Its properties, as its definition gives them.
+const PROPERTIES: &[&str] = &[
+    "exposure",
+    "gain",
+    "mode",
+    "capabilities",
+    names::SETTINGS_UI,
+    MANUAL,
+];
+
+/// A vendor feature, as it was set.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub(crate) struct FeatureValue {
+    /// The feature's name, as the camera knows it: GenICam's, for a GenICam camera.
+    pub(crate) name: String,
+    /// Its value now.
+    pub(crate) value: Value,
+}
+
+/// The camera, served as a Thing.
+pub(crate) struct CameraThing {
+    camera: Arc<dyn Camera>,
+    /// What it can do, as it said when the Thing was made.
+    caps: CameraCapabilities,
+    lock: Arc<dyn InstrumentLock>,
+    provider: Option<Provider>,
+    affordances: Affordances,
+    configured: Event<CameraConfig>,
+    feature_set: Event<FeatureValue>,
+    forwarder: Forwarder,
+}
+
+impl CameraThing {
+    /// The Thing of `host`'s camera, `camera`.
+    pub(crate) fn new(host: &Host, camera: Arc<dyn Camera>) -> Self {
+        Self {
+            caps: camera.capabilities(),
+            camera,
+            lock: host.jobs().lock(),
+            provider: Provider::of(host, Role::Camera),
+            affordances: Affordances::new(names::CAMERA, PROPERTIES, &[]),
+            configured: Event::new(),
+            feature_set: Event::new(),
+            forwarder: Forwarder::new(),
+        }
+    }
+
+    /// The provider's panel: an empty one, for a camera no provider made.
+    fn panel(&self) -> Panel {
+        (self.provider.as_ref()).map_or_else(Panel::default, |p| p.panel.clone())
+    }
+
+    /// The exposure, in ms.
+    fn exposure_ms(&self) -> f64 {
+        self.camera.config().exposure.as_secs_f64() * 1e3
+    }
+
+    /// Changes the camera's `what` to `value`, as `change` changes its configuration, taking
+    /// the instrument lock for it.
+    fn reconfigure(
+        &self,
+        what: &str,
+        value: &Value,
+        change: impl FnOnce(&mut CameraConfig, &CameraCapabilities) -> Result<()>,
+    ) -> std::result::Result<(), PropertyError> {
+        let refused = |e: Error| error::property(e, Some(value));
+        let title = format!("Setting the camera's {what}");
+        let claim = Claim::action(format!("camera.{what}"), title, "app");
+        let _held = lock::take(&*self.lock, &claim).map_err(refused)?;
+        let mut config = self.camera.config();
+        change(&mut config, &self.caps).map_err(refused)?;
+        self.camera.configure(&config).map_err(refused)
+    }
+
+    fn set_exposure(&self, ms: f64) -> std::result::Result<(), PropertyError> {
+        self.reconfigure("exposure", &json!(ms), |config, _| {
+            config.exposure = Duration::try_from_secs_f64(ms / 1e3)
+                .map_err(|_| Error::invalid_argument(format!("{ms} ms isn't an exposure")))?;
+            Ok(())
+        })
+    }
+
+    fn set_gain(&self, gain: Option<f64>) -> std::result::Result<(), PropertyError> {
+        self.reconfigure("gain", &json!(gain), |config, caps| {
+            match (&caps.gain, gain) {
+                (None, Some(_)) => return Err(Error::invalid_argument("the camera has no gain")),
+                (Some(_), None) => {
+                    return Err(Error::invalid_argument(
+                        "the camera has a gain: give it one",
+                    ));
+                }
+                _ => {}
+            }
+            config.gain = gain;
+            Ok(())
+        })
+    }
+
+    fn set_mode(&self, id: u32) -> std::result::Result<(), PropertyError> {
+        self.reconfigure("mode", &json!(id), |config, caps| {
+            let mode = caps.mode(id)?;
+            let format = (mode.format(config.format).or_else(|| mode.formats.first()))
+                .ok_or_else(|| Error::invalid_argument(format!("mode {id} gives no format")))?;
+            config.mode = id;
+            config.format = format.format;
+            config.roi = None;
+            config.exposure = format.nearest_exposure(config.exposure);
+            Ok(())
+        })
+    }
+
+    /// The panel the Settings tab draws: the exposure, the gain and the mode, the vendor
+    /// features, and the provider's panel, as they are now.
+    fn manual(&self) -> Panel {
+        let config = self.camera.config();
+        let mut camera: Vec<Element> = Vec::new();
+        if let Some(format) = self.caps.mode_format(&config) {
+            let exposures = &format.exposure_ms;
+            let mut exposure = Number::new("exposure", "Exposure")
+                .unit(units::MS)
+                .range(exposures.span.min, exposures.span.max);
+            if let Some(step) = exposures.step {
+                exposure = exposure.step(step);
+            }
+            camera.push(exposure.help("How long each frame is exposed.").into());
+        }
+        if let Some(gains) = &self.caps.gain {
+            let mut gain = Number::new("gain", "Gain").range(gains.span.min, gains.span.max);
+            if let Some(step) = gains.step {
+                gain = gain.step(step);
+            }
+            camera.push(gain.help("The gain, as a factor: 1 is none.").into());
+        }
+        if !self.caps.modes.is_empty() {
+            let modes = (self.caps.modes.iter()).map(|m| (m.name.as_str(), m.id));
+            let mode = Select::new("mode", "Mode", modes);
+            camera.push(mode.help("How the sensor is read out.").into());
+        }
+        let mut elements: Vec<Element> = Vec::new();
+        if !camera.is_empty() {
+            elements.push(Group::section("Camera", camera).into());
+        }
+        let features: Vec<Element> = self.camera.features().iter().map(feature).collect();
+        if !features.is_empty() {
+            elements.push(Group::section("Vendor features", features).into());
+        }
+        if let Some(provider) = &self.provider
+            && !provider.panel.elements.is_empty()
+        {
+            let said = format!(
+                "{} (`{}`): its settings are read when the server starts.",
+                provider.name, provider.kind
+            );
+            elements.push(Help::new(said.as_str()).into());
+            elements.extend(provider.panel.elements.iter().cloned());
+        }
+        Panel::new(elements)
+    }
+
+    /// What the camera told.
+    fn told(&self, event: CameraEvent) {
+        match event {
+            CameraEvent::Configured { config } | CameraEvent::Settled { config } => {
+                self.configured.emit(config);
+            }
+            CameraEvent::FeatureSet { name, value } => {
+                self.feature_set.emit(FeatureValue { name, value });
+            }
+            CameraEvent::Disconnected { message, .. } => {
+                tracing::warn!("the camera has gone: {message}");
+            }
+            CameraEvent::Reconnected { .. } => tracing::info!("the camera is back"),
+            CameraEvent::Error { kind, message } => {
+                tracing::warn!("the camera failed: {}: {message}", kind.name());
+            }
+            CameraEvent::Started | CameraEvent::Dropped { .. } | CameraEvent::Stopped => {}
+        }
+    }
+
+    /// What starting needs: the panels' bindings checked, and the camera followed.
+    fn begin(self: &Arc<Self>, server: &Server) {
+        let (panel, manual) = (self.panel(), self.manual());
+        let panels = [("panel", &panel), (MANUAL, &manual)];
+        self.affordances.started(server, &panels);
+        let thing: Weak<CameraThing> = Arc::downgrade(self);
+        let following = self
+            .forwarder
+            .start("camera thing", self.camera.subscribe(), move |e| {
+                thing.upgrade().map(|thing| thing.told(e)).is_some()
+            });
+        if let Err(e) = following {
+            tracing::error!("the camera's events won't be followed: {e}");
+        }
+    }
+}
+
+/// The panel's element for the vendor feature `f`: an input for its kind, or its value if
+/// it can only be read.
+fn feature(f: &Feature) -> Element {
+    fn helped<I: Input + Into<Element>>(input: I, help: Option<&str>) -> Element {
+        match help {
+            Some(help) => input.help(help).into(),
+            None => input.into(),
+        }
+    }
+    let (name, label, help) = (f.name.as_str(), f.label.as_str(), f.help.as_deref());
+    let shown = || {
+        let mut shown = ReadOnly::new(name, label);
+        if let FeatureKind::Number {
+            unit: Some(unit), ..
+        } = &f.kind
+        {
+            shown = shown.unit(unit);
+        }
+        match help {
+            Some(help) => shown.help(help).into(),
+            None => shown.into(),
+        }
+    };
+    if !f.writable {
+        return shown();
+    }
+    match &f.kind {
+        FeatureKind::Bool => helped(Toggle::new(name, label), help),
+        FeatureKind::Integer { min, max, step } => helped(
+            Integer::new(name, label).range(*min, *max).step(*step),
+            help,
+        ),
+        FeatureKind::Number { span, unit } => {
+            let number = Number::new(name, label).range(span.min, span.max);
+            let number = match unit {
+                Some(unit) => number.unit(unit),
+                None => number,
+            };
+            helped(number, help)
+        }
+        FeatureKind::Choice { choices } if !choices.is_empty() => {
+            let choices = choices.iter().map(|c| (c.as_str(), c.as_str()));
+            helped(Select::new(name, label, choices), help)
+        }
+        // A choice of nothing can't be made: it is shown.
+        FeatureKind::Choice { .. } => shown(),
+        FeatureKind::Text { max_len } => {
+            let most = u32::try_from(*max_len).unwrap_or(u32::MAX);
+            helped(TextField::new(name, label).max_length(most), help)
+        }
+    }
+}
+
+impl Thing for CameraThing {
+    fn definition() -> ThingDefinition<Self> {
+        let exposure = FunctionalProperty::<CameraThing, f64>::blocking_getter(|t| {
+            Ok(t.exposure_ms())
+        })
+        .blocking_setter(|t, ms| t.set_exposure(ms))
+        .unit(units::MS)
+        .doc(
+            "How long each frame is exposed.\n\nIn ms, one the mode takes in its format: a value \
+             between its steps is rounded to the nearest. Setting it takes the instrument lock.",
+        );
+        let gain = FunctionalProperty::<CameraThing, Option<f64>>::blocking_getter(|t| {
+            Ok(t.camera.config().gain)
+        })
+        .blocking_setter(|t, gain| t.set_gain(gain))
+        .doc(
+            "The camera's gain.\n\nAs a factor, 1 being none, within its capabilities' range; \
+             null for a camera without one. Setting it takes the instrument lock.",
+        );
+        let mode = FunctionalProperty::<CameraThing, u32>::blocking_getter(|t| {
+            Ok(t.camera.config().mode)
+        })
+        .blocking_setter(|t, id| t.set_mode(id))
+        .doc(
+            "The readout mode, by its number.\n\nOne of its capabilities' modes. The pixel format \
+             is kept where the mode gives it, the whole mode is read out, and the exposure \
+             nearest the one it had is taken. While the camera streams, a change of mode is \
+             busy. Setting it takes the instrument lock.",
+        );
+        let capabilities = device::read_only(|t: &CameraThing| t.caps.clone()).doc(
+            "What the camera can do.\n\nIts model, its modes and their formats, exposures in ms \
+             and frame rates, its binnings, its region of interest, gain, white balance, frame \
+             rate and triggers.",
+        );
+        let settings_ui = device::settings_ui(|t: &CameraThing| &t.affordances, |t| t.panel());
+        let manual = device::read_only(|t: &CameraThing| t.affordances.serve(&t.manual())).doc(
+            "The camera's settings, for the Settings tab.\n\nA panel, as `settings_ui` is, of its \
+             exposure, gain and mode, its vendor features, and its provider's settings, each \
+             element bound to what isn't served marked broken.",
+        );
+        let configured = EventSpec::new(|t: &CameraThing| &t.configured).doc(
+            "The camera applied a configuration.\n\nAs it applied it, or as an automatic setting \
+             run once settled on it.",
+        );
+        let feature_set = EventSpec::new(|t: &CameraThing| &t.feature_set)
+            .doc("A vendor feature was set.\n\nIts name, and its value now.");
+        ThingDefinition::new("Camera")
+            .description(
+                "The camera, whatever camera fills the role: its exposure, gain and mode, and \
+                 its settings' panels.",
+            )
+            .property("exposure", exposure)
+            .property("gain", gain)
+            .property("mode", mode)
+            .property("capabilities", capabilities)
+            .property(names::SETTINGS_UI, settings_ui)
+            .property(MANUAL, manual)
+            .event("configured", configured)
+            .event("feature_set", feature_set)
+    }
+
+    fn start(self: Arc<Self>, ctx: ThingCtx) -> impl Future<Output = anyhow::Result<()>> + Send {
+        let server = ctx.server().clone();
+        async move {
+            tokio::task::spawn_blocking(move || self.begin(&server)).await?;
+            Ok(())
+        }
+    }
+
+    async fn stop(self: Arc<Self>, _ctx: ThingCtx) {
+        self.forwarder.stop().await;
+    }
+}

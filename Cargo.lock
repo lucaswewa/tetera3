@@ -2187,7 +2187,18 @@ dependencies = [
 name = "tetera-api-devices"
 version = "0.1.0"
 dependencies = [
+ "anyhow",
+ "schemars",
+ "serde",
+ "serde_json",
+ "teta-wot",
  "tetera-api-core",
+ "tetera-core",
+ "tetera-ext-api",
+ "tetera-hal",
+ "tokio",
+ "tracing",
+ "tracing-subscriber",
 ]
 
 [[package]]
