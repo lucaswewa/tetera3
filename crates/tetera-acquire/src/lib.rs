@@ -12,7 +12,7 @@
 //! - [`preview`]: preview sessions, one for each client.
 //! - [`protocol`]: the messages a preview's client and the server exchange, with no
 //!   network, which P1.23 sends.
-//! - [`capture`]: captures held in memory until they are saved.
+//! - [`capture`]: captures held in memory until they are saved, each told as it is taken.
 
 pub mod bus;
 pub mod capture;
@@ -20,7 +20,7 @@ pub mod preview;
 pub mod protocol;
 
 pub use bus::{FrameBus, Latest, Lossless};
-pub use capture::CaptureBuffer;
+pub use capture::{CaptureBuffer, Captured};
 pub use preview::{
     Link, Preview, PreviewParams, PreviewRecipe, SESSION_VRAM, Session, SessionStats, Shape,
     StageTimes,
@@ -29,6 +29,7 @@ pub use preview::{
 use bus::lock;
 use preview::Recipes;
 use std::fmt;
+use std::sync::mpsc::Receiver;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tetera_core::{Cancel, Clock, Error, ErrorKind, Frame, Result};
@@ -178,7 +179,7 @@ impl Acquisition {
     /// OpenFlexure's `capture_to_memory`: a frame exposed from now on, copied into the
     /// capture buffer, which then holds at most `buffer_max` (at least 1), the oldest going
     /// to make room: its id. The first frame the stream exposes from now, if it is on; a
-    /// snap, if it is off.
+    /// snap, if it is off. [`Acquisition::subscribe_captures`]'s subscribers are told.
     pub fn capture_to_memory(
         &self,
         buffer_max: usize,
@@ -211,6 +212,14 @@ impl Acquisition {
     /// The capture buffer.
     pub fn captures(&self) -> &CaptureBuffer {
         &self.captures
+    }
+
+    /// Each capture taken into memory from now on, by [`Acquisition::capture_to_memory`] or
+    /// added to the buffer by any other, told once it is held, whoever asked for it: the
+    /// `preview` Thing's `captured` event, which the app's live image flashes at, passes
+    /// them on (P1.23). A capture that fails is told to no one.
+    pub fn subscribe_captures(&self) -> Receiver<Captured> {
+        self.captures.subscribe()
     }
 }
 
