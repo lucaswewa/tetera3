@@ -13,8 +13,9 @@ use teta_wot::Invocation;
 use teta_wot::prelude::{Runtime, ThingServer};
 use teta_wot::server::HttpOptions;
 use tetera_api_core::{API_PREFIX, Host, Slot};
+use tetera_api_devices::frame::{FramedStage, StageFrame};
 use tetera_ext_api::Registrar;
-use tetera_ext_api::core::{Cancel, Clock, ManualClock, Result, Um};
+use tetera_ext_api::core::{Cancel, Clock, ManualClock, Result, StagePos, Um};
 use tetera_ext_api::devices::{DeviceDescriptor, DeviceProvider, Setup};
 use tetera_ext_api::extension::{self, About};
 use tetera_ext_api::hal::fake::{FakeStage, Pace, StageFault};
@@ -64,6 +65,9 @@ struct Given {
     providers: Vec<Arc<Provider>>,
     /// The settings store, if not the fakes' own.
     settings: Option<Arc<MemorySettings>>,
+    /// Whether the host frames its stage, and keeps the frame among its services, as the
+    /// server does.
+    framed: bool,
 }
 
 /// The fakes, the host's job service, and the device Things served on a port the system
@@ -71,6 +75,8 @@ struct Given {
 struct Bench {
     fakes: FakeInstrument,
     stage: Arc<FakeStage>,
+    /// The host's stage, which the workflows drive: the fake, or the fake framed.
+    instruments: Arc<dyn Stage>,
     jobs: Arc<FakeJobService>,
     runtime: Arc<Runtime>,
     at: SocketAddr,
@@ -116,19 +122,29 @@ impl Bench {
             .unwrap();
         let jobs = Arc::new(FakeJobService::new(clock.clone()));
         let workflows = Arc::new(registrar.workflows().clone());
+        let mut devices = fakes.devices();
+        let frame = given.framed.then(|| {
+            let frame = Arc::new(StageFrame::new(stage.clone()));
+            devices.fit(Device::Stage(Arc::new(FramedStage::new(frame.clone()))));
+            frame
+        });
         let instrument = Instrument::new(
             fakes.store.clone(),
             fakes.settings.clone(),
             workflows,
             fakes.log.clone(),
         )
-        .with_devices(fakes.devices());
+        .with_devices(devices);
         let mut host = Host::builder(Arc::new(registrar), instrument, jobs.clone(), clock);
+        if let Some(frame) = frame {
+            host = host.service(frame);
+        }
         for provider in &given.providers {
             let descriptor = provider.descriptor();
             host = host.slot(Slot::made(descriptor.role, descriptor.kind.clone()));
         }
         let host = host.build();
+        let instruments = host.devices().stage().unwrap().clone();
         let set = tetera_api_devices::things(&host);
         assert_eq!(
             set.names(),
@@ -150,6 +166,7 @@ impl Bench {
         Self {
             fakes,
             stage,
+            instruments,
             jobs,
             runtime,
             at,
@@ -724,6 +741,48 @@ async fn the_origin_and_the_axes_inversions_set_the_things_frame_and_the_stage_k
         0.0,
     );
     at(&bench.get("/stage/position").await, 0.0, 0.0, 0.0);
+    bench.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_frame_among_the_hosts_services_is_the_things_so_the_workflows_count_in_it_too() {
+    let bench = Bench::with(Given {
+        framed: true,
+        ..Given::default()
+    })
+    .await;
+    let mut arrived = Sse::open(bench.at, "/stage/arrived").await;
+    let record = bench
+        .run("/stage/move_absolute", json!({"x": 5000.0, "y": 2000.0}))
+        .await;
+    at(completed(&record), 5000.0, 2000.0, 0.0);
+    at(&arrived.next().await, 5000.0, 2000.0, 0.0);
+    // The origin and an inversion set through the Thing are the host's stage's.
+    completed(&bench.run("/stage/set_zero_position", json!(null)).await);
+    let inverted = json!({"x": true, "y": false, "z": false});
+    assert_eq!(bench.put("/stage/axis_inverted", inverted).await.0, 201);
+    let instruments = &bench.instruments;
+    at(
+        &instruments.reading().unwrap().position_json(),
+        0.0,
+        0.0,
+        0.0,
+    );
+    // A workflow's move, through the host's stage, is in the Thing's frame, and the Thing
+    // sees it there.
+    let to = StagePos::new(Um(100.0), Um(0.0), Um(0.0));
+    instruments.move_to(to, None).unwrap();
+    let moved = instruments.wait(NET, &Cancel::new()).unwrap();
+    at(&moved.position_json(), 100.0, 0.0, 0.0);
+    at(&arrived.next().await, 100.0, 0.0, 0.0);
+    at(&bench.get("/stage/position").await, 100.0, 0.0, 0.0);
+    // The stage keeps its own.
+    at(
+        &bench.stage.reading().unwrap().position_json(),
+        4900.0,
+        2000.0,
+        0.0,
+    );
     bench.stop().await;
 }
 
