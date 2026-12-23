@@ -1,0 +1,24 @@
+<!doctype html>
+<!--
+  The panels' end-to-end tests' page (P1.12): the dev server serves it, and its module draws the
+  fixture Thing's panel (src/server-ui/e2e.ts), or the one `?thing=` names. `?theme=` names the
+  theme, light or dark; without it, the computer's.
+-->
+<html lang="en" data-accent="magenta">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="color-scheme" content="light dark" />
+    <title>Server-described panels – Tetera</title>
+    <script>
+      ;(function () {
+        var theme = new URLSearchParams(location.search).get('theme')
+        if (theme === 'light' || theme === 'dark') document.documentElement.dataset.theme = theme
+      })()
+    </script>
+  </head>
+  <body>
+    <div id="app"></div>
+    <script type="module" src="/src/server-ui/e2e.ts"></script>
+  </body>
+</html>
