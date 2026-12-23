@@ -20,6 +20,7 @@
 //!   kept: the server's start puts it back at the stage's own.
 
 use crate::device::{self, Affordances, Provider, locked};
+use crate::extra::{self, Claimed, Extended, Made, Source};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -30,8 +31,8 @@ use std::thread::JoinHandle;
 use std::time::Duration;
 use teta_wot::PropValue;
 use teta_wot::prelude::{
-    Action, ActionCtx, ActionError, DataProperty, Event, EventSpec, FunctionalProperty, NoInput,
-    Prop, PropertyError, Server, Thing, ThingCtx, ThingDefinition,
+    Action, ActionCtx, ActionError, DataProperty, Event, EventSpec, FromConfig, FunctionalProperty,
+    NoInput, Prop, PropertyError, Server, Thing, ThingCtx, ThingDefinition,
 };
 use tetera_api_core::{Host, error, lock, names, units};
 use tetera_core::{Cancel, Error, ErrorKind, Result, StagePos, Um};
@@ -85,6 +86,9 @@ const ACTIONS: &[&str] = &[
     "halt",
     "home",
 ];
+
+/// Its events, as its definition gives them.
+const EVENTS: &[&str] = &["arrived"];
 
 /// A step's length along each axis, in µm.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, JsonSchema)]
@@ -267,8 +271,9 @@ pub(crate) struct StageThing {
 }
 
 impl StageThing {
-    /// The Thing of `host`'s stage, `stage`: its own settings, as kept, read now.
-    pub(crate) fn new(host: &Host, stage: Arc<dyn Stage>) -> Result<Self> {
+    /// The Thing of `host`'s stage, `stage`: its own settings, as kept, read now; with its
+    /// provider's settings, as the properties its definition is to have.
+    pub(crate) fn new(host: &Host, stage: Arc<dyn Stage>) -> Result<Made<Self>> {
         let settings = Settings::typed::<Kept>(1)?;
         let owner = OwnerId::new(OWNER)?;
         let store = host.settings().clone();
@@ -276,7 +281,11 @@ impl StageThing {
             tracing::warn!("the stage's own settings don't read, and are taken as unset: {e}");
             Kept::default()
         });
-        Ok(Self {
+        let provider = Provider::of(host, Role::Stage);
+        let mut taken = extra::taken(&[PROPERTIES, ACTIONS, EVENTS]);
+        let extras = extra::settings(names::STAGE, provider.as_ref(), &mut taken);
+        let affordances = Affordances::new(names::STAGE, PROPERTIES, ACTIONS).with(&extras);
+        let thing = Self {
             caps: stage.capabilities(),
             stage,
             lock: host.jobs().lock(),
@@ -287,15 +296,16 @@ impl StageThing {
                 origin: StagePos::default(),
                 inverted: kept.axis_inverted,
             }),
-            provider: Provider::of(host, Role::Stage),
-            affordances: Affordances::new(names::STAGE, PROPERTIES, ACTIONS),
+            provider,
+            affordances,
             position: Prop::new(StagePos::default()),
             moving: Prop::new(false),
             state: Prop::new(StageState::Idle),
             arrived: Event::new(),
             seeing: Mutex::new(()),
             follower: Mutex::new(None),
-        })
+        };
+        Ok(Made::new(thing, extras))
     }
 
     fn frame(&self) -> Frame {
@@ -684,6 +694,29 @@ fn follow(thing: &Weak<StageThing>, events: &Receiver<StageEvent>, stop: &Cancel
     }
 }
 
+impl FromConfig for StageThing {
+    type Config = Claimed<Self>;
+
+    fn from_config(config: Claimed<Self>) -> Self {
+        config.thing()
+    }
+}
+
+impl Extended for StageThing {
+    fn read_extra(&self, source: Source, name: &str) -> std::result::Result<Value, PropertyError> {
+        extra::provider(self.provider.as_ref(), source, name)?.read(name)
+    }
+
+    fn write_extra(
+        &self,
+        source: Source,
+        name: &str,
+        value: Value,
+    ) -> std::result::Result<(), PropertyError> {
+        extra::provider(self.provider.as_ref(), source, name)?.write(name, value)
+    }
+}
+
 impl Thing for StageThing {
     fn definition() -> ThingDefinition<Self> {
         let position = DataProperty::new(|t: &StageThing| &t.position)
@@ -794,7 +827,7 @@ impl Thing for StageThing {
             "The stage has come to rest.\n\nWhere it is, as `position` gives it, after each \
              move, jog or homing, whether it reached its target or was stopped.",
         );
-        ThingDefinition::new("Stage")
+        let definition = ThingDefinition::new("Stage")
             .description(
                 "The stage, whatever stage fills the role: its position, its moves and jogs, \
                  and its backlash compensation.",
@@ -815,7 +848,8 @@ impl Thing for StageThing {
             .action("jog", jog)
             .action("halt", halt)
             .action("home", home)
-            .event("arrived", arrived)
+            .event("arrived", arrived);
+        extra::extended(definition)
     }
 
     fn start(self: Arc<Self>, ctx: ThingCtx) -> impl Future<Output = anyhow::Result<()>> + Send {

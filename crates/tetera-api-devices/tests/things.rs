@@ -18,11 +18,12 @@ use tetera_ext_api::core::{Cancel, Clock, ManualClock, Result, Um};
 use tetera_ext_api::devices::{DeviceDescriptor, DeviceProvider, Setup};
 use tetera_ext_api::extension::{self, About};
 use tetera_ext_api::hal::fake::{FakeStage, Pace, StageFault};
-use tetera_ext_api::hal::{Backlash, Illumination, Stage, StageEvent, StageState};
+use tetera_ext_api::hal::{Backlash, Camera, Illumination, Stage, StageEvent, StageState};
 use tetera_ext_api::job::{Claim, FakeJobService, JobService};
 use tetera_ext_api::semver::Version;
 use tetera_ext_api::ui::{
-    Button, MemorySettings, Number, Panel, ReadOnly, Settings, SettingsSchema,
+    Button, MemorySettings, Number, OwnerId, Panel, ReadOnly, Settings, SettingsSchema,
+    SettingsStore,
 };
 use tetera_ext_api::workflow::fake::FakeInstrument;
 use tetera_ext_api::workflow::{Device, Instrument, Role};
@@ -383,12 +384,22 @@ struct Provider {
 }
 
 impl Provider {
+    /// One of `kind` for `role`, its devices' settings shown in `panel`: one, `x_min_um`.
     fn new(kind: &str, role: Role, panel: Panel) -> Arc<Self> {
-        let schema = json!({
-            "type": "object",
-            "properties": {"x_min_um": {"type": "number"}},
-        });
-        let schema = SettingsSchema::new(1, schema, json!({"x_min_um": 0.0})).unwrap();
+        let properties = json!({"x_min_um": {"type": "number", "minimum": -1000.0}});
+        Self::settled(kind, role, panel, properties, json!({"x_min_um": 0.0}))
+    }
+
+    /// The same, with the settings `properties` says, their defaults `defaults`.
+    fn settled(
+        kind: &str,
+        role: Role,
+        panel: Panel,
+        properties: Value,
+        defaults: Value,
+    ) -> Arc<Self> {
+        let schema = json!({"type": "object", "properties": properties});
+        let schema = SettingsSchema::new(1, schema, defaults).unwrap();
         Arc::new(Self {
             descriptor: DeviceDescriptor::new(kind, role, "Test device", schema.clone())
                 .blurb("A device for the device Things' tests.")
@@ -973,18 +984,100 @@ async fn manual_camera_settings_is_a_panel_of_its_settings_and_vendor_features()
         ["select", "number", "integer", "toggle", "text"],
         "{panel}"
     );
-    let pattern = &features["elements"][0];
-    assert_eq!(pattern["property"], "TestPattern", "{panel}");
-    assert_eq!(pattern["broken"], true, "not served yet: {panel}");
+    assert_eq!(
+        features["elements"][0]["property"], "TestPattern",
+        "{panel}"
+    );
+    for element in features["elements"].as_array().unwrap() {
+        assert_eq!(element.get("broken"), None, "each is served: {panel}");
+    }
     bench.stop().await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn each_device_serves_its_providers_panel_with_what_isnt_served_marked() {
+async fn each_vendor_feature_is_a_property_of_its_kind_set_under_the_lock() {
+    let bench = Bench::start(Pace::Instant).await;
+    for (name, value) in [
+        ("TestPattern", json!("Ramp")),
+        ("Gamma", json!(1.0)),
+        ("BlackLevel", json!(0)),
+        ("Denoise", json!(false)),
+        ("DeviceUserID", json!("")),
+        ("DeviceTemperature", json!(21.5)),
+    ] {
+        assert_eq!(bench.get(&format!("/camera/{name}")).await, value, "{name}");
+    }
+    // Typed by its kind, with its limits, its unit and its title.
+    let base = "http://localhost:5000/";
+    let td = teta_wot::server::thing_description(&bench.runtime, "camera", base, &options());
+    let td = td.unwrap();
+    let property = |name: &str| td["properties"][name].clone();
+    let gamma = property("Gamma");
+    assert_eq!(gamma["type"], "number", "{gamma}");
+    assert_eq!(
+        (&gamma["minimum"], &gamma["maximum"]),
+        (&json!(0.25), &json!(4.0))
+    );
+    assert_eq!(gamma["title"], "Gamma", "{gamma}");
+    let level = property("BlackLevel");
+    assert_eq!(level["type"], "integer", "{level}");
+    assert_eq!(level["maximum"], 255, "{level}");
+    assert_eq!(property("Denoise")["type"], "boolean");
+    assert_eq!(property("DeviceUserID")["maxLength"], 32);
+    let warmth = property("DeviceTemperature");
+    assert_eq!(warmth["readOnly"], true, "{warmth}");
+    assert_eq!(warmth["unit"], "°C", "{warmth}");
+    // Set, the camera has it, and says so.
+    let mut set = Sse::open(bench.at, "/camera/feature_set").await;
+    let (status, said) = bench.put("/camera/Gamma", json!(2.0)).await;
+    assert!((200..300).contains(&status), "{status}: {said}");
+    assert_eq!(bench.fakes.camera.feature("Gamma").unwrap(), 2.0);
+    assert_eq!(bench.get("/camera/Gamma").await, 2.0);
+    assert_eq!(set.next().await, json!({"name": "Gamma", "value": 2.0}));
+    // One out of its range, of its length, or not among its choices is a 422, and nothing
+    // changes.
+    for (name, value) in [
+        ("Gamma", json!(10.0)),
+        ("BlackLevel", json!(300)),
+        ("TestPattern", json!("Wavy")),
+        ("DeviceUserID", json!("x".repeat(33))),
+    ] {
+        let (status, said) = bench.put(&format!("/camera/{name}"), value).await;
+        assert_eq!(status, 422, "{name}: {said}");
+    }
+    assert_eq!(bench.fakes.camera.feature("TestPattern").unwrap(), "Ramp");
+    assert_eq!(bench.fakes.camera.feature("Gamma").unwrap(), 2.0);
+    // One that can only be read can't be set.
+    let (status, said) = bench.put("/camera/DeviceTemperature", json!(30.0)).await;
+    assert!((400..500).contains(&status), "{status}: {said}");
+    assert_eq!(bench.get("/camera/DeviceTemperature").await, 21.5);
+    // Setting one takes the instrument lock: busy, 409, while another holds it.
+    let scan = Claim::action("smart_scan", "A scan", "test");
+    let lock = bench.jobs.lock();
+    let held = lock.acquire(&scan, Duration::ZERO, &Cancel::new()).unwrap();
+    let at = bench.at;
+    let written =
+        tokio::spawn(async move { request(at, "PUT", &api("/camera/Denoise"), "true").await });
+    bench.waiters(1).await;
+    bench.clock().advance(ms(50));
+    let (status, said) = written.await.unwrap();
+    // teta-wot's lock-busy error for a property, which says nothing of who holds it.
+    assert_eq!(status, 409, "{said}");
+    assert_eq!(bench.fakes.camera.feature("Denoise").unwrap(), false);
+    drop(held);
+    let (status, said) = bench.put("/camera/Denoise", json!(true)).await;
+    assert!((200..300).contains(&status), "{status}: {said}");
+    assert_eq!(bench.fakes.camera.feature("Denoise").unwrap(), true);
+    bench.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn each_device_serves_its_providers_panel_and_settings_with_what_isnt_served_marked() {
     let panel = Panel::new(vec![
         Number::new("x_min_um", "Least x").unit("µm").into(),
         ReadOnly::new("position", "Position").into(),
         Button::new("home", "Home").into(),
+        Number::new("x_max_um", "Most x").into(),
     ]);
     let stage = Provider::new("test-stage", Role::Stage, panel.clone());
     let camera = Provider::new(
@@ -999,14 +1092,32 @@ async fn each_device_serves_its_providers_panel_with_what_isnt_served_marked() {
     .await;
     let served = bench.get("/stage/settings_ui").await;
     let elements = served["elements"].as_array().unwrap();
+    for element in &elements[..3] {
+        assert_eq!(element.get("broken"), None, "it is served: {served}");
+    }
     assert_eq!(
-        elements[0]["broken"], true,
-        "a provider's setting isn't served: {served}"
+        elements[3]["broken"], true,
+        "the provider has no such setting: {served}"
     );
-    assert_eq!(elements[1].get("broken"), None, "{served}");
-    assert_eq!(elements[2].get("broken"), None, "{served}");
+    // A provider's setting is a property, kept for the provider, where the server reads it
+    // as it makes the device.
+    assert_eq!(bench.get("/stage/x_min_um").await, 0.0);
+    let (status, said) = bench.put("/stage/x_min_um", json!(-250.0)).await;
+    assert!((200..300).contains(&status), "{status}: {said}");
+    assert_eq!(bench.get("/stage/x_min_um").await, -250.0);
+    let owner = OwnerId::new("device.test-stage").unwrap();
+    let kept = bench.fakes.settings.load(&owner).unwrap().unwrap();
+    assert_eq!(kept.values["x_min_um"], -250.0, "{kept:?}");
+    // One its schema refuses is a 422, and nothing is kept.
+    for refused in [json!("far"), json!(-5000.0)] {
+        let (status, said) = bench.put("/stage/x_min_um", refused.clone()).await;
+        assert_eq!(status, 422, "{refused}: {said}");
+    }
+    assert_eq!(bench.get("/stage/x_min_um").await, -250.0);
+    // Each device's provider's are its own.
+    assert_eq!(bench.get("/camera/x_min_um").await, 0.0);
     let served = bench.get("/camera/settings_ui").await;
-    assert_eq!(served["elements"][0]["broken"], true, "{served}");
+    assert_eq!(served["elements"][0].get("broken"), None, "{served}");
     // The camera's settings for the Settings tab end with its provider's.
     let manual = bench.get("/camera/manual_camera_settings").await;
     let last = manual["elements"]
@@ -1016,11 +1127,44 @@ async fn each_device_serves_its_providers_panel_with_what_isnt_served_marked() {
         .unwrap()
         .clone();
     assert_eq!(last["property"], "x_min_um", "{manual}");
+    assert_eq!(last.get("broken"), None, "{manual}");
     // A device no provider made has an empty one.
     for thing in ["illumination", "objective"] {
         let served = bench.get(&format!("/{thing}/settings_ui")).await;
         assert_eq!(served, json!({"elements": []}), "{thing}");
     }
+    bench.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_providers_setting_is_left_out_where_the_thing_has_its_name_or_teta_wot_cant_serve_it() {
+    let properties = json!({
+        "position": {"type": "number"},
+        "properties": {"type": "number"},
+        "x_min_um": {"type": "number"},
+    });
+    let defaults = json!({"position": 1.0, "properties": 2.0, "x_min_um": 3.0});
+    let stage = Provider::settled(
+        "test-stage",
+        Role::Stage,
+        Panel::default(),
+        properties,
+        defaults,
+    );
+    let bench = Bench::with(Given {
+        providers: vec![stage],
+        ..Given::default()
+    })
+    .await;
+    // The stage's own position, and the setting that can be served.
+    at(&bench.get("/stage/position").await, 0.0, 0.0, 0.0);
+    assert_eq!(bench.get("/stage/x_min_um").await, 3.0);
+    let base = "http://localhost:5000/";
+    let td = teta_wot::server::thing_description(&bench.runtime, "stage", base, &options());
+    let td = td.unwrap();
+    assert_eq!(td["properties"]["position"]["readOnly"], true, "{td}");
+    assert_eq!(td["properties"].get("properties"), None, "{td}");
+    assert_eq!(td["properties"]["x_min_um"]["type"], "number", "{td}");
     bench.stop().await;
 }
 

@@ -11,14 +11,19 @@
 //! - **[`objective`](mod@objective):** its objectives, the one in place, and `select`.
 //!
 //! Each serves its provider's panel as `settings_ui` (ADR-0021), with what isn't served
-//! marked broken; a device's own settings are read when the server starts (ADR-0015).
+//! marked broken, and its provider's settings as properties, as the camera does its vendor
+//! features ([`extra`]); a device's own settings are read when the server starts
+//! (ADR-0015).
 
 mod camera;
 mod device;
+mod extra;
 mod illumination;
 mod objective;
 mod stage;
 
+use extra::{Claimed, Made};
+use teta_wot::prelude::FromConfig;
 use tetera_api_core::{Host, ThingSet, names};
 use tetera_core::Result;
 
@@ -48,9 +53,13 @@ pub fn things(host: &Host) -> ThingSet {
 }
 
 /// `set`, with `made` as the Thing named `name` if it was made.
-fn with<T: teta_wot::prelude::Thing>(set: ThingSet, name: &str, made: Result<T>) -> ThingSet {
+fn with<T: FromConfig<Config = Claimed<T>>>(
+    set: ThingSet,
+    name: &str,
+    made: Result<Made<T>>,
+) -> ThingSet {
     match made {
-        Ok(thing) => set.thing(name, thing),
+        Ok(made) => made.add_to(set, name),
         Err(e) => {
             tracing::error!("the {name} Thing isn't served: {e}");
             set

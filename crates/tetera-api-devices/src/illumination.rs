@@ -8,13 +8,16 @@
 //!   sees. A capture's own flash is the HAL's, which the acquisition starts (P1.15).
 
 use crate::device::{self, Affordances, Provider, locked};
+use crate::extra::{self, Claimed, Extended, Made, Source};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 use std::future::Future;
 use std::sync::{Arc, Mutex, Weak};
 use std::time::Duration;
 use teta_wot::prelude::{
-    Action, ActionCtx, ActionError, DataProperty, Prop, Server, Thing, ThingCtx, ThingDefinition,
+    Action, ActionCtx, ActionError, DataProperty, FromConfig, Prop, PropertyError, Server, Thing,
+    ThingCtx, ThingDefinition,
 };
 use tetera_api_core::forward::Forwarder;
 use tetera_api_core::{Host, error, lock, names};
@@ -101,9 +104,9 @@ pub(crate) struct IlluminationThing {
 }
 
 impl IlluminationThing {
-    /// The Thing of `host`'s light, `light`: [`ErrorKind::InvalidArgument`] if it has no
-    /// channel.
-    pub(crate) fn new(host: &Host, light: Arc<dyn Illumination>) -> Result<Self> {
+    /// The Thing of `host`'s light, `light`, with its provider's settings, as the properties
+    /// its definition is to have: [`ErrorKind::InvalidArgument`] if it has no channel.
+    pub(crate) fn new(host: &Host, light: Arc<dyn Illumination>) -> Result<Made<Self>> {
         let caps = light.capabilities();
         if caps.channels.is_empty() {
             return Err(Error::invalid_argument("the light has no channel"));
@@ -116,18 +119,22 @@ impl IlluminationThing {
                 colour_temperature_k: None,
             })
             .collect();
-        Ok(Self {
+        let provider = Provider::of(host, Role::Illumination);
+        let mut taken = extra::taken(&[PROPERTIES, ACTIONS]);
+        let extras = extra::settings(names::ILLUMINATION, provider.as_ref(), &mut taken);
+        let thing = Self {
             caps,
             light,
             clock: host.clock().clone(),
             lock: host.jobs().lock(),
-            provider: Provider::of(host, Role::Illumination),
-            affordances: Affordances::new(names::ILLUMINATION, PROPERTIES, ACTIONS),
+            provider,
+            affordances: Affordances::new(names::ILLUMINATION, PROPERTIES, ACTIONS).with(&extras),
             led_on: Prop::new(false),
             lit: Prop::new(lit),
             seeing: Mutex::new(()),
             forwarder: Forwarder::new(),
-        })
+        };
+        Ok(Made::new(thing, extras))
     }
 
     /// The provider's panel: an empty one, for a light no provider made.
@@ -287,6 +294,29 @@ impl IlluminationThing {
     }
 }
 
+impl FromConfig for IlluminationThing {
+    type Config = Claimed<Self>;
+
+    fn from_config(config: Claimed<Self>) -> Self {
+        config.thing()
+    }
+}
+
+impl Extended for IlluminationThing {
+    fn read_extra(&self, source: Source, name: &str) -> std::result::Result<Value, PropertyError> {
+        extra::provider(self.provider.as_ref(), source, name)?.read(name)
+    }
+
+    fn write_extra(
+        &self,
+        source: Source,
+        name: &str,
+        value: Value,
+    ) -> std::result::Result<(), PropertyError> {
+        extra::provider(self.provider.as_ref(), source, name)?.write(name, value)
+    }
+}
+
 impl Thing for IlluminationThing {
     fn definition() -> ThingDefinition<Self> {
         let led_on = DataProperty::new(|t: &IlluminationThing| &t.led_on)
@@ -320,7 +350,7 @@ impl Thing for IlluminationThing {
              goes off for `dt` ms and on for `dt` ms, and it ends on, even when it is \
              cancelled. It takes the instrument lock, and gives whether the LED is on.",
         );
-        ThingDefinition::new("Illumination")
+        let definition = ThingDefinition::new("Illumination")
             .description(
                 "The light, whatever light fills the role: its LED, the first channel, and how \
                  each channel is set.",
@@ -330,7 +360,8 @@ impl Thing for IlluminationThing {
             .property("capabilities", capabilities)
             .property(names::SETTINGS_UI, settings_ui)
             .action("set_led", set_led)
-            .action("flash", flash)
+            .action("flash", flash);
+        extra::extended(definition)
     }
 
     fn start(self: Arc<Self>, ctx: ThingCtx) -> impl Future<Output = anyhow::Result<()>> + Send {

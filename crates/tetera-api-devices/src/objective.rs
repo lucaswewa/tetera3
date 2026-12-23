@@ -10,13 +10,16 @@
 //!   halted.
 
 use crate::device::{self, Affordances, Provider, locked};
+use crate::extra::{self, Claimed, Extended, Made, Source};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 use std::future::Future;
 use std::sync::{Arc, Mutex, Weak};
 use std::time::Duration;
 use teta_wot::prelude::{
-    Action, ActionCtx, ActionError, DataProperty, Prop, Server, Thing, ThingCtx, ThingDefinition,
+    Action, ActionCtx, ActionError, DataProperty, FromConfig, Prop, PropertyError, Server, Thing,
+    ThingCtx, ThingDefinition,
 };
 use tetera_api_core::forward::Forwarder;
 use tetera_api_core::{Host, error, lock, names};
@@ -65,19 +68,24 @@ pub(crate) struct ObjectiveThing {
 }
 
 impl ObjectiveThing {
-    /// The Thing of `host`'s turret, `turret`.
-    pub(crate) fn new(host: &Host, turret: Arc<dyn ObjectiveTurret>) -> Self {
-        Self {
+    /// The Thing of `host`'s turret, `turret`, with its provider's settings, as the
+    /// properties its definition is to have.
+    pub(crate) fn new(host: &Host, turret: Arc<dyn ObjectiveTurret>) -> Made<Self> {
+        let provider = Provider::of(host, Role::Objective);
+        let mut taken = extra::taken(&[PROPERTIES, ACTIONS]);
+        let extras = extra::settings(names::OBJECTIVE, provider.as_ref(), &mut taken);
+        let thing = Self {
             caps: turret.capabilities(),
             turret,
             lock: host.jobs().lock(),
-            provider: Provider::of(host, Role::Objective),
-            affordances: Affordances::new(names::OBJECTIVE, PROPERTIES, ACTIONS),
+            provider,
+            affordances: Affordances::new(names::OBJECTIVE, PROPERTIES, ACTIONS).with(&extras),
             current: Prop::new(None),
             turning_to: Prop::new(None),
             seeing: Mutex::new(()),
             forwarder: Forwarder::new(),
-        }
+        };
+        Made::new(thing, extras)
     }
 
     /// The provider's panel: an empty one, for a turret no provider made.
@@ -153,6 +161,29 @@ impl ObjectiveThing {
     }
 }
 
+impl FromConfig for ObjectiveThing {
+    type Config = Claimed<Self>;
+
+    fn from_config(config: Claimed<Self>) -> Self {
+        config.thing()
+    }
+}
+
+impl Extended for ObjectiveThing {
+    fn read_extra(&self, source: Source, name: &str) -> std::result::Result<Value, PropertyError> {
+        extra::provider(self.provider.as_ref(), source, name)?.read(name)
+    }
+
+    fn write_extra(
+        &self,
+        source: Source,
+        name: &str,
+        value: Value,
+    ) -> std::result::Result<(), PropertyError> {
+        extra::provider(self.provider.as_ref(), source, name)?.write(name, value)
+    }
+}
+
 impl Thing for ObjectiveThing {
     fn definition() -> ThingDefinition<Self> {
         let positions = device::read_only(|t: &ObjectiveThing| t.caps.positions.clone()).doc(
@@ -182,7 +213,7 @@ impl Thing for ObjectiveThing {
              turned by hand, records that the user has. It takes the instrument lock, and ends \
              once the turret is still, with the objective in place.",
         );
-        ThingDefinition::new("Objective")
+        let definition = ThingDefinition::new("Objective")
             .description(
                 "The objective turret, whatever turret fills the role: its objectives, and \
                  which is in place.",
@@ -192,7 +223,8 @@ impl Thing for ObjectiveThing {
             .property("turning_to", turning_to)
             .property("capabilities", capabilities)
             .property(names::SETTINGS_UI, settings_ui)
-            .action("select", select)
+            .action("select", select);
+        extra::extended(definition)
     }
 
     fn start(self: Arc<Self>, ctx: ThingCtx) -> impl Future<Output = anyhow::Result<()>> + Send {
