@@ -6,6 +6,7 @@
 - **Amended:** 2026-12-22, by P1.00, for P1.08. `tetera-pipeline` registers its glue nodes, as the extension `tetera.pipeline`, before the stock nodes; and `--emit-api` assembles the instrument on the CPU alone, whatever the machine has.
 - **Amended:** 2026-12-22, by P0.01, after M1's wave 1: which entry points their phases have filled, after the table.
 - **Amended:** 2026-12-22, by P0.01, after P1.15 and the server's wiring of its recipe (#45): P1.15 has filled its entry point, after the table.
+- **Amended:** 2026-12-23, by P0.01, after P1.18 and the server's wiring of its Things (#55): P1.18 has filled its entry points, after the table.
 
 ## Context
 
@@ -43,7 +44,7 @@ Each crate has one entry point of a fixed signature. P1.00 wrote each as a stub,
   | `tetera_pipeline::Engine::new(nodes, compute) -> Engine` | holds them | P1.08 |
   | `tetera_acquire::Acquisition::start(camera, engine, clock) -> Result<Acquisition>`, and `frames()` | no frames | P1.15 |
 
-  Each stub stands on its contract's stand-in, so the server runs from wave 1. By wave 1's end, P1.03, P1.06, P1.07 and P1.08 had filled theirs. P1.15 filled its own in wave 2, its previews made by P1.14's recipe, which the server gives it through `set_preview_recipe`. P1.18 fills the rest.
+  Each stub stands on its contract's stand-in, so the server runs from wave 1. By wave 1's end, P1.03, P1.06, P1.07 and P1.08 had filled theirs. P1.15 filled its own in wave 2, its previews made by P1.14's recipe, which the server gives it through `set_preview_recipe`. P1.18 filled the rest in wave 2: the settings, kept under the data root, and the log. The server makes the log with P1.18's `Logs::keeping(file, clock, capacity)`, its ring on the server's clock, and attaches it to the server's invocations once the server is built. It also gives the host `Listening`, where it listens, for the `system` Thing (#55).
 - **A phase keeps its entry point's signature.** The server calls it, and the server is P1.00's. A change goes through the orchestrator.
 
 ### The `Host`
