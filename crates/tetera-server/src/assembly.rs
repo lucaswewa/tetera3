@@ -30,6 +30,7 @@ use std::sync::Arc;
 use teta_wot::server::{HttpOptions, ThingServer};
 use tetera_acquire::{Acquisition, Shape};
 use tetera_api_core::{API_PREFIX, Backend, Host, Slot, ThingSet};
+use tetera_api_devices::frame::{FramedStage, StageFrame};
 use tetera_api_system::{Listening, Logs};
 use tetera_compute::Compute;
 use tetera_ext_api::core::{Clock, Error, Result};
@@ -186,7 +187,8 @@ fn device(
 
 /// The host of the instrument `config` describes, its files in `folders`, its time from
 /// `clock`, with `logs` and `listening`, where the server listens, among its services, on
-/// the compute backend this machine has.
+/// the compute backend this machine has. Its stage counts in the frame among its services,
+/// which the `stage` Thing sets.
 pub fn host(
     config: &Config,
     folders: &Folders,
@@ -224,7 +226,8 @@ pub fn host_with(
     let settings = tetera_api_system::settings(&folders.settings)?;
     let compute = Arc::new(compute(&folders.kernels)?);
     tracing::info!(backend = %compute.kind(), why = compute.why(), "the compute backend");
-    let (made, slots) = devices(&registrar, &config.devices, &*settings, &clock);
+    let (mut made, slots) = devices(&registrar, &config.devices, &*settings, &clock);
+    let frame = framed(&mut made);
     let jobs = tetera_jobs::open(&folders.jobs, clock.clone())?;
     let store = tetera_store::open(&folders.datasets, clock.clone())?;
     let engine = Arc::new(Engine::new(registrar.nodes().clone(), compute.clone()));
@@ -250,10 +253,26 @@ pub fn host_with(
         .service(compute)
         .service(logs)
         .service(listening);
+    if let Some(frame) = frame {
+        host = host.service(frame);
+    }
     for slot in slots {
         host = host.slot(slot);
     }
     Ok(host.build())
+}
+
+/// Puts the stage among `made`, if there is one, in a frame: in its place, the stage counting
+/// in a [`StageFrame`] of its own, which it gives for the host's services. The `stage` Thing
+/// finds the frame there and sets it, so that the workflows, which drive the stage the
+/// instrument is given, count from the origin and along the axes the Control tab shows
+/// (P1.17's notes). The devices made after the stage were given the stage itself, so the
+/// simulated camera images where the stage is.
+fn framed(made: &mut Devices) -> Option<Arc<StageFrame>> {
+    let stage = made.stage().ok()?.clone();
+    let frame = Arc::new(StageFrame::new(stage));
+    made.fit(Device::Stage(Arc::new(FramedStage::new(frame.clone()))));
+    Some(frame)
 }
 
 /// Each API crate's Things for `host`, by crate, in the order they are served.
@@ -310,12 +329,116 @@ pub fn server(sets: Vec<(&'static str, ThingSet)>, app: Option<WebRoot>) -> Resu
 mod tests {
     use super::*;
     use std::sync::atomic::{AtomicUsize, Ordering};
-    use tetera_ext_api::core::ManualClock;
+    use std::time::Duration;
+    use tetera_ext_api::core::{Cancel, ManualClock, StagePos, SystemClock, Um};
     use tetera_ext_api::data::DatasetKind;
     use tetera_ext_api::devices::{DeviceDescriptor, DeviceProvider};
+    use tetera_ext_api::hal::Stage;
     use tetera_ext_api::hal::fake::stage::{FakeStage, Pace};
     use tetera_ext_api::serde_json::json;
     use tetera_ext_api::ui::{MemorySettings, Settings, SettingsSchema};
+    use tetera_sim_stage::VirtualStage;
+
+    /// How long a test waits for what it expects, in real time, before it fails: a safety
+    /// net, never a measure.
+    const NET: Duration = Duration::from_secs(10);
+
+    /// A folder of its own in the system's, made empty, and removed when it drops.
+    struct Scratch(std::path::PathBuf);
+
+    impl Scratch {
+        fn new(name: &str) -> Self {
+            let path = std::env::temp_dir().join(format!("tetera-{name}-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&path);
+            std::fs::create_dir_all(&path).unwrap();
+            Self(path)
+        }
+    }
+
+    impl Drop for Scratch {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn at(x: f64, y: f64, z: f64) -> StagePos {
+        StagePos::new(Um(x), Um(y), Um(z))
+    }
+
+    #[track_caller]
+    fn near(got: StagePos, want: StagePos) {
+        let close = |a: Um, b: Um| (a.0 - b.0).abs() < 1e-6;
+        assert!(
+            close(got.x, want.x) && close(got.y, want.y) && close(got.z, want.z),
+            "{got:?} isn't {want:?}"
+        );
+    }
+
+    #[test]
+    fn the_stage_the_workflows_drive_counts_from_the_origin_the_stage_thing_sets() {
+        let scratch = Scratch::new("assembly-frame");
+        let mut config =
+            Config::from_toml("[devices]\nstage = \"sim-stage\"\n", &scratch.0).unwrap();
+        config.data.root = scratch.0.clone();
+        let runtime = tokio::runtime::Builder::new_multi_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let _entered = runtime.enter();
+        let host = host_with(
+            &config,
+            &config.folders(),
+            Arc::new(SystemClock::new()),
+            Arc::new(Logs::new(None)),
+            Arc::new(Listening::new()),
+            |_| Compute::cpu_only(),
+        )
+        .unwrap();
+        let frame = (host.services().get::<StageFrame>()).expect("the stage's frame, a service");
+        // The stage the instrument is given, which the workflows drive, and the stage itself.
+        let stage = host.devices().stage().unwrap().clone();
+        let own = (stage
+            .as_any()
+            .and_then(|any| any.downcast_ref::<VirtualStage>()))
+        .expect("the simulated stage, as its own type");
+        let things = vec![("tetera-api-devices", tetera_api_devices::things(&host))];
+        let server = server(things, None).unwrap();
+        runtime.block_on(async {
+            let things = server.runtime();
+            things.start().await.unwrap();
+            let thing = things.thing("stage").expect("the stage Thing");
+            for (action, input) in [
+                ("move_absolute", json!({"x": 500.0, "y": 400.0})),
+                ("set_zero_position", json!(null)),
+            ] {
+                let invocation = thing.action(action).unwrap().invoke(input).unwrap();
+                let status = tokio::time::timeout(NET, invocation.wait()).await.unwrap();
+                assert_eq!(
+                    status.as_str(),
+                    "completed",
+                    "{action}: {:?}",
+                    invocation.error()
+                );
+            }
+            things.stop().await;
+        });
+        near(frame.origin(), at(500.0, 400.0, 0.0));
+        near(own.reading().unwrap().position, at(500.0, 400.0, 0.0));
+        near(stage.reading().unwrap().position, at(0.0, 0.0, 0.0));
+        // A move the workflows make is in the frame too.
+        stage.move_to(at(-100.0, 0.0, 0.0), None).unwrap();
+        near(
+            stage.wait(NET, &Cancel::new()).unwrap().position,
+            at(-100.0, 0.0, 0.0),
+        );
+        near(own.reading().unwrap().position, at(400.0, 400.0, 0.0));
+        // All drop in the reverse of the order they came, the folder last.
+    }
+
+    #[test]
+    fn with_no_stage_there_is_no_frame() {
+        assert!(framed(&mut Devices::new()).is_none());
+    }
 
     #[test]
     fn every_builtin_installs_and_their_ids_are_distinct() {
