@@ -11,7 +11,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc;
 use std::time::Duration;
 use tetera_acquire::protocol::Shown;
-use tetera_acquire::{Acquisition, Link, Preview, PreviewParams, Session, Shape};
+use tetera_acquire::{Acquisition, Captured, Link, Preview, PreviewParams, Session, Shape};
 use tetera_core::{Cancel, Clock, Error, ErrorKind, ManualClock, MonoTime, Rect, Result};
 use tetera_hal::camera::{Camera, CameraEvent, DropReason};
 use tetera_hal::fake::camera::{CameraFault, FakeCamera};
@@ -334,6 +334,7 @@ fn a_capture_is_the_first_frame_from_now_or_a_snap_and_leaves_memory_once_saved(
     let acquisition = &rig.acquisition;
     rig.run_to(ms(50), &[]);
     let cancel = Cancel::new();
+    let told = acquisition.subscribe_captures();
     let capture = |at: u64| {
         std::thread::scope(|s| {
             let capture = s.spawn(|| acquisition.capture_to_memory(2, SAFETY, &cancel));
@@ -366,6 +367,9 @@ fn a_capture_is_the_first_frame_from_now_or_a_snap_and_leaves_memory_once_saved(
         .capture_to_memory(2, SAFETY, &cancelled)
         .unwrap_err();
     assert_eq!(e.kind(), ErrorKind::Cancelled);
+    // Each capture taken was told, and neither that failed.
+    let captured: Vec<_> = told.try_iter().collect();
+    assert_eq!(captured, [Captured { id: 1 }, Captured { id: 2 }]);
 
     // A save that fails loses nothing; one that succeeds takes the capture out.
     let failed = acquisition.save_from_memory(Some(1), |_, _| -> Result<()> {

@@ -6,12 +6,14 @@
 //! the most the buffer may then hold, and the oldest go to make room. Taking a capture out
 //! removes it; taking the latest, without an id, empties the buffer, so older captures
 //! can't be saved out of order by mistake. A capture is a copy, so it holds none of the
-//! camera's buffers, however long it is kept.
+//! camera's buffers, however long it is kept. Each capture added is told to the buffer's
+//! subscribers, as the `preview` Thing's `captured` event tells the app's live image.
 
 use crate::bus::lock;
 use std::collections::VecDeque;
 use std::fmt;
 use std::sync::Mutex;
+use std::sync::mpsc::{Receiver, Sender, channel};
 use tetera_core::frame::HostAllocator;
 use tetera_core::{Error, Frame, FramePool, Result};
 
@@ -29,6 +31,15 @@ pub fn copied(frame: &Frame) -> Result<Frame> {
 #[derive(Default)]
 pub struct CaptureBuffer {
     inner: Mutex<Inner>,
+    /// Who is told of each capture added.
+    told: Mutex<Vec<Sender<Captured>>>,
+}
+
+/// A capture added to the buffer, as [`CaptureBuffer::subscribe`] tells it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Captured {
+    /// Its id.
+    pub id: u64,
 }
 
 #[derive(Default)]
@@ -53,17 +64,30 @@ impl CaptureBuffer {
     }
 
     /// Adds a copy of `frame`, first dropping the oldest so that at most `buffer_max` (at
-    /// least 1) are held with it: its id.
+    /// least 1) are held with it: its id. Each subscriber is told, once it is held.
     pub fn add(&self, frame: &Frame, buffer_max: usize) -> Result<u64> {
         let capture = copied(frame)?;
-        let mut inner = lock(&self.inner);
-        while inner.captures.len() >= buffer_max.max(1) {
-            inner.captures.pop_front();
-        }
-        inner.last_id += 1;
-        let id = inner.last_id;
-        inner.captures.push_back((id, capture));
+        let id = {
+            let mut inner = lock(&self.inner);
+            while inner.captures.len() >= buffer_max.max(1) {
+                inner.captures.pop_front();
+            }
+            inner.last_id += 1;
+            let id = inner.last_id;
+            inner.captures.push_back((id, capture));
+            id
+        };
+        // A subscriber that has gone is forgotten.
+        lock(&self.told).retain(|tell| tell.send(Captured { id }).is_ok());
         Ok(id)
+    }
+
+    /// Each capture added from now on, told once it is held, whoever added it, in the order
+    /// of their ids. A copy that fails is told to no one.
+    pub fn subscribe(&self) -> Receiver<Captured> {
+        let (tell, told) = channel();
+        lock(&self.told).push(tell);
+        told
     }
 
     /// The capture `id`, or with none the latest, and its id, left in the buffer.
@@ -244,5 +268,30 @@ mod tests {
         buffer.clear();
         let e = buffer.save(None, |_, _| Ok(())).unwrap_err();
         assert_eq!(e.to_string(), "no capture is in memory");
+    }
+
+    #[test]
+    fn each_capture_added_is_told_to_each_subscriber_and_one_gone_is_forgotten() {
+        let buffer = CaptureBuffer::new();
+        buffer.add(&capture(1), 5).unwrap();
+        let first = buffer.subscribe();
+        let second = buffer.subscribe();
+        assert_eq!(buffer.add(&capture(2), 5).unwrap(), 2);
+        drop(second);
+        // The oldest going to make room isn't told: only what is added.
+        assert_eq!(buffer.add(&capture(3), 1).unwrap(), 3);
+        let told: Vec<_> = first.try_iter().collect();
+        assert_eq!(
+            told,
+            [Captured { id: 2 }, Captured { id: 3 }],
+            "from its subscription on"
+        );
+        assert_eq!(lock(&buffer.told).len(), 1, "the one gone is forgotten");
+        // Saving, taking and clearing tell nothing.
+        buffer.save(None, |_, _| Ok(())).unwrap();
+        buffer.add(&capture(4), 5).unwrap();
+        buffer.take(Some(4)).unwrap();
+        buffer.clear();
+        assert_eq!(first.try_iter().collect::<Vec<_>>(), [Captured { id: 4 }]);
     }
 }
