@@ -5,7 +5,7 @@
 
 pub mod web;
 
-use crate::{Findings, Options, clock, count, git, layers, owners, stamp};
+use crate::{Findings, Options, clock, count, git, layers, owners, stamp, workspace};
 use std::collections::BTreeSet;
 use std::fs;
 use std::path::Path;
@@ -105,6 +105,17 @@ fn quick<'a>(root: &'a Path, options: &Options) -> Vec<Step<'a>> {
             Scope::Workspace => run_cargo(root, &strings(&["test", "--workspace"])),
             Scope::Nothing => Outcome::Skipped("no crate changed".to_string()),
             Scope::Packages(packages) => {
+                // The kit starts the server the workspace has built, and `cargo test -p`
+                // builds no server: built first, the kit's tests find this one, not none or
+                // an older one (P1.16's notes).
+                if uses_the_kit(&packages, |package| manifest_of(root, package)) {
+                    println!("  building {SERVER} first, as the test kit starts it");
+                    if let Outcome::Failed(why) =
+                        run_cargo(root, &strings(&["build", "-p", SERVER]))
+                    {
+                        return Outcome::Failed(why);
+                    }
+                }
                 let mut args = vec!["test".to_string()];
                 for package in packages {
                     args.extend(["-p".to_string(), package]);
@@ -114,6 +125,62 @@ fn quick<'a>(root: &'a Path, options: &Options) -> Vec<Step<'a>> {
         }
     }));
     steps
+}
+
+/// The server's package, which the test kit starts.
+const SERVER: &str = "tetera-server";
+
+/// The test kit's package (P1.16).
+const KIT: &str = "tetera-testkit";
+
+/// Whether the tests of `packages` start a server through the test kit: the kit's own, or
+/// those of a package whose manifest, as `manifest` gives it, names the kit.
+fn uses_the_kit(packages: &[String], manifest: impl Fn(&str) -> Option<String>) -> bool {
+    packages
+        .iter()
+        .any(|package| package == KIT || manifest(package).is_some_and(|text| names(&text, KIT)))
+}
+
+/// Whether `manifest` names `dependency` among its dependencies, dev-dependencies or build
+/// dependencies, or among its targets'.
+fn names(manifest: &str, dependency: &str) -> bool {
+    let Ok(table) = manifest.parse::<toml::Table>() else {
+        return false;
+    };
+    let named_in = |table: &toml::Table| {
+        ["dependencies", "dev-dependencies", "build-dependencies"]
+            .iter()
+            .any(|kind| {
+                table
+                    .get(*kind)
+                    .and_then(|deps| deps.as_table())
+                    .is_some_and(|deps| deps.contains_key(dependency))
+            })
+    };
+    named_in(&table)
+        || table
+            .get("target")
+            .and_then(|targets| targets.as_table())
+            .is_some_and(|targets| {
+                targets
+                    .values()
+                    .filter_map(|target| target.as_table())
+                    .any(named_in)
+            })
+}
+
+/// The manifest of the workspace's member `package`, found by its folder's name.
+fn manifest_of(root: &Path, package: &str) -> Option<String> {
+    workspace::members(root)
+        .ok()?
+        .into_iter()
+        .find(|member| {
+            Path::new(&member.dir)
+                .file_name()
+                .and_then(|name| name.to_str())
+                == Some(package)
+        })
+        .map(|member| member.manifest)
 }
 
 fn pr<'a>(root: &'a Path, options: &Options) -> Vec<Step<'a>> {
@@ -389,6 +456,39 @@ mod tests {
 
     fn files(paths: &[&str]) -> Vec<String> {
         strings(paths)
+    }
+
+    #[test]
+    fn the_server_is_built_first_for_the_kit_and_the_crates_that_name_it() {
+        let manifest = |package: &str| {
+            let text = match package {
+                "tetera-api-data" => "[dev-dependencies]\ntetera-testkit.workspace = true\n",
+                "tetera-hal" => "[dependencies]\ntetera-core.workspace = true\n",
+                "ext-scan" => "[target.'cfg(windows)'.dev-dependencies]\ntetera-testkit = \"0\"\n",
+                "broken" => "[dev-dependencies\ntetera-testkit = \"0\"\n",
+                _ => return None,
+            };
+            Some(text.to_string())
+        };
+        assert!(uses_the_kit(&strings(&["tetera-testkit"]), manifest));
+        assert!(uses_the_kit(
+            &strings(&["tetera-hal", "tetera-api-data"]),
+            manifest
+        ));
+        assert!(uses_the_kit(&strings(&["ext-scan"]), manifest));
+        assert!(!uses_the_kit(&strings(&["tetera-hal"]), manifest));
+        assert!(!uses_the_kit(
+            &strings(&["xtask", "unknown", "broken"]),
+            manifest
+        ));
+    }
+
+    #[test]
+    fn a_members_manifest_is_found_by_its_folders_name() {
+        let root = workspace::root();
+        let kit = manifest_of(&root, "tetera-testkit").expect("the kit is a member");
+        assert!(kit.contains("name = \"tetera-testkit\""), "{kit}");
+        assert_eq!(manifest_of(&root, "no-such-crate"), None);
     }
 
     #[test]
