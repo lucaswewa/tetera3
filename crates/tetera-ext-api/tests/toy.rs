@@ -464,7 +464,7 @@ fn an_id_registered_twice_is_refused_naming_both() {
 #[test]
 fn an_extension_for_an_api_out_of_range_is_refused_naming_both_versions() {
     let asked = Arc::new(AtomicBool::new(false));
-    for range in ["^1.0", "^2", "=1.0.0-alpha.2"] {
+    for range in ["^1.0", "^2", "=1.0.0-alpha.1", "^1.0.0-alpha.3"] {
         let flag = asked.clone();
         let later = extension::from_fn(
             About::new("org.example.later", "Later", Version::new(3, 0, 0))
@@ -482,7 +482,7 @@ fn an_extension_for_an_api_out_of_range_is_refused_naming_both_versions() {
             e.message(),
             format!(
                 "extension `org.example.later`: it needs the extension API {range}, and this \
-                 Tetera offers 1.0.0-alpha.1"
+                 Tetera offers 1.0.0-alpha.2"
             )
         );
         assert!(registrar.list().is_empty());

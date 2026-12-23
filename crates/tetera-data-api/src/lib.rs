@@ -5,7 +5,8 @@
 //! **Frozen** at the extension API's `1.0.0-alpha.1`, by P0.14 on 2026-12-22. From then
 //! on, a change to what this crate makes public is a phase of its own, run while no phase
 //! that uses it is in progress: it bumps that version, and updates every implementation
-//! and caller with it (plan §7.5).
+//! and caller with it (plan §7.5). It has changed once: at 1.0.0-alpha.2, [`name`]'s check
+//! keeps out the device names newer Windows keeps.
 //!
 //! - [`dataset`]: projects; a dataset's kind, state and shape; what begins one, and its
 //!   record in the store;

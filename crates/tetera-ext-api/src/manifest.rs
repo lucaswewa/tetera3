@@ -267,7 +267,7 @@ mod tests {
         assert_eq!(
             e.message(),
             "extension `org.example.invert`: it needs the extension API ^2.0, and this \
-             Tetera offers 1.0.0-alpha.1"
+             Tetera offers 1.0.0-alpha.2"
         );
 
         let mut unknown = invert();

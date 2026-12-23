@@ -196,7 +196,7 @@ mod tests {
         assert_eq!(
             e.message(),
             "extension `org.example.old`: it needs the extension API ^0.9, and this Tetera \
-             offers 1.0.0-alpha.1"
+             offers 1.0.0-alpha.2"
         );
         About::new("org.example.new", "New", Version::new(0, 1, 0))
             .check()
