@@ -56,8 +56,9 @@ pub struct Builtin {
 }
 
 /// The extensions built into the server, in the order they are installed: the device
-/// providers, the pipeline's glue nodes, the stock nodes and the workflows; then the
-/// samples, if it is built with them.
+/// providers, the pipeline's glue nodes and the stock nodes; then the samples, if it is built
+/// with them. The capture workflow comes after them all, installed by [`host_with`] once the
+/// acquisition it takes its frames through has started.
 pub fn builtins() -> Vec<Builtin> {
     let first_party = [
         Builtin {
@@ -79,11 +80,6 @@ pub fn builtins() -> Vec<Builtin> {
             id: "tetera.nodes-stock",
             name: "The stock nodes",
             register: tetera_nodes_stock::register,
-        },
-        Builtin {
-            id: "tetera.wf-capture",
-            name: "The capture workflow",
-            register: tetera_wf_capture::register,
         },
     ];
     let mut builtins = first_party.to_vec();
@@ -215,17 +211,18 @@ pub fn host_with(
             folders.root.display()
         ))
     })?;
-    let registrar = registrar(&builtins())?;
-    tracing::info!(
-        extensions = registrar.extensions().len(),
-        devices = registrar.devices().len(),
-        nodes = registrar.nodes().len(),
-        workflows = registrar.workflows().len(),
-        "the extensions were installed"
-    );
+    let mut registrar = registrar(&builtins())?;
     let settings = tetera_api_system::settings(&folders.settings)?;
     let compute = Arc::new(compute(&folders.kernels)?);
     tracing::info!(backend = %compute.kind(), why = compute.why(), "the compute backend");
+    // Before the devices are made: a simulated camera takes the renderer there is as it is
+    // made, and the CPU draws until one is installed (P1.22's notes).
+    if let Some(gpu) = compute.cuda() {
+        match tetera_sim_camera::gpu::install(gpu) {
+            Ok(_) => tracing::info!(device = gpu.name(), "the simulator draws on the GPU"),
+            Err(e) => tracing::warn!(error = %e, "the simulator draws on the CPU"),
+        }
+    }
     let (mut made, slots) = devices(&registrar, &config.devices, &*settings, &clock);
     let frame = framed(&mut made);
     let jobs = tetera_jobs::open(&folders.jobs, clock.clone())?;
@@ -238,6 +235,23 @@ pub fn host_with(
     acquisition.set_preview_recipe(|shape: &Shape| {
         tetera_nodes_stock::preview::recipe(shape.format, shape.size, shape.bin, shape.quality)
     });
+    // The capture workflow takes its frames through the acquisition, so it is installed once
+    // the acquisition has started, after the built-in extensions (P0.01's notes, wave 3). It
+    // registers no node, as the engine has taken the registrar's by now.
+    let about = About::new(
+        tetera_wf_capture::EXTENSION,
+        "The capture workflow",
+        version(),
+    );
+    let capture = tetera_wf_capture::register_with(acquisition.clone());
+    registrar.install(&extension::from_fn(about, capture))?;
+    tracing::info!(
+        extensions = registrar.extensions().len(),
+        devices = registrar.devices().len(),
+        nodes = registrar.nodes().len(),
+        workflows = registrar.workflows().len(),
+        "the extensions were installed"
+    );
     let workflows = Arc::new(registrar.workflows().clone());
     let mut instrument =
         Instrument::new(store, settings, workflows, Arc::new(TracingLog)).with_devices(made);
@@ -436,6 +450,35 @@ mod tests {
     }
 
     #[test]
+    fn the_capture_workflow_is_installed_once_the_acquisition_has_started() {
+        let scratch = Scratch::new("assembly-capture");
+        let mut config = Config::from_toml("", &scratch.0).unwrap();
+        config.data.root = scratch.0.clone();
+        let runtime = tokio::runtime::Builder::new_multi_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let _entered = runtime.enter();
+        let host = host_with(
+            &config,
+            &config.folders(),
+            Arc::new(SystemClock::new()),
+            Arc::new(Logs::new(None)),
+            Arc::new(Listening::new()),
+            |_| Compute::cpu_only(),
+        )
+        .unwrap();
+        let registrar = host.registrar();
+        // After every built-in extension, the samples too when the server has them.
+        let last = (registrar.extensions().last()).expect("the extensions installed");
+        assert_eq!(last.id, tetera_wf_capture::EXTENSION);
+        assert_eq!(registrar.extensions().len(), builtins().len() + 1);
+        let capture = (registrar.workflows().get(tetera_wf_capture::ID))
+            .expect("the workflow `capture`, with no camera to capture with");
+        assert_eq!(capture.by, tetera_wf_capture::EXTENSION);
+    }
+
+    #[test]
     fn with_no_stage_there_is_no_frame() {
         assert!(framed(&mut Devices::new()).is_none());
     }
@@ -450,16 +493,15 @@ mod tests {
         let named: Vec<_> = builtins.iter().map(|b| b.id.to_owned()).collect();
         assert_eq!(ids, named);
         assert_eq!(
-            &named[..5],
+            &named[..4],
             [
                 "tetera.sim-stage",
                 "tetera.sim-camera",
                 "tetera.pipeline",
                 "tetera.nodes-stock",
-                "tetera.wf-capture"
             ]
         );
-        assert_eq!(named.len(), if cfg!(feature = "samples") { 7 } else { 5 });
+        assert_eq!(named.len(), if cfg!(feature = "samples") { 6 } else { 4 });
     }
 
     #[test]
