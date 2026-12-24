@@ -76,9 +76,13 @@ export function frameLink(template: string, index: number): string {
   return template.replaceAll('{index}', String(index))
 }
 
-/** Whether the viewer opens the dataset: it has a viewer, and a link for it. */
+/**
+ * Whether the viewer opens the dataset: its type has a viewer, and, if the viewer shows its
+ * frames, it has one to show.
+ */
 export function viewable(entry: Entry): boolean {
-  return entry.card.viewer.type !== 'none'
+  const { type } = entry.card.viewer
+  return type !== 'none' && (type !== 'frames' || entry.frames > 0)
 }
 
 /** A download as the card offers it: its label, where it is, and whether it is secondary. */

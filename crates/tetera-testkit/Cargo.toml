@@ -12,14 +12,24 @@ publish.workspace = true
 tetera-client.workspace = true
 tetera-core.workspace = true
 tokio.workspace = true
-
-[dev-dependencies]
+# For `tetera-testkit-seed`, which writes datasets with the server's store (P1.27).
+serde.workspace = true
 serde_json.workspace = true
+tetera-data-api.workspace = true
+tetera-store.workspace = true
 
 # A stand-in for the server, for the kit's own tests of how a start fails.
 [[bin]]
 name = "tetera-testkit-fake-server"
 path = "src/bin/fake_server.rs"
+test = false
+doc = false
+
+# Datasets written into a data root before its server starts, for the Gallery's end-to-end
+# tests (P1.27).
+[[bin]]
+name = "tetera-testkit-seed"
+path = "src/bin/seed.rs"
 test = false
 doc = false
 
