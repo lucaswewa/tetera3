@@ -1,0 +1,30 @@
+# Checkpoint A's instrument (P1.30): the simulated instrument as simulated.toml has it, for the
+# checkpoint's script, docs/demos/checkpoint-a.md. It keeps its data, settings, log and jobs in
+# a folder of its own, target\checkpoint-a, so that the script starts from nothing each time
+# that folder is removed, and leaves C:\ProgramData\Tetera alone. Run it, with the sample
+# extensions that the script's step 6 runs, as
+#
+#   cargo run -p tetera-server --features samples --bin tetera-server-samples -- --config configs/checkpoint-a.toml
+#
+# and open http://127.0.0.1:5000/ once `npm run build` in web/ has built the app. Every key the
+# server reads is in crates/tetera-server/src/config.rs, with its default.
+
+[server]
+# On 127.0.0.1 alone in M1 (plan Q4).
+port = 5000
+
+[data]
+# From this file's folder, as every relative path here is.
+root = '..\target\checkpoint-a'
+
+[log]
+# Info, so that Logging shows what the checkpoint did; and to logs\ in the data root.
+filter = "info"
+file = true
+
+[devices]
+stage = "sim-stage"
+camera = "sim-camera"
+
+[web]
+root = '..\web\dist'

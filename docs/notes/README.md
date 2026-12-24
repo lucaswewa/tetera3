@@ -47,4 +47,6 @@ One file per phase, `<id>.md`, in the shape [CLAUDE.md](../../CLAUDE.md) gives: 
 | P1.25 | [The simulation Thing](P1.25.md) |
 | P1.26 | [The Control tab](P1.26.md) |
 | P1.27 | [The Gallery tab](P1.27.md) |
+| P1.28 | [The Settings tab](P1.28.md) |
 | P1.29 | [Sample extensions](P1.29.md) |
+| P1.30 | [Checkpoint A](P1.30.md) |
