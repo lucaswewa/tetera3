@@ -1,12 +1,11 @@
 <script setup lang="ts">
-// The Settings tab's view: a placeholder until P1.28 replaces it (P1.11).
-import TabPlaceholder from '../app/TabPlaceholder.vue'
+// The Settings tab's view (P1.28): this browser's preferences and the microscope's settings, a
+// section at a time, which the address names, `#/settings/<section>`.
+import { SettingsPage } from '../features/settings'
 
 defineOptions({ name: 'SettingsTab' })
 </script>
 
 <template>
-  <TabPlaceholder title="Settings"
-    >The display, the stage, the camera and the simulated specimen.</TabPlaceholder
-  >
+  <SettingsPage />
 </template>
