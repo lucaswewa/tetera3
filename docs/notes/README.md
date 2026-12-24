@@ -40,7 +40,11 @@ One file per phase, `<id>.md`, in the shape [CLAUDE.md](../../CLAUDE.md) gives: 
 | P1.18 | [System Things](P1.18.md) |
 | P1.19 | [Gallery and dataset Things](P1.19.md) |
 | P1.20 | [The View tab](P1.20.md) |
+| P1.21 | [Logging, About and the status indicator](P1.21.md) |
 | P1.22 | [The simulator on the GPU](P1.22.md) |
 | P1.23 | [Media Things: streams and frames](P1.23.md) |
 | P1.24 | [The capture workflow](P1.24.md) |
+| P1.25 | [The simulation Thing](P1.25.md) |
+| P1.26 | [The Control tab](P1.26.md) |
 | P1.27 | [The Gallery tab](P1.27.md) |
+| P1.29 | [Sample extensions](P1.29.md) |
