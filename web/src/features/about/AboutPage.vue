@@ -42,15 +42,19 @@ const readAt = ref<number>()
 const installed = shallowRef<{ extensions: Extensions; registered: Registered }>()
 
 let gone = false
+/** Each read, counted: the newest wins, whatever order the answers come in. */
+let asked = 0
 async function read(): Promise<void> {
   const thing = system.value
   const others = extensionsThing.value
+  const mine = ++asked
+  const stale = () => gone || mine !== asked
   await Promise.all([
     (async () => {
       if (thing === undefined) return
       try {
         const value = readFacts(await thing.thing.readAllProperties())
-        if (gone) return
+        if (stale()) return
         if (value === undefined) {
           unread.value = 'the service said something that isn’t about its computer'
           return
@@ -59,7 +63,7 @@ async function read(): Promise<void> {
         readAt.value = performance.now()
         unread.value = undefined
       } catch (error) {
-        if (!gone) unread.value = messageOf(error)
+        if (!stale()) unread.value = messageOf(error)
       }
     })(),
     (async () => {
@@ -67,7 +71,7 @@ async function read(): Promise<void> {
       try {
         const all = await others.thing.readAllProperties()
         const { extensions, registered } = all
-        if (!gone && Array.isArray(extensions) && Array.isArray(registered)) {
+        if (!stale() && Array.isArray(extensions) && Array.isArray(registered)) {
           installed.value = {
             extensions: extensions as Extensions,
             registered: registered as Registered,
