@@ -13,8 +13,8 @@
 //! A capture takes its frame through the acquisition's capture buffer, so the app's live
 //! image flashes as it does (P1.23), and a burst reads the frame bus losslessly
 //! (ADR-0023). A workflow's context can't reach the acquisition, so the server installs
-//! this crate's workflow once the acquisition has started, with [`register_with`]; and
-//! [`register`], which the server's built-in providers call, registers nothing.
+//! this crate's workflow once the acquisition has started, with [`register_with`], after
+//! its built-in providers.
 //!
 //! ```
 //! use std::sync::Arc;
@@ -53,14 +53,6 @@ pub const EXTENSION: &str = "tetera.wf-capture";
 
 /// The name of a capture's preview, which its card opens.
 pub const PREVIEW: &str = "preview.jpg";
-
-/// Registers nothing. The server installs this crate's workflow and card types with
-/// [`register_with`], once the acquisition has started, rather than among its built-in
-/// providers: the workflow takes its frames through the acquisition, which they come before.
-pub fn register(r: &mut Registrar) -> Result<()> {
-    let _ = r;
-    Ok(())
-}
 
 /// What registers the workflow `capture`, taking its frames through `acquisition`, and its
 /// two card types, as the extension [`EXTENSION`]: for
