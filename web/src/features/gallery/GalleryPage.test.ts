@@ -1,9 +1,9 @@
 // The Gallery tab (P1.27), after microscope's test of its Gallery page: the datasets a page at a
 // time, the newest first, under the tab's heading; their cards, thumbnails only or with their
-// details; the filter by card type, and the cards a page holds, kept for the next visit; the page
-// read again as the store changes; the selection, and deleting what it holds, one dataset, or all
-// of the types shown, each asked first; a card's actions; the keys; what can't be done, said; and
-// the viewer opened from a card.
+// details; the filter by card type, a title offered once, and the cards a page holds, kept for the
+// next visit; the page read again as the store changes; the selection, and deleting what it holds,
+// one dataset, or all of the types shown, each asked first; a card's actions; the keys; what can't
+// be done, said; and the viewer opened from a card.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { nextTick } from 'vue'
 import { FIRST_RETRY } from '../../api'
@@ -199,6 +199,44 @@ describe('the Gallery tab', () => {
     tick(typeBox(m, 'Scan'), true)
     await until(() => expect(names(m)).toEqual(['Scan 1']))
     expect(reads(service)).toBe(before + 1)
+  })
+
+  it('offers a title once, and shows or hides every card type of it', async () => {
+    // As `capture` shows its own captures and bursts with card types of its own (P1.24).
+    const own = (name: string, kind: string) => {
+      const standard = CARD_TYPES.find((type) => type.name === kind)
+      if (standard === undefined) throw new Error(`no card type ${kind}`)
+      return { ...standard, name, workflow: 'capture' }
+    }
+    const service = new GalleryService([
+      entry(3, { cardType: 'tetera.capture', name: 'Capture 3' }),
+      entry(2),
+      entry(1, { kind: 'scan', name: 'Scan 1' }),
+    ])
+    service.cardTypes = [
+      ...CARD_TYPES,
+      own('tetera.burst', 'burst'),
+      own('tetera.capture', 'capture'),
+    ]
+    const m = open(service)
+    await until(() => expect(names(m)).toEqual(['Capture 3', 'Capture 2', 'Scan 1']))
+    const titles = m.all('.sidebar label.type').map((l) => l.textContent?.trim())
+    expect(titles).toEqual(CARD_TYPES.map((type) => type.title))
+    tick(typeBox(m, 'Capture'), false)
+    await until(() => expect(names(m)).toEqual(['Scan 1']))
+    expect(service.inputs('list_data').at(-1)).toMatchObject({
+      card_types: ['burst', 'stack', 'scan', 'sequence', 'result', 'tetera.burst'],
+    })
+    expect(kept()).toMatchObject({ hidden: ['capture', 'tetera.capture'] })
+    button(m, 'Delete all…').click()
+    await until(() => expect(dialog()).not.toBeNull())
+    const listed = [...(dialog()?.querySelectorAll('.asked li') ?? [])].map((li) => li.textContent)
+    expect(listed).toEqual(['Burst', 'Z-stack', 'Scan', 'Sequence', 'Result'])
+    button(m, 'Cancel', dialog() as HTMLElement).click()
+    await until(() => expect(dialog()).toBeNull())
+    tick(typeBox(m, 'Capture'), true)
+    await until(() => expect(names(m)).toEqual(['Capture 3', 'Capture 2', 'Scan 1']))
+    expect(kept()).toMatchObject({ hidden: [] })
   })
 
   it('holds 25 cards to a page if asked, from the first page', async () => {

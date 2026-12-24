@@ -35,6 +35,7 @@ import {
   type Entry,
   type Listed,
 } from './cards'
+import { choicesOf, type TypeChoice } from './filter'
 import { pageCount } from './pages'
 import { useGalleryPreferences } from './preferences'
 import { Rereader } from './reread'
@@ -53,6 +54,8 @@ export interface Gallery {
   readonly available: ComputedRef<boolean | undefined>
   /** The card types, once read. */
   readonly cardTypes: Readonly<ShallowRef<readonly CardType[] | undefined>>
+  /** The filter's choices: one for each title the card types have. */
+  readonly choices: ComputedRef<readonly TypeChoice[]>
   /** The card types the filter shows. */
   readonly shownTypes: ComputedRef<readonly CardType[]>
   /** What the selection offers. */
@@ -120,9 +123,11 @@ export function useGallery(): Gallery {
   const available = computed(() =>
     connection.descriptions === undefined ? undefined : gallery.value !== undefined,
   )
-  const shownTypes = computed(() =>
-    (cardTypes.value ?? []).filter((type) => !preferences.hidden.includes(type.name)),
-  )
+  const choices = computed(() => choicesOf(cardTypes.value ?? [], preferences.hidden))
+  const shownTypes = computed(() => {
+    const shown = new Set(choices.value.flatMap((choice) => (choice.shown ? choice.names : [])))
+    return (cardTypes.value ?? []).filter((type) => shown.has(type.name))
+  })
   const nothingShown = computed(
     () => (cardTypes.value?.length ?? 0) > 0 && shownTypes.value.length === 0,
   )
@@ -346,6 +351,7 @@ export function useGallery(): Gallery {
   return {
     available,
     cardTypes,
+    choices,
     shownTypes,
     bulkActions,
     page,
