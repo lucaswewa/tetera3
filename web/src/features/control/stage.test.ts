@@ -1,0 +1,286 @@
+// The stage's part of the Control tab, after microscope's test of its position: where the stage is
+// as it moves, and what it is doing, in a line that is always there; the fields filled in with
+// where it is, and a move to what they say, by Move or Enter, once every field takes what is
+// typed; Move as Stop while a move runs, its cancel no failure; Set home; Move home and homing
+// only once confirmed; the busy instrument and a failed move said; and a stage in alarm.
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { nextTick } from 'vue'
+import { LONGEST_POLL } from '../../api'
+import { type } from '../../server-ui/testing'
+import { until } from '../../ui/testing'
+import Control from '../../views/Control.vue'
+import { Decoder, Observers } from '../live-image/testing'
+import { ControlService, button, field, key, mountControl } from './testing'
+import type { MountedControl } from './testing'
+
+const mounted: MountedControl[] = []
+
+beforeEach(() => {
+  vi.useFakeTimers({
+    toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'performance', 'Date'],
+  })
+  localStorage.clear()
+  new Decoder()
+  new Observers()
+})
+afterEach(() => {
+  for (const m of mounted.splice(0)) m.unmount()
+  vi.useRealTimers()
+  vi.unstubAllGlobals()
+  localStorage.clear()
+  document.body.innerHTML = ''
+})
+
+function open(service: ControlService): MountedControl {
+  const m = mountControl(service, Control)
+  mounted.push(m)
+  return m
+}
+
+/** The tab, once it knows where the stage is. */
+async function ready(service = new ControlService()): Promise<MountedControl> {
+  const m = open(service)
+  await until(() => expect(m.find('[data-axis="x"]').textContent).toBe('x 0.0'))
+  return m
+}
+
+/** What the line says of where the stage is. */
+const where = (m: MountedControl) =>
+  ['x', 'y', 'z'].map((axis) => m.find(`[data-axis="${axis}"]`).textContent)
+
+/** The fields' values, x, y and z. */
+const fields = () => ['x', 'y', 'z'].map((axis) => field('Move to', axis).value)
+
+/** The service's runs followed to their ends: their last poll read. */
+const polled = () => vi.advanceTimersByTimeAsync(LONGEST_POLL)
+
+describe('the stage', () => {
+  it('shows where it is as it moves, and what it is doing, in a line always there', async () => {
+    const service = new ControlService()
+    const m = open(service)
+    expect(m.find('.where').textContent?.trim()).toBe('Position unknown')
+    const status = m.find('.doing')
+    expect(status.getAttribute('role')).toBe('status')
+    expect(status.textContent).toBe('')
+    await until(() => expect(where(m)).toEqual(['x 0.0', 'y 0.0', 'z 0.0']))
+    service.at({ x: 1234.56, y: -10, z: -0.04 })
+    await until(() => expect(where(m)).toEqual(['x 1234.6', 'y \u221210.0', 'z 0.0']))
+    for (const [state, said] of [
+      ['moving', 'Moving…'],
+      ['jogging', 'Moving…'],
+      ['homing', 'Homing…'],
+      ['idle', ''],
+    ] as const) {
+      service.doing(state)
+      await until(() => expect(m.find('.doing').textContent).toBe(said))
+    }
+    expect(m.find('.doing')).toBe(status)
+  })
+
+  it('says a jog is under way while a press is held, though the stage is still between steps', async () => {
+    const m = await ready()
+    key('keydown', 'ArrowUp')
+    await nextTick()
+    expect(m.find('.doing').textContent).toBe('Moving…')
+    key('keyup', 'ArrowUp')
+    await nextTick()
+    expect(m.find('.doing').textContent).toBe('')
+  })
+
+  it('fills the fields in with where it is, and moves to what they say, by Move or Enter', async () => {
+    const service = new ControlService()
+    service.at({ x: 1, y: 2, z: 3 })
+    const m = open(service)
+    await until(() => expect(fields()).toEqual(['1', '2', '3']))
+
+    const x = field('Move to', 'x')
+    type(x, '1500')
+    key('keydown', 'Enter', x)
+    await until(() => expect(service.runsOf('stage', 'move_absolute')).toHaveLength(1))
+    expect(service.runsOf('stage', 'move_absolute')[0]?.input).toEqual({ x: 1500, y: 2, z: 3 })
+    await until(() => expect(button('Stop').classList.contains('danger')).toBe(true))
+    expect(button('Set home').disabled).toBe(true)
+    expect(button('Move home').disabled).toBe(true)
+
+    // It stopped short: the fields say where.
+    service.at({ x: 1400, y: 2, z: 3 })
+    service.runsOf('stage', 'move_absolute')[0]?.end('completed', { x: 1400, y: 2, z: 3 })
+    await polled()
+    await until(() => expect(fields()).toEqual(['1400', '2', '3']))
+    expect(button('Move').classList.contains('primary')).toBe(true)
+
+    // Typed, then left for Move, as a pointer leaves it.
+    const z = field('Move to', 'z')
+    type(z, '-20.5')
+    z.dispatchEvent(new FocusEvent('blur'))
+    button('Move').click()
+    await until(() => expect(service.runsOf('stage', 'move_absolute')).toHaveLength(2))
+    expect(service.runsOf('stage', 'move_absolute')[1]?.input).toEqual({ x: 1400, y: 2, z: -20.5 })
+    expect(m.all('.notice')).toEqual([])
+  })
+
+  it('leaves the fields as typed as the stage moves, until asked to fill them in', async () => {
+    const service = new ControlService()
+    const m = await ready(service)
+    type(field('Move to', 'x'), '250')
+    field('Move to', 'x').dispatchEvent(new FocusEvent('blur'))
+    service.at({ x: 10, y: 20, z: 30 })
+    await until(() => expect(where(m)).toEqual(['x 10.0', 'y 20.0', 'z 30.0']))
+    expect(fields()).toEqual(['250', '0', '0'])
+    const fill = button('Fill in where it is')
+    key('keydown', 'Enter', fill)
+    await vi.advanceTimersByTimeAsync(0)
+    expect(service.runsOf('stage', 'move_absolute'), 'Enter on a button moves nothing').toEqual([])
+    fill.click()
+    await nextTick()
+    expect(fields()).toEqual(['10', '20', '30'])
+  })
+
+  it('stops a move asked to stop before it has started', async () => {
+    const service = new ControlService()
+    await ready(service)
+    const route = 'POST /api/v1/stage/move_absolute'
+    const served = service.server.routes.get(route) as (request: unknown) => Promise<Response>
+    let start: () => void = () => undefined
+    const held = new Promise<void>((resolve) => (start = resolve))
+    service.server.routes.set(route, async (request: unknown) => {
+      await held
+      return served(request)
+    })
+    button('Move').click()
+    const stop = await until(() => button('Stop'))
+    stop.click()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(service.runsOf('stage', 'move_absolute')).toEqual([])
+    start()
+    await until(() =>
+      expect(service.server.requests('DELETE /api/v1/action_invocations/run-1')).toHaveLength(1),
+    )
+    await polled()
+    await until(() => expect(button('Move')).toBe(stop))
+    expect(service.runsOf('stage', 'move_absolute')[0]?.record.status).toBe('cancelled')
+    expect(document.body.querySelectorAll('.notice')).toHaveLength(0)
+  })
+
+  it('moves only once every field takes what is typed', async () => {
+    const service = new ControlService()
+    await ready(service)
+    const y = field('Move to', 'y')
+    type(y, '1,5')
+    key('keydown', 'Enter', y)
+    await nextTick()
+    await nextTick()
+    expect(y.getAttribute('aria-invalid')).toBe('true')
+    button('Move').click()
+    await vi.advanceTimersByTimeAsync(0)
+    await nextTick()
+    expect(service.runsOf('stage', 'move_absolute')).toEqual([])
+
+    type(y, '1.5')
+    key('keydown', 'Enter', y)
+    await until(() => expect(service.runsOf('stage', 'move_absolute')).toHaveLength(1))
+    expect(service.runsOf('stage', 'move_absolute')[0]?.input).toEqual({ x: 0, y: 1.5, z: 0 })
+  })
+
+  it('stops a move while it runs, and says nothing of its cancel', async () => {
+    const service = new ControlService()
+    const m = await ready(service)
+    button('Move home').click()
+    await until(() => expect(m.find('[role="dialog"]')).toBeDefined())
+    button('Move home', m.find('[role="dialog"]')).click()
+    await until(() => expect(service.runsOf('stage', 'move_to_origin')).toHaveLength(1))
+    const stop = await until(() => button('Stop'))
+    stop.click()
+    await until(() =>
+      expect(service.server.requests('DELETE /api/v1/action_invocations/run-1')).toHaveLength(1),
+    )
+    await polled()
+    await until(() => expect(button('Move')).toBe(stop))
+    expect(service.runsOf('stage', 'move_to_origin')[0]?.record.status).toBe('cancelled')
+    expect(m.all('.notice')).toEqual([])
+  })
+
+  it('sets home, and moves home only once that is confirmed', async () => {
+    const service = new ControlService()
+    service.at({ x: 50, y: 60, z: 7 })
+    const m = open(service)
+    await until(() => expect(fields()).toEqual(['50', '60', '7']))
+    button('Set home').click()
+    await until(() => expect(service.runsOf('stage', 'set_zero_position')).toHaveLength(1))
+    service.at({ x: 0, y: 0, z: 0 })
+    service.runsOf('stage', 'set_zero_position')[0]?.end('completed', { x: 0, y: 0, z: 0 })
+    await polled()
+    await until(() => expect(fields()).toEqual(['0', '0', '0']))
+
+    button('Move home').click()
+    const dialog = await until(() => m.find('[role="dialog"]'))
+    expect(dialog.textContent).toContain('Move to (0, 0, 0)?')
+    expect(dialog.textContent).toContain('Remove your sample first: the stage may travel far.')
+    button('Cancel', dialog).click()
+    await until(() => expect(m.all('[role="dialog"]')).toEqual([]))
+    expect(service.runsOf('stage', 'move_to_origin')).toEqual([])
+
+    button('Move home').click()
+    button('Move home', await until(() => m.find('[role="dialog"]'))).click()
+    await until(() => expect(service.runsOf('stage', 'move_to_origin')).toHaveLength(1))
+  })
+
+  it('says when the microscope is busy, and why a move failed', async () => {
+    const service = new ControlService()
+    const m = await ready(service)
+    button('Move').click()
+    await until(() => expect(service.runsOf('stage', 'move_absolute')).toHaveLength(1))
+    service
+      .runsOf('stage', 'move_absolute')[0]
+      ?.end('error', null, 'busy: the instrument is held by “Capture”')
+    await polled()
+    const notice = await until(() => m.find('.notice'))
+    expect(notice.textContent).toContain('The microscope is busy')
+    expect(notice.textContent).toContain('busy: the instrument is held by “Capture”')
+
+    button('Set home').click()
+    await until(() => expect(service.runsOf('stage', 'set_zero_position')).toHaveLength(1))
+    expect(m.all('.notice'), 'a new try clears what failed before').toEqual([])
+    service.runsOf('stage', 'set_zero_position')[0]?.end('error', null, 'hardware: no answer')
+    await polled()
+    await until(() => expect(m.find('.notice').textContent).toContain('Home couldn’t be set'))
+    button('Dismiss: Home couldn’t be set').click()
+    await until(() => expect(m.all('.notice')).toEqual([]))
+  })
+
+  it('says it is in alarm, and homes it once that is confirmed', async () => {
+    const service = new ControlService()
+    const m = await ready(service)
+    expect(m.all('.notice')).toEqual([])
+    service.doing('alarm')
+    const alarm = await until(() => m.find('.notice.warning'))
+    expect(alarm.textContent).toContain('The stage is in alarm')
+    button('Home the stage', alarm).click()
+    const dialog = await until(() => m.find('[role="dialog"]'))
+    expect(dialog.textContent).toContain('Home the stage?')
+    button('Home', dialog).click()
+    await until(() => expect(service.runsOf('stage', 'home')).toHaveLength(1))
+    service.doing('homing')
+    service.runsOf('stage', 'home')[0]?.end('completed', { x: 0, y: 0, z: 0 })
+    service.doing('idle')
+    await polled()
+    await until(() => expect(m.all('.notice')).toEqual([]))
+  })
+
+  it('without a stage, says where nothing is and moves nothing', async () => {
+    const service = new ControlService({ stage: false })
+    const m = open(service)
+    await until(() =>
+      expect(service.server.requests('GET /api/v1/thing_descriptions/')).toHaveLength(1),
+    )
+    await nextTick()
+    expect(m.find('.where').textContent?.trim()).toBe('Position unknown')
+    for (const label of ['Move up', 'Focus down', 'Move', 'Set home', 'Move home']) {
+      expect(button(label).disabled, label).toBe(true)
+    }
+    key('keydown', 'ArrowUp')
+    key('keyup', 'ArrowUp')
+    await vi.advanceTimersByTimeAsync(1_000)
+    expect(service.server.received.filter((r) => r.method === 'POST')).toEqual([])
+  })
+})
