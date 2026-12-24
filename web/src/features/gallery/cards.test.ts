@@ -53,12 +53,13 @@ describe('a card', () => {
     )
   })
 
-  it('leaves out a download with no link, and has no viewer when its type has none', () => {
+  it('leaves out a download with no link, and has no viewer when its type has none, or no frame to show', () => {
     const one = entry(1)
     const lacking = { ...one, links: { ...one.links, downloads: [] } }
     expect(downloadsOf(lacking, new URL(ROOT))).toEqual([])
     expect(viewable(one)).toBe(true)
     expect(viewable(entry(2, { viewer: { type: 'none' } }))).toBe(false)
+    expect(viewable(entry(3, { frames: 0 }))).toBe(false)
   })
 
   it('says why a dataset was kept, by its name where the page shows it', () => {
