@@ -10,6 +10,8 @@ publish.workspace = true
 
 [dependencies]
 tetera-core.workspace = true
+# The simulator's kernels, on the GPU where there is one (P1.22).
+tetera-compute.workspace = true
 rayon.workspace = true
 schemars.workspace = true
 serde.workspace = true

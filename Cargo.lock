@@ -2492,6 +2492,7 @@ dependencies = [
  "schemars",
  "serde",
  "serde_json",
+ "tetera-compute",
  "tetera-core",
  "tetera-ext-api",
  "tetera-hal",
@@ -2507,6 +2508,7 @@ dependencies = [
  "schemars",
  "serde",
  "serde_json",
+ "tetera-compute",
  "tetera-core",
 ]
 
