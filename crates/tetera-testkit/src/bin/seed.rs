@@ -145,6 +145,9 @@ fn run(root: &Path, seed: &Path) -> Result<(), String> {
     };
     let origin = first.seeded.at;
     let clock = Arc::new(ManualClock::new(origin));
+    // The datasets' folder, as the kit's `DataRoot` names it: tetera-server's configuration
+    // takes the same from `Folders::in_root`. The kit doesn't depend on the server; its test of
+    // a server started on a seeded data root fails if the two part.
     let folder = DataRoot::new(root).datasets();
     let store = tetera_store::open(&folder, clock.clone())
         .map_err(|e| format!("the store in {} can't be opened: {e}", folder.display()))?;
