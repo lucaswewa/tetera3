@@ -1,0 +1,8 @@
+/*
+ * Applied while the Control tab's confirmation's screenshots are taken (P1.26): the dialog's rounded
+ * corners are drawn over the live image, whose frames change from one moment to the next, so the
+ * image is hidden behind it.
+ */
+.live-image {
+  visibility: hidden !important;
+}
