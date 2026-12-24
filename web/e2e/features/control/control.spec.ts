@@ -8,6 +8,7 @@
 // move nothing while it is open. Then its look in both themes, the live image masked, and its
 // confirmation, with axe finding nothing in either. Each wait is for what the page shows, or for
 // what the service says, never for a time.
+import { fileURLToPath } from 'node:url'
 import AxeBuilder from '@axe-core/playwright'
 import type { Locator, Page } from '@playwright/test'
 import { API_PREFIX, expect, test, type Service } from '../../api/service.js'
@@ -44,6 +45,12 @@ async function open(page: Page, service: Service, theme: Theme = 'light') {
   await expect(axis(page, 'y')).toHaveText('y 0.0')
   await expect(axis(page, 'z')).toHaveText('z 0.0')
 }
+
+/**
+ * The stylesheet applied while the confirmation's screenshots are taken: the live image hidden, as
+ * the dialog's rounded corners are drawn over its frames, which change.
+ */
+const NO_LIVE_IMAGE = fileURLToPath(new URL('no-live-image.css', import.meta.url))
 
 /** What axe finds on the page, or only in `within`, for what hides the rest, as a dialog does. */
 async function axe(page: Page, within?: string) {
@@ -293,10 +300,7 @@ for (const theme of ['light', 'dark'] as const) {
       const asked = page.getByRole('dialog', { name: 'Move to (0, 0, 0)?' })
       await expect(button(asked, 'Move home')).toBeVisible()
       await page.mouse.move(0, 0)
-      // Its rounded corners are drawn over the live image, whose frames change: hidden for this.
-      await expect(asked).toHaveScreenshot(`move-home-${theme}.png`, {
-        style: '.live-image { visibility: hidden !important; }',
-      })
+      await expect(asked).toHaveScreenshot(`move-home-${theme}.png`, { stylePath: NO_LIVE_IMAGE })
       await axe(page, '[role="dialog"]')
     })
   })
