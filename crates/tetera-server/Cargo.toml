@@ -7,12 +7,23 @@ rust-version.workspace = true
 repository.workspace = true
 license.workspace = true
 publish.workspace = true
+# The binary `cargo run` runs, of the two: the plain server.
+default-run = "tetera-server"
 
 [features]
 default = []
 # The sample extensions (P1.29), installed after the first-party crates, as an extension
 # built in is.
 samples = ["dep:ext-invert", "dep:ext-spiral-scan"]
+
+# The server with the sample extensions, beside the plain one, and built only with them:
+# `cargo build -p tetera-server --features samples --bin tetera-server-samples` builds it
+# alone, and leaves `tetera-server` as it was. The app's end-to-end tests start it where a
+# test asks for the samples (P1.30), and the plain one everywhere else.
+[[bin]]
+name = "tetera-server-samples"
+path = "src/bin/tetera-server-samples.rs"
+required-features = ["samples"]
 
 [dependencies]
 clap.workspace = true
