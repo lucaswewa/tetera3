@@ -14,8 +14,8 @@
 //!   ([`tiles`]); a tile is a [`Patch`] of a level's pixels, which [`Specimen::draw`] draws on
 //!   the CPU, to the same bits whichever patch holds a pixel, so tiles meet without a seam.
 //! - **The GPU's hook:** a specimen's tiles are drawn by the [`Renderer`] that
-//!   [`gpu::renderer`] gives as it is made, which gives none until P1.22 fills [`gpu`], so the
-//!   CPU draws them; P1.22 changes nothing outside it.
+//!   [`gpu::renderer`] gives as it is made: the GPU's, once the host has installed it
+//!   ([`gpu`], P1.22), and until then none, so the CPU draws them.
 //!
 //! **The slide's plane** is in µm, x to the right and y down, as the camera sees the slide;
 //! depths are µm above the section's lower face, which lies on its [`Surface`].

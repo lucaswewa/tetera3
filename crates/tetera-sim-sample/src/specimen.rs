@@ -428,7 +428,7 @@ pub trait Specimen: Send + Sync + fmt::Debug {
     }
 }
 
-/// What draws a specimen's tiles somewhere other than the CPU, as the GPU's renderer will
+/// What draws a specimen's tiles somewhere other than the CPU, as the GPU's renderer does
 /// (P1.22). [`crate::gpu::renderer`] gives it; each specimen asks once, as it is made.
 pub trait Renderer: Send + Sync + fmt::Debug {
     /// Its name, for people.
