@@ -60,9 +60,46 @@ function perTest(proxy: unknown): void {
   }
 }
 
+/** A response that streams, by its type: its head must reach the browser before its first bytes. */
+const STREAM = /^\s*(?:text\/event-stream|multipart\/x-mixed-replace)\b/i
+
+/** The proxy's event for each response the service gives, as Vite's proxy emits it. */
+interface Responses {
+  on(
+    event: 'proxyRes',
+    listener: (proxyRes: IncomingMessage, req: IncomingMessage, res: ServerResponse) => void,
+  ): unknown
+}
+
+/**
+ * Sends a stream's head on as it comes (P1.12's notes). Vite's proxy writes a response's head
+ * with `writeHead`, which Node holds until the first bytes, and doesn't flush it. A stream that
+ * sends nothing as it opens, as teta-wot's streams of changes send nothing until something
+ * changes, then doesn't open in the browser until it does: through the dev server, a Thing's
+ * observed properties showed only once they changed. So a stream's head is written here and
+ * flushed, and the proxy's own passes, which write the head only while it isn't sent, leave it.
+ */
+function flushStreams(proxy: unknown): void {
+  const responses = proxy as Responses
+  responses.on('proxyRes', (proxyRes, _req, res) => {
+    if (res.headersSent || !STREAM.test(proxyRes.headers['content-type'] ?? '')) return
+    const status = proxyRes.statusCode ?? 200
+    if (proxyRes.statusMessage) res.writeHead(status, proxyRes.statusMessage, proxyRes.headers)
+    else res.writeHead(status, proxyRes.headers)
+    res.flushHeaders()
+  })
+}
+
 /** Where a request goes on to the service: the API, and teta-wot's pages, which stay at the root. */
 function toService(ws: boolean): ProxyOptions {
-  return { target: SERVICE, ws, ...(PER_TEST ? { configure: perTest } : {}) }
+  return {
+    target: SERVICE,
+    ws,
+    configure: (proxy) => {
+      flushStreams(proxy)
+      if (PER_TEST) perTest(proxy)
+    },
+  }
 }
 
 /**

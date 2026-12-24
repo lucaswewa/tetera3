@@ -1,5 +1,6 @@
 // The dev server in front of the service (ADR-0022): the API under /api/v1, and teta-wot's pages
-// at the root, go on to the test's own service, its WebSockets too; without one, nothing goes on.
+// at the root, go on to the test's own service, its WebSockets too, and a stream's head at once;
+// without one, nothing goes on.
 import { API_PREFIX, expect, test } from './service.js'
 
 test('teta-wot’s pages answer at the root, and the API under /api/v1', async ({
@@ -41,6 +42,12 @@ test('without a service named, each answers 502 at once, and none reaches one on
   }
 })
 
+/** What a test reads of a Thing's description: its forms, and its actions'. */
+interface Described {
+  forms: { href: string; op: string[]; subprotocol?: string }[]
+  actions: Record<string, { forms: { href: string; op: string[] }[] } | undefined>
+}
+
 test.describe('with the simulated stage', () => {
   test.use({ serviceDevices: { stage: 'sim-stage' } })
 
@@ -64,5 +71,45 @@ test.describe('with the simulated stage', () => {
       at,
     )
     expect(opened).toBe(true)
+  })
+
+  test('a Thing’s stream of changes opens through the dev server before anything changes', async ({
+    page,
+    service,
+  }) => {
+    // The stage's stream of changes and its move, as the service describes them (P1.17).
+    const described = await fetch(`${service.url}${API_PREFIX}/thing_descriptions/`)
+    const stage = ((await described.json()) as Record<string, Described | undefined>).stage
+    test.skip(stage === undefined, 'the service serves no stage yet')
+    const changes = stage!.forms.find(
+      (form) => form.op.includes('observeallproperties') && form.subprotocol === 'sse',
+    )?.href
+    const move = stage!.actions.move_relative?.forms.find((form) =>
+      form.op.includes('invokeaction'),
+    )?.href
+    expect(changes).toBeDefined()
+    expect(move).toBeDefined()
+    await page.goto('/')
+    // Nothing has changed as the stream opens, so it sends nothing; its head comes through at
+    // once, and the first thing it sends is the move's change. Were the head held for the first
+    // bytes, it would come with the keep-alive's comment, 15 s on, and the comment be read first.
+    const first = await page.evaluate(
+      async ([changes, move]) => {
+        const answer = await fetch(changes, { headers: { Accept: 'text/event-stream' } })
+        const reader = answer.body!.getReader()
+        await fetch(move, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ x: 10 }),
+        })
+        const { value } = await reader.read()
+        await reader.cancel()
+        return { type: answer.headers.get('content-type'), text: new TextDecoder().decode(value) }
+      },
+      [changes!, move!] as const,
+    )
+    expect(first.type).toContain('text/event-stream')
+    expect(first.text.startsWith(':'), first.text).toBe(false)
+    expect(first.text).toMatch(/^data:/m)
   })
 })
