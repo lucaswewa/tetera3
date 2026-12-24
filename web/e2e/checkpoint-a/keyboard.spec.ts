@@ -147,10 +147,14 @@ test('Checkpoint A by keyboard alone: from View to a sample’s workflow, steps 
     await choose(page, 'Tissue')
     await slideHolds(service, 'tissue')
     // The picture's chooser, above the panel, by Shift+Tab; then laid.
-    await tabTo(page, section(page).getByLabel('A picture to lay on the slide', { exact: true }), {
-      back: true,
-    })
+    const picture = section(page).getByLabel('A picture to lay on the slide', { exact: true })
+    await tabTo(page, picture, { back: true })
+    // Waiting for the chooser asks Chromium to intercept it, by a DevTools command. A key sent
+    // straight after can reach a busy page before it, and the chooser opens unseen: `gate pr`
+    // once timed out so. The focus is read in the page between them, by a command queued behind
+    // the interception's, so the key goes only once the interception is in place.
     const choosing = page.waitForEvent('filechooser')
+    await expect(picture).toBeFocused()
     await page.keyboard.press('Enter')
     await (await choosing).setFiles(GREEN_FILE)
     await tabTo(page, button(section(page), 'Lay it on the slide'))
