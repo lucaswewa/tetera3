@@ -8,6 +8,7 @@
 - **Amended:** 2026-12-22, by P0.01, after P1.15 and the server's wiring of its recipe (#45): P1.15 has filled its entry point, after the table.
 - **Amended:** 2026-12-23, by P0.01, after P1.18 and the server's wiring of its Things (#55): P1.18 has filled its entry points, after the table.
 - **Amended:** 2026-12-23, by P0.01, after P1.17's shared frame (#61) and the server's wiring of it (#62): the stage the instrument is given counts in the frame among the host's services.
+- **Amended:** 2026-12-23, by P0.01, after P1.22 and P1.24 and the server's wiring of them (#69): the capture workflow is installed once the acquisition has started, given it; and the simulator draws on the GPU when the compute backend has one.
 
 ## Context
 
@@ -26,11 +27,12 @@ Tetera's server assembled its instrument in one crate, `tetera-api`, whose `buil
 
 Each crate has one entry point of a fixed signature. P1.00 wrote each as a stub, so the server calls them all from the start of M1.
 
-- **A provider registers:** `pub fn register(r: &mut Registrar) -> tetera_core::Result<()>`. These are `tetera-sim-stage`, `tetera-sim-camera`, `tetera-pipeline` for its glue nodes (as the extension `tetera.pipeline`, before the stock nodes), `tetera-nodes-stock` and `tetera-wf-capture`, and the samples `ext-invert` and `ext-spiral-scan`.
+- **A provider registers:** `pub fn register(r: &mut Registrar) -> tetera_core::Result<()>`. These are `tetera-sim-stage`, `tetera-sim-camera`, `tetera-pipeline` for its glue nodes (as the extension `tetera.pipeline`, before the stock nodes), `tetera-nodes-stock`, and the samples `ext-invert` and `ext-spiral-scan`.
+  - `tetera-wf-capture` registers with `register_with(acquisition) -> impl Fn(&mut Registrar) -> Result<()>`, as the extension `tetera.wf-capture`. The server installs it once the acquisition has started, after the built-in extensions, because a workflow's context has no way to the acquisition's capture buffer or its lossless subscription (P0.01's notes, wave 3; #69). It registers no node, as the engine has taken the registrar's by then.
   - The server installs each as an extension: `extension::from_fn(About::new(id, name, version), register)`.
   - Its ID is `tetera.<crate>` without the crate's `tetera-`, as `tetera.sim-camera`. The samples' are `org.tetera.samples.invert` and `org.tetera.samples.spiral-scan`, as Tetera's were.
   - Its version is the server's.
-  - The order is the device providers, the nodes, the workflows, then the samples.
+  - The order is the device providers, the nodes, then the samples. The capture workflow comes after them all, once the acquisition has started (below).
   - One that is refused stops the server, naming it.
 - **An API crate serves:** `pub fn things(host: &Host) -> ThingSet`. These are `tetera-api-core`, `-devices`, `-media`, `-data`, `-system` and `-sim`; `tetera-api-ext` joins in M2.
 - **A service opens, once, at start.** The server calls each:
@@ -87,13 +89,13 @@ A host is built with `Host::builder(registrar, instrument, jobs, clock)`, then `
 Once, at start, off the runtime's threads:
 
 1. **The registrar,** with every built-in extension installed.
-2. **The settings store and the compute backend.**
+2. **The settings store and the compute backend.** With a CUDA device, the simulator's renderers are installed on it, before any simulated device is made (P1.22's notes, #69).
 3. **The devices the configuration names,** in `Role::ORDER`: stage, objective, illumination, camera.
    - Each comes from its provider, with its settings from the store, kept for the owner `device.<kind>`.
    - Each is given the devices made before it, so the simulated camera finds the stage it images through.
    - Then the stage is framed. The instrument is given a `FramedStage` in the stage's place, over a `StageFrame`, which goes among the services. The `stage` Thing finds the frame there and sets it, so that the workflows count from the origin and along the axes the Control tab shows (P1.17's notes, #61, #62). The devices made after the stage keep the stage itself.
 4. **The job service and the store.**
-5. **The engine,** over every node registered, and **the acquisition,** on the camera.
+5. **The engine,** over every node registered, and **the acquisition,** on the camera. Then **the capture workflow,** given the acquisition.
 6. **The `Instrument` and the `Host`.**
 7. **Each API crate's `things(&host)`,** and one teta-wot server of them all.
 
