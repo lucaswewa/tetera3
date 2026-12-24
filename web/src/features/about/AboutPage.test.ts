@@ -166,6 +166,32 @@ describe('the About tab', () => {
     expect(m.all('.notice')).toHaveLength(0)
   })
 
+  it('shows the newest read, though an older one fails after it', async () => {
+    const service = new SystemThings()
+    service.failing.set('system/properties', 'the machine is being probed')
+    const m = open(service)
+    await until(() => expect(m.all('.notice')).toHaveLength(1))
+    const again = () =>
+      m
+        .all<HTMLButtonElement>('.notice button')
+        .find((one) => one.textContent?.trim() === 'Try again')
+        ?.click()
+    // The first asked again is held, and fails once the second has been read.
+    const release = service.hold('system/properties')
+    again()
+    await until(() => expect(service.reads('system/properties')).toBe(2))
+    service.failing.delete('system/properties')
+    again()
+    await until(() => expect(fact(m, 'hostname')).toBe('LAB-MICROSCOPE-2'))
+    expect(m.all('.notice')).toHaveLength(0)
+    service.failing.set('system/properties', 'too late')
+    release()
+    await vi.advanceTimersByTimeAsync(0)
+    await vi.advanceTimersByTimeAsync(0)
+    expect(m.all('.notice')).toHaveLength(0)
+    expect(fact(m, 'hostname')).toBe('LAB-MICROSCOPE-2')
+  })
+
   it('says so where the service doesn’t say what it runs on', async () => {
     const service = new SystemThings(['status', 'logs'])
     const m = open(service)
