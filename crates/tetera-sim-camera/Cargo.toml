@@ -10,6 +10,8 @@ publish.workspace = true
 
 [dependencies]
 tetera-core.workspace = true
+# The simulator's kernels, on the GPU where there is one (P1.22).
+tetera-compute.workspace = true
 tetera-hal.workspace = true
 tetera-ext-api.workspace = true
 tetera-sim-sample.workspace = true
@@ -17,6 +19,12 @@ rayon.workspace = true
 schemars.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+
+# Times frames at the full sensor on the GPU and the CPU (P1.22). It lives in `src/gpu/`,
+# the phase's own folder, rather than `examples/`.
+[[example]]
+name = "frame_time"
+path = "src/gpu/frame_time.rs"
 
 [lints]
 workspace = true

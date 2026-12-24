@@ -96,6 +96,21 @@ The layers (ADR-0004) let the camera depend on the specimens and on `tetera-comp
     - For M3 to see it, the camera will image the stage's truth when the stage is the simulated one. That takes an edge from `tetera-sim-camera` to `tetera-sim-stage` in the layers, and `truth_at` at the exposure's times.
     - P3.08, which owns both crates, decides it.
 
+### On the GPU (P1.22)
+
+27. **The GPU is installed, not found.** `tetera_sim_camera::gpu::install` takes the server's CUDA device, once its compute has one. It makes the simulator's kernels once, with a VRAM budget of its own, 1 GiB, and installs both crates' renderers. Until then, and in every test, the CPU draws.
+    - A specimen or a camera asks for its renderer as it is made, so one made before the install draws on the CPU for its life.
+    - A frame or a tile the budget hasn't the room for, or one larger than a specimen draws at once, is left to the CPU.
+28. **What the GPU draws:** an H&E section's tiles, and each frame's path as the stage moves, its blurs, densities and light, and its sensor's noise and mosaic.
+    - Blobs, pictures and glass are drawn on the CPU, where they are quick.
+    - The host plans each frame as the CPU does: its levels, depth groups, blurs and margin. It also resamples each view from its tiles.
+29. **Each kernel follows its CPU twin's order of operations,** compiled without fused multiply-adds, so only CUDA's transcendental functions differ, in their last bits. The bounds the twins are held to:
+    - **A tile's transmittance:** within 2 × 10⁻⁶ of the CPU's, plus 10⁻⁵ of itself.
+    - **The blurs:** bit for bit.
+    - **A field:** within 10⁻⁴ photoelectrons a ms, plus 2 × 10⁻⁶ of itself.
+    - **A raw frame:** each count within one of the CPU's. At most 0.01 % of counts differ, or 0.2 % where the GPU draws the tissue's tiles too.
+30. **Each kernel has a fault behind `TETERA_BROKEN`,** built by `Sim::broken`, and its twin test catches it.
+
 ## Consequences
 
 - **A test on a `ManualClock` sees every move take exactly its time,** and every fault come when it is asked for.
@@ -104,6 +119,7 @@ The layers (ADR-0004) let the camera depend on the specimens and on `tetera-comp
 - **Its readings come at once, exact.** A grblHAL driver's readings are a status report's, up to 200 ms old at 5 Hz. The driver's own tests cover that, not the simulator's.
 - **The simulated instrument starts near focus,** with z free either side, and homing takes it back there.
 - **With no play by default,** the truth and the report differ only within a step. M3's backlash work sets play in the stage's settings.
+- **A frame drawn on the GPU is its CPU twin's within a count, not to the bit.** A test that compares frames from the two holds them to that bound. A test that compares a frame with an earlier one compares within one renderer: each repeats exactly from its seed and its number.
 
 ## Alternatives considered
 
@@ -111,4 +127,6 @@ The layers (ADR-0004) let the camera depend on the specimens and on `tetera-comp
 - **Reports at a rate, arriving late,** as Tetera's virtual stage made them (50 a second, 5 ms late, kept in a track). They are faithful to a serial link, but a move's end would show only at the next report, so its times would be exact only to a report's period. Dropped: the HAL's readings are the stage's own.
 - **An error on each move, lost steps and creep,** as Tetera's `StageErrors` and microscope's drift had them. They are left for P3.08's drift. Play, the part that backlash work needs, is here.
 - **Travel from zero, as Tetera's.** The stage would start in a corner, with z unable to go below focus. The travel is about the origin instead.
+- **The GPU found by the simulator's crates themselves,** a device detected as the first specimen or camera is made. Rejected: on a machine with a GPU, every test that makes a camera would draw on the device, against the rule that unit tests never touch one. Their frames would also differ from what they expect by a count. The host installs it instead (27).
+- **The specimen's views resampled on the device,** its tile cache kept there, as Tetera's were. That would save each frame's resampling on the host and its upload, a depth group at a time. Left for later: the views are the CPU's, as P1.02 made them.
 - **Home at an end of the travel, as a real grblHAL's.** Homing would take the stage far from focus, and the suite's homings would take seconds. Home is the origin, by default, and the settings can move it.
