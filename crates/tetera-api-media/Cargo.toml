@@ -1,6 +1,6 @@
 [package]
 name = "tetera-api-media"
-description = "The media Things: the preview's streams, frames and thumbnails (P1.23)."
+description = "The media Things: the preview's MJPEG streams, its WebSocket, its frames as JPEG, and the capture buffer (P1.23)."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -9,7 +9,31 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
+# What a Thing's `start` gives back. Not in the root yet: it is in the lock already, at this
+# version, through teta-wot, as P1.09's `tetera-api-core` takes it (P1.23's notes).
+anyhow = "1.0.105"
+# The MJPEG streams' bodies, a stream of parts. Not in the root yet: it is in the lock
+# already, at this version, through teta-wot (P1.23's notes).
+futures-util = "0.3.34"
+schemars.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+teta-wot.workspace = true
+tetera-acquire.workspace = true
 tetera-api-core.workspace = true
+tetera-core.workspace = true
+tetera-ext-api.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+
+[dev-dependencies]
+tetera-client.workspace = true
+tetera-compute.workspace = true
+tetera-nodes-stock.workspace = true
+tetera-pipeline.workspace = true
+tetera-testkit.workspace = true
+# Keeps invocations' logs in the tests, as the server's logging does.
+tracing-subscriber.workspace = true
 
 [lints]
 workspace = true
