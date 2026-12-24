@@ -2262,7 +2262,27 @@ dependencies = [
 name = "tetera-api-sim"
 version = "0.1.0"
 dependencies = [
+ "anyhow",
+ "bytes",
+ "http-body-util",
+ "hyper",
+ "hyper-util",
+ "regex",
+ "schemars",
+ "serde",
+ "serde_json",
+ "teta-wot",
  "tetera-api-core",
+ "tetera-client",
+ "tetera-core",
+ "tetera-ext-api",
+ "tetera-jpeg",
+ "tetera-sim-camera",
+ "tetera-sim-sample",
+ "tetera-sim-stage",
+ "tetera-testkit",
+ "tokio",
+ "tracing",
 ]
 
 [[package]]

@@ -9,7 +9,32 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
+anyhow = "1.0.105"
+schemars.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+teta-wot.workspace = true
 tetera-api-core.workspace = true
+tetera-core.workspace = true
+tetera-ext-api.workspace = true
+tetera-sim-camera.workspace = true
+tetera-sim-sample.workspace = true
+tetera-sim-stage.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+
+[dev-dependencies]
+# The kit's tests upload a picture's bytes, which the client, speaking JSON, doesn't send:
+# the client's own versions, already in the lock.
+bytes = "1.12.2"
+http-body-util = "0.1.5"
+hyper = { version = "1.13.1", features = ["client", "http1"] }
+hyper-util = { version = "0.1.21", features = ["client-legacy", "http1", "tokio"] }
+# The colours' pattern, checked as teta-wot checks it: teta-wot's own version.
+regex = "1.13.2"
+tetera-client.workspace = true
+tetera-jpeg.workspace = true
+tetera-testkit.workspace = true
 
 [lints]
 workspace = true
