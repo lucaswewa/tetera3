@@ -22,7 +22,7 @@ Only for decisions that are hard to undo (ADR-0001). Each number is assigned to 
 | [0016](0016-the-simulator.md) | The simulator | P1.01, with P1.02, P1.13 and P1.22 | Accepted; amended by P1.22 |
 | [0017](0017-compute-backends-and-cuda-on-windows.md) | Compute backends, and CUDA on Windows | P1.03 | Accepted |
 | [0018](0018-jpeg-encoding.md) | JPEG encoding | P1.05 | Accepted |
-| [0019](0019-datasets-on-disk.md) | Datasets on disk | P1.07 | Accepted; amended for 1.0.0-alpha.2 |
+| [0019](0019-datasets-on-disk.md) | Datasets on disk | P1.07 | Accepted; amended for 1.0.0-alpha.2, and by P1.07 after it |
 | [0020](0020-the-pipeline-engine.md) | The pipeline engine | P1.08 | Accepted |
 | [0021](0021-thing-names-and-api-conventions.md) | Thing names and API conventions | P1.09 | Accepted |
 | [0022](0022-the-apps-client-and-its-generated-types.md) | The app's client and its generated types | P1.10 | Accepted |
