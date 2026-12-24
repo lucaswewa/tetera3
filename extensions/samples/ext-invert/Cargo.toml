@@ -9,7 +9,17 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
+# An extension depends on the extension API alone, which re-exports the contracts, serde,
+# serde_json, schemars and semver (ADR-0013); the layer check refuses any other.
 tetera-ext-api.workspace = true
+
+[dev-dependencies]
+# The node in recipes, as the server's engine runs them: with the pipeline's glue nodes and
+# the stock nodes, on the CPU, and with `TETERA_CUDA=1` beside nodes on the GPU.
+tetera-compute.workspace = true
+tetera-nodes-stock.workspace = true
+tetera-pipeline.workspace = true
+proptest.workspace = true
 
 [lints]
 workspace = true

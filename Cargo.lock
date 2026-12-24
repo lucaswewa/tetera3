@@ -609,14 +609,26 @@ dependencies = [
 name = "ext-invert"
 version = "0.1.0"
 dependencies = [
+ "proptest",
+ "tetera-compute",
  "tetera-ext-api",
+ "tetera-nodes-stock",
+ "tetera-pipeline",
 ]
 
 [[package]]
 name = "ext-spiral-scan"
 version = "0.1.0"
 dependencies = [
+ "teta-wot",
+ "tetera-acquire",
+ "tetera-api-core",
+ "tetera-compute",
  "tetera-ext-api",
+ "tetera-pipeline",
+ "tetera-sim-camera",
+ "tetera-sim-stage",
+ "tokio",
 ]
 
 [[package]]
