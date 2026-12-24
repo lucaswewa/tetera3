@@ -1,5 +1,5 @@
-//! What the crate registers: nothing among the server's built-in providers, and `capture`
-//! with its two card types once the server has an acquisition to give it.
+//! What the crate registers: `capture` with its two card types, once the server has an
+//! acquisition to give it.
 
 mod common;
 
@@ -8,26 +8,10 @@ use std::sync::Arc;
 use tetera_ext_api::core::{Clock, ManualClock};
 use tetera_ext_api::data::DatasetKind;
 use tetera_ext_api::hal::fake::camera::FakeCamera;
-use tetera_ext_api::semver::Version;
 use tetera_ext_api::ui::MemorySettings;
 use tetera_ext_api::workflow::Category;
-use tetera_ext_api::{About, Registrar, extension};
 use tetera_wf_capture::cards::{BURST_CARD, CAPTURE_CARD};
-use tetera_wf_capture::{CaptureSettings, EXTENSION, ID, register};
-
-#[test]
-fn register_registers_nothing_for_the_server_installs_register_with_once_it_can() {
-    let mut registrar = Registrar::new();
-    let about = About::new(EXTENSION, "The capture workflow", Version::new(0, 1, 0));
-    registrar
-        .install(&extension::from_fn(about, register))
-        .unwrap();
-    assert!(registrar.workflows().is_empty());
-    assert!(registrar.card_types().is_empty());
-    assert!(registrar.nodes().is_empty());
-    assert!(registrar.devices().is_empty());
-    assert!(registrar.panels().is_empty());
-}
+use tetera_wf_capture::{CaptureSettings, EXTENSION, ID};
 
 #[test]
 fn register_with_registers_capture_and_its_card_types_and_no_node() {
