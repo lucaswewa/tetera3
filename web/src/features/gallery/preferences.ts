@@ -84,10 +84,10 @@ export const useGalleryPreferences = defineStore('gallery', () => {
     }
   })
 
-  /** Shows card type `name`'s datasets, or hides them. */
-  function show(name: string, shown: boolean): void {
-    const others = hidden.value.filter((other) => other !== name)
-    hidden.value = shown ? others : [...others, name]
+  /** Shows the datasets of the card types `names`, or hides them. */
+  function show(names: readonly string[], shown: boolean): void {
+    const others = hidden.value.filter((other) => !names.includes(other))
+    hidden.value = shown ? others : [...others, ...names]
   }
 
   return { thumbnailsOnly, perPage, sidebar, hidden, show }

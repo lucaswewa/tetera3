@@ -35,14 +35,17 @@ describe('the Gallery’s preferences', () => {
     expect(preferences.perPage).toBe(18)
     preferences.perPage = 25
     preferences.thumbnailsOnly = true
-    preferences.show('scan', false)
-    preferences.show('burst', false)
-    preferences.show('scan', true)
+    preferences.show(['scan'], false)
+    preferences.show(['burst', 'tetera.burst'], false)
+    preferences.show(['scan'], true)
+    preferences.show(['capture', 'tetera.capture'], false)
+    preferences.show(['tetera.capture', 'capture'], true)
     await nextTick()
     const kept = JSON.parse(localStorage.getItem(PREFERENCES_KEY) ?? 'null') as unknown
-    expect(kept).toEqual({ thumbnailsOnly: true, perPage: 25, sidebar: true, hidden: ['burst'] })
+    const hidden = ['burst', 'tetera.burst']
+    expect(kept).toEqual({ thumbnailsOnly: true, perPage: 25, sidebar: true, hidden })
     setActivePinia(createPinia())
     const next = useGalleryPreferences()
-    expect([next.perPage, next.thumbnailsOnly, next.hidden]).toEqual([25, true, ['burst']])
+    expect([next.perPage, next.thumbnailsOnly, next.hidden]).toEqual([25, true, hidden])
   })
 })

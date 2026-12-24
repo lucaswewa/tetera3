@@ -125,7 +125,7 @@ function runBulk(action: BulkAction) {
 }
 
 function deleteAll() {
-  const titles = gallery.shownTypes.value.map((type) => type.title)
+  const titles = gallery.choices.value.flatMap((choice) => (choice.shown ? [choice.title] : []))
   const total = listed.value?.total
   ask({
     title: 'Delete all',
@@ -311,14 +311,16 @@ useShortcut(
           <h2 :id="`${filterId}-title`" class="heading">Show</h2>
           <fieldset class="types">
             <legend>Card types</legend>
-            <label v-for="type in cardTypes ?? []" :key="type.name" class="type">
+            <label v-for="choice in gallery.choices.value" :key="choice.title" class="type">
               <input
                 type="checkbox"
-                :checked="!preferences.hidden.includes(type.name)"
-                @change="preferences.show(type.name, ($event.target as HTMLInputElement).checked)"
+                :checked="choice.shown"
+                @change="
+                  preferences.show(choice.names, ($event.target as HTMLInputElement).checked)
+                "
               />
-              <DrawnIcon :drawing="symbol(type.icon)" />
-              {{ type.title }}
+              <DrawnIcon :drawing="symbol(choice.icon)" />
+              {{ choice.title }}
             </label>
           </fieldset>
           <Field label="Cards to a page">

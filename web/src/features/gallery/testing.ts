@@ -70,6 +70,8 @@ export function datasetId(n: number): string {
 /** What a test says of a dataset, beyond its number. */
 export interface EntryParts {
   readonly kind?: Kind
+  /** The card type it is shown with: its kind's standard one, unless told. */
+  readonly cardType?: string
   readonly name?: string
   readonly state?: Entry['card']['state']
   readonly frames?: number
@@ -92,7 +94,7 @@ export function entry(n: number, parts: EntryParts = {}): Entry {
   return {
     card: {
       dataset: id,
-      card_type: kind,
+      card_type: parts.cardType ?? kind,
       name: parts.name ?? `Capture ${n}`,
       kind,
       state: parts.state ?? 'complete',
