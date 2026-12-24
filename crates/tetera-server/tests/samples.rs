@@ -2,14 +2,17 @@
 //! after the built-ins, before the capture workflow, as anyone's extension would be. Their
 //! own tests cover each piece; this one covers the server's assembly of them. The node is
 //! in the registry by its extension, and the workflow is a Thing that scans on the simulator
-//! into a dataset the Gallery shows with the sample's own card.
+//! into a dataset the Gallery shows with the sample's own card. It runs
+//! `tetera-server-samples`, the binary built only with the feature, which the app's
+//! end-to-end tests start where a test asks for the samples (P1.30).
 
 #![cfg(feature = "samples")]
 
 mod common;
 
-use common::{Run, Scratch, act, request};
+use common::{Run, Scratch, act, on_the_cpu, request};
 use serde_json::{Value, json};
+use std::process::Command;
 
 /// The simulated instrument, as `configs/simulated.toml` has it, on a port the system picks.
 const SIMULATED: &str =
@@ -20,6 +23,15 @@ const SAMPLES: [&str; 2] = [
     "org.tetera.samples.invert",
     "org.tetera.samples.spiral-scan",
 ];
+
+/// `tetera-server-samples` with `args`, on the CPU alone unless the test run asks for the
+/// GPU, as [`Run::server`]'s plain server is.
+fn with_the_samples(args: &[&str]) -> Command {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_tetera-server-samples"));
+    command.args(args);
+    on_the_cpu(&mut command);
+    command
+}
 
 /// `path`'s answer on `address`, which must be a 200, as JSON.
 fn read(address: &str, path: &str) -> Value {
@@ -37,7 +49,7 @@ fn read(address: &str, path: &str) -> Value {
 fn with_the_samples_the_node_is_registered_and_the_spiral_scan_runs_on_the_simulator() {
     let scratch = Scratch::new("samples");
     let config = scratch.config(SIMULATED);
-    let mut server = Run::start(&["--config", config.to_str().unwrap()]);
+    let mut server = Run::spawn(with_the_samples(&["--config", config.to_str().unwrap()]));
     let address = server.address().expect("it serves");
 
     // The samples are installed after the built-ins, and the capture workflow after them all.

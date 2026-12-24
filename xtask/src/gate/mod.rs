@@ -225,8 +225,12 @@ fn pr<'a>(root: &'a Path, options: &Options) -> Vec<Step<'a>> {
 
 /// What the server's `samples` feature builds: the sample extensions (P1.29) installed with
 /// the rest. The workspace's own steps build the server without them, so this step runs its
-/// clippy and its tests with them, and a sample can't break the server unseen.
-const SAMPLES: [&[&str]; 2] = [
+/// clippy and its tests with them, and a sample can't break the server unseen. Then it builds
+/// `tetera-server-samples`, the binary with them, which the app's end-to-end tests start where
+/// a test asks for the samples (P1.30). The tests build the plain `tetera-server` with the
+/// samples too; `npm run gen`, in a step after this one, builds it again without them, before
+/// the app's end-to-end tests start it.
+const SAMPLES: [&[&str]; 3] = [
     &[
         "clippy",
         "-p",
@@ -239,6 +243,15 @@ const SAMPLES: [&[&str]; 2] = [
         "warnings",
     ],
     &["test", "-p", "tetera-server", "--features", "samples"],
+    &[
+        "build",
+        "-p",
+        "tetera-server",
+        "--features",
+        "samples",
+        "--bin",
+        "tetera-server-samples",
+    ],
 ];
 
 /// Runs [`SAMPLES`]' commands, each even when one before it failed.
@@ -579,6 +592,13 @@ mod tests {
             tests.is_some() && samples == tests.map(|t| t + 1),
             "{names:#?}"
         );
+        // `npm run gen` builds the plain server again, which this step's tests built with the
+        // samples, before the app's end-to-end tests start it.
+        let made = names.iter().position(|n| n == "the app's generated types");
+        let e2e = names
+            .iter()
+            .position(|n| n.starts_with("the app's end-to-end tests"));
+        assert!(samples < made && made < e2e, "{names:#?}");
         for args in SAMPLES {
             let at = args.iter().position(|a| *a == "--features").unwrap();
             assert_eq!(args[at + 1], "samples", "{args:?}");
@@ -587,8 +607,12 @@ mod tests {
                 "{args:?}"
             );
         }
-        assert_eq!((SAMPLES[0][0], SAMPLES[1][0]), ("clippy", "test"));
+        assert_eq!(
+            (SAMPLES[0][0], SAMPLES[1][0], SAMPLES[2][0]),
+            ("clippy", "test", "build")
+        );
         assert!(SAMPLES[0].ends_with(&["--", "-D", "warnings"]));
+        assert!(SAMPLES[2].ends_with(&["--bin", "tetera-server-samples"]));
     }
 
     #[test]
