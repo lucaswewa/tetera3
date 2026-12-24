@@ -2238,7 +2238,24 @@ dependencies = [
 name = "tetera-api-media"
 version = "0.1.0"
 dependencies = [
+ "anyhow",
+ "futures-util",
+ "schemars",
+ "serde",
+ "serde_json",
+ "teta-wot",
+ "tetera-acquire",
  "tetera-api-core",
+ "tetera-client",
+ "tetera-compute",
+ "tetera-core",
+ "tetera-ext-api",
+ "tetera-nodes-stock",
+ "tetera-pipeline",
+ "tetera-testkit",
+ "tokio",
+ "tracing",
+ "tracing-subscriber",
 ]
 
 [[package]]
