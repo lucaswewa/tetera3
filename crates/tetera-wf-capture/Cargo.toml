@@ -9,7 +9,28 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
+# The contracts, through the extension API's re-exports: core, data, hal, job, ui.
 tetera-ext-api.workspace = true
+tetera-workflow-api.workspace = true
+# The capture buffer and the frame bus a burst reads losslessly (ADR-0023).
+tetera-acquire.workspace = true
+# A raw frame to the screen's 8 bits for its preview and thumbnail: demosaicing, the
+# display transform and resizing. Not in the spec's Uses row: see the notes' Deviations.
+tetera-imaging.workspace = true
+tetera-jpeg.workspace = true
+schemars.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+
+[dev-dependencies]
+# An acquisition of the tests' own, over the simulator's camera on its stage, as the
+# server makes one.
+tetera-compute.workspace = true
+tetera-pipeline.workspace = true
+tetera-sim-camera.workspace = true
+tetera-sim-stage.workspace = true
+# A burst's previews read back from the disk store, as the server's are.
+tetera-store.workspace = true
 
 [lints]
 workspace = true
