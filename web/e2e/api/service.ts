@@ -1,4 +1,5 @@
-// The service for an end-to-end test (ADR-0022): tetera-server, as `npm run gen` builds it,
+// The service for an end-to-end test (ADR-0022): tetera-server, as `npm run gen` builds it, or
+// for a test that asks for the sample extensions, tetera-server-samples (P1.00's notes). It is
 // started on a port the system picks, with its data in a folder of its own. Its port is named
 // in the test's cookie, so the dev server sends the test's requests on to it (vite.config.ts).
 // It stops with its test; a test that shows the client coming back stops it and starts it
@@ -11,14 +12,38 @@ import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { createInterface } from 'node:readline'
 
+/** Where cargo builds: CARGO_TARGET_DIR, or the workspace's `target`. */
+const TARGET =
+  process.env.CARGO_TARGET_DIR ?? resolve(import.meta.dirname, '..', '..', '..', 'target')
+
+/** The binary `name`, as `cargo build` makes it on this system. */
+function built(name: string): string {
+  return join(TARGET, 'debug', process.platform === 'win32' ? `${name}.exe` : name)
+}
+
+/** A server's binary: its name, where it is, and how a test that finds none makes it. */
+interface Server {
+  readonly name: string
+  readonly path: string
+  readonly made: string
+}
+
 /** The server: TETERA_SERVER, or the one `npm run gen` and `cargo build` make. */
-const SERVER =
-  process.env.TETERA_SERVER ??
-  join(
-    process.env.CARGO_TARGET_DIR ?? resolve(import.meta.dirname, '..', '..', '..', 'target'),
-    'debug',
-    process.platform === 'win32' ? 'tetera-server.exe' : 'tetera-server',
-  )
+const SERVER: Server = {
+  name: 'tetera-server',
+  path: process.env.TETERA_SERVER ?? built('tetera-server'),
+  made: 'build it with `cargo build -p tetera-server` (`npm run gen` does), or name another in TETERA_SERVER',
+}
+
+/**
+ * The server with the sample extensions (P1.29), for a test that asks for them:
+ * TETERA_SERVER_SAMPLES, or the one `gate pr` builds in its step "the server with the samples".
+ */
+const SERVER_SAMPLES: Server = {
+  name: 'tetera-server-samples',
+  path: process.env.TETERA_SERVER_SAMPLES ?? built('tetera-server-samples'),
+  made: 'build it with `cargo build -p tetera-server --features samples --bin tetera-server-samples` (`gate pr` does), or name another in TETERA_SERVER_SAMPLES',
+}
 
 /** What the server prints on standard output once it serves (P1.00). */
 const LISTENING = /^tetera-server: listening on http:\/\/(\S+):(\d+)\s*$/
@@ -39,6 +64,7 @@ export const API_PREFIX = '/api/v1'
 export class Service {
   /** Where its data is kept, removed when it is disposed of. */
   readonly folder: string
+  readonly #server: Server
   readonly #config: string
   readonly #context: BrowserContext
   readonly #baseURL: string
@@ -46,7 +72,14 @@ export class Service {
   #port: number | undefined
   #output: string[] = []
 
-  private constructor(folder: string, config: string, context: BrowserContext, baseURL: string) {
+  private constructor(
+    server: Server,
+    folder: string,
+    config: string,
+    context: BrowserContext,
+    baseURL: string,
+  ) {
+    this.#server = server
     this.folder = folder
     this.#config = config
     this.#context = context
@@ -55,17 +88,18 @@ export class Service {
 
   /**
    * A service, started, with `devices` in their roles (none by default), and named in
-   * `context`'s cookie for the dev server at `baseURL`.
+   * `context`'s cookie for the dev server at `baseURL`: the plain server, or with `samples`,
+   * the server with the sample extensions.
    */
   static async start(
     context: BrowserContext,
     baseURL: string,
     devices: Readonly<Record<string, string>> = {},
+    { samples = false }: { readonly samples?: boolean } = {},
   ): Promise<Service> {
-    if (!existsSync(SERVER)) {
-      throw new Error(
-        `there is no ${SERVER}: build it with \`cargo build -p tetera-server\` (\`npm run gen\` does), or name another in TETERA_SERVER`,
-      )
+    const server = samples ? SERVER_SAMPLES : SERVER
+    if (!existsSync(server.path)) {
+      throw new Error(`there is no ${server.path}: ${server.made}`)
     }
     const folder = await mkdtemp(join(tmpdir(), 'tetera-e2e-'))
     const config = join(folder, 'tetera.toml')
@@ -88,7 +122,7 @@ export class Service {
         '',
       ].join('\n'),
     )
-    const service = new Service(folder, config, context, baseURL)
+    const service = new Service(server, folder, config, context, baseURL)
     await service.restart()
     return service
   }
@@ -111,11 +145,12 @@ export class Service {
 
   /**
    * Starts it, if it isn't running, on a port the system picks, and names that port in the
-   * test's cookie: to the page, the service went away and came back at the same address.
+   * test's cookie: to the page, the service went away and came back at the same address. It is
+   * the server it was started as, with the samples or without.
    */
   async restart(): Promise<void> {
     if (this.#process !== undefined) return
-    const child = spawn(SERVER, ['--config', this.#config, '--port', '0'], {
+    const child = spawn(this.#server.path, ['--config', this.#config, '--port', '0'], {
       cwd: this.folder,
       stdio: ['ignore', 'pipe', 'pipe'],
       windowsHide: true,
@@ -172,14 +207,22 @@ export class Service {
   }
 
   #failed(why: string): Error {
-    return new Error(`tetera-server: ${why}. Its last lines:\n${this.#output.join('\n')}`)
+    return new Error(`${this.#server.name}: ${why}. Its last lines:\n${this.#output.join('\n')}`)
   }
 }
 
-/** Fixtures: `service`, the test's own, with `serviceDevices` in their roles. */
+/**
+ * Fixtures: `service`, the test's own, with `serviceDevices` in their roles, and the sample
+ * extensions if `serviceSamples` asks for them.
+ */
 interface Fixtures {
   /** The devices of the test's service, by role, as `[devices]` names them: none. */
   serviceDevices: Readonly<Record<string, string>>
+  /**
+   * Whether the test's service has the sample extensions (P1.29): tetera-server-samples in
+   * place of the plain server. Not by default.
+   */
+  serviceSamples: boolean
   /** The test's service, started; stopped, and its data removed, after the test. */
   service: Service
 }
@@ -187,10 +230,13 @@ interface Fixtures {
 /** The end-to-end tests' `test`, with a service of each test's own where it asks for one. */
 export const test = base.extend<Fixtures>({
   serviceDevices: [{}, { option: true }],
-  service: async ({ context, baseURL, serviceDevices }, use) => {
+  serviceSamples: [false, { option: true }],
+  service: async ({ context, baseURL, serviceDevices, serviceSamples }, use) => {
     if (baseURL === undefined)
       throw new Error('the tests have no baseURL: see playwright.config.ts')
-    const service = await Service.start(context, baseURL, serviceDevices)
+    const service = await Service.start(context, baseURL, serviceDevices, {
+      samples: serviceSamples,
+    })
     try {
       await use(service)
     } finally {
