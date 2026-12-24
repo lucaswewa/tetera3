@@ -1,12 +1,10 @@
 <script setup lang="ts">
-// The About tab's view: a placeholder until P1.21 replaces it (P1.11).
-import TabPlaceholder from '../app/TabPlaceholder.vue'
+// The About tab's view (P1.21): the feature's page, which fills the tab, with its title.
+import { AboutPage } from '../features/about'
 
 defineOptions({ name: 'AboutTab' })
 </script>
 
 <template>
-  <TabPlaceholder title="About"
-    >The software's version, the computer, its GPU and the compute backend.</TabPlaceholder
-  >
+  <AboutPage />
 </template>
