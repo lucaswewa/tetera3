@@ -174,7 +174,7 @@
 31. **A worker that dies or is ended is started again, after a pause:**
     - **the step it was running fails** with `internal`, saying how the worker ended, and the last lines of its log;
     - **its steps fail at once meanwhile,** saying when it starts again;
-    - **the pause** is `[python] restart_s`, 1 s, doubled at each failure in a row, up to `[python] restart_most_s`, 60 s. A run that succeeds ends the row;
+    - **the pause** is `[python] restart_s`, 1 s, doubled at each failure in a row, up to `[python] restart_most_s`, 60 s. A run the worker answers, done or with the node's error, ends the row;
     - **it starts again at the first run after the pause,** and must describe the nodes it described as it was loaded, or it fails again.
 32. **One question at a time:** the runs of one extension's nodes wait for each other, as its worker runs one at a time.
 33. **A worker stops once its module and its nodes have dropped,** as the server's registries do when it stops. Its standard input is closed and its job ended, and the host waits until it has ended. A run in progress isn't stopped before its limit: `Context::cancelled()` is asked before each run.
