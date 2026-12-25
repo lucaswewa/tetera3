@@ -18,7 +18,7 @@
 
 ### Python, uv and the package
 
-1. **The owner allowed Python 3.13, uv, NumPy 2.5.5 and pytest on 2026-12-24.** The question put was: "May M2 use Python 3.13, uv, NumPy 2.5.5 and pytest on the terms I gave earlier, and shall I start wave 1's first four sessions now?" The owner answered "Yes, start them". The terms:
+1. **The owner allowed Python 3.13, uv, NumPy 2.5.5 and pytest on 2026-12-24.** The question put was: "May M2 use Python 3.13, uv, NumPy 2.5.5 and pytest on the terms I gave earlier, and shall I start wave 1's first four sessions now: shared memory (P2.08), the Rust extension interface (P2.10), the Python package (P2.11) and installing packages (P2.09)?" The owner answered "Yes, start them". The terms:
    - **Python's packages follow the two rules** that crates and npm packages follow. Each version is at least two weeks old, to the hour, by PyPI's upload time. Its licences are as ADR-0007's tiers have them, with 0BSD read as public domain.
    - **NumPy's bundled licences are allowed for NumPy alone,** as IJG is for `turbojpeg-sys`. Besides OpenBLAS and LAPACK, under BSD licences, NumPy 2.5.5's Windows wheel bundles two runtimes. The orchestrator read both as within this term on 2026-12-24, and told the owner:
      - **GCC's runtime,** libgfortran, statically linked into OpenBLAS's DLL, under `GPL-3.0-or-later WITH GCC-exception-3.1`. The question put to the owner said that the builders' licence file names Flang's runtime, that P2.00 recalled GCC's, and that only the wheel shows which. The owner's yes covered either.
