@@ -124,9 +124,10 @@
     - **It opens a mapping before it maps it,** and never makes one. `mmap` given a name that is gone would make a new, empty mapping.
     - **An input's mapping is mapped read-only:** a node that writes to its input gets an exception, and can't make it writable.
     - **An output's memory is the host's answer to `output`.** The worker checks an output's type before it asks, copies its samples in, and names the same memory in its answer.
-    - **The worker keeps the last 8 mappings it used mapped,** for the next run, until the host lets one go with `unmap`. A mapping lasts while any process maps it, so its memory is the system's until the worker lets go.
+    - **The worker keeps the last 8 views it used,** one for each mapping and access, for the next run, until the host lets the mapping go with `unmap`. A mapping lasts while any process maps it, so its memory is the system's until the worker lets go.
     - **A name is never made twice.** P2.08's host passes over a name that is taken, so a name a worker still maps is never made anew.
     - **A ring uses a region's mapping again,** under its name, for later frames: the same memory, so a view the worker keeps stays good. A later frame may be longer than the first, up to the mapping's whole pages. When a message's `length` is greater than the view the worker keeps, the worker maps the mapping again, for that length.
+    - **Memory lent as an input may be lent for an output the next time,** and the other way, as a ring serves a worker's inputs and outputs alike. The worker keeps a view for each access, so an input is mapped read-only whatever view of it the worker keeps to write.
 
 ### Nodes
 
@@ -145,7 +146,10 @@
 ### What P2.11b decides, and what it must know
 
 - **How the SDK reaches the worker.** Tetera's server carried it, and wrote it out for its workers, so that both sides always agreed and an extension's lock didn't pin it. P2.11b puts `src` on `PYTHONPATH`. An extension's environment must have NumPy, which the SDK imports.
-- **A virtual environment's `python.exe` is a launcher:** the worker is its child, with another process id. On this machine, killing the launcher ended the worker, and the launcher ended with the worker's exit code. P2.11b's tests should see P2.08's job object end both.
+- **A virtual environment's `python.exe` is a launcher:** the worker is its child, with another process id. On this machine, killing the launcher ended the worker, and the launcher ended with the worker's exit code.
+  - The host assigns a process to its job straight after the spawn (P2.08), and the launcher may start the interpreter before then. A process started before the assignment isn't in the job.
+  - The worker starts no process of its own, and imports an extension's module long after its start. A program a node starts is started from the interpreter.
+  - So P2.11b's tests should see P2.08's job end the launcher, the interpreter, and a program a node starts. P2.11b decides whether to close the window, by making the worker in the job rather than assigning it after.
 - **The log may mix encodings:** the worker's own lines are UTF-8, and a program it starts writes in its own. Read it leniently.
 - **Pings,** above: native code that holds Python's lock delays the answer. A node's time limit is the surer stop.
 - **Mappings,** above: the worker may keep a mapping's memory until it is told `unmap`, or ends. P2.08 adds two things for this to `tetera-shm`:
