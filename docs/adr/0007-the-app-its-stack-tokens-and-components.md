@@ -4,6 +4,7 @@
 - **Date:** 2026-12-21
 - **Phase:** P0.03
 - **Amended:** 2026-12-22, by P0.03, for P1.10. M1's client is P1.10's own, over the Thing Descriptions and `fetch` (ADR-0022), so `openapi-fetch` went; `openapi-typescript` stays, for `npm run gen`.
+- **Amended:** 2026-12-24, by P0.03, after P1.30. The dialog is our own, on reka-ui's focus scope and scroll lock, as reka-ui's dialog kept every one it had closed; a select's list leaves the page's pointer to that lock, for the same reason (the consequences).
 
 ## Context
 
@@ -65,7 +66,7 @@
 
 **6. Components are our own, in `src/ui`, on reka-ui** where the browser has no widget to style:
 
-- **On reka-ui:** select, switch, dialog, tooltip, tabs and accordion.
+- **On reka-ui:** select, switch, tooltip, tabs and accordion; the dialog on its focus scope and its scroll lock.
 - **The browser's own:** buttons, number fields and sliders.
 - **Only `src/ui` imports reka-ui:** a lint rule refuses it elsewhere. Popups go to `<body>`, styled by `src/ui/layer.css`.
 - **The set:**
@@ -115,6 +116,9 @@ A missing `node_modules` fails each step with what to run.
 - **The app needs a browser from 2024 or later** for `light-dark()` and `color-mix()`. The build targets Chromium 123 and its peers, so lightningcss leaves the tokens as written.
 - **A read-only select's opening keys and presses are stopped before reka-ui sees them.** On happy-dom, reka-ui 2.12 opens on a key though `open` is held shut. In Chromium, its press keeps a click from focusing the field. A unit test and a browser test hold it.
   - The guard is a native listener, not a Vue handler. Vue lets an event go by a later handler of its own that was attached in the millisecond the event was first seen. So a Vue handler placed before a library's own, on the same path, can hide from it a key pressed as the component is drawn.
+- **The dialog is our own, on reka-ui's focus scope and scroll lock, and a select's list doesn't make the page inert of its own.** reka-ui 2.12's layers read what is open over what through Vue's reactivity, with each layer's element as a key, and Vue 3.5 keeps such a key after its layer has gone: P1.30's soak found every closed dialog still held.
+  - `src/ui/modal.ts` keeps the order of what is open with no such key, and hides the page from a screen reader as reka-ui's dialog did. The dialog draws what reka-ui's drew, and every baseline stayed as it was.
+  - A list chosen from by the pointer, and a tooltip pressed while shown, are kept so still, until reka-ui reads its layers another way. `e2e/gallery/leak.spec.ts` counts the page's nodes and listeners over twenty openings of each.
 - **Unit tests wait for what should come** with `until`, in `src/ui/testing.ts`, and never for a number of ticks.
 
 ## Alternatives considered

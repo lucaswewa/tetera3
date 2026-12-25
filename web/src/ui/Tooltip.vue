@@ -4,7 +4,8 @@
 // so a tooltip never showed for a control reached that way (OScope's finding): this one stays
 // while the keyboard's focus is on its control, until Escape. Its control is the one element in
 // its slot, described by the tooltip, as reka-ui gives it a hidden copy to point at; what is drawn
-// is hidden from a screen reader, which would otherwise meet it again at the page's root.
+// is hidden from a screen reader, which would otherwise meet it again at the page's root. Over a
+// dialog, it takes Escape first (`modal.ts`).
 import {
   TooltipContent,
   TooltipPortal,
@@ -13,6 +14,7 @@ import {
   TooltipTrigger,
 } from 'reka-ui'
 import { computed, ref } from 'vue'
+import { useLayer } from './modal'
 
 defineProps<{ text: string }>()
 
@@ -22,6 +24,7 @@ const pointed = ref(false)
 const focused = ref(false)
 const dismissed = ref(false)
 const open = computed(() => pointed.value || (focused.value && !dismissed.value))
+useLayer(open, false)
 
 function focus(event: FocusEvent) {
   focused.value = (event.target as Element).matches(':focus-visible')
