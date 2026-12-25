@@ -605,6 +605,33 @@ dependencies = [
 ]
 
 [[package]]
+name = "ext-fixture-abi2"
+version = "0.1.0"
+dependencies = [
+ "tetera-ext-sdk",
+]
+
+[[package]]
+name = "ext-fixture-bare"
+version = "0.1.0"
+
+[[package]]
+name = "ext-fixture-numbers"
+version = "0.1.0"
+dependencies = [
+ "tetera-ext-api",
+ "tetera-ext-sdk",
+]
+
+[[package]]
+name = "ext-fixture-panics"
+version = "0.1.0"
+dependencies = [
+ "tetera-ext-api",
+ "tetera-ext-sdk",
+]
+
+[[package]]
 name = "ext-invert"
 version = "0.1.0"
 dependencies = [
@@ -2386,7 +2413,15 @@ dependencies = [
 name = "tetera-ext-abi"
 version = "0.1.0"
 dependencies = [
+ "libloading",
+ "serde",
+ "serde_json",
+ "tetera-compute",
+ "tetera-core",
  "tetera-ext-api",
+ "tetera-node-api",
+ "tetera-pipeline",
+ "tracing",
 ]
 
 [[package]]
@@ -2429,6 +2464,10 @@ dependencies = [
 [[package]]
 name = "tetera-ext-sdk"
 version = "0.1.0"
+dependencies = [
+ "tetera-ext-abi",
+ "tetera-ext-api",
+]
 
 [[package]]
 name = "tetera-genicam"
