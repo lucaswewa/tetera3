@@ -8,6 +8,12 @@
 //!   step is prepared from it.
 //! - **`prepare`, `run` and `release`:** a node's step made, run and dropped across the
 //!   boundary, on the values ABI 1 carries.
+//! - **A run's values:** each input read through a view checked against its layout, copied
+//!   into a value of the library's own, and given back to the host at once; each output
+//!   asked of the host at its sizes, written into the buffer the host made, and given back.
+//!   A step that keeps an input past its call fails the call: a step keeps a copy of what it
+//!   is lent, never the value, so that the host may lend its own buffers without a copy, as
+//!   ABI 1 lets it.
 //! - **Every call is guarded:** a panic is caught, and its message given to the host as the
 //!   call's failure. A library built to abort on a panic is refused as it describes itself,
 //!   as its panics can't be caught.
@@ -117,11 +123,21 @@ impl Host<'_> {
         unsafe { (self.table.describe)(self.ctx, Str::of(json)) }
     }
 
+    /// Output `index`, made as `spec` asks: none if the host refused it, as it knows why.
     #[allow(unsafe_code)]
-    fn output(&self, index: usize, spec: &Value) -> Status {
+    fn output(&self, index: usize, spec: &Value) -> Option<Value> {
         let mut made = Value::NONE;
         // SAFETY: as for `describe`; the spec, its text and the value to fill outlive it.
-        unsafe { (self.table.output)(self.ctx, index, spec, &raw mut made) }
+        let status = unsafe { (self.table.output)(self.ctx, index, spec, &raw mut made) };
+        (status == Status::OK).then_some(made)
+    }
+
+    /// Gives back `value`, lent or made by the host. A release the host refuses fails the
+    /// call, as the host knows why.
+    #[allow(unsafe_code)]
+    fn release(&self, value: &Value) {
+        // SAFETY: as for `describe`; the value outlives it.
+        unsafe { (self.table.release)(self.ctx, value) };
     }
 
     #[allow(unsafe_code)]
@@ -159,6 +175,21 @@ unsafe fn host<'a>(table: *const HostTable, ctx: Ctx) -> Option<Host<'a>> {
     // SAFETY: an ABI 1 table at least as long as this crate's, the host's for the call.
     let table = unsafe { &*table };
     Some(Host { table, ctx })
+}
+
+/// A value the host lent or made, given back to it once, when this drops: on every way out
+/// of the call, a panic's too. One without a buffer is the library's, and isn't given back.
+struct Loan<'a> {
+    host: &'a Host<'a>,
+    value: Value,
+}
+
+impl Drop for Loan<'_> {
+    fn drop(&mut self) {
+        if !self.value.data.is_null() {
+            self.host.release(&self.value);
+        }
+    }
 }
 
 /// Runs `call`, its panic caught and told to the host as the call's failure.
@@ -318,32 +349,66 @@ unsafe extern "C" fn run(
             // SAFETY: the host lends `count` inputs at `inputs` for the call, checked non-null.
             unsafe { std::slice::from_raw_parts(inputs, count) }
         };
+        // Each input copied, and given back as its loan drops, before the step runs.
         let mut taken = Vec::with_capacity(lent.len());
+        let mut refused = None;
         for (i, value) in lent.iter().enumerate() {
-            // SAFETY: the host lends each input's text for the call.
-            match unsafe { values::take(value) } {
-                Ok(value) => taken.push(value),
-                Err(why) => return failed(&host, Failure::internal(format!("input {i}: {why}"))),
+            let _loan = Loan {
+                host: &host,
+                value: *value,
+            };
+            // SAFETY: the host lends each input, its bytes and its text, for the call,
+            // unchanged.
+            match unsafe { values::read(value) } {
+                Ok(read) => taken.push(read),
+                Err(why) => {
+                    refused.get_or_insert_with(|| Failure::internal(format!("input {i}: {why}")));
+                }
             }
         }
-        let inputs: Vec<&tetera_node_api::Value> = taken.iter().collect();
-        match step.run(&Context::cpu(), &inputs) {
-            Ok(outputs) => give(&host, &outputs),
+        if let Some(failure) = refused {
+            return failed(&host, failure);
+        }
+        let inputs: Vec<&tetera_node_api::Value> = taken.iter().map(|read| &read.value).collect();
+        let ran = step.run(&Context::cpu(), &inputs);
+        drop(inputs);
+        let status = match ran {
+            Ok(outputs) => give(&host, outputs),
             Err(e) => failed(&host, Failure::of(&e)),
+        };
+        // The outputs are gone: an input still shared is the step's.
+        let kept = (taken.into_iter().enumerate()).find_map(|(i, read)| read.kept().then_some(i));
+        match kept {
+            Some(i) => failed(
+                &host,
+                Failure::internal(format!(
+                    "it kept input {i} past its call: a step keeps a copy of what it is lent, \
+                     never the value"
+                )),
+            ),
+            None => status,
         }
     })
 }
 
-/// Gives `outputs` to the host, in order: FAILED at the first it refuses, as it knows why.
-fn give(host: &Host<'_>, outputs: &[tetera_node_api::Value]) -> Status {
+/// Gives `outputs` to the host, in order, each written into the buffer the host made for it
+/// and given back: FAILED at the first it refuses, as it knows why.
+#[allow(unsafe_code)]
+fn give(host: &Host<'_>, outputs: Vec<tetera_node_api::Value>) -> Status {
     let mut texts = Vec::with_capacity(outputs.len());
     for (i, output) in outputs.iter().enumerate() {
-        let spec = match values::lend(output, &mut texts) {
+        let spec = match values::ask(output, &mut texts) {
             Ok(spec) => spec,
             Err(why) => return failed(host, Failure::internal(format!("output {i}: {why}"))),
         };
-        if host.output(i, &spec) != Status::OK {
+        let Some(made) = host.output(i, &spec) else {
             return Status::FAILED;
+        };
+        let loan = Loan { host, value: made };
+        // SAFETY: the host made the buffer for this call, writable, and gives each output
+        // once, so it is the glue's alone until it is given back.
+        if let Err(why) = unsafe { values::fill(&loan.value, &spec, output) } {
+            return failed(host, Failure::internal(format!("output {i}: {why}")));
         }
     }
     Status::OK

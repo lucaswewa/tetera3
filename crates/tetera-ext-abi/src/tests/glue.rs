@@ -9,7 +9,7 @@ use super::{CALC, Calc, dropped};
 use crate::abi::{self, Ctx, ExtensionTable, Header, HostTable, Kind, Status, Str, Value};
 use crate::glue;
 use crate::json::Failure;
-use crate::values;
+use crate::values::{self, Made};
 use std::ffi::c_void;
 use std::sync::atomic::{AtomicBool, Ordering};
 use tetera_core::ErrorKind;
@@ -21,9 +21,24 @@ struct Told {
     described: Option<String>,
     failed: Vec<Failure>,
     logged: Vec<(u32, String)>,
+    /// The scalars and tables it took, by index.
     outputs: Vec<(usize, tetera_node_api::Value)>,
+    /// The buffers it made, by index, for the glue to fill.
+    made: Vec<(usize, Made)>,
+    /// The addresses given back, in order.
+    released: Vec<usize>,
     /// Refuse every output.
     refuse: bool,
+    /// Make each buffer a pixel wider than asked.
+    wider: bool,
+}
+
+impl Told {
+    /// The outputs it made, each filled, by index.
+    fn filled(self) -> Vec<(usize, tetera_node_api::Value)> {
+        let made = (self.made.into_iter()).map(|(i, made)| (i, made.finish().unwrap()));
+        made.collect()
+    }
 }
 
 #[allow(unsafe_code)]
@@ -49,11 +64,30 @@ unsafe extern "C" fn told_output(
             .push(Failure::internal(format!("output {index}: refused")));
         return Status::FAILED;
     }
+    if !matches!(spec.kind, Kind::SCALAR | Kind::TABLE) {
+        let asked = Value {
+            width: spec.width + u32::from(told.wider),
+            ..spec
+        };
+        let made = values::make(&asked).unwrap();
+        // SAFETY: as above.
+        unsafe { out.write(made.lent()) };
+        told.made.push((index, made));
+        return Status::OK;
+    }
     // SAFETY: as above.
     let made = unsafe { values::take(&spec) }.unwrap();
     // SAFETY: as above.
     unsafe { out.write(spec) };
     told.outputs.push((index, made));
+    Status::OK
+}
+
+#[allow(unsafe_code)]
+unsafe extern "C" fn told_release(ctx: Ctx, value: *const Value) -> Status {
+    // SAFETY: as for `told_output`.
+    let (told, value) = unsafe { (&mut *ctx.cast::<Told>(), *value) };
+    told.released.push(value.data as usize);
     Status::OK
 }
 
@@ -81,6 +115,7 @@ static HOST: HostTable = HostTable {
     output: told_output,
     fail: told_fail,
     log: told_log,
+    release: told_release,
 };
 
 /// A host of ABI 2, and one too short: the glue must call nothing of either.
@@ -95,6 +130,14 @@ static HOST_SHORT: HostTable = HostTable {
     header: Header {
         abi: abi::ABI,
         size: 32,
+    },
+    ..HOST
+};
+/// A host of ABI 1 as P2.10 built it, before `release`: too short for this glue.
+static HOST_P2_10: HostTable = HostTable {
+    header: Header {
+        abi: abi::ABI,
+        size: 40,
     },
     ..HOST
 };
@@ -272,7 +315,7 @@ fn each_call_is_guarded_and_its_failures_keep_their_kind() {
     assert_eq!(status, Status::OK, "{:?}", said.failed);
     let described: serde_json::Value = serde_json::from_str(&said.described.unwrap()).unwrap();
     assert_eq!(described["about"]["id"], CALC);
-    assert_eq!(described["nodes"].as_array().unwrap().len(), 6);
+    assert_eq!(described["nodes"].as_array().unwrap().len(), 8);
 
     // A node prepared, run on inputs lent, its outputs given in order, and released once.
     let (status, said, step) = prepare(table, "calc.add", "{}");
@@ -290,7 +333,7 @@ fn each_call_is_guarded_and_its_failures_keep_their_kind() {
     assert_eq!(
         said.failed,
         [Failure::internal(
-            "input 0: its kind is 99, and ABI 1 carries scalars and tables alone"
+            "input 0: its kind is 99, which ABI 1 doesn't have"
         )]
     );
     // The host refusing an output: the run fails, as the host knows why.
@@ -447,6 +490,7 @@ fn a_host_it_cant_trust_is_refused_and_nothing_of_it_called() {
         std::ptr::null(),
         &raw const HOST_ABI_2,
         &raw const HOST_SHORT,
+        &raw const HOST_P2_10,
     ] {
         let (status, said) = describe(table, host);
         assert_eq!(status, Status::FAILED);
@@ -474,4 +518,135 @@ fn a_panics_message_is_read_whatever_it_holds() {
         caught(|| std::panic::panic_any(7_u8)),
         "a panic without a message"
     );
+}
+
+/// `value`, lent as the host lends an input, its texts kept in `texts`.
+fn lent(value: &tetera_node_api::Value, texts: &mut Vec<String>) -> Value {
+    values::lend(value, texts).unwrap()
+}
+
+/// The test extension's table, described, and its node `node` prepared.
+fn prepared(node: &str) -> (&'static ExtensionTable, *mut c_void) {
+    let table = calc!();
+    let (status, said) = describe(table, &HOST);
+    assert_eq!(status, Status::OK, "{:?}", said.failed);
+    let (status, said, step) = prepare(table, node, "{}");
+    assert_eq!(status, Status::OK, "{:?}", said.failed);
+    (table, step)
+}
+
+#[test]
+fn each_input_is_read_and_given_back_at_once_and_each_output_filled_and_given_back() {
+    use tetera_node_api::{Channels, Encoded, Encoding, Image};
+    let (table, step) = prepared("calc.copy");
+    let image: tetera_node_api::Value =
+        Image::new(3, 2, Channels::Three, (0..18).collect::<Vec<u8>>())
+            .unwrap()
+            .into();
+    let jpeg: tetera_node_api::Value = Encoded::new(Encoding::Jpeg, vec![0xff, 0xd8, 0xd9]).into();
+    let inputs = [image, tetera_node_api::Value::Scalar(3.0), jpeg];
+    let mut texts = Vec::new();
+    let lent: Vec<Value> = inputs.iter().map(|v| lent(v, &mut texts)).collect();
+    let (status, said) = run(table, step, &lent, Told::default());
+    assert_eq!(status, Status::OK, "{:?}", said.failed);
+    let made: Vec<usize> = (said.made.iter())
+        .map(|(_, m)| m.lent().data as usize)
+        .collect();
+    // The inputs with buffers given back first, as each is read; then each output's, as it
+    // is filled.
+    let given = [
+        lent[0].data as usize,
+        lent[2].data as usize,
+        made[0],
+        made[1],
+    ];
+    assert_eq!(said.released, given);
+    assert_eq!(said.outputs, [(1, tetera_node_api::Value::Scalar(3.0))]);
+    let filled = said.filled();
+    assert_eq!(filled, [(0, inputs[0].clone()), (2, inputs[2].clone())]);
+    release(table, step);
+}
+
+#[test]
+fn an_input_the_glue_cant_read_is_refused_and_given_back_all_the_same() {
+    let (table, step) = prepared("calc.copy");
+    let samples = [0_u8; 8];
+    let two_channels = Value {
+        kind: Kind::IMAGE_U8,
+        channels: 2,
+        width: 2,
+        height: 2,
+        stride: 4,
+        data: samples.as_ptr().cast_mut(),
+        len: 8,
+        ..Value::NONE
+    };
+    let inputs = [
+        scalar(1.0),
+        two_channels,
+        Value {
+            channels: 5,
+            ..two_channels
+        },
+    ];
+    let (status, said) = run(table, step, &inputs, Told::default());
+    assert_eq!(status, Status::FAILED);
+    assert_eq!(
+        said.failed,
+        [Failure::internal("input 1: it has 2 channels")]
+    );
+    let at = samples.as_ptr() as usize;
+    assert_eq!(said.released, [at, at], "each given back, read or not");
+    assert!(said.made.is_empty() && said.outputs.is_empty());
+    release(table, step);
+}
+
+#[test]
+fn a_buffer_the_host_made_other_than_asked_is_refused_and_given_back() {
+    use tetera_node_api::{Channels, Image};
+    let (table, step) = prepared("calc.copy");
+    let image: tetera_node_api::Value = Image::filled(2, 2, Channels::One, 9_u16).unwrap().into();
+    let lent = [lent(&image, &mut Vec::new())];
+    let wider = Told {
+        wider: true,
+        ..Told::default()
+    };
+    let (status, said) = run(table, step, &lent, wider);
+    assert_eq!(status, Status::FAILED);
+    assert_eq!(
+        said.failed,
+        [Failure::internal(
+            "output 0: the host made it other than asked"
+        )]
+    );
+    let made = said.made[0].1.lent().data as usize;
+    assert_eq!(said.released, [lent[0].data as usize, made]);
+    release(table, step);
+}
+
+#[test]
+fn a_step_that_keeps_an_input_past_its_call_fails_the_call() {
+    use tetera_node_api::{Channels, Image, Mask};
+    let (table, step) = prepared("calc.keep");
+    let mut texts = Vec::new();
+    let image: tetera_node_api::Value = Image::filled(4, 4, Channels::One, 1.5_f32).unwrap().into();
+    let mask = tetera_node_api::Value::Mask(Mask::from_fn(2, 2, |x, _| x == 0).unwrap());
+    for value in [image, mask] {
+        let lent = [lent(&value, &mut texts)];
+        let (status, said) = run(table, step, &lent, Told::default());
+        assert_eq!(status, Status::FAILED);
+        assert_eq!(
+            said.failed,
+            [Failure::internal(
+                "it kept input 0 past its call: a step keeps a copy of what it is lent, never \
+                 the value"
+            )]
+        );
+        // Its own copy, kept: the host's buffer is given back all the same.
+        assert_eq!(said.released[0], lent[0].data as usize);
+    }
+    // A number is no one's to keep.
+    let (status, said) = run(table, step, &[scalar(2.0)], Told::default());
+    assert_eq!(status, Status::OK, "{:?}", said.failed);
+    release(table, step);
 }

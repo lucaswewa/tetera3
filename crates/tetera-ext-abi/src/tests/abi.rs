@@ -16,6 +16,7 @@ fn abi_1s_functions_are_pinned() {
         let _: unsafe extern "C" fn(Ctx, usize, *const Value, *mut Value) -> Status = t.output;
         let _: unsafe extern "C" fn(Ctx, Str) = t.fail;
         let _: unsafe extern "C" fn(Ctx, u32, Str) = t.log;
+        let _: unsafe extern "C" fn(Ctx, *const Value) -> Status = t.release;
         t.header
     };
     let extension = |t: &ExtensionTable| {
@@ -41,7 +42,7 @@ fn abi_1s_layouts_and_numbers_are_pinned() {
     assert_eq!((size_of::<Kind>(), align_of::<Kind>()), (4, 4));
     assert_eq!((size_of::<Str>(), align_of::<Str>()), (16, 8));
     assert_eq!((offset_of!(Str, ptr), offset_of!(Str, len)), (0, 8));
-    // Tetera's layout, whose image fields wait for P2.10b.
+    // Tetera's layout, its frames' and images' fields used from P2.10b.
     assert_eq!((size_of::<Value>(), align_of::<Value>()), (72, 8));
     assert_eq!(
         [
@@ -59,7 +60,8 @@ fn abi_1s_layouts_and_numbers_are_pinned() {
         ],
         [0, 4, 8, 12, 16, 24, 28, 32, 40, 48, 56]
     );
-    assert_eq!((size_of::<HostTable>(), align_of::<HostTable>()), (40, 8));
+    // `release` at its end from P2.10b.
+    assert_eq!((size_of::<HostTable>(), align_of::<HostTable>()), (48, 8));
     assert_eq!(
         [
             offset_of!(HostTable, header),
@@ -67,8 +69,9 @@ fn abi_1s_layouts_and_numbers_are_pinned() {
             offset_of!(HostTable, output),
             offset_of!(HostTable, fail),
             offset_of!(HostTable, log),
+            offset_of!(HostTable, release),
         ],
-        [0, 8, 16, 24, 32]
+        [0, 8, 16, 24, 32, 40]
     );
     assert_eq!(
         (size_of::<ExtensionTable>(), align_of::<ExtensionTable>()),
@@ -84,13 +87,39 @@ fn abi_1s_layouts_and_numbers_are_pinned() {
         ],
         [0, 8, 16, 24, 32]
     );
-    assert_eq!((HostTable::SIZE, ExtensionTable::SIZE), (40, 40));
+    assert_eq!((HostTable::SIZE, ExtensionTable::SIZE), (48, 40));
     // The numbers each side agrees on.
     assert_eq!(
         [Status::OK.0, Status::FAILED.0, Status::PANICKED.0],
         [0, 1, 2]
     );
-    assert_eq!([Kind::NONE.0, Kind::SCALAR.0, Kind::TABLE.0], [0, 5, 6]);
+    // 1 to 4 as Tetera numbered them; those ABI 1 adds after its last.
+    assert_eq!(
+        [
+            Kind::NONE,
+            Kind::RAW_U16,
+            Kind::IMAGE_U8,
+            Kind::IMAGE_U16,
+            Kind::IMAGE_F32,
+            Kind::SCALAR,
+            Kind::TABLE,
+            Kind::RAW_U8,
+            Kind::MASK,
+            Kind::JPEG,
+        ]
+        .map(|kind| kind.0),
+        [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]
+    );
+    assert_eq!(
+        [
+            abi::bayer::RGGB,
+            abi::bayer::BGGR,
+            abi::bayer::GRBG,
+            abi::bayer::GBRG
+        ],
+        [0, 1, 2, 3]
+    );
+    assert_eq!((crate::MAX_OUTPUTS, crate::MAX_OUTPUT), (64, 4 << 30));
     assert_eq!(
         [
             abi::level::ERROR,

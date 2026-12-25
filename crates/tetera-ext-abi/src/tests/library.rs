@@ -10,7 +10,7 @@ use serde_json::json;
 use tetera_core::{Error, ErrorKind};
 use tetera_ext_api::semver::Version;
 use tetera_ext_api::{About, Extension, Provides, Registrar};
-use tetera_node_api::Backends;
+use tetera_node_api::{Backends, PortType};
 
 /// The test extension's table, through the glue, in a slot of its own.
 fn calc() -> *const ExtensionTable {
@@ -48,7 +48,9 @@ fn a_library_is_its_extension_registering_its_nodes_as_proxies() {
         ids,
         [
             ("calc.add", "1.0.0".into()),
+            ("calc.copy", "1.0.0".into()),
             ("calc.fail", "1.0.0".into()),
+            ("calc.keep", "1.0.0".into()),
             ("calc.panic", "1.0.0".into()),
             ("calc.scale", "1.0.0".into()),
             ("calc.table", "1.0.0".into()),
@@ -79,7 +81,9 @@ fn what_a_library_registers_is_checked_against_its_manifests_provides() {
     let all = [
         "calc.tally",
         "calc.add",
+        "calc.copy",
         "calc.fail",
+        "calc.keep",
         "calc.panic",
         "calc.scale",
         "calc.table",
@@ -93,7 +97,7 @@ fn what_a_library_registers_is_checked_against_its_manifests_provides() {
     assert_eq!(missing.kind(), ErrorKind::InvalidArgument);
     assert_eq!(
         missing.to_string(),
-        r#"extension `org.example.calc`'s library `C:\crafted\crafted.dll` doesn't register what its manifest provides: it registers nodes ["calc.add", "calc.fail", "calc.panic", "calc.scale", "calc.table", "calc.tally"], and its manifest provides ["calc.add", "calc.fail", "calc.panic", "calc.scale", "calc.table"]"#
+        r#"extension `org.example.calc`'s library `C:\crafted\crafted.dll` doesn't register what its manifest provides: it registers nodes ["calc.add", "calc.copy", "calc.fail", "calc.keep", "calc.panic", "calc.scale", "calc.table", "calc.tally"], and its manifest provides ["calc.add", "calc.copy", "calc.fail", "calc.keep", "calc.panic", "calc.scale", "calc.table"]"#
     );
     let more = Provides {
         workflows: vec!["calc.walk".into()],
@@ -227,7 +231,7 @@ fn a_library_that_says_it_is_another_extension_or_needs_another_api_is_refused()
 }
 
 #[test]
-fn a_library_that_registers_what_it_cant_carry_is_refused_naming_it() {
+fn a_library_that_registers_what_it_cant_carry_is_refused_naming_it_and_every_value_is_carried() {
     let crafted = about("org.example.crafted");
     let mut more = description(&crafted, json!([]));
     more["workflows"] = json!([{ "id": "crafted.walk" }]);
@@ -259,21 +263,34 @@ fn a_library_that_registers_what_it_cant_carry_is_refused_naming_it() {
         said.starts_with("describes node `crafted.twice` version `1.0.0`, which is refused: "),
         "{said}"
     );
-    // Ports of what ABI 1 doesn't carry.
-    let mut image = scalar_node("crafted.image");
-    image["inputs"][0]["type"] = json!({ "kind": "image", "channels": 1, "sample": "u8" });
-    assert_eq!(
-        refused_node(image),
-        "describes node `crafted.image` version `1.0.0`, whose input `x` is an image of 1 \
-         channel of u8: ABI 1 carries scalars and tables alone"
-    );
-    let mut raw = scalar_node("crafted.raw");
-    raw["outputs"][0]["type"] = json!({ "kind": "raw" });
-    let said = refused_node(raw);
-    assert!(
-        said.starts_with("describes node `crafted.raw` version `1.0.0`, whose output `y` is "),
-        "{said}"
-    );
+    // Ports of every value the pipeline has on the host, taken both ways (P2.10b).
+    let types = [
+        json!({ "kind": "raw" }),
+        json!({ "kind": "image" }),
+        json!({ "kind": "image", "channels": 3, "sample": "f32" }),
+        json!({ "kind": "mask" }),
+        json!({ "kind": "scalar" }),
+        json!({ "kind": "table" }),
+        json!({ "kind": "encoded", "format": "jpeg" }),
+    ];
+    let ports = |side: &str| {
+        let port = |(i, ty): (usize, &serde_json::Value)| {
+            let mut port =
+                json!({ "name": format!("{side}{i}"), "type": ty, "summary": "A value." });
+            if side == "out" {
+                port["follows"] = json!(format!("in{i}"));
+            }
+            port
+        };
+        types.iter().enumerate().map(port).collect::<Vec<_>>()
+    };
+    let mut every = scalar_node("crafted.every");
+    every["inputs"] = json!(ports("in"));
+    every["outputs"] = json!(ports("out"));
+    let library = described(description(&crafted, json!([every]))).unwrap();
+    let carried: Vec<PortType> = library.nodes()[0].inputs.iter().map(|p| p.ty).collect();
+    assert_eq!(carried.len(), types.len());
+    assert!(carried.iter().all(crate::library::carried));
     // A node for a GPU alone, and one for either, which runs on the CPU.
     let mut gpu = scalar_node("crafted.gpu");
     gpu["backends"] = json!("gpu");

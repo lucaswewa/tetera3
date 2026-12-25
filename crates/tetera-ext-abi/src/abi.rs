@@ -5,17 +5,21 @@
 //! - **The extension's table,** [`ExtensionTable`]: its header first, then `describe`,
 //!   `prepare`, `run` and `release`.
 //! - **The host's table,** [`HostTable`], lent to every call with the call's context: its
-//!   header first, then `describe`, `output`, `fail` and `log`.
+//!   header first, then `describe`, `output`, `fail`, `log` and `release`.
 //! - **Values,** [`Value`]: a node's inputs and outputs, each in one layout, its [`Kind`]
-//!   saying which fields it uses. ABI 1 carries data alone so far: a scalar and a table.
-//!   Frames and images come in the same layout (P2.10b), so it is fixed now.
+//!   saying which fields it uses. ABI 1 carries every value the pipeline has on the host:
+//!   raw mosaics, images, masks, scalars, tables and JPEG images (P2.10b).
 //! - **Statuses,** [`Status`]: OK, FAILED and PANICKED.
 //! - **What crosses as text** is JSON: the extension's description, each node's parameters,
 //!   a table, and a failure ([`crate::json`]).
 //!
-//! **Ownership:** the host owns every buffer. Inputs are lent for a call; outputs are made by
-//! the host through `output`, and kept by it. Text, a [`Str`], is borrowed for the call both
-//! ways. Nothing is freed across the boundary, but a step, which only `release` drops.
+//! **Ownership:** the host owns every buffer. Inputs are lent for a call, read only, by their
+//! address and layout. Outputs are made by the host through `output`, at the sizes the
+//! library asks for, and kept by it. Each input lent and each output made with a buffer is
+//! given back through the host's `release`, once, before the call returns: one kept past its
+//! call fails the call, and its step runs no more. Text, a [`Str`], is borrowed for the call
+//! both ways. Nothing is freed across the boundary, but a step, which only the extension's
+//! `release` drops.
 //!
 //! **Versions:** every table starts with its [`Header`], the ABI's version first: a side
 //! reads nothing more of a table of another version. Until the extension API's 1.0 freezes
@@ -110,8 +114,8 @@ impl Str {
     }
 }
 
-/// What a [`Value`] holds. 1 to 4 are kept for frames and images, as Tetera numbered them: a
-/// raw mosaic, and images of `u8`, `u16` and `f32` samples (P2.10b).
+/// What a [`Value`] holds. A frame's or an image's kind says its samples' type too. 1 to 4
+/// are Tetera's numbers, and the kinds ABI 1 adds come after the last.
 #[repr(transparent)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct Kind(pub u32);
@@ -119,20 +123,59 @@ pub struct Kind(pub u32);
 impl Kind {
     /// Nothing.
     pub const NONE: Kind = Kind(0);
+    /// A raw mosaic of 16-bit sites: one channel, its first tile `bayer`, one of [`bayer`]'s,
+    /// and `bits` of each site significant, 1 to 16.
+    pub const RAW_U16: Kind = Kind(1);
+    /// An image of `u8` samples: 1, 3 or 4 channels.
+    pub const IMAGE_U8: Kind = Kind(2);
+    /// An image of `u16` samples: 1, 3 or 4 channels.
+    pub const IMAGE_U16: Kind = Kind(3);
+    /// An image of `f32` samples: 1, 3 or 4 channels.
+    pub const IMAGE_F32: Kind = Kind(4);
     /// One number, `scalar`.
     pub const SCALAR: Kind = Kind(5);
     /// A table, `text` as a JSON object.
     pub const TABLE: Kind = Kind(6);
+    /// A raw mosaic of 8-bit sites: as [`Kind::RAW_U16`]'s, with 1 to 8 bits significant.
+    pub const RAW_U8: Kind = Kind(7);
+    /// A mask: a byte a pixel, one channel, 0 outside and anything else inside.
+    pub const MASK: Kind = Kind(8);
+    /// A JPEG image: its `len` bytes at `data`.
+    pub const JPEG: Kind = Kind(9);
 }
 
-/// A value on a port, in one layout for every [`Kind`]. A scalar uses `scalar`, and a table
-/// `text`; the fields of a frame or an image wait for them (P2.10b).
+/// A raw mosaic's first 2 × 2 tile, its `bayer`, read across its first row then its second,
+/// as Tetera numbered them.
+pub mod bayer {
+    /// Red, green / green, blue.
+    pub const RGGB: u32 = 0;
+    /// Blue, green / green, red.
+    pub const BGGR: u32 = 1;
+    /// Green, red / blue, green.
+    pub const GRBG: u32 = 2;
+    /// Green, blue / red, green.
+    pub const GBRG: u32 = 3;
+}
+
+/// A value on a port, in one layout for every [`Kind`], which says the fields it uses; the
+/// rest are zero.
+///
+/// - **A frame or an image:** `channels`, `width`, `height`, `stride`, `data` and `len`, and
+///   a raw mosaic's `bayer` and `bits`. Its rows are `stride` bytes apart, whole samples and
+///   at least a row's, and its `len` bytes at `data`, aligned for its samples, hold every
+///   row.
+/// - **A JPEG image:** its `len` bytes at `data`.
+/// - **A scalar:** `scalar`. **A table:** `text`.
+///
+/// An output's spec, which the library gives the host's `output`, says the sizes it asks for:
+/// a frame's or an image's but its `stride`, `data` and `len`, which the host fills; a JPEG
+/// image's `len`.
 #[repr(C)]
 #[derive(Debug, Clone, Copy)]
 pub struct Value {
-    /// What it holds; the fields it doesn't use are zero.
+    /// What it holds.
     pub kind: Kind,
-    /// An image's samples to a pixel.
+    /// An image's samples to a pixel: 1, 3 or 4; a mosaic's and a mask's, 1.
     pub channels: u32,
     /// Pixels, or sites, in a row.
     pub width: u32,
@@ -140,11 +183,12 @@ pub struct Value {
     pub height: u32,
     /// Bytes from one row's start to the next's.
     pub stride: usize,
-    /// A mosaic's first 2 × 2 tile.
+    /// A mosaic's first 2 × 2 tile, one of [`bayer`]'s.
     pub bayer: u32,
     /// A mosaic's significant bits.
     pub bits: u32,
-    /// The samples, row after row, owned by the host.
+    /// The samples, row after row, or the encoded bytes: the host's, lent for the call, read
+    /// only, or made for it.
     pub data: *mut u8,
     /// The bytes at `data`.
     pub len: usize,
@@ -193,7 +237,7 @@ pub struct HostTable {
     /// Takes the extension's description, as JSON, during `describe`, once.
     pub describe: unsafe extern "C" fn(ctx: Ctx, json: Str) -> Status,
     /// Makes output `index` as `spec` says, during a step's run: `out` is the value made, its
-    /// buffers the host's. Each output is made once.
+    /// buffer the host's, zeroed, for the library to fill. Each output is made once.
     pub output:
         unsafe extern "C" fn(ctx: Ctx, index: usize, spec: *const Value, out: *mut Value) -> Status,
     /// Takes why the call failed: JSON, a failure's kind, message, context and the pointer to
@@ -201,6 +245,10 @@ pub struct HostTable {
     pub fail: unsafe extern "C" fn(ctx: Ctx, why: Str),
     /// Writes `message` into the server's log at `level`, with the extension's ID.
     pub log: unsafe extern "C" fn(ctx: Ctx, level: u32, message: Str),
+    /// Gives back `value`, found by its `data`: an input the host lent, or an output it made,
+    /// with a buffer. Each is given back once, before the call it is lent to returns: one kept
+    /// past its call fails the call, and its step runs no more (P2.10b).
+    pub release: unsafe extern "C" fn(ctx: Ctx, value: *const Value) -> Status,
 }
 
 /// The extension's functions. Each catches its own panics: none unwinds into the host.

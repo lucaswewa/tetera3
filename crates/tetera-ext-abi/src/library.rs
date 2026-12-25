@@ -13,7 +13,7 @@
 //! 4. **Its description,** asked for through the host's table, is ABI 1's JSON: it says it is
 //!    its manifest's extension, at its manifest's version, built against an extension API
 //!    this Tetera offers; and it registers nodes alone, each a descriptor the pipeline checks,
-//!    its ports scalars and tables, run on the CPU.
+//!    its ports carrying values ABI 1 has, run on the CPU.
 //!
 //! What it registers is checked against its manifest's `provides` by [`Library::check`],
 //! before the registrar installs it.
@@ -28,7 +28,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use tetera_core::{Error, Result};
 use tetera_ext_api::{About, Extension, Provides, Registrar, version};
-use tetera_node_api::{Backends, Descriptor, PortType};
+use tetera_node_api::{Backends, Descriptor, Encoding, PortType};
 
 /// An extension's library, loaded and checked: an extension the registrar installs, which
 /// registers the library's nodes, each a proxy that calls the library.
@@ -271,6 +271,20 @@ fn describe(about: &About, path: &Path, table: &'static ExtensionTable) -> Resul
     }
 }
 
+/// Whether ABI 1 carries what a port of `ty` carries: every value the pipeline has on the
+/// host. A kind of port a later pipeline has, ABI 1 may not.
+pub(crate) fn carried(ty: &PortType) -> bool {
+    match ty {
+        PortType::Raw
+        | PortType::Image { .. }
+        | PortType::Mask
+        | PortType::Scalar
+        | PortType::Table => true,
+        PortType::Encoded { format } => matches!(format, Encoding::Jpeg),
+        _ => false,
+    }
+}
+
 /// The node `json` describes, checked: one the pipeline takes from a library. Or why not,
 /// to follow "describes".
 fn node(json: serde_json::Value) -> std::result::Result<Descriptor, String> {
@@ -287,11 +301,9 @@ fn node(json: serde_json::Value) -> std::result::Result<Descriptor, String> {
         ("output", &descriptor.outputs),
     ];
     for (side, ports) in ports {
-        if let Some(port) =
-            (ports.iter()).find(|p| !matches!(p.ty, PortType::Scalar | PortType::Table))
-        {
+        if let Some(port) = (ports.iter()).find(|p| !carried(&p.ty)) {
             return Err(format!(
-                "{named}, whose {side} `{}` is {}: ABI 1 carries scalars and tables alone",
+                "{named}, whose {side} `{}` is {}, which ABI 1 has no kind for",
                 port.name, port.ty
             ));
         }

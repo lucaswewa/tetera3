@@ -4,12 +4,14 @@
 //!
 //! - [`abi`]: ABI 1, the tables, values and statuses both sides agree on. One symbol,
 //!   `tetera_extension`, gives a table of a version both sides check; the host owns every
-//!   buffer; a panic is caught at the boundary and said as an error.
+//!   buffer, and lends each once for a call; a panic is caught at the boundary and said as an
+//!   error.
 //! - [`json`]: what crosses as JSON, an extension's description and a failure.
 //! - **The host's side:** [`load`] loads a library and checks it, as a [`Library`], an
 //!   [`Extension`](tetera_ext_api::Extension) the registrar installs. Its nodes are proxies
 //!   in the host's registry, beside the stock nodes, their steps run across the boundary on
-//!   values that are data alone, numbers and tables. **A library is never unloaded.**
+//!   every value the pipeline has on the host: frames, images, masks, numbers, tables and
+//!   JPEG images (P2.10b). **A library is never unloaded.**
 //! - **The library's side:** [`export!`], which an extension's crate uses through
 //!   `tetera_ext_sdk::export!`. It makes the library's one symbol from the extension's
 //!   `register`, as the server installs one built into it, so that the same code is an
@@ -55,7 +57,7 @@ mod library;
 mod nodes;
 mod values;
 
-pub use host::MAX_OUTPUTS;
+pub use host::{MAX_OUTPUT, MAX_OUTPUTS};
 pub use library::{Library, load};
 
 /// The extension API, for what [`export!`] expands into.

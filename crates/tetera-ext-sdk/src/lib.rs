@@ -40,12 +40,19 @@
 //! Or, with an implementation of `tetera_ext_api::Extension` of its own, `Numbers`:
 //! `tetera_ext_sdk::export!(Numbers);`.
 //!
-//! **What the server takes from a library,** so far: nodes, whose ports carry scalars and
-//! tables, run on the CPU. A library that registers anything else is refused, naming it, as
-//! is one built for another ABI, or built to abort on a panic. The server loads the library
-//! once, and never unloads it. Each node's step is prepared and run across the boundary; a
-//! failure keeps its kind, its message and the parameter it is about, and a panic is caught
-//! there and said as the step's error.
+//! **What the server takes from a library,** so far: nodes, run on the CPU, whose ports carry
+//! any value the pipeline has on the host: raw mosaics, images, masks, numbers, tables and
+//! JPEG images. A library that registers anything else is refused, naming it, as is one
+//! built for another ABI, or built to abort on a panic. The server loads the library once,
+//! and never unloads it. Each node's step is prepared and run across the boundary; a failure
+//! keeps its kind, its message and the parameter it is about, and a panic is caught there and
+//! said as the step's error.
+//!
+//! **A step's values** (P2.10b): its inputs are the host's, lent for its call alone, and it
+//! is given a copy of each; its outputs are buffers the host makes, at the sizes of what it
+//! gives back, which the glue fills. So a step may keep what it makes, but never what it is
+//! given: one that keeps an input past its call, even its copy, fails that call, as a step
+//! built into the server needn't. Nothing the library allocates crosses.
 //!
 //! **Building it:** `cargo build -p ext-<name>` puts `ext_<name>.dll` in `target\debug`. The
 //! gates build every member that is a `cdylib` before the tests, which load the fixtures'

@@ -83,7 +83,9 @@ fn a_description_says_each_node_whole_and_every_other_thing_by_its_id() {
         ids,
         [
             "calc.add",
+            "calc.copy",
             "calc.fail",
+            "calc.keep",
             "calc.panic",
             "calc.scale",
             "calc.table",

@@ -29,7 +29,8 @@ const CALC: &str = "org.example.calc";
 
 /// The tests' extension, made in the process: `calc.add`, `calc.scale` (refusing a factor of
 /// 0 at `/factor`), `calc.tally` (stateful), `calc.table`, `calc.fail` (busy, in context),
-/// and `calc.panic`, which panics where its parameter `in` says.
+/// `calc.panic`, which panics where its parameter `in` says, `calc.copy`, which gives each
+/// input back as it is, whatever its kind, and `calc.keep`, which keeps its input.
 struct Calc;
 
 impl Extension for Calc {
@@ -181,6 +182,28 @@ fn calc() -> Vec<Calculating> {
             prepare: |_| {
                 Ok(step(|_| {
                     Err(Error::busy("it fails on purpose").context("failing"))
+                }))
+            },
+        },
+        Calculating {
+            descriptor: node("calc.copy")
+                .input(PortSpec::new("value", PortType::ANY_IMAGE, "Any value."))
+                .output(PortSpec::new("value", PortType::ANY_IMAGE, "It.").following("value")),
+            prepare: |_| Ok(step(|i| Ok(i.iter().map(|&v| v.clone()).collect()))),
+        },
+        Calculating {
+            descriptor: node("calc.keep")
+                .input(PortSpec::new("value", PortType::ANY_IMAGE, "Any value."))
+                .output(PortSpec::new("value", PortType::ANY_IMAGE, "It.").following("value"))
+                .stateful(),
+            prepare: |_| {
+                // The last input it was given, kept from one run to the next.
+                let mut kept: Vec<Value> = Vec::new();
+                Ok(step(move |i| {
+                    let first: Value = (*i.first().ok_or_else(|| Error::internal("none"))?).clone();
+                    kept.clear();
+                    kept.push(first.clone());
+                    Ok(vec![first])
                 }))
             },
         },
