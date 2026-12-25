@@ -1,0 +1,34 @@
+# Tetera3's Python package, `tetera_ext` (P2.11, ADR-0030): the worker's half of the protocol,
+# and the API an extension's author writes nodes against. It isn't built into a wheel: the host
+# puts its `src` folder first on each worker's path (P2.11b).
+[project]
+name = "tetera-ext"
+version = "0.1.0"
+description = "Nodes for Tetera3 in Python, and the worker that runs them for the host."
+license = "MIT"
+requires-python = ">=3.13"
+# NumPy alone, as frames reach Python as its arrays; pytest for the tests. Nothing else, by the
+# owner's word of 2026-12-24 (ADR-0030).
+dependencies = ["numpy>=2.5"]
+
+[dependency-groups]
+dev = ["pytest>=9.2"]
+
+[tool.uv]
+package = false
+# Each version at least two weeks old, to the hour, by PyPI's upload time (CLAUDE.md,
+# "Dependencies"). To move them on, set this to two weeks ago and run `uv lock --upgrade`.
+exclude-newer = "2026-12-11T00:00:00Z"
+# Windows alone (ADR-0002), on the system's Python 3.13, which the workers run: uv neither
+# fetches a Python nor uses one of its own.
+environments = ["sys_platform == 'win32'"]
+python-preference = "only-system"
+python-downloads = "never"
+# The cache is on another drive than the checkout, where uv can't hard-link.
+link-mode = "copy"
+
+[tool.pytest.ini_options]
+pythonpath = ["src"]
+testpaths = ["tests"]
+addopts = ["-q", "--strict-markers"]
+filterwarnings = ["error"]

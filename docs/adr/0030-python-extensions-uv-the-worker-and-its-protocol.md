@@ -1,0 +1,176 @@
+# ADR-0030: Python extensions: uv, the worker and its protocol
+
+- **Status:** Accepted
+- **Date:** 2026-12-24
+- **Phase:** P2.11, the Python package: the worker's half and the authors' API. P2.11b adds the host's half, and P2.12b workflows and panels.
+
+## Context
+
+- **Tetera ran each Python extension in a worker process of its own** (its ADR-0028), so that one that crashes or hangs can't take the server with it. The worker had a socket pair as file descriptor 3, frames in `/dev/shm` segments, and JSON messages, each with its length first. Its SDK, `tetera_ext`, had nodes, workflows and artifacts.
+- **Tetera3 runs on Windows alone** (ADR-0002). A child process gets no descriptor 3, and there is no `/dev/shm`. Frames go in named file mappings that the host makes (P2.08, ADR-0027).
+- **A node is `tetera-node-api`'s** (ADR-0009): a descriptor with its ports and its parameters' JSON Schema, and values that are raw mosaics, images, masks, scalars, tables and encoded images. A raster's samples are described by its `Raster`.
+- **Errors have a kind** (`tetera_core::ErrorKind`), which the host gives whatever called the node.
+- **Frames are large:** 40 MB for a 20 MP frame of 16-bit samples. Python reads images as NumPy's arrays, which can sit on memory something else owns.
+- **Python is a new kind of dependency,** and the owner's to allow (P2.00's notes).
+- **P2.11b writes the host's half from this ADR alone,** P2.12b adds workflows and panels to the same protocol, and P2.13's kit makes an extension from a template.
+
+## Decision
+
+### Python, uv and the package
+
+1. **The owner allowed Python 3.13, uv, NumPy 2.5.5 and pytest on 2026-12-24.** The question put was: "May M2 use Python 3.13, uv, NumPy 2.5.5 and pytest on the terms I gave earlier, and shall I start wave 1's first four sessions now?" The owner answered "Yes, start them". The terms:
+   - **Python's packages follow the two rules** that crates and npm packages follow. Each version is at least two weeks old, to the hour, by PyPI's upload time. Its licences are as ADR-0007's tiers have them, with 0BSD read as public domain.
+   - **NumPy's bundled licences are allowed for NumPy alone,** as IJG is for `turbojpeg-sys`.
+   - **The versions are pinned** in `python/tetera_ext/uv.lock`, made with `exclude-newer` two weeks back. Nothing goes into the system's Python.
+   - **The gates may fetch from PyPI the first time,** into uv's cache and a `.venv` beside the package, as cargo and `npm ci` fetch theirs. The tests themselves never touch the network.
+2. **The SDK is `python/tetera_ext`:** its code in `src/tetera_ext`, its tests in `tests`, its `pyproject.toml` and `uv.lock`.
+   - **It isn't built into a wheel.** The host puts `src` on each worker's path (P2.11b).
+   - **NumPy is its one dependency,** as frames reach Python as NumPy's arrays. pytest is for its tests alone.
+   - **The lock is for Windows alone** (`environments`), on the system's Python 3.13. uv neither fetches a Python nor uses one of its own (`python-preference = "only-system"`, `python-downloads = "never"`).
+   - **The versions it holds,** each checked on 2026-12-24 against PyPI's upload times and licences, are in [P2.11's notes](../notes/P2.11.md#dependencies). So is what NumPy's Windows wheel bundles.
+3. **`gate pr` runs its tests:** `uv run --locked pytest` in the package's folder (`xtask/src/gate/python.rs`). uv is found on the path, or where its installer puts it, `%USERPROFILE%\.local\bin`. A gate that can't run it fails, saying what to install. `--locked` fails when the lock is behind `pyproject.toml`.
+
+### The worker
+
+4. **The host starts a worker for an extension** in the extension's folder, with the SDK's `src` on `PYTHONPATH`:
+
+   ```
+   <python> -P -m tetera_ext.worker <module>
+   ```
+
+   - `<python>` is the extension's environment's (P2.11b). `-P` keeps the working directory off the front of the path.
+   - The worker puts the extension's folder after the SDK's folder, and before Python's own modules. So none of the extension's modules can stand in for the SDK, and its own modules import as a program's do.
+5. **At its start, the worker takes its standard input and output for the channel:**
+   - it duplicates them, so that no program it starts inherits them;
+   - its standard output becomes its standard error, so that a `print` can't break a message;
+   - its standard input becomes `NUL`, so that whatever reads it finds nothing.
+
+   **Its standard error is its log,** in UTF-8 whatever the system's code page, with Windows' line ends. A program the worker starts writes there too, in that program's own encoding. The worker ignores Ctrl+C and Ctrl+Break: it ends with its host.
+6. **Then it imports the module,** which declares its nodes, and sends `hello`. A module that doesn't import is said in the `hello`, and in the log with its traceback.
+7. **The host ends a worker by closing its standard input.** The worker ends at once, answering nothing more, even in the middle of a node. So a host that is killed, whose pipes the system closes, leaves no worker computing.
+8. **Its exit codes:**
+
+   | Code | Why |
+   |---|---|
+   | 0 | The host closed the channel |
+   | 1 | The module didn't import. The `hello` said why |
+   | 2 | The channel broke: what came isn't a message, or isn't one that can come now. The worker said so, under id 0, if it could |
+   | 3 | The host refused the `hello`: it speaks another protocol, say |
+
+### The messages
+
+9. **A message is its length, then its JSON:**
+   - the length is a little-endian 32-bit number, of at most 16 MiB (16,777,216 bytes);
+   - then that many bytes of UTF-8 JSON, an object with an `id`, a whole number of 0 or more, and a `type`, a text;
+   - **JSON has no NaN and no infinity:** neither side sends them. A scalar sends those three numbers as the texts `"nan"`, `"inf"` and `"-inf"`.
+
+   Each side refuses a message longer than 16 MiB as soon as its length is read.
+10. **Either side may ask.** Each side numbers its own questions from 1. An answer has its question's `id` and one of two types:
+    - `done`, with a `value`: the answer;
+    - `error`, with a `kind`, one of `ErrorKind`'s names (`invalid_argument`, `not_found`, `busy`, `hardware`, `timeout`, `cancelled`, `internal`), a `message`, and, if it has them, a `trace`, the Python traceback, and an `at`, a JSON Pointer into the parameters, `""` for the whole.
+
+    While the host waits for a `run`'s answer, the worker asks it for each output's memory. Id 0 is never a question: it is the worker's last word, when the channel broke.
+11. **`ping`, from the host, is answered at once,** `done` with `null`, even in the middle of a node: a thread in the worker listens all the time. A node in native code that holds Python's lock for long delays the answer.
+12. **The worker's questions:**
+
+    | Type | Fields | The host answers |
+    |---|---|---|
+    | `hello` | `protocol`, 1; `sdk`, the SDK's version, `"0.1.0"`; `python`, its version, `"3.13.17"`; `module`, the module named, or null; and `failed`, if the module didn't import: `kind`, `message` and `trace` | `done`, to go on; or `error`, to refuse it, and the worker ends |
+    | `output` | `index`, the output's place among the node's outputs; `raster`, its `Raster` | `done`, with where to write it: `{"mapping": {"name", "length"}, "offset", "pitch"}` |
+
+    `hello` is the worker's first message, question 1. The host's first message, besides pings, answers it.
+13. **The host's questions:**
+
+    | Type | Fields | The worker answers `done` with |
+    |---|---|---|
+    | `describe` | none | `{"nodes": [{"descriptor": …, "timeout_s": …}]}`: each node's `Descriptor`, and its own time limit, if it has one |
+    | `check` | `node`, its id; `parameters`, an object | `{"parameters": …}`: the parameters checked, with the defaults of those left out |
+    | `run` | `node`; `parameters`; `inputs`, a value for each input, in order | `{"outputs": […], "work_ms": …}`: a value for each output, in order, and the milliseconds the node took, by the worker's clock |
+    | `unmap` | `mappings`, a list of names | `null`, once it has let them go |
+
+14. **A question that won't do is answered with an error, under its id,** and the next is served. The node isn't there: `not_found`. Its parameters or inputs won't do: `invalid_argument`. A type the worker doesn't answer: `invalid_argument`, "it answers no `dance`". A node that fails: its error's kind.
+15. **A message that isn't one breaks the channel.** The worker sends `{"id": 0, "type": "error", "kind": "invalid_argument", "message": …}`, logs it, and ends with 2. These break it:
+    - a message cut short;
+    - one longer than 16 MiB;
+    - one that isn't UTF-8 JSON, or isn't an object with an `id` and a `type`;
+    - an answer to no question;
+    - anything but its answer, or a ping, while the worker waits for an answer.
+16. **The protocol's version is 1.** A change that adds a message, or a field, keeps it. The `hello` names the SDK's version too, and the host carries the SDK its workers use (P2.11b), so the two sides match.
+
+### Values and frames
+
+17. **A value, in a message:**
+
+    | Kind | JSON | In Python |
+    |---|---|---|
+    | A scalar | `{"kind": "scalar", "value": 1.5}`, or `"nan"`, `"inf"`, `"-inf"` | a `float` |
+    | A table | `{"kind": "table", "value": {…}}` | a `dict` of what JSON holds |
+    | A raster | `{"kind": "raster", "raster": {…}, "mapping": {"name": …, "length": …}, "offset": …, "pitch": …}` | an image is a NumPy array; a raw mosaic a `Raw`; a mask a NumPy array of `uint8` |
+
+    An encoded image has no port in Python, so no value of one is sent.
+18. **A raster's `raster` is `tetera-node-api`'s `Raster`, as serde writes it:**
+    - `{"kind": {"kind": "image", "channels": 3, "sample": "u16"}, "width": 5472, "height": 3648}`;
+    - `{"kind": {"kind": "raw", "pattern": "RGGB", "significant_bits": 12, "sample": "u16"}, "width": …, "height": …}`;
+    - `{"kind": {"kind": "mask"}, "width": …, "height": …}`.
+
+    A mosaic's sites are `u8`, with 1 to 8 significant bits, or `u16`, with 1 to 16. A mask is a byte a pixel: 0 outside, anything else inside.
+19. **Its samples are in the mapping named, from byte `offset`:**
+    - little-endian `u8`, `u16` or `f32`, a pixel's channels side by side;
+    - each row `pitch` bytes after the one before. The pitch is at least a row's bytes, and a whole number of samples;
+    - the mapping is `length` bytes or longer, and holds the last row's last sample.
+20. **The host makes each mapping and names it:** `Local\tetera-`, then 1 to 100 lower-case letters, digits and dashes. The worker opens nothing else.
+    - **It opens a mapping before it maps it,** and never makes one. `mmap` given a name that is gone would make a new, empty mapping.
+    - **An input's mapping is mapped read-only:** a node that writes to its input gets an exception, and can't make it writable.
+    - **An output's memory is the host's answer to `output`.** The worker checks an output's type before it asks, copies its samples in, and names the same memory in its answer.
+    - **The worker keeps the last 8 mappings it used mapped,** for the next run, until the host lets one go with `unmap`. A mapping lasts while any process maps it, so its memory is the system's until the worker lets go.
+    - **A name is never used again for other memory** while a worker may still map the first.
+
+### Nodes
+
+21. **A node is a Python function,** declared with `@node(id, summary, *, version="1.0.0", live=False, timeout_s=None)`:
+    - **its inputs** are its positional parameters, each one's hint its port: `Image(channels, sample, summary)`, `Raw`, `Mask`, `float` (a scalar) or `dict` (a table). `Annotated[float, "…"]` says what one is for;
+    - **its parameters** are its keyword-only parameters: a `bool`, `int`, `float` or `str`, a `Literal`, or any of these or `None`, with `Annotated` for a `Between` and what it is for. Their JSON Schema keeps to `tetera_core::schema`'s subset, and they are checked before the function is called;
+    - **its outputs** are its return hint: one port, named for its kind (`image`, `raw`, `mask`, `number` or `table`), or a `dict` of ports by name for a function that returns a tuple of them. `Image(like="input")` follows that input;
+    - **the function itself isn't changed,** so its author can call and test it.
+22. **Its descriptor is `tetera-node-api`'s `Descriptor`.** Its backends are `cpu`, and it is never `stateful`: a worker keeps nothing between runs that the host must know of. What `Descriptor::check` refuses, the SDK refuses as the node is declared, in the same words, so its module doesn't import. Its id is two or more lower-case words joined by dots, and its version is a semantic one.
+23. **A run checks what `Descriptor::check_inputs` and `check_outputs` check, in their words:**
+    - each input's type against its port: "node `a.b`'s input `image` takes an image of 3 channels, not an image of 1 channel of u8";
+    - each output's type, from the inputs' types for one that follows an input: "node `a.b`'s output `number` is a scalar, but it gave nothing". This is before its memory is asked for.
+24. **A node fails by raising `Error`, with a kind:** `Error.busy("every camera is in use")`. Any other exception is `internal`, with its type's name in the message, and a `TimeoutError` is `timeout`. The host's error answer to `output` fails the run with the host's kind.
+25. **A node's time limit, `timeout_s`, is the host's to keep:** past it, the host stops the worker. The worker keeps no limit of its own.
+
+### What P2.11b decides, and what it must know
+
+- **How the SDK reaches the worker.** Tetera's server carried it, and wrote it out for its workers, so that both sides always agreed and an extension's lock didn't pin it. P2.11b puts `src` on `PYTHONPATH`. An extension's environment must have NumPy, which the SDK imports.
+- **A virtual environment's `python.exe` is a launcher:** the worker is its child, with another process id. On this machine, killing the launcher ended the worker, and the launcher ended with the worker's exit code. P2.11b's tests should see P2.08's job object end both.
+- **The log may mix encodings:** the worker's own lines are UTF-8, and a program it starts writes in its own. Read it leniently.
+- **Pings,** above: native code that holds Python's lock delays the answer. A node's time limit is the surer stop.
+- **Mappings,** above: the worker may keep a mapping's memory until it is told `unmap`, or ends.
+- **An output's answer must name the memory the host gave for it,** and the raster it was given for. Otherwise the host refuses it: a worker can't make the host read memory it chose.
+
+## Consequences
+
+- **Gains:**
+  - a frame reaches Python without a copy, and goes back in one, into the host's memory;
+  - a `print`, an `input()` or a program a node starts can't break a message;
+  - the host's words for a node that won't do, or an input or output of another type, are the SDK's too, so an author sees them before the host does;
+  - P2.11b, P2.12b and P2.13 have the whole protocol here.
+- **Costs:**
+  - one copy of each output, as a node makes its own array;
+  - the parameters are checked at each run, as well as by the host;
+  - a worker keeps up to 8 mappings' memory between runs;
+  - the gate needs uv and Python 3.13, and the network the first time.
+- **To watch:**
+  - **a node in native code holding Python's lock** answers no ping meanwhile;
+  - **a worker could write past its output's samples,** within the mapping. Extensions are trusted code, and the SDK never does;
+  - **NumPy's Windows wheel bundles OpenBLAS and the GCC runtime,** under the licences in P2.11's notes, and Microsoft's C++ runtime, which its licence file doesn't name.
+
+## Alternatives considered
+
+- **Descriptor 3 with a socket pair, as Tetera had:** on Windows a child has no descriptor 3. The host would pass a handle's number for the worker to open, inherited through the environment's launcher. The standard input and output, taken for the channel at the start, give the same safety from a stray `print`, with nothing to pass.
+- **A named pipe:** a name to choose and secure, for what the standard handles already give.
+- **`mmap(-1, length, tagname=name)` alone:** it makes a new, empty mapping when the name is gone, so a worker would compute on zeros and say nothing.
+- **Frames in the messages:** several copies of 40 MB each way, and messages too long for 16 MiB.
+- **MessagePack or CBOR:** a dependency, for messages that carry no frames.
+- **Reading on after a message that isn't one:** once a message is cut short or its length is wrong, where the next begins can't be known.
+- **The SDK as a wheel in each environment:** each extension would pin its own, and the two sides of the protocol could disagree.
