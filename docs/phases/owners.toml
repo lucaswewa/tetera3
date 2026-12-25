@@ -26,6 +26,8 @@ paths = [
     "docs/adr/",
     "docs/phases/",
     "docs/plan.md",
+    # A checkpoint's script, as a follow-up after its checkpoint changes what it shows.
+    "docs/demos/",
     "spikes/README.md",
     "xtask/",
     "crates/tetera-core/",

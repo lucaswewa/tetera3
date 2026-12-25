@@ -265,7 +265,7 @@ Thirty minutes of live view, jogging and captures, with the camera disconnected 
 $env:TETERA_SOAK = 1; npx playwright test e2e/checkpoint-a/soak.spec.ts --reporter=list; Remove-Item Env:TETERA_SOAK
 ```
 
-**Shows,** after thirty minutes, how many jogs, captures and outages it made, then a table of what it watched. Each row gives the figure at the start, early and late in the run, the margin it is judged by, the trend, and **steady** or **grows**. Until the app stops keeping the dialogs it has closed, the page's nodes and listeners say **grows**, and it ends `1 failed`. [P1.30's notes](../notes/P1.30.md#the-soak) say what it found on the laptop.
+**Shows,** after thirty minutes, how many jogs, captures and outages it made, then a table of what it watched. Each row gives the figure at the start, early and late in the run, the margin it is judged by, the trend, and **steady** or **grows**. Every row says **steady**, and it ends `1 passed`. The soak's first run found the page's nodes and listeners growing, as the app kept every dialog it had closed ([P1.30's notes](../notes/P1.30.md#the-soak)). [P0.03's follow-up](../notes/P0.03.md#after-p130) lets them go, and the soak has passed since.
 
 ```powershell
 Set-Location ..
