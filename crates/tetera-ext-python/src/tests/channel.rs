@@ -163,12 +163,15 @@ fn an_error_answer_keeps_its_kind_its_words_and_where_in_the_parameters() {
 }
 
 /// What breaking `channel` with what the worker does in `breaks` gives, the channel no use
-/// afterwards.
+/// afterwards. The worker's end closes after it, as a worker's does once it has broken the
+/// channel: a host that read on would find the channel closed, or a message cut short, and
+/// never wait for bytes that don't come.
 fn broken(breaks: impl FnOnce(&mut Worker) + Send + 'static) -> Broken {
     let (mut channel, mut worker) = pair();
     let worker = thread::spawn(move || {
         let _ = worker.hear();
         breaks(&mut worker);
+        worker.close();
         worker
     });
     let Err(Failed::Broken(broken)) = channel.ask("run", Map::new(), &mut none) else {

@@ -98,3 +98,10 @@ def grey(x: float, *, width: int = 4, height: int = 3, value: int = 9) -> Image(
 @node("fixture.views", "How many mappings its worker keeps mapped.")
 def views(x: float) -> float:
     return float(sum(len(maps) for maps in _kept))
+
+
+@node("fixture.linger", "Leaves a thread running that never ends, as a careless node might.")
+def linger(x: float) -> float:
+    # Not a daemon: Python waits for it as it exits, so its worker never ends by itself.
+    threading.Thread(target=threading.Event().wait, name="linger").start()
+    return x

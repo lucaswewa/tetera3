@@ -5,6 +5,8 @@ use super::{NET, installed, load, run};
 use serde_json::json;
 use std::io::{BufRead, BufReader};
 use std::process::{Command, Stdio};
+use std::sync::mpsc;
+use std::thread;
 use tetera_node_api::Value;
 
 /// Whether process `pid` ends, waiting for it as long as the safety net: it has, or ends
@@ -64,6 +66,23 @@ fn a_module_dropped_ends_its_worker_and_what_its_nodes_started() {
     drop(registrar);
     assert!(ends(worker), "its worker outlives it");
     assert!(ends(started), "what its node started outlives it");
+}
+
+#[test]
+fn a_module_dropped_ends_its_worker_though_a_node_left_it_a_thread_that_never_ends() {
+    let (_, module) = load("behaviour");
+    let registrar = installed(&module);
+    let worker = module.worker().unwrap();
+    run(&registrar, "fixture.linger", json!({}), &[0.0.into()]).unwrap();
+    // Its standard input closed, the worker returns, and Python waits for the thread: only its
+    // job ends it, and the drop waits until it has.
+    let (tell, dropped) = mpsc::channel();
+    thread::spawn(move || {
+        drop((module, registrar));
+        let _ = tell.send(());
+    });
+    dropped.recv_timeout(NET).expect("the module drops");
+    assert!(ends(worker), "its worker outlives it");
 }
 
 /// The variable that makes [`a_host_that_is_killed`] a host.
