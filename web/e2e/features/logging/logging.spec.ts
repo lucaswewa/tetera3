@@ -73,7 +73,12 @@ async function verbose(service: Service) {
   await service.restart()
 }
 
-/** Has the service set its stage's zero where it is: one record, of its own invocation. */
+/**
+ * Has the service set its stage's zero where it is: one record, of its own invocation, logged
+ * by the time this returns. The service answers before the action runs, and each invocation
+ * waits for the instrument's lock on a thread of its own, so invocations started one after
+ * another may run in another order unless each is waited for.
+ */
 async function zero(service: Service): Promise<string> {
   const answer = await fetch(`${service.url}${API_PREFIX}/stage/set_zero_position`, {
     method: 'POST',
@@ -81,7 +86,17 @@ async function zero(service: Service): Promise<string> {
     body: 'null',
   })
   expect(answer.status).toBe(201)
-  return ((await answer.json()) as { id: string }).id
+  const { id } = (await answer.json()) as { id: string }
+  await expect
+    .poll(
+      async () => {
+        const state = await fetch(`${service.url}${API_PREFIX}/action_invocations/${id}`)
+        return ((await state.json()) as { status: string }).status
+      },
+      { timeout: CHANGE },
+    )
+    .toBe('completed')
+  return id
 }
 
 /** The service's own records at `level` or above, oldest first, once its search has run. */
