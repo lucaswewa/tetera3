@@ -5,3 +5,4 @@
 # It is recommended to check this file in to source control so that
 # everyone who runs the test benefits from these saved cases.
 cc f7630f1b39fdefd788fd58a2b642478b1696e6e6a00ea3ca270ce53782a6773e # shrinks to regions = 1, steps = [Take(1), Take(1)]
+cc edf3899da30e06c42bcb7a8cc3d0ce1d36ee2d58559f5d5b906bb5d28b9711e7 # shrinks to regions = 1, steps = [Take(1), Release(0), Take(4097)]

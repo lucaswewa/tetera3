@@ -2,6 +2,7 @@
 
 use super::*;
 use proptest::prelude::*;
+use std::collections::BTreeSet;
 use tetera_core::{Clock, SystemClock};
 
 #[test]
@@ -162,6 +163,86 @@ fn a_take_that_cant_make_its_region_holds_nothing() {
 }
 
 #[test]
+fn a_ring_names_each_mapping_it_lets_go_once_and_no_other() {
+    let ring = Ring::new(2).unwrap();
+    let small = ring.take(1).unwrap();
+    let smaller = small.name().to_owned();
+    let large = ring.take(2 * PAGE).unwrap();
+    let kept = large.name().to_owned();
+    drop((small, large));
+    let again = ring.take(PAGE).unwrap();
+    assert_eq!(again.name(), smaller, "reused");
+    drop(again);
+    assert!(
+        ring.gone().is_empty(),
+        "a region released or reused is kept"
+    );
+
+    // A larger mapping takes the place of the smallest kept one.
+    let larger = ring.take(3 * PAGE).unwrap();
+    assert_eq!(ring.gone(), [smaller]);
+    assert!(ring.gone().is_empty(), "each is named once");
+
+    // Regions given up, a new one and one reused.
+    let given = larger.name().to_owned();
+    larger.discard();
+    let reused = ring.take(1).unwrap();
+    assert_eq!(reused.name(), kept);
+    reused.discard();
+    let gone = ring.gone();
+    assert_eq!(gone, [given, kept]);
+    for name in gone {
+        let open = Mapping::open(&name, 1, Access::Read);
+        assert_eq!(kind(open), Some(ErrorKind::NotFound), "{name} went");
+    }
+
+    // A take that can't make its larger mapping has let the smaller one go all the same.
+    let ring = Ring::new(1).unwrap();
+    let name = ring.take(1).unwrap().name().to_owned();
+    assert!(ring.take(1 << 46).is_err());
+    assert_eq!(ring.gone(), [name.as_str()]);
+    let open = Mapping::open(&name, 1, Access::Read);
+    assert_eq!(kind(open), Some(ErrorKind::NotFound));
+}
+
+#[test]
+fn a_view_of_a_regions_capacity_holds_whatever_it_is_taken_for_next() {
+    let ring = Ring::new(1).unwrap();
+    let region = ring.take(10).unwrap();
+    assert_eq!((region.bytes(), region.capacity()), (10, PAGE));
+    // A worker keeps its view of the whole mapping from frame to frame.
+    let view = Mapping::open(region.name(), region.capacity(), Access::Read).unwrap();
+    let past = Mapping::open(region.name(), region.capacity() + 1, Access::Read);
+    assert_eq!(kind(past), Some(ErrorKind::InvalidArgument));
+    let name = region.name().to_owned();
+    drop(region);
+
+    let mut region = ring.take(PAGE).unwrap();
+    assert_eq!(region.name(), name);
+    assert_eq!((region.bytes(), region.capacity()), (PAGE, PAGE));
+    let frame: Vec<u8> = (0..=u8::MAX).cycle().take(PAGE).collect();
+    region.write(0, &frame).unwrap();
+    let mut seen = vec![0_u8; PAGE];
+    view.read(0, &mut seen).unwrap();
+    assert_eq!(seen, frame, "through the view of the first take");
+    drop(region);
+
+    // A take past its capacity gets a mapping in its place, and the ring names the one let go,
+    // which the worker's view keeps until it goes too.
+    let region = ring.take(PAGE + 1).unwrap();
+    assert_ne!(region.name(), name);
+    assert_eq!(region.capacity(), 2 * PAGE);
+    assert_eq!(ring.gone(), [name.as_str()]);
+    assert!(
+        Mapping::open(&name, 1, Access::Read).is_ok(),
+        "the view keeps it"
+    );
+    drop(view);
+    let open = Mapping::open(&name, 1, Access::Read);
+    assert_eq!(kind(open), Some(ErrorKind::NotFound));
+}
+
+#[test]
 fn threads_take_and_release_regions_each_its_own() {
     let ring = Ring::new(3).unwrap();
     let clock = SystemClock::new();
@@ -197,18 +278,20 @@ fn threads_take_and_release_regions_each_its_own() {
     assert_eq!(stats.kept as u64, stats.made);
 }
 
-/// A step of a ring's use: a take of so many bytes, or the release of a region held, by its
-/// place among them.
+/// A step of a ring's use: a take of so many bytes, or the release of a region held, or its
+/// giving up, by its place among them.
 #[derive(Debug, Clone)]
 enum Step {
     Take(usize),
     Release(usize),
+    Discard(usize),
 }
 
 fn steps() -> impl Strategy<Value = Vec<Step>> {
     let step = prop_oneof![
-        (1..3 * PAGE).prop_map(Step::Take),
-        any::<usize>().prop_map(Step::Release),
+        2 => (1..3 * PAGE).prop_map(Step::Take),
+        2 => any::<usize>().prop_map(Step::Release),
+        1 => any::<usize>().prop_map(Step::Discard),
     ];
     prop::collection::vec(step, 1..40)
 }
@@ -245,11 +328,51 @@ proptest! {
                     region.read(0, &mut bytes).unwrap();
                     prop_assert!(bytes.iter().all(|&b| b == mark), "written by another take");
                 }
-                Step::Release(_) => {}
+                Step::Discard(i) if !held.is_empty() => {
+                    let (region, _) = held.swap_remove(i % held.len());
+                    region.discard();
+                }
+                Step::Release(_) | Step::Discard(_) => {}
             }
             let stats = ring.stats();
             prop_assert_eq!(stats.held, held.len());
             prop_assert!(stats.held + stats.kept <= regions);
         }
+    }
+
+    /// Each mapping the ring lets go is named once, after it went, and while one is held or
+    /// kept it is never named.
+    #[test]
+    fn a_ring_names_each_mapping_once_it_has_gone(regions in 1_usize..5, steps in steps()) {
+        let ring = Ring::new(regions).unwrap();
+        let mut held: Vec<Region> = Vec::new();
+        let (mut lent, mut named) = (BTreeSet::new(), BTreeSet::new());
+        for step in steps {
+            match step {
+                Step::Take(bytes) => {
+                    if let Ok(region) = ring.take(bytes) {
+                        lent.insert(region.name().to_owned());
+                        held.push(region);
+                    }
+                }
+                Step::Release(i) if !held.is_empty() => drop(held.swap_remove(i % held.len())),
+                Step::Discard(i) if !held.is_empty() => held.swap_remove(i % held.len()).discard(),
+                Step::Release(_) | Step::Discard(_) => {}
+            }
+            for name in ring.gone() {
+                prop_assert!(lent.contains(&name), "{} was never lent", name);
+                prop_assert!(!held.iter().any(|r| r.name() == name), "{} is held", name);
+                let open = Mapping::open(&name, 1, Access::Read);
+                prop_assert_eq!(kind(open), Some(ErrorKind::NotFound), "{} is there", name);
+                prop_assert!(named.insert(name.clone()), "{} named twice", name);
+            }
+        }
+        // What was never named is there still, held or kept for the next take.
+        for name in lent.difference(&named) {
+            prop_assert!(Mapping::open(name, 1, Access::Read).is_ok(), "{} went unnamed", name);
+        }
+        let stats = ring.stats();
+        prop_assert_eq!(lent.len() - named.len(), stats.held + stats.kept);
+        prop_assert_eq!(lent.len() as u64, stats.made);
     }
 }

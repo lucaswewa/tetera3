@@ -38,7 +38,9 @@ Tetera3 runs on Windows alone. Its Python workers open a mapping by name, with `
   - With every region held, `take` is `Busy` and never waits, as the frame pool is (ADR-0006).
 - **A region is held until it drops, and no other take gets it meanwhile.** Released, it keeps its mapping and its bytes for the next take. It isn't zeroed, as the message says what its samples are.
 - **A region that a worker might still write is given up** (`Region::discard`): one whose answer never came, say. Its mapping goes once the worker lets go of it too, and the ring makes another in its place.
-- **A region holds the bytes it was taken for.** Copies past them are refused, though its mapping may be larger, and a worker opens it for as many.
+- **A region holds the bytes it was taken for.** Copies past them are refused, though its mapping may be larger. A worker opens it for as many, or for its capacity.
+- **A region's `capacity` is its mapping's whole pages,** the same each time it is taken. A worker that keeps its view of a region from frame to frame, as P2.11's does, opens it for these, so that the view holds whatever the region is taken for next.
+- **`Ring::gone` names each mapping the ring lets go, once:** a kept one whose place a larger mapping took, and one given up. A worker that keeps its views may still have it open, so the host tells the worker to let it go too (P2.11b). The names wait in the ring until it is asked. What goes as the ring itself drops is never named, as a worker's ring drops as the worker ends.
 
 ### The workers' job object
 
@@ -56,7 +58,7 @@ Tetera3 runs on Windows alone. Its Python workers open a mapping by name, with `
 - **A server that is killed leaves nothing behind:** no names, no memory, and no workers. Tetera's `clear_dead` has nothing to clear, and is gone.
 - **A worker can't crash the server by cutting a mapping short,** as one could cut a segment short on Linux: a section can't be made shorter once it is made. A worker could open again to write a region it was given to read, as its process may, but the host only copies samples out, and any bytes are a sample.
 - **Each region takes its memory for as long as it lives,** held or kept. It counts against the commit limit, the memory and the paging file together, rather than against `/dev/shm`'s half of the memory. A ring of eight regions of 40 MB takes 320 MB for each worker.
-- **A worker that keeps a region's view keeps its memory** after the host has let go of it. So a region given up costs its memory twice until the worker lets go.
+- **A worker that keeps a region's view keeps its memory** after the host has let go of it. So a region given up, or one whose place a larger mapping took, costs its memory twice until the worker lets go, which the host asks it to do once `gone` names the mapping.
 - **The Windows service runs in session 0,** where `Local\` is the global namespace. Its workers run there too, so they find its mappings. A process in another session doesn't.
 - **A worker runs outside the job until `assign` returns,** a few microseconds after it is spawned. A host killed in between leaves that worker behind. So a worker ends when its standard input closes (P2.11's loop), and starts no process before its first message.
 - **A worker the job ends has exit code 0,** as one that ends of itself has. P2.11b knows which it is, as it dropped the job.

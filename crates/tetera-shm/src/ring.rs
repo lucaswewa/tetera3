@@ -30,12 +30,14 @@ struct State {
     kept: Vec<Mapping>,
     held: usize,
     made: u64,
+    /// The names of the mappings let go since `gone` last took them, oldest first.
+    gone: Vec<String>,
 }
 
 /// The regions for the frames in flight, at most a given number of them, each a [`Mapping`] of
 /// its own. A worker has a ring of its own, so that its mappings go with it. Cloning a ring
 /// shares it. Its kept mappings go when its last clone drops, and a held one when its region
-/// does.
+/// does. [`gone`](Ring::gone) names those it let go before then, for its worker to let go too.
 #[derive(Debug, Clone)]
 pub struct Ring {
     shared: Arc<Shared>,
@@ -84,7 +86,9 @@ impl Ring {
                 (Some(fits), _) => (Some(state.kept.swap_remove(fits)), None),
                 // No slot is empty: the kept regions fill them, each too small.
                 (None, Some(least)) if state.held + state.kept.len() > regions => {
-                    (None, Some(state.kept.swap_remove(least)))
+                    let replaced = state.kept.swap_remove(least);
+                    state.gone.push(replaced.name().to_owned());
+                    (None, Some(replaced))
                 }
                 (None, _) => (None, None),
             }
@@ -109,6 +113,16 @@ impl Ring {
             bytes,
             ring: Arc::downgrade(&self.shared),
         })
+    }
+
+    /// The names of the mappings it has let go since it was last asked, oldest first, each
+    /// named once: a kept region's, whose place a larger mapping took, and each region's that
+    /// was [given up](Region::discard). A worker that keeps its views from frame to frame may
+    /// still have them open, and a mapping's memory goes only once its views do, so its host
+    /// tells the worker to let each go. The names wait here until asked for. What goes as the
+    /// ring itself drops, or after, is never named.
+    pub fn gone(&self) -> Vec<String> {
+        std::mem::take(&mut lock(&self.shared.state).gone)
     }
 
     /// Its counts now.
@@ -143,9 +157,17 @@ impl Region {
         self.mapping().name()
     }
 
-    /// How many bytes it holds: those it was taken for. A worker opens it for as many.
+    /// How many bytes it holds: those it was taken for, within which it copies. A worker opens
+    /// it for as many, or for its [capacity](Region::capacity).
     pub fn bytes(&self) -> usize {
         self.bytes
+    }
+
+    /// How many bytes its mapping holds: whole pages, at least its bytes, and the same each time
+    /// the region is taken. A worker that keeps its view from frame to frame opens it for these,
+    /// so that the view holds whatever the region is taken for next.
+    pub fn capacity(&self) -> usize {
+        self.mapping().bytes()
     }
 
     /// Copies `samples` in, from byte `offset`, within its bytes.
@@ -164,10 +186,13 @@ impl Region {
     /// Gives it up rather than releasing it: its mapping goes, once any worker that has it open
     /// lets it go too, and its ring makes another in its place.
     pub fn discard(mut self) {
-        let mapping = self.mapping.take();
+        let mapping = self.mapping.take().expect(HAS);
         if let Some(shared) = self.ring.upgrade() {
-            lock(&shared.state).held -= 1;
+            let mut state = lock(&shared.state);
+            state.held -= 1;
+            state.gone.push(mapping.name().to_owned());
         }
+        // Its memory goes here, outside the lock.
         drop(mapping);
     }
 

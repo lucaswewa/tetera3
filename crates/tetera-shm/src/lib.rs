@@ -19,7 +19,9 @@
 //! - **A [`Ring`]** holds the regions for the frames in flight. [`Ring::take`] gives a
 //!   [`Region`]: a mapping of at least the bytes asked for, which no other take gets until it is
 //!   released, when it drops, and which is reused after that. With every region held, a take is
-//!   [`Busy`](tetera_core::ErrorKind::Busy), as a frame pool's is (ADR-0006).
+//!   [`Busy`](tetera_core::ErrorKind::Busy), as a frame pool's is (ADR-0006). A worker that keeps
+//!   a region's view from frame to frame opens it for its [`capacity`](Region::capacity), and
+//!   lets go of each mapping that [`Ring::gone`] names.
 //! - **A [`Job`]** is the workers' job object. A worker's `Child` assigned to it ends, with every
 //!   process the worker started, once the job drops or the host ends, however the host ends
 //!   (P2.11b). It is here, as `tetera-ext-python` may have no unsafe code.
