@@ -19,7 +19,7 @@
 - **Windows can't rename a folder while another process has a file in it open,** as Explorer's "the folder or a file in it is open in another program" says. Antivirus scanning and the search indexer open new files, and a new DLL first of all.
 - **A library loaded is never unloaded** (ABI 1, P2.10), and Windows can't delete a DLL while a process has it loaded. So a package's files can change only between starts.
 - **The extension API's `Manifest` is frozen** (plan §7.5): who an extension is, what it provides, and what it asks for, read in two steps, its range first. What its code is was left to M2.
-- **The entry point is the kickoff's** (ADR-0015): `load(settings, folder, python, registrar)`, after the built-in extensions and before the devices are made. It calls `tetera_ext_abi::load(about, library)` for a library and `Python::load(about, package, entry)` for a module, each a stub until its phase (P2.10, P2.11b).
+- **The entry point is the kickoff's** (ADR-0015): `load(settings, folder, python, registrar)`, after the built-in extensions and before the devices are made. It calls `tetera_ext_abi::load(about, library)` for a library, P2.10's, and `Python::load(about, package, entry)` for a module, a stub until P2.11b.
 
 ## Decision
 
@@ -81,7 +81,7 @@
 
 ### Loading
 
-13. **`load` loads each package the start's plan loads,** in the order of their IDs, after the extensions built into the server: a library through `tetera_ext_abi::load`, a module through `Python::load`, each with its `About` from its manifest; then checked against what its manifest provides, by the library's own check once P2.10 gives it, and the module's once P2.11b does; and then installed by the registrar, `Registrar::install`.
+13. **`load` loads each package the start's plan loads,** in the order of their IDs, after the extensions built into the server: a library through `tetera_ext_abi::load`, a module through `Python::load`, each with its `About` from its manifest; then checked against what its manifest provides, by the library's own check, P2.10's `Library::check` (ADR-0029, rule 9), and the module's once P2.11b gives it; and then installed by the registrar, `Registrar::install`.
 14. **What came of each is kept, with why,** and the server starts all the same:
     - **loaded;**
     - **refused**, by an error of kind `InvalidArgument`: its manifest, its loader or the registrar refused it;

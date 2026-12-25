@@ -2,7 +2,7 @@
 //! leaves.
 
 use super::raw::{self, Raw};
-use super::{MANIFEST, Scratch, hostile, library, python, with};
+use super::{MANIFEST, Scratch, hostile, library, python, warnings, with};
 use crate::installed::{INCOMING, STATE};
 use crate::{Extensions, Guard, Install, Outcome, Package, Pending, Plan, Refusal, State, Writer};
 use std::fs;
@@ -700,7 +700,10 @@ fn what_isnt_a_packages_folder_is_left_alone() {
     fs::write(root.join("README.txt"), b"mine").unwrap();
     fs::write(root.join("org.example.file"), b"a file, not a folder").unwrap();
     fs::create_dir_all(root.join("Org.Example.Upper")).unwrap();
-    let extensions = Extensions::open(&root).unwrap();
+    // None of them is planned, removed or warned about, not even the file named like an
+    // extension's folder.
+    let (extensions, warned) = warnings(|| Extensions::open(&root).unwrap());
+    assert!(warned.is_empty(), "{warned:?}");
     assert!(extensions.plan().extensions.is_empty());
     assert_eq!(
         names(&root),
