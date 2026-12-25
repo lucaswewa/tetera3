@@ -2478,8 +2478,15 @@ name = "tetera-ext-python"
 version = "0.1.0"
 dependencies = [
  "serde",
+ "serde_json",
+ "tetera-compute",
+ "tetera-core",
  "tetera-ext-api",
+ "tetera-node-api",
+ "tetera-pipeline",
+ "tetera-shm",
  "toml",
+ "tracing",
 ]
 
 [[package]]

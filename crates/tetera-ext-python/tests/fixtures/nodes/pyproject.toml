@@ -1,0 +1,19 @@
+# The Python extension of P2.11b's tests: its modules beside this file, NumPy alone, which the
+# SDK imports, locked to the version the SDK's own lock holds (python/tetera_ext/uv.lock). The
+# gates make its environment before the tests, so that no test reaches the network.
+[project]
+name = "tetera-fixture-nodes"
+version = "0.1.0"
+description = "Nodes for P2.11b's tests: of every kind of value, and some that misbehave."
+license = "MIT"
+requires-python = ">=3.13"
+dependencies = ["numpy>=2.5"]
+
+[tool.uv]
+package = false
+# As the SDK's: each version at least two weeks old, to the hour, by PyPI's upload time.
+exclude-newer = "2026-12-11T00:00:00Z"
+environments = ["sys_platform == 'win32'"]
+python-preference = "only-system"
+python-downloads = "never"
+link-mode = "copy"

@@ -4,7 +4,7 @@
 use super::Scratch;
 use super::installed::{ID, install, names, outcome, package, python_package, root};
 use crate::loading::Loader;
-use crate::{Extensions, Guard, Outcome, Settings, load};
+use crate::{Extensions, Guard, Outcome, Settings, Writer, load};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use tetera_ext_api::core::{Clock, Error, ManualClock, Result};
@@ -381,4 +381,93 @@ fn a_library_its_loader_cant_load_never_stops_the_server() {
     assert!(registrar.extensions().is_empty());
     assert_eq!(extensions.installed(), 1);
     assert_eq!(extensions.loaded(), 0);
+}
+
+/// The nodes of `tetera-ext-python`'s fixture module `kinds`.
+const KINDS: [&str; 10] = [
+    "fixture.add",
+    "fixture.area",
+    "fixture.both",
+    "fixture.bright",
+    "fixture.halve",
+    "fixture.invert",
+    "fixture.keys",
+    "fixture.measure",
+    "fixture.picky",
+    "fixture.scale",
+];
+
+/// A Python extension's package, its ID `id`: `tetera-ext-python`'s fixture, its project, its
+/// lock and its module `kinds` as they are there, with a manifest that provides `nodes`.
+fn kinds(id: &str, nodes: &[&str]) -> Vec<u8> {
+    let fixture = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("..")
+        .join("tetera-ext-python")
+        .join("tests")
+        .join("fixtures")
+        .join("nodes");
+    let manifest = (super::python().replace(ID, id))
+        .replace(
+            "nodes = [\"example.invert\"]",
+            &format!("nodes = {nodes:?}"),
+        )
+        .replace("entry = \"invert\"", "entry = \"kinds\"");
+    let read = |name: &str| std::fs::read(fixture.join(name)).unwrap();
+    let mut writer = Writer::new();
+    writer
+        .file("manifest.toml", manifest.as_bytes())
+        .unwrap()
+        .file("pyproject.toml", &read("pyproject.toml"))
+        .unwrap()
+        .file("uv.lock", &read("uv.lock"))
+        .unwrap()
+        .file("kinds.py", &read("kinds.py"))
+        .unwrap();
+    writer.finish().unwrap()
+}
+
+/// The real loaders, with Python: a module whose worker describes the nodes its manifest
+/// provides is loaded, its nodes into the registrar; one whose manifest provides others is
+/// refused, saying what differs, as a library is, and the server goes on. Their environments
+/// are made from what uv's cache holds, which the gates fill before the tests.
+#[test]
+fn a_module_is_loaded_only_if_it_registers_what_its_manifest_provides() {
+    let scratch = Scratch::new();
+    let other = "org.example.kinds";
+    let mut provided = KINDS[1..].to_vec();
+    provided.push("fixture.subtract");
+    let root = installed(&scratch, [kinds(ID, &KINDS), kinds(other, &provided)]);
+    let mut registrar = Registrar::new();
+    let clock: Arc<dyn Clock> = Arc::new(ManualClock::default());
+    let settings = tetera_ext_python::Settings {
+        offline: true,
+        ..tetera_ext_python::Settings::default()
+    };
+    let python = Python::new(&settings, &scratch.0.join("python"), clock);
+    let extensions = load(&Settings::default(), &root, &python, &mut registrar).unwrap();
+    assert_eq!(
+        outcome(extensions.plan()),
+        Some(("1.2.3".into(), Outcome::Load)),
+        "{:?}",
+        extensions.plan()
+    );
+    match &extensions.plan().get(other).unwrap().outcome {
+        Outcome::Refused { by: None, why } => assert_eq!(
+            why,
+            &format!(
+                "extension `{other}`'s module `kinds` doesn't register what its manifest \
+                 provides: it registers nodes {KINDS:?}, and its manifest provides {:?}",
+                [&KINDS[1..], &["fixture.subtract"]].concat()
+            )
+        ),
+        other => panic!("{other:?}"),
+    }
+    let loaded: Vec<_> = (registrar.extensions().iter())
+        .map(|a| a.id.as_str())
+        .collect();
+    assert_eq!(loaded, [ID]);
+    let mut nodes: Vec<_> = registrar.nodes().iter().map(|(id, _, _)| id).collect();
+    nodes.dedup();
+    assert_eq!(nodes, KINDS);
+    assert_eq!(extensions.loaded(), 1);
 }
