@@ -11,14 +11,14 @@
 //!   whose data overlap; each local header agreeing with the directory, and no name given
 //!   twice; at most [`Limits::bytes`] unpacked, by what the entries say;
 //! - **each entry**, still before its data: its name one Windows makes as it is named
-//!   ([`names`](crate::names)); not encrypted; stored or deflated; a file or a folder, never a
+//!   (`names`); not encrypted; stored or deflated; a file or a folder, never a
 //!   link or a reparse point; within [`Limits::ratio`] of its packed size;
 //! - **the names together:** no two the same, as Windows compares them; no file where another
 //!   entry needs a folder;
 //! - **the manifest:** at most [`MAX_MANIFEST`] bytes, UTF-8 and sound ([`Manifest::parse`]),
 //!   and every file its code needs in the package;
 //! - **the data:** each entry unpacked to exactly the bytes it says, its checksum right;
-//! - **the platform:** a Rust library a DLL for x86-64 ([`platform`](crate::platform)).
+//! - **the platform:** a Rust library a DLL for x86-64 (`platform`).
 //!
 //! A name is read with its backslashes as `/`, as Windows reads it: Windows PowerShell 5.1's
 //! `Compress-Archive` writes them.
