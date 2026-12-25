@@ -96,8 +96,9 @@ fn quick<'a>(root: &'a Path, options: &Options) -> Vec<Step<'a>> {
     let mut steps = shared(root);
     // Before the tests, which load them (P2.10).
     steps.push(libraries::step(root));
-    // Before the tests, which make theirs offline from what these leave in uv's cache (P2.11b).
-    steps.extend(python::environments(root));
+    // Before the tests, which make theirs offline from what these leave in uv's cache, unless
+    // no changed crate's tests need them (P2.11b).
+    steps.extend(python::environments(root, Some(options.base.clone())));
     let base = options.base.clone();
     steps.push(Step::new("tests of the changed crates", move || {
         let scope = match git::changed_files(root, &base) {
@@ -198,7 +199,7 @@ fn pr<'a>(root: &'a Path, options: &Options) -> Vec<Step<'a>> {
     // Before the tests, which load them (P2.10).
     steps.push(libraries::step(root));
     // Before the tests, which make theirs offline from what these leave in uv's cache (P2.11b).
-    steps.extend(python::environments(root));
+    steps.extend(python::environments(root, None));
     steps.push(Step::cargo("tests", root, &["test", "--workspace"]));
     steps.push(Step::new("the server with the samples", move || {
         samples(root)
