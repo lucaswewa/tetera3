@@ -3,7 +3,9 @@
 // started on a port the system picks, with its data in a folder of its own. Its port is named
 // in the test's cookie, so the dev server sends the test's requests on to it (vite.config.ts).
 // It stops with its test; a test that shows the client coming back stops it and starts it
-// again. Only the processes it started are stopped.
+// again. Only the processes it started are stopped. It computes on the CPU, as the server's own
+// tests do, unless the test run asks for the GPU with TETERA_CUDA=1, or is Checkpoint A's
+// baseline or soak, which measure the machine as it is.
 import { test as base, type BrowserContext } from '@playwright/test'
 import { spawn, type ChildProcess } from 'node:child_process'
 import { existsSync } from 'node:fs'
@@ -59,6 +61,37 @@ const KEPT = 40
 
 /** The API's root: the server's `tetera_api_core::API_PREFIX` (ADR-0015, ADR-0021). */
 export const API_PREFIX = '/api/v1'
+
+/** Whether `value` turns a switch on, as the server reads one: `1`, `true`, `yes` or `on`. */
+function on(value: string | undefined): boolean {
+  return ['1', 'true', 'yes', 'on'].includes(value?.trim().toLowerCase() ?? '')
+}
+
+/** Whether the test run asks for the GPU: TETERA_CUDA=1, as for the server's own tests. */
+export function gpuAsked(): boolean {
+  return on(process.env.TETERA_CUDA)
+}
+
+/**
+ * Whether the test run measures the machine as it is: Checkpoint A's baseline or its soak
+ * (P1.30), TETERA_BASELINE=1 or TETERA_SOAK=1, each read as its test reads it. They record what
+ * the server computes on, and the GPU's memory.
+ */
+export function measuring(): boolean {
+  return process.env.TETERA_BASELINE === '1' || process.env.TETERA_SOAK === '1'
+}
+
+/**
+ * The server's environment, as it starts: the tests', with TETERA_FORCE_CPU=1 unless the test
+ * run asks for the GPU (CLAUDE.md, "Tests") or measures the machine. On the GPU, every start makes
+ * a CUDA context and compiles the simulator's kernels into its data root's empty cache, through
+ * NVIDIA's driver and NVRTC, which end the process when memory runs short as they work: the
+ * driver with an access violation, saying nothing, and NVRTC with "LLVM ERROR: out of memory"
+ * (P1.10's notes).
+ */
+export function serverEnvironment(): NodeJS.ProcessEnv {
+  return gpuAsked() || measuring() ? process.env : { ...process.env, TETERA_FORCE_CPU: '1' }
+}
 
 /** A service of a test's own. */
 export class Service {
@@ -154,6 +187,7 @@ export class Service {
       cwd: this.folder,
       stdio: ['ignore', 'pipe', 'pipe'],
       windowsHide: true,
+      env: serverEnvironment(),
     })
     this.#output = []
     const keep = (line: string) => {
