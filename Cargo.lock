@@ -2293,11 +2293,22 @@ dependencies = [
 name = "tetera-api-ext"
 version = "0.1.0"
 dependencies = [
+ "bytes",
+ "futures-util",
+ "http-body-util",
+ "hyper",
+ "hyper-util",
+ "schemars",
+ "serde",
  "serde_json",
  "teta-wot",
  "tetera-api-core",
+ "tetera-client",
  "tetera-ext-api",
+ "tetera-ext-host",
+ "tetera-testkit",
  "tokio",
+ "tracing",
 ]
 
 [[package]]

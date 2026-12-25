@@ -1,6 +1,6 @@
 [package]
 name = "tetera-api-ext"
-description = "The extensions' Things: the extensions installed, and what each registry holds (P2.14)."
+description = "The extensions' Things: the extensions installed, what each registry holds, and the packages installed, uploaded and removed (P2.14)."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -9,13 +9,27 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
+# The upload's body, read as it comes, as Tetera's was.
+futures-util.workspace = true
+schemars.workspace = true
+serde.workspace = true
+serde_json.workspace = true
 teta-wot.workspace = true
 tetera-api-core.workspace = true
 tetera-ext-api.workspace = true
+tetera-ext-host.workspace = true
+tokio.workspace = true
+tracing.workspace = true
 
 [dev-dependencies]
-serde_json.workspace = true
-tokio.workspace = true
+# The tests upload a package's bytes, which the client, speaking JSON, doesn't send: the
+# client's own crates, as tetera-api-sim's tests take them.
+bytes.workspace = true
+http-body-util.workspace = true
+hyper.workspace = true
+hyper-util.workspace = true
+tetera-client.workspace = true
+tetera-testkit.workspace = true
 
 [lints]
 workspace = true
