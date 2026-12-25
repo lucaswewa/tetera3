@@ -164,7 +164,7 @@ impl Wake {
 
     /// Waits for a poke, or until `deadline` if there is one. It waits on the clock only
     /// for a deadline, so that a keeper with nothing to do is no waiter on a
-    /// `ManualClock`.
+    /// `ManualClock`; [`MonoTime::MAX`] waits on the clock for the poke alone.
     fn wait(&self, clock: &dyn Clock, deadline: Option<MonoTime>) {
         let mut state = lock(&self.state);
         if !state.0 {
@@ -666,7 +666,8 @@ impl Shared {
                 continue;
             }
             let next = [silent.map(|(deadline, _)| deadline), poll];
-            return Next::Until(next.into_iter().flatten().min());
+            let next = next.into_iter().flatten().min();
+            return Next::Until(next.or_else(|| self.awaits_trigger().then_some(MonoTime::MAX)));
         }
     }
 
@@ -697,6 +698,14 @@ impl Shared {
             f.last.unwrap_or(f.since)
         };
         Some((from.saturating_add(quiet), quiet))
+    }
+
+    /// Whether a stream waits for its software trigger, which pokes the keeper: then the
+    /// keeper waits on the clock until it does, so that a test on a `ManualClock` sees it
+    /// wait, and knows a trigger finds it waiting.
+    fn awaits_trigger(&self) -> bool {
+        let s = lock(&self.state);
+        s.mode == Mode::Streaming && s.gone.is_none() && s.config.trigger == Trigger::Software
     }
 
     /// When the automatic settings are next read back, while they run and frames come.
@@ -837,7 +846,12 @@ impl Shared {
         let cameras = self.sdk.cameras()?;
         let info = (cameras.into_iter().find(|c| same(c, &self.info)))
             .ok_or_else(|| Error::not_found("the camera isn't there"))?;
-        let opening = lock(&self.link).opening + 1;
+        // Each try is numbered, so that the SDK's news of what a failed try opened is stale.
+        let opening = {
+            let mut link = lock(&self.link);
+            link.opening += 1;
+            link.opening
+        };
         let device = self.sdk.open(&info, self.signal.notifier(opening))?;
         map::prepare(&*device, &self.map.names)?;
         let (config, set, features) = {
@@ -857,7 +871,6 @@ impl Shared {
             }
         }
         let mut link = lock(&self.link);
-        link.opening = opening;
         link.device = Some(device);
         if lock(&self.state).mode == Mode::Streaming {
             let sink = lock(&self.frames).sink.clone();
@@ -947,6 +960,10 @@ impl Shared {
 /// looked for at once and every [`Settings::retry_every`], and opened again once it
 /// answers, set as it was, its stream started again into the same sink:
 /// [`CameraEvent::Reconnected`].
+///
+/// Its sink is called on the SDK's thread, and [`Camera::stop`] waits for that call to end,
+/// as does a [`Camera::configure`] that starts the stream again. So a sink that calls either
+/// from within its call waits for itself: it hands frames on, as [`FrameSink`] says.
 pub struct GenicamCamera {
     shared: Arc<Shared>,
     keeper: Option<JoinHandle<()>>,

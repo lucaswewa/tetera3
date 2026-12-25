@@ -80,13 +80,13 @@ P0.14 left three things for M2's drivers (ADR-0008): packed formats unpacked and
 
 - **A thread of its own** watches each camera.
   - **Its time:** every wait is on the camera's `Clock`, and every deadline is reckoned from a time it recorded. So a test on a `ManualClock` knows each deadline, and moves the clock to it.
-  - **Asleep:** with nothing due, it waits for a poke, not on the clock.
+  - **Asleep:** with nothing due, it waits for a poke, not on the clock. A stream that waits for its software trigger is the exception: the keeper waits on the clock with no deadline until the trigger pokes it, so that a test sees it wait before it triggers.
 - **A stream has gone silent** after `stall_after` (5 s) beyond two frames' time with no frame, counted from its last frame or its start. On a software trigger, it is counted from a trigger whose frame hasn't come, and with no trigger outstanding, nothing is late.
 - **A camera has gone** when the SDK says so, its grab fails, or its stream is silent.
   - **Said once:** it is `Disconnected`, with why, and its grab is stopped and the camera closed.
   - **Its stream stays on,** for when it is back.
   - **Meanwhile:** every call that needs the camera is `Hardware`, and its capabilities and configuration answer as they were.
-  - **Stale news:** each opening is numbered, and news of an older one is ignored.
+  - **Stale news:** each try at opening the camera is numbered, and the SDK's news of any but the latest is ignored, as a removal callback may come once the camera is open again.
 - **It is looked for at once, then every `retry_every` (5 s),** and opened once it answers:
   1. put as the core drives it;
   2. its configuration written again, and its vendor features set again;
@@ -112,7 +112,8 @@ P0.14 left three things for M2's drivers (ADR-0008): packed formats unpacked and
 - **the camera:** unplugged (said or not), back, failing to open, refusing a feature;
 - **its stream:** silent, failing, refusing to grab;
 - **its frames:** incomplete, the wrong size, numbers skipped, late, or stamped 0;
-- **its automatic settings:** never settling.
+- **its automatic settings:** never settling;
+- **the SDK's news:** a loss said late, of the camera's first opening.
 
 ## Consequences
 
