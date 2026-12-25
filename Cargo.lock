@@ -2500,6 +2500,11 @@ dependencies = [
 [[package]]
 name = "tetera-genicam"
 version = "0.1.0"
+dependencies = [
+ "serde_json",
+ "tetera-core",
+ "tetera-hal",
+]
 
 [[package]]
 name = "tetera-grbl"
