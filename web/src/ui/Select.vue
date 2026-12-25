@@ -11,6 +11,10 @@
 // the first of its handlers that sees it, and a later one on its path, attached in that same
 // millisecond, lets the event go by. A Vue handler before reka-ui's took the key from it when the
 // key came in the millisecond the select was drawn, as a test's does: the list then never opened.
+//
+// Its list doesn't make the page inert of its own, as reka-ui's would: reka-ui then reads what is
+// open over what in a way that kept each closed list (`modal.ts`). Its lock makes the page inert
+// still, and `layer.css` gives the list the pointer. Over a dialog, the list takes Escape first.
 import {
   SelectContent,
   SelectItem,
@@ -24,6 +28,7 @@ import {
 import { computed, onBeforeUnmount, onMounted, ref, useTemplateRef } from 'vue'
 import Icon from './Icon.vue'
 import { CONTROL_DEFAULTS, useControl, type ControlProps } from './control'
+import { useLayer } from './modal'
 
 /** An option: its value, and its label as shown. */
 export interface Option {
@@ -39,6 +44,7 @@ const props = withDefaults(
 const value = defineModel<string>({ default: '' })
 const control = useControl(props)
 const open = ref(false)
+useLayer(open, true)
 
 const chosen = computed(() => props.options.find((o) => o.value === value.value))
 
@@ -90,7 +96,12 @@ function choose(next: unknown) {
       <Icon name="chevron-down" />
     </SelectTrigger>
     <SelectPortal>
-      <SelectContent class="ui-list" position="popper" :side-offset="4">
+      <SelectContent
+        class="ui-list"
+        position="popper"
+        :side-offset="4"
+        :disable-outside-pointer-events="false"
+      >
         <SelectViewport>
           <SelectItem
             v-for="option in options"

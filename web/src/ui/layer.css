@@ -2,7 +2,8 @@
  * What is drawn at the page's root (ADR-0007): a component's scoped styles don't reach what
  * reka-ui puts in a portal, so its look is here, in classes that start `ui-`. Every value a
  * token, every pair of colours one ADR-0007 promises. What a background shows has a clear line
- * too, which contrast themes draw as they override the background.
+ * too, which contrast themes draw as they override the background. While a dialog or a list is
+ * open, reka-ui's lock makes the page inert, and what opened over it takes the pointer back.
  */
 
 /* A select's list: raised, under its field and at least as wide. */
@@ -16,6 +17,7 @@
   background: var(--surface-raised);
   box-shadow: var(--shadow-float);
   color: var(--text);
+  pointer-events: auto;
 }
 
 .ui-option {
@@ -59,6 +61,7 @@
   box-shadow: var(--shadow-float);
   color: var(--text-on-tooltip);
   font-size: var(--font-size-small);
+  pointer-events: auto;
 }
 
 /* The dimming behind a dialog, over the whole page. */
@@ -66,6 +69,7 @@
   position: fixed;
   inset: 0;
   background: var(--scrim);
+  pointer-events: auto;
 }
 
 /* A dialog: raised in the middle of the window, its buttons at its foot on the right. */
@@ -85,6 +89,7 @@
   box-shadow: var(--shadow-float);
   color: var(--text);
   transform: translate(-50%, -50%);
+  pointer-events: auto;
 }
 
 .ui-dialog-title {
