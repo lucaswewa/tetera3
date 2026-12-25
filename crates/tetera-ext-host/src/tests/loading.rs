@@ -1,0 +1,384 @@
+//! Loading at a start: each package through its loader, into the registrar, and what came of
+//! each, whatever its loader does.
+
+use super::Scratch;
+use super::installed::{ID, install, names, outcome, package, python_package, root};
+use crate::loading::Loader;
+use crate::{Extensions, Guard, Outcome, Settings, load};
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+use tetera_ext_api::core::{Clock, Error, ManualClock, Result};
+use tetera_ext_api::semver::Version;
+use tetera_ext_api::{About, Extension, Provides, Registrar, extension};
+use tetera_ext_python::Python;
+
+type Make = dyn Fn(About) -> Result<Box<dyn Extension>> + Send + Sync;
+
+/// What a loader of the test's was asked to load.
+#[derive(Debug, Clone)]
+struct Asked {
+    about: About,
+    provides: Provides,
+    path: PathBuf,
+    entry: Option<String>,
+}
+
+/// A loader of the test's: what it is asked for, kept, and what it gives, made by `make`.
+struct Fake {
+    make: Box<Make>,
+    asked: Mutex<Vec<Asked>>,
+}
+
+impl Fake {
+    fn new(make: impl Fn(About) -> Result<Box<dyn Extension>> + Send + Sync + 'static) -> Self {
+        Self {
+            make: Box::new(make),
+            asked: Mutex::new(Vec::new()),
+        }
+    }
+
+    fn asked(&self) -> Vec<Asked> {
+        self.asked.lock().unwrap().clone()
+    }
+
+    fn ask(
+        &self,
+        about: About,
+        provides: &Provides,
+        path: &Path,
+        entry: Option<&str>,
+    ) -> Result<Box<dyn Extension>> {
+        self.asked.lock().unwrap().push(Asked {
+            about: about.clone(),
+            provides: provides.clone(),
+            path: path.to_owned(),
+            entry: entry.map(str::to_owned),
+        });
+        (self.make)(about)
+    }
+}
+
+impl Loader for Fake {
+    fn library(
+        &self,
+        about: About,
+        provides: &Provides,
+        library: &Path,
+    ) -> Result<Box<dyn Extension>> {
+        self.ask(about, provides, library, None)
+    }
+
+    fn module(
+        &self,
+        about: About,
+        provides: &Provides,
+        package: &Path,
+        entry: &str,
+    ) -> Result<Box<dyn Extension>> {
+        self.ask(about, provides, package, Some(entry))
+    }
+}
+
+/// An extension of `about` that registers nothing.
+fn nothing(about: About) -> Result<Box<dyn Extension>> {
+    Ok(Box::new(extension::from_fn(about, |_| Ok(()))))
+}
+
+/// A data root whose packages are `packages`, installed at an earlier start.
+fn installed(scratch: &Scratch, packages: impl IntoIterator<Item = Vec<u8>>) -> PathBuf {
+    let root = root(scratch);
+    let extensions = Extensions::open(&root).unwrap();
+    for bytes in packages {
+        install(&extensions, bytes);
+    }
+    root
+}
+
+/// A start: the packages in `root` opened and loaded through `loader`.
+fn start(root: &Path, registrar: &mut Registrar, loader: &dyn Loader) -> Extensions {
+    let mut extensions = Extensions::open(root).unwrap();
+    extensions.load_with(registrar, loader);
+    extensions
+}
+
+#[test]
+fn a_package_installed_is_loaded_into_the_registrar_at_the_next_start() {
+    let scratch = Scratch::new();
+    let root = installed(&scratch, [package("1.2.3", "# Invert\n")]);
+    let fake = Fake::new(nothing);
+    let mut registrar = Registrar::new();
+    let extensions = start(&root, &mut registrar, &fake);
+    assert_eq!(
+        outcome(extensions.plan()),
+        Some(("1.2.3".into(), Outcome::Load))
+    );
+    assert_eq!(extensions.loaded(), 1);
+    assert_eq!(registrar.extensions().len(), 1);
+    assert_eq!(registrar.extensions()[0].id, ID);
+    // Its loader is given who its manifest says it is and what it provides, to check its
+    // code against, and its library's path, Windows'.
+    let asked = fake.asked();
+    assert_eq!(asked.len(), 1);
+    let Asked {
+        about,
+        provides,
+        path,
+        entry,
+    } = &asked[0];
+    let manifest = (extensions.plan().get(ID).unwrap().manifest.clone()).unwrap();
+    assert_eq!(about, &manifest.about());
+    assert_eq!(provides, &manifest.extension.provides);
+    assert_eq!(provides.nodes, ["example.invert"]);
+    assert_eq!(
+        path,
+        &root.join(ID).join("1.2.3").join("lib").join("invert.dll")
+    );
+    assert!(!path.to_string_lossy().contains('/'), "{}", path.display());
+    assert!(path.is_file());
+    assert_eq!(entry, &None);
+    assert!(extensions.pending().unwrap().is_empty());
+}
+
+#[test]
+fn a_python_package_is_loaded_through_its_module() {
+    let scratch = Scratch::new();
+    let root = installed(&scratch, [python_package(ID)]);
+    let fake = Fake::new(nothing);
+    let mut registrar = Registrar::new();
+    let extensions = start(&root, &mut registrar, &fake);
+    assert_eq!(
+        outcome(extensions.plan()),
+        Some(("1.2.3".into(), Outcome::Load))
+    );
+    let asked = fake.asked();
+    assert_eq!(asked.len(), 1);
+    assert_eq!(asked[0].path, root.join(ID).join("1.2.3"));
+    assert_eq!(asked[0].entry.as_deref(), Some("invert"));
+    assert_eq!(asked[0].provides.nodes, ["example.invert"]);
+    assert_eq!(registrar.extensions()[0].id, ID);
+}
+
+#[test]
+fn packages_load_in_the_order_of_their_ids_and_one_that_fails_stops_no_other() {
+    let scratch = Scratch::new();
+    let blur = "org.example.blur";
+    let root = installed(
+        &scratch,
+        [
+            package("1.2.3", "# Invert\n"),
+            python_package(blur),
+            python_package("org.example.zoom"),
+        ],
+    );
+    let fake = Fake::new(|about| {
+        if about.id == ID {
+            panic!("the loader of {} broke", about.id);
+        }
+        nothing(about)
+    });
+    let mut registrar = Registrar::new();
+    let extensions = start(&root, &mut registrar, &fake);
+    let ids: Vec<_> = fake.asked().into_iter().map(|a| a.about.id).collect();
+    assert_eq!(ids, [blur, ID, "org.example.zoom"]);
+    match &extensions.plan().get(ID).unwrap().outcome {
+        Outcome::Failed(why) => assert_eq!(
+            why,
+            "its loader panicked: the loader of org.example.invert broke"
+        ),
+        other => panic!("{other:?}"),
+    }
+    let loaded: Vec<_> = registrar
+        .extensions()
+        .iter()
+        .map(|a| a.id.as_str())
+        .collect();
+    assert_eq!(loaded, [blur, "org.example.zoom"]);
+    assert_eq!(extensions.loaded(), 2);
+    assert_eq!(extensions.installed(), 3);
+}
+
+#[test]
+fn what_its_loader_refuses_is_refused_and_what_else_goes_wrong_fails() {
+    let scratch = Scratch::new();
+    let root = installed(&scratch, [package("1.2.3", "# Invert\n")]);
+    let outcome_of = |make: fn(About) -> Result<Box<dyn Extension>>| {
+        let mut registrar = Registrar::new();
+        let extensions = start(&root, &mut registrar, &Fake::new(make));
+        assert!(registrar.extensions().is_empty());
+        assert_eq!(extensions.loaded(), 0);
+        // What failed to load would fail the same way at the next start: nothing waits.
+        assert!(extensions.pending().unwrap().is_empty());
+        assert_eq!(
+            outcome(&extensions.next().unwrap()),
+            Some(("1.2.3".into(), Outcome::Load))
+        );
+        extensions.plan().get(ID).unwrap().outcome.clone()
+    };
+    assert_eq!(
+        outcome_of(|_| Err(Error::invalid_argument("its library isn't ABI 1"))),
+        Outcome::Refused {
+            by: None,
+            why: "its library isn't ABI 1".into()
+        }
+    );
+    assert_eq!(
+        outcome_of(|_| Err(Error::internal("the DLL can't be read").context("loading"))),
+        Outcome::Failed("loading: the DLL can't be read".into())
+    );
+    assert_eq!(
+        outcome_of(|_| Err(Error::timeout("its worker didn't start"))),
+        Outcome::Failed("its worker didn't start".into())
+    );
+    // A loader that refuses with a package's refusal names its guard.
+    assert_eq!(
+        outcome_of(|_| Err(crate::Refusal::new(Guard::Platform, "an Arm64EC DLL").into())),
+        Outcome::Refused {
+            by: Some(Guard::Platform),
+            why: "the package is refused by its platform guard: an Arm64EC DLL".into()
+        }
+    );
+    match outcome_of(|_| std::panic::panic_any(7_u32)) {
+        Outcome::Failed(why) => assert_eq!(why, "its loader panicked: something other than text"),
+        other => panic!("{other:?}"),
+    }
+}
+
+#[test]
+fn what_the_registrar_refuses_is_refused_and_a_failed_register_fails() {
+    let scratch = Scratch::new();
+    let root = installed(&scratch, [package("1.2.3", "# Invert\n")]);
+    // An extension of the same ID, built into the server.
+    let mut registrar = Registrar::new();
+    let builtin = About::new(ID, "Invert, built in", Version::new(9, 0, 0));
+    registrar
+        .install(&extension::from_fn(builtin, |_| Ok(())))
+        .unwrap();
+    let extensions = start(&root, &mut registrar, &Fake::new(nothing));
+    match &extensions.plan().get(ID).unwrap().outcome {
+        Outcome::Refused { by: None, why } => {
+            assert!(
+                why.contains("is installed already, at version 9.0.0"),
+                "{why}"
+            )
+        }
+        other => panic!("{other:?}"),
+    }
+    assert_eq!(registrar.extensions().len(), 1);
+    // Its register fails: as its error's kind says.
+    let fails = |about| -> Result<Box<dyn Extension>> {
+        Ok(Box::new(extension::from_fn(about, |_| {
+            Err(Error::internal("its settings' migrations have a gap"))
+        })))
+    };
+    let mut registrar = Registrar::new();
+    let extensions = start(&root, &mut registrar, &Fake::new(fails));
+    match &extensions.plan().get(ID).unwrap().outcome {
+        Outcome::Failed(why) => assert!(why.contains("migrations have a gap"), "{why}"),
+        other => panic!("{other:?}"),
+    }
+    assert!(registrar.extensions().is_empty());
+}
+
+#[test]
+fn code_that_says_it_is_another_extension_is_refused() {
+    let scratch = Scratch::new();
+    let root = installed(&scratch, [package("1.2.3", "# Invert\n")]);
+    for (id, version) in [("org.example.other", "1.2.3"), (ID, "1.2.4")] {
+        let fake = Fake::new(move |about| {
+            let claimed = About::new(id, "Other", Version::parse(version).unwrap())
+                .needs(about.extension_api);
+            nothing(claimed)
+        });
+        let mut registrar = Registrar::new();
+        let extensions = start(&root, &mut registrar, &fake);
+        match &extensions.plan().get(ID).unwrap().outcome {
+            Outcome::Refused { by: None, why } => assert_eq!(
+                why,
+                &format!(
+                    "its code says it is `{id}` {version}, and its manifest \
+                     `org.example.invert` 1.2.3"
+                )
+            ),
+            other => panic!("{other:?}"),
+        }
+        assert!(registrar.extensions().is_empty());
+    }
+}
+
+#[test]
+fn a_package_disabled_removed_or_failed_is_never_loaded() {
+    let scratch = Scratch::new();
+    let blur = "org.example.blur";
+    let zoom = "org.example.zoom";
+    let root = installed(
+        &scratch,
+        [
+            package("1.2.3", "# Invert\n"),
+            python_package(blur),
+            python_package(zoom),
+        ],
+    );
+    let extensions = Extensions::open(&root).unwrap();
+    extensions.disable(ID).unwrap();
+    extensions.remove(blur).unwrap();
+    drop(extensions);
+    std::fs::remove_file(root.join(zoom).join("1.2.3").join("pyproject.toml")).unwrap();
+    let fake = Fake::new(nothing);
+    let mut registrar = Registrar::new();
+    let extensions = start(&root, &mut registrar, &fake);
+    assert!(fake.asked().is_empty());
+    assert!(registrar.extensions().is_empty());
+    let outcomes: Vec<_> = (extensions.plan().extensions.iter())
+        .map(|p| (p.id.as_str(), p.outcome.words()))
+        .collect();
+    assert_eq!(outcomes[0], (blur, "removed".to_owned()));
+    assert_eq!(outcomes[1], (ID, "disabled".to_owned()));
+    assert_eq!(outcomes[2].0, zoom);
+    assert!(
+        outcomes[2].1.starts_with("fails: its files are missing"),
+        "{}",
+        outcomes[2].1
+    );
+    assert_eq!(names(&root), [".incoming", ID, zoom]);
+}
+
+/// The kickoff's Python, its environments in `folder`.
+fn python(folder: &Path) -> Python {
+    let clock: Arc<dyn Clock> = Arc::new(ManualClock::default());
+    Python::new(&tetera_ext_python::Settings::default(), folder, clock)
+}
+
+#[test]
+fn on_an_empty_data_root_nothing_is_installed_and_nothing_registered() {
+    let scratch = Scratch::new();
+    let folder = root(&scratch);
+    let mut registrar = Registrar::new();
+    let python = python(&scratch.0.join("python"));
+    let extensions = load(&Settings::default(), &folder, &python, &mut registrar).unwrap();
+    assert_eq!(extensions.installed(), 0);
+    assert!(registrar.extensions().is_empty());
+    assert_eq!(names(&folder), [".incoming"]);
+}
+
+/// The real loaders, `tetera-ext-abi`'s and `tetera-ext-python`'s: what comes of a library
+/// that is no DLL Windows loads, whichever of them is there, the kickoff's stub or P2.10's.
+#[test]
+fn a_library_its_loader_cant_load_never_stops_the_server() {
+    let scratch = Scratch::new();
+    let root = installed(&scratch, [package("1.2.3", "# Invert\n")]);
+    let mut registrar = Registrar::new();
+    let python = python(&scratch.0.join("python"));
+    let extensions = load(&Settings::default(), &root, &python, &mut registrar).unwrap();
+    let planned = extensions.plan().get(ID).unwrap();
+    assert!(
+        matches!(
+            planned.outcome,
+            Outcome::Refused { .. } | Outcome::Failed(_)
+        ),
+        "{:?}",
+        planned.outcome
+    );
+    assert!(registrar.extensions().is_empty());
+    assert_eq!(extensions.installed(), 1);
+    assert_eq!(extensions.loaded(), 0);
+}
