@@ -284,7 +284,7 @@ A contract crate (L1) changes only in a phase of its own, run while no phase tha
 |---|---|---|---|---|
 | **M0** Foundations and contracts | The workspace and gates; every interface frozen; the SDKs and stand-ins measured | 15 | 6 | 0: the doctor, the gates, the measurements, the frozen APIs, the app's components. Without the camera, which isn't attached yet: its measurements join once it is (P0.04) |
 | **M1** The virtual microscope | OpenFlexure's View, Control, Gallery, Settings, Logging and About on the simulator, through the extension API | 31 | 12 | A: live view, jogging, capture, the Gallery. On the simulator |
-| **M2** Real devices, extensions and the service | The four drivers; Rust and Python extensions; the Windows service | 21 | 8 | B: Basler's and Allied Vision's simulated cameras live; the stage jogged on grblHAL's simulator; a Python node in the live view; the service at boot. The MIChrome 20 joins once it is attached (P2.01, P2.02) |
+| **M2** Real devices, extensions and the service | The four drivers; Rust and Python extensions, and devices from libraries; the Windows service and the lab's network | 29 | 10 | B: Basler's and Allied Vision's simulated cameras live; the stage jogged on grblHAL's simulator; packages installed, with a library's camera live and a Python node in the live view; the lab's network with a token; the service at boot. The MIChrome 20 joins once it is attached (P2.01, P2.02) |
 | **M3** Calibration and focus | Camera–stage mapping, autofocus, camera and stage calibration, the wizard, darks and flats, the ISP | 12 | 5 | C: calibrated from the wizard; double-click to move; autofocus. On the simulator, and the camera's own calibration on the camera; everything again once the stage is connected |
 | **M4** Slide scanning, stitching and sequences | OpenFlexure's Slide Scan and Sequence tabs; stitching to deep zoom | 11 | 3 | D: a histo scan stitched and viewed in deep zoom; a timelapse. On the simulator, and on the instrument once the stage is connected |
 | **M5** Analysis and the Workspace | The goal's extension nodes and workflows; the Workspace | 11 | 8 | E: a z-stack to depth and 3D; nuclei counted; a report. With the camera |
@@ -375,29 +375,39 @@ graph LR
 
 Three independent lanes: devices, extensions and the service. P2.20 waits for the stage, and P2.01 and P2.02 for the camera, after P0.04; none of them holds up Checkpoint B.
 
+The kickoff measured the phases against what M1's landed at ([m2.md's sizes](phases/m2.md#sizes)). It split three of them, P2.10, P2.11 and P2.12, as each would have passed 7,500 lines. It added five, for what M2 delivers that no phase held: the lab's network and the app on it, the extension API frozen at 1.0, a node in the live view, and third-party devices from libraries, which §4.2's registries have from M2. **The critical path** is the extensions' lane: P2.08, P2.10 and P2.11; then P2.10b and P2.11b; P2.12 and P2.12b; P2.13, P2.23 and P2.19.
+
 | ID | Phase | Owns | Needs | Size | Wave | Where |
 |---|---|---|---|---|---|---|
-| P2.00 | Kickoff: M2's specs, skeletons and entry points | `docs/phases/m2.md`, skeletons, stubs, `owners.toml` | M1 | M | 0 | L |
+| P2.00 | Kickoff: M2's specs, skeletons and entry points | `docs/phases/m2.md`, skeletons, stubs, `owners.toml`, the server's assembly | M1 | M | 0 | L |
 | P2.01 | Tucsen I: the SDK, sessions, opening and capabilities | `tetera-tucsen` | P2.00, P0.04 | L | When the camera is attached | H |
 | P2.02 | Tucsen II: streaming, unplugging, the stall watchdog | `tetera-tucsen` | P2.01 | L | After P2.01 | H |
-| P2.03 | The GenICam camera core | `tetera-genicam` | P2.00 | M | 1 | L |
-| P2.04 | Basler cameras through pylon, on its emulator | `tetera-pylon` | P2.03 | M | 2 | L |
-| P2.05 | Allied Vision cameras through Vimba X, on its simulator | `tetera-vimba` | P2.03 | M | 2 | L |
-| P2.06 | grblHAL I: serial and TCP links, the protocol, status reports | `tetera-grbl` | P2.00 | M | 1 | L |
-| P2.07 | grblHAL II: moves, jogs, homing, halts, alarms, reconnecting, on grblHAL's simulator | `tetera-grbl` | P2.06 | L | 2 | L |
-| P2.08 | Shared memory on Windows | `tetera-shm` | P2.00 | S | 1 | L |
+| P2.03 | The GenICam camera core | `tetera-genicam` | P2.00 | L | 1 | L |
+| P2.04 | Basler cameras through pylon, on its emulator | `tetera-pylon` | P2.03 | L | 2 | L |
+| P2.05 | Allied Vision cameras through Vimba X, on its simulator | `tetera-vimba` | P2.03 | L | 2 | L |
+| P2.06 | grblHAL I: serial and TCP links, the protocol, status reports | `tetera-grbl` | P2.00 | L | 1 | L |
+| P2.07 | grblHAL II: moves, jogs, homing, halts, alarms, reconnecting, on grblHAL's simulator | `tetera-grbl` | P2.06, and P0.06's run on the simulator | L | 2 | L |
+| P2.08 | Shared memory on Windows, and the workers' job object | `tetera-shm` | P2.00 | M | 1 | L |
 | P2.09 | Packages and installing them | `tetera-ext-host` | P2.00 | L | 1 | L |
-| P2.10 | The Rust ABI and SDK: nodes from DLLs | `tetera-ext-abi`, `tetera-ext-sdk` | P2.00 | L | 1 | L |
-| P2.11 | The Python worker | `tetera-ext-python`, `python/tetera_ext` | P2.08 | L | 2 | L |
-| P2.12 | Workflows and panels across the boundary | `tetera-ext-abi`, `tetera-ext-sdk`, `python/tetera_ext` | P2.10, P2.11 | M | 3 | L |
-| P2.13 | The developer kit and the guide | `tetera-kit`, `docs/extensions/`, `extensions/samples/` | P2.09, P2.12 | M | 4 | L |
-| P2.14 | The extensions Thing | `tetera-api-ext` | P2.09 | S | 2 | L |
+| P2.10 | The Rust ABI and SDK: libraries loaded, and their nodes | `tetera-ext-abi`, `tetera-ext-sdk` | P2.00 | L | 1 | L |
+| P2.10b | Frames and images across the ABI | `tetera-ext-abi`, `tetera-ext-sdk` | P2.10 | L | 2 | L |
+| P2.11 | The Python package: the worker's half and the authors' API | `python/tetera_ext` | P2.00, and the owner's answer on Python | L | 1 | L |
+| P2.11b | The Python worker: processes, environments and nodes | `tetera-ext-python` | P2.08, P2.11 | L | 2 | L |
+| P2.12 | Workflows, panels and card types from libraries | `tetera-ext-abi`, `tetera-ext-sdk` | P2.10b | L | 3 | L |
+| P2.12b | Workflows and panels from Python | `tetera-ext-python`, `python/tetera_ext` | P2.11b | M | 3 | L |
+| P2.13 | The developer kit and the guide | `tetera-kit`, `docs/extensions/`, `extensions/samples/` | P2.09, P2.12, P2.12b | L | 4 | L |
+| P2.14 | The extensions Thing | `tetera-api-ext` | P2.09 | M | 2 | L |
 | P2.15 | The Windows service | `tetera-server/src/service`, `packaging/` | P2.00 | M | 1 | L |
-| P2.16 | Power and device health on Windows | `tetera-api-system` | P2.00 | M | 1 | L |
-| P2.17 | The app: extensions, and a package uploaded | `web/src/features/extensions` | P2.14 | M | 3 | L |
-| P2.18 | The app: Power, and device health | `web/src/features/{power,status}` | P2.16 | M | 2 | L |
-| P2.19 | Checkpoint B | `configs/`, device listing, the indexes, the demo | P2.03–P2.18 | M | 5 | L |
+| P2.16 | Power and the host's health on Windows | `tetera-api-system` | P2.00 | L | 1 | L |
+| P2.17 | The app: extensions, a package uploaded, and the live view's node | `web/src/features/extensions` | P2.14, P2.22, P2.24 | L | 3 | L |
+| P2.18 | The app: Power, and the host's health | `web/src/features/{power,status}` | P2.16 | L | 2 | L |
+| P2.19 | Checkpoint B | `configs/`, `web/e2e/checkpoint-b/`, the indexes, the demo | Every M2 phase but those that wait | M | 6 | L |
 | P2.20 | grblHAL on the real stage: a session recorded, the contract suite, the moves checked | `tetera-grbl` (fixes), `docs/hardware/grblhal.md` | P2.07, and the stage connected (Q2) | S | When the stage is connected | H |
+| P2.21 | The lab's network: where the server listens, and a token | `tetera-server/src/network` | P2.00 | M | 1 | L |
+| P2.22 | The app on the lab's network: the token, and the client's headers | `web/src/api`, `web/src/features/sign-in` | P2.21 | M | 2 | L |
+| P2.23 | The extension API at 1.0 | `tetera-ext-api`, and every caller its changes reach | Every M2 phase but P2.19 and those that wait | M | 5 | L |
+| P2.24 | A node in the live view | `tetera-api-media` | P2.00 | M | 1 | L |
+| P2.25 | Devices from libraries: a camera, a stage and a light across the ABI | `tetera-ext-abi`, `tetera-ext-sdk` | P2.12 | L | 4 | L |
 
 ### M3: Calibration and focus
 

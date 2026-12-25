@@ -30,3 +30,7 @@ node_modules/
 /.claude/worktrees/
 # Claude Code's settings for this machine alone.
 .claude/settings.local.json
+# The Python extensions' environments and caches, which uv and pytest make (P2.11).
+.venv/
+__pycache__/
+.pytest_cache/
