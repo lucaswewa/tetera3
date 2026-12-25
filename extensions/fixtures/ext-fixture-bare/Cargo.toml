@@ -1,0 +1,16 @@
+[package]
+name = "ext-fixture-bare"
+description = "A fixture for the loader's tests: a library without `tetera_extension`."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+license.workspace = true
+publish.workspace = true
+
+# Built as a DLL, which the gates build before the tests that load it (P2.10).
+[lib]
+crate-type = ["cdylib"]
+
+[lints]
+workspace = true

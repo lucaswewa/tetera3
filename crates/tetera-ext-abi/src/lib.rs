@@ -1,60 +1,140 @@
 //! The Rust ABI, L2 (P2.10, ADR-0029): an extension's library loaded, and the C boundary
-//! both sides of it share. One symbol, `tetera_extension`, gives a table of a version both
-//! sides check; the host owns every buffer; a panic is caught at the boundary; a library is
-//! never unloaded. All the unsafe code on either side of the boundary is in this crate, so
-//! that an extension's crate, through `tetera-ext-sdk`, has none of its own.
+//! both sides of it share. All the unsafe code on either side of the boundary is in this
+//! crate, so that an extension's crate, through `tetera-ext-sdk`, has none of its own.
 //!
-//! A skeleton until P2.10 (docs/phases/m2.md): [`load`] refuses every library, so that
-//! `tetera-ext-host` (P2.09) can call it in the same wave.
+//! - [`abi`]: ABI 1, the tables, values and statuses both sides agree on. One symbol,
+//!   `tetera_extension`, gives a table of a version both sides check; the host owns every
+//!   buffer; a panic is caught at the boundary and said as an error.
+//! - [`json`]: what crosses as JSON, an extension's description and a failure.
+//! - **The host's side:** [`load`] loads a library and checks it, as a [`Library`], an
+//!   [`Extension`](tetera_ext_api::Extension) the registrar installs. Its nodes are proxies
+//!   in the host's registry, beside the stock nodes, their steps run across the boundary on
+//!   values that are data alone, numbers and tables. **A library is never unloaded.**
+//! - **The library's side:** [`export!`], which an extension's crate uses through
+//!   `tetera_ext_sdk::export!`. It makes the library's one symbol from the extension's
+//!   `register`, as the server installs one built into it, so that the same code is an
+//!   extension in the server or in a DLL.
+//!
+//! An extension's library, as `tetera-ext-sdk`'s documentation has it whole:
+//!
+//! ```ignore
+//! use tetera_ext_api::prelude::*;
+//!
+//! pub fn register(r: &mut Registrar) -> Result<()> {
+//!     // r.node(...), as the server's extensions register theirs.
+//!     Ok(())
+//! }
+//!
+//! tetera_ext_sdk::export!(
+//!     About::new("org.example.numbers", "Numbers", Version::new(0, 1, 0)),
+//!     register
+//! );
+//! ```
+//!
+//! On the host's side, as `tetera-ext-host` loads a package's library:
+//!
+//! ```no_run
+//! use tetera_ext_api::prelude::*;
+//!
+//! # fn main() -> Result<()> {
+//! let about = About::new("org.example.numbers", "Numbers", Version::new(0, 1, 0));
+//! let library = tetera_ext_abi::load(about, "lib/ext_numbers.dll".as_ref())?;
+//! library.check(&Default::default())?; // the manifest's `provides`
+//! let mut registrar = Registrar::new();
+//! registrar.install(&library)?;
+//! # Ok(())
+//! # }
+//! ```
 
-use std::path::Path;
-use tetera_ext_api::core::{Error, Result};
-use tetera_ext_api::{About, Extension, Registrar};
+pub mod abi;
+#[doc(hidden)]
+pub mod glue;
+mod host;
+pub mod json;
+mod library;
+mod nodes;
+mod values;
 
-/// An extension's library, loaded and checked: an extension the registrar installs, which
-/// registers what the library provides.
-#[derive(Debug)]
-pub struct Library {
-    /// Who it is, as its package's manifest says.
-    about: About,
+pub use host::MAX_OUTPUTS;
+pub use library::{Library, load};
+
+/// The extension API, for what [`export!`] expands into.
+#[doc(hidden)]
+pub use tetera_ext_api as __api;
+
+/// Exports an extension as the library's one symbol, `tetera_extension`, and its table. Use
+/// it once, in a crate built as a `cdylib`; the crate needs no unsafe code of its own.
+///
+/// - `export!(about, register)`: the extension `about`, an expression making its
+///   [`About`](tetera_ext_api::About), which registers with `register`, a
+///   `fn(&mut Registrar) -> Result<()>`, as the server installs one built into it with
+///   [`extension::from_fn`](tetera_ext_api::extension::from_fn). Its ID and version must be
+///   its package's manifest's.
+/// - `export!(extension)`: `extension`, an expression making an
+///   [`Extension`](tetera_ext_api::Extension) of one's own.
+///
+/// The extension is made the first time the server asks for the table, and kept as long as
+/// the library: so it is shared between threads.
+#[macro_export]
+macro_rules! export {
+    ($about:expr, $register:expr $(,)?) => {
+        $crate::export!($crate::__api::extension::from_fn($about, $register));
+    };
+    ($extension:expr $(,)?) => {
+        /// The library's one symbol: its table of ABI 1 (ADR-0029).
+        #[unsafe(no_mangle)]
+        pub extern "C" fn tetera_extension() -> *const $crate::abi::ExtensionTable {
+            $crate::__table!(|| -> ::std::boxed::Box<dyn $crate::__api::Extension> {
+                ::std::boxed::Box::new($extension)
+            })
+        }
+    };
 }
 
-impl Extension for Library {
-    fn about(&self) -> About {
-        self.about.clone()
-    }
-
-    fn register(&self, _r: &mut Registrar) -> Result<()> {
-        Ok(())
-    }
+/// Exports a table claiming ABI `$abi`, for the host's tests of a library built for another
+/// ABI: nothing of it but its version is read. Not for extensions.
+#[doc(hidden)]
+#[macro_export]
+macro_rules! __export_abi {
+    ($abi:expr) => {
+        /// A table of another ABI, for the host's tests.
+        #[unsafe(no_mangle)]
+        pub extern "C" fn tetera_extension() -> *const $crate::abi::ExtensionTable {
+            $crate::__slot!(Slot);
+            static TABLE: $crate::abi::ExtensionTable = $crate::glue::table_of::<Slot>($abi);
+            &TABLE
+        }
+    };
 }
 
-/// The library at `library`, the code of the extension `about` (its package's manifest),
-/// loaded and checked against the ABI, as an extension the registrar installs.
-/// [`ErrorKind::InvalidArgument`](tetera_ext_api::core::ErrorKind) for every library until
-/// P2.10, naming the extension and the library.
-pub fn load(about: About, library: &Path) -> Result<Library> {
-    Err(Error::invalid_argument(format!(
-        "{}'s library {} isn't loaded: Rust extensions are loaded from P2.10",
-        about.id,
-        library.display()
-    )))
+/// The table of ABI 1 of the extension that `$make`, a `fn() -> Box<dyn Extension>`, makes,
+/// in a slot of its own: what [`export!`] gives, and what the tests make in the process. Not
+/// for extensions.
+#[doc(hidden)]
+#[macro_export]
+macro_rules! __table {
+    ($make:expr) => {{
+        $crate::__slot!(Slot);
+        static TABLE: $crate::abi::ExtensionTable =
+            $crate::glue::table_of::<Slot>($crate::abi::ABI);
+        $crate::glue::entry(&TABLE, <Slot as $crate::glue::Slot>::state(), $make)
+    }};
+}
+
+/// A slot named `$slot`, a type whose state is its own static. Not for extensions.
+#[doc(hidden)]
+#[macro_export]
+macro_rules! __slot {
+    ($slot:ident) => {
+        struct $slot;
+        impl $crate::glue::Slot for $slot {
+            fn state() -> &'static $crate::glue::State {
+                static STATE: $crate::glue::State = $crate::glue::State::new();
+                &STATE
+            }
+        }
+    };
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use tetera_ext_api::semver::Version;
-
-    #[test]
-    fn until_p2_10_every_library_is_refused_naming_it() {
-        let about = About::new("org.example.invert", "Invert", Version::new(1, 0, 0));
-        let e = load(
-            about,
-            Path::new(r"C:\ProgramData\Tetera\extensions\invert.dll"),
-        )
-        .unwrap_err();
-        assert!(e.message().contains("org.example.invert"), "{e}");
-        assert!(e.message().contains("invert.dll"), "{e}");
-    }
-}
+mod tests;

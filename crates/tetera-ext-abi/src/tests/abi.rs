@@ -1,0 +1,161 @@
+//! ABI 1's layouts, numbers and functions, pinned: a change to any is a change of ABI. Until
+//! the extension API's 1.0 freezes it (P2.23), ABI 1 grows at its tables' ends alone, so a
+//! function added changes a table's size here, and nothing before it.
+
+use crate::abi::{self, Ctx, ExtensionTable, Header, HostTable, Kind, Status, Str, Value};
+use std::ffi::c_void;
+use std::mem::{align_of, offset_of, size_of};
+
+/// A table whose function takes another argument, or the same ones in another order, doesn't
+/// compile here.
+#[test]
+fn abi_1s_functions_are_pinned() {
+    type Host = *const HostTable;
+    let host = |t: &HostTable| {
+        let _: unsafe extern "C" fn(Ctx, Str) -> Status = t.describe;
+        let _: unsafe extern "C" fn(Ctx, usize, *const Value, *mut Value) -> Status = t.output;
+        let _: unsafe extern "C" fn(Ctx, Str) = t.fail;
+        let _: unsafe extern "C" fn(Ctx, u32, Str) = t.log;
+        t.header
+    };
+    let extension = |t: &ExtensionTable| {
+        let _: unsafe extern "C" fn(Host, Ctx) -> Status = t.describe;
+        let _: unsafe extern "C" fn(Host, Ctx, Str, Str, Str, *mut *mut c_void) -> Status =
+            t.prepare;
+        let _: unsafe extern "C" fn(Host, Ctx, *mut c_void, *const Value, usize) -> Status = t.run;
+        let _: unsafe extern "C" fn(Host, Ctx, *mut c_void) = t.release;
+        t.header
+    };
+    let _: fn(&HostTable) -> Header = host;
+    let _: fn(&ExtensionTable) -> Header = extension;
+    let _: fn(abi::Entry) -> unsafe extern "C" fn() -> *const ExtensionTable = |e| e;
+}
+
+#[test]
+fn abi_1s_layouts_and_numbers_are_pinned() {
+    assert_eq!(abi::ABI, 1);
+    assert_eq!(abi::SYMBOL, b"tetera_extension\0");
+    assert_eq!((size_of::<Header>(), align_of::<Header>()), (8, 4));
+    assert_eq!((offset_of!(Header, abi), offset_of!(Header, size)), (0, 4));
+    assert_eq!((size_of::<Status>(), align_of::<Status>()), (4, 4));
+    assert_eq!((size_of::<Kind>(), align_of::<Kind>()), (4, 4));
+    assert_eq!((size_of::<Str>(), align_of::<Str>()), (16, 8));
+    assert_eq!((offset_of!(Str, ptr), offset_of!(Str, len)), (0, 8));
+    // Tetera's layout, whose image fields wait for P2.10b.
+    assert_eq!((size_of::<Value>(), align_of::<Value>()), (72, 8));
+    assert_eq!(
+        [
+            offset_of!(Value, kind),
+            offset_of!(Value, channels),
+            offset_of!(Value, width),
+            offset_of!(Value, height),
+            offset_of!(Value, stride),
+            offset_of!(Value, bayer),
+            offset_of!(Value, bits),
+            offset_of!(Value, data),
+            offset_of!(Value, len),
+            offset_of!(Value, scalar),
+            offset_of!(Value, text),
+        ],
+        [0, 4, 8, 12, 16, 24, 28, 32, 40, 48, 56]
+    );
+    assert_eq!((size_of::<HostTable>(), align_of::<HostTable>()), (40, 8));
+    assert_eq!(
+        [
+            offset_of!(HostTable, header),
+            offset_of!(HostTable, describe),
+            offset_of!(HostTable, output),
+            offset_of!(HostTable, fail),
+            offset_of!(HostTable, log),
+        ],
+        [0, 8, 16, 24, 32]
+    );
+    assert_eq!(
+        (size_of::<ExtensionTable>(), align_of::<ExtensionTable>()),
+        (40, 8)
+    );
+    assert_eq!(
+        [
+            offset_of!(ExtensionTable, header),
+            offset_of!(ExtensionTable, describe),
+            offset_of!(ExtensionTable, prepare),
+            offset_of!(ExtensionTable, run),
+            offset_of!(ExtensionTable, release),
+        ],
+        [0, 8, 16, 24, 32]
+    );
+    assert_eq!((HostTable::SIZE, ExtensionTable::SIZE), (40, 40));
+    // The numbers each side agrees on.
+    assert_eq!(
+        [Status::OK.0, Status::FAILED.0, Status::PANICKED.0],
+        [0, 1, 2]
+    );
+    assert_eq!([Kind::NONE.0, Kind::SCALAR.0, Kind::TABLE.0], [0, 5, 6]);
+    assert_eq!(
+        [
+            abi::level::ERROR,
+            abi::level::WARN,
+            abi::level::INFO,
+            abi::level::DEBUG
+        ],
+        [1, 2, 3, 4]
+    );
+    let none = Value::NONE;
+    assert_eq!(none.kind, Kind::NONE);
+    assert!(none.data.is_null() && none.text.ptr.is_null());
+    assert_eq!(
+        (
+            none.channels,
+            none.width,
+            none.height,
+            none.stride,
+            none.len
+        ),
+        (0, 0, 0, 0, 0)
+    );
+    assert_eq!(
+        (none.bayer, none.bits, none.scalar, none.text.len),
+        (0, 0, 0.0, 0)
+    );
+}
+
+#[test]
+#[allow(unsafe_code)]
+fn text_is_borrowed_and_read_only_if_it_is_utf8() {
+    let text = "Größe";
+    let lent = Str::of(text);
+    assert_eq!(lent.len, text.len());
+    // SAFETY: `text` outlives the read.
+    assert_eq!(unsafe { lent.as_str() }, Some("Größe"));
+    // SAFETY: nothing is read of an empty text.
+    assert_eq!(unsafe { Str::EMPTY.as_str() }, Some(""));
+    let null = Str {
+        ptr: std::ptr::null(),
+        len: 3,
+    };
+    // SAFETY: a null pointer is refused before anything is read.
+    assert_eq!(unsafe { null.as_str() }, None);
+    let latin1 = [b'c', b'a', b'f', 0xe9];
+    let bad = Str {
+        ptr: latin1.as_ptr(),
+        len: latin1.len(),
+    };
+    // SAFETY: `latin1` outlives the read.
+    assert_eq!(unsafe { bad.as_str() }, None);
+}
+
+#[test]
+#[allow(unsafe_code)]
+fn a_tables_header_is_read_field_by_field_its_size_only_in_abi_1() {
+    let abi1 = [1_u32, 40];
+    let abi2 = [2_u32];
+    // SAFETY: each array is aligned for a `u32` and holds what its version says it has.
+    let (one, two) = unsafe {
+        (
+            abi::read_header(abi1.as_ptr().cast()),
+            abi::read_header(abi2.as_ptr().cast()),
+        )
+    };
+    assert_eq!(one, (1, Some(40)));
+    assert_eq!(two, (2, None), "nothing past another ABI's version is read");
+}
