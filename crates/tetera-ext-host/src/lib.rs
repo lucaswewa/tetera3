@@ -6,11 +6,29 @@
 //! `tetera-ext-python`. One that is refused or fails is kept with why, and the server starts
 //! all the same.
 //!
-//! The package's `manifest.toml` holds `tetera-ext-api`'s `Manifest` in its `[extension]`
-//! table, unchanged, and the host's own tables for its code beside it: `[rust]` or
-//! `[python]`.
-//!
-//! A skeleton until P2.09 (docs/phases/m2.md): [`load`] finds nothing installed.
+//! - [`package`]: a `.tetx` read and checked, every guard Windows' as well as the ZIP's, so
+//!   that a hostile one is refused before a byte of it is written anywhere; its SHA-256.
+//! - [`manifest`]: `manifest.toml`, its `[extension]` table `tetera-ext-api`'s `Manifest`,
+//!   unchanged, and the host's own tables for its code beside it: `[rust]` or `[python]`.
+//! - [`installed`]: the packages installed, each change done at the next start, the load
+//!   plan each start makes, and what came of each package it loaded.
+//! - [`refusal`]: why a package is refused, and by which guard.
+//! - [`writer`]: a `.tetx` written, for the tests, the kit and the app's seeding binary.
+
+pub mod installed;
+mod loading;
+pub mod manifest;
+mod names;
+pub mod package;
+mod platform;
+pub mod refusal;
+pub mod writer;
+
+pub use installed::{Extensions, Install, Outcome, Pending, Plan, Planned, Side, State};
+pub use manifest::{Code, Kind, Manifest};
+pub use package::{Entry, Limits, Package};
+pub use refusal::{Guard, Refusal};
+pub use writer::Writer;
 
 use serde::Deserialize;
 use std::path::Path;
@@ -19,61 +37,30 @@ use tetera_ext_api::Registrar;
 use tetera_ext_api::core::Result;
 use tetera_ext_python::Python;
 
-/// The server's configuration's `[extensions]` table: empty until P2.09.
+/// The server's configuration's `[extensions]` table: empty, as nothing about packages is
+/// the operator's to choose yet.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Settings {}
 
-/// What came of the packages installed, at this start: what the `extensions` Thing serves
-/// (P2.14). The server keeps it among the host's services.
-#[derive(Debug, Default)]
-pub struct Extensions {}
-
-impl Extensions {
-    /// How many packages are installed: none until P2.09.
-    pub fn installed(&self) -> usize {
-        0
-    }
-}
-
 /// Loads the packages installed in `folder`, the data root's `extensions`, as `settings`
 /// say, into `registrar`, after the extensions built into the server and before the
 /// pipeline's engine takes the nodes: a Rust library through `tetera_ext_abi::load`, a
-/// Python module through `python`. What came of each, refused, failed or loaded, is what
-/// it returns; a package that can't be loaded never stops the server.
+/// Python module through `python`. First the start's changes are done ([`Extensions::open`]):
+/// the removals asked, what a failure left cleared, and each manifest read again. What came
+/// of each package, loaded, refused or failed, is what it returns; a package that can't be
+/// loaded never stops the server. An error only if `folder` can't be made or read.
 pub fn load(
-    _settings: &Settings,
-    _folder: &Path,
-    _python: &Python,
-    _registrar: &mut Registrar,
+    settings: &Settings,
+    folder: &Path,
+    python: &Python,
+    registrar: &mut Registrar,
 ) -> Result<Arc<Extensions>> {
-    Ok(Arc::new(Extensions::default()))
+    let Settings {} = settings;
+    let mut extensions = Extensions::open(folder)?;
+    extensions.load_with(registrar, &loading::Loaders { python });
+    Ok(Arc::new(extensions))
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use tetera_ext_api::core::{Clock, ManualClock};
-
-    #[test]
-    fn its_table_is_empty_and_refuses_what_it_doesnt_know() {
-        let settings: Settings = toml::from_str("").unwrap();
-        assert_eq!(settings, Settings::default());
-        assert!(toml::from_str::<Settings>("folder = 'x'\n").is_err());
-    }
-
-    #[test]
-    fn until_p2_09_nothing_is_installed_and_nothing_is_registered() {
-        let clock: Arc<dyn Clock> = Arc::new(ManualClock::default());
-        let python = Python::new(
-            &tetera_ext_python::Settings::default(),
-            Path::new("py"),
-            clock,
-        );
-        let mut registrar = Registrar::new();
-        let folder = Path::new(r"D:\data\extensions");
-        let extensions = load(&Settings::default(), folder, &python, &mut registrar).unwrap();
-        assert_eq!(extensions.installed(), 0);
-        assert!(registrar.extensions().is_empty());
-    }
-}
+mod tests;
