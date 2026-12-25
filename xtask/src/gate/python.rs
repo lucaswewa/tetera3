@@ -11,9 +11,11 @@
 //! environment for each fixture of `tetera-ext-python`'s tests from its lock, in
 //! `target\python-fixtures`, fetching what its cache lacks, so that the tests, which make
 //! their own environments with uv offline, find every package in uv's cache and never reach
-//! the network themselves.
+//! the network themselves. Made already, they are checked in a moment. `gate quick` skips the
+//! step when no changed crate's tests make environments from the fixtures.
 
-use super::{Outcome, Step};
+use super::{Outcome, Scope, Step, manifest_of, names, test_scope};
+use crate::git;
 use std::env;
 use std::ffi::OsStr;
 use std::io;
@@ -53,15 +55,56 @@ const SYNC: [&str; 10] = [
     "--no-python-downloads",
 ];
 
+/// The crate whose tests make environments from the fixtures, as do those of the crates that
+/// name it.
+const CRATE: &str = "tetera-ext-python";
+
 /// The step that makes the environments of the Python fixtures in the workspace at `root`,
 /// before the tests, which make their own offline; none where there are no fixtures.
-pub fn environments(root: &Path) -> Vec<Step<'_>> {
+///
+/// Given `since`, the base that `gate quick` counts its changes from, the step is skipped when
+/// no crate changed since then has tests that make environments from the fixtures. `gate pr`,
+/// which tests the whole workspace, gives none.
+pub fn environments(root: &Path, since: Option<String>) -> Vec<Step<'_>> {
     let fixtures = fixtures(root);
     if fixtures.is_empty() {
         return Vec::new();
     }
     let made = root.join("target").join("python-fixtures");
-    vec![Step::new(ENVIRONMENTS, move || make(&fixtures, &made))]
+    vec![Step::new(ENVIRONMENTS, move || {
+        if let Some(base) = &since {
+            let scope = match git::changed_files(root, base) {
+                Ok(files) => test_scope(&files, |dir| root.join(dir).join("Cargo.toml").is_file()),
+                // The tests' step says why, and tests the whole workspace, which needs them.
+                Err(_) => Scope::Workspace,
+            };
+            if let Some(why) = unneeded(&scope, |package| manifest_of(root, package)) {
+                return Outcome::Skipped(why);
+            }
+        }
+        make(&fixtures, &made)
+    })]
+}
+
+/// Why the tests of `scope` need none of the fixtures' environments, if they need none: none
+/// of its crates is `tetera-ext-python`, or names it in its manifest, as `manifest` gives it.
+fn unneeded(scope: &Scope, manifest: impl Fn(&str) -> Option<String>) -> Option<String> {
+    match scope {
+        Scope::Workspace => None,
+        Scope::Nothing => Some("no crate changed".to_string()),
+        Scope::Packages(packages) => {
+            let needs = |package: &String| {
+                package == CRATE || manifest(package).is_some_and(|text| names(&text, CRATE))
+            };
+            if packages.iter().any(needs) {
+                None
+            } else {
+                Some(format!(
+                    "no changed crate's tests need them: none is {CRATE} or names it"
+                ))
+            }
+        }
+    }
 }
 
 /// The fixtures in the workspace at `root`: each folder of `tetera-ext-python`'s fixtures
@@ -109,7 +152,11 @@ fn make(fixtures: &[PathBuf], made: &Path) -> Outcome {
             Err(error) => return Outcome::Failed(format!("couldn't run uv: {error}; {INSTALL}")),
         }
     }
-    Outcome::Passed(String::new())
+    let named: Vec<_> = fixtures
+        .iter()
+        .map(|fixture| fixture.file_name().unwrap_or_default().to_string_lossy())
+        .collect();
+    Outcome::Passed(format!("{} made: {}", fixtures.len(), named.join(", ")))
 }
 
 /// The package's step, in the workspace at `root`; none where there is no package.
@@ -192,12 +239,49 @@ mod tests {
     #[test]
     fn the_fixtures_have_their_step_and_a_workspace_without_them_none() {
         let root = crate::workspace::root();
-        let names: Vec<String> = environments(&root).into_iter().map(|s| s.name).collect();
-        assert_eq!(names, [ENVIRONMENTS]);
+        for since in [None, Some("origin/main".to_string())] {
+            let steps = environments(&root, since.clone());
+            let names: Vec<String> = steps.into_iter().map(|s| s.name).collect();
+            assert_eq!(names, [ENVIRONMENTS]);
+            assert!(environments(Path::new("no-such-folder"), since).is_empty());
+        }
         let fixtures = fixtures(&root);
         let named: Vec<_> = fixtures.iter().map(|f| f.file_name().unwrap()).collect();
         assert_eq!(named, ["nodes"]);
-        assert!(environments(Path::new("no-such-folder")).is_empty());
+    }
+
+    #[test]
+    fn the_environments_are_skipped_when_no_changed_crates_tests_make_theirs_from_them() {
+        let manifest = |package: &str| match package {
+            "tetera-ext-host" => {
+                Some("[dependencies]\ntetera-ext-python.workspace = true\n".into())
+            }
+            "tetera-server" => Some(
+                "[target.'cfg(windows)'.dev-dependencies]\ntetera-ext-python.workspace = true\n"
+                    .into(),
+            ),
+            "tetera-jpeg" => Some("[dependencies]\nserde.workspace = true\n".into()),
+            _ => None,
+        };
+        let packages =
+            |names: &[&str]| Scope::Packages(names.iter().map(|&name| name.to_owned()).collect());
+        // The crate itself, one that names it, even as a target's, or the whole workspace.
+        for needs in [
+            packages(&["tetera-ext-python"]),
+            packages(&["tetera-jpeg", "tetera-ext-host"]),
+            packages(&["tetera-server"]),
+            Scope::Workspace,
+        ] {
+            assert_eq!(unneeded(&needs, manifest), None, "{needs:?}");
+        }
+        assert_eq!(
+            unneeded(&packages(&["tetera-jpeg", "xtask"]), manifest).as_deref(),
+            Some("no changed crate's tests need them: none is tetera-ext-python or names it")
+        );
+        assert_eq!(
+            unneeded(&Scope::Nothing, manifest).as_deref(),
+            Some("no crate changed")
+        );
     }
 
     #[test]
