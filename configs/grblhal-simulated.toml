@@ -4,7 +4,7 @@
 #   cargo run -p tetera-server -- --config configs/grblhal-simulated.toml
 #
 # Where the simulator is, its port or its address, is the device's setting, in the settings
-# store under `device.grbl` (P2.06, P2.07); Settings > Devices shows it. Every key the server
+# store under `device.grbl` (P2.06, P2.07); Settings > Stage shows it. Every key the server
 # reads is in crates/tetera-server/src/config.rs, with its default. Until P2.07 the stage's
 # role is empty, and the status says so.
 
