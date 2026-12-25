@@ -195,12 +195,8 @@ fn camera_frame() -> Value {
     let mut frame = pool.take().unwrap();
     let rows = frame.data_mut().chunks_exact_mut(layout.stride);
     for (y, row) in rows.enumerate() {
-        for (x, site) in row[..layout.row_bytes()]
-            .as_chunks_mut::<2>()
-            .0
-            .iter_mut()
-            .enumerate()
-        {
+        let (sites, _) = row[..layout.row_bytes()].as_chunks_mut::<2>();
+        for (x, site) in sites.iter_mut().enumerate() {
             *site = (((x * 7 + y * 13) % 4_096) as u16).to_le_bytes();
         }
     }
