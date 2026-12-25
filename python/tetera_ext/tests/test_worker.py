@@ -255,6 +255,40 @@ def test_a_mapping_used_again_is_mapped_once_until_the_host_lets_it_go(served, m
     assert mapped[2:] == [sent["mapping"]["name"]]
 
 
+def test_a_mapping_used_again_for_a_longer_frame_is_mapped_again_for_it(served, monkeypatch):
+    # A ring (P2.08) writes later frames into a region's mapping, under its name, and a later
+    # one may be longer than the first, up to the mapping's whole pages.
+    lengths = []
+    real = shm._map
+    ring = None
+
+    def mapping(name, length, writable):
+        if name == ring.name:
+            lengths.append(length)
+        return real(name, length, writable)
+
+    monkeypatch.setattr(shm, "_map", mapping)
+    declare_copy()
+    host = served()
+    ring = host.memory.mapping(4096)
+
+    def sent(frame):
+        raster = raster_of(frame)
+        pitch = frame.shape[1] * 3
+        host.memory.view(ring, raster, 0, pitch)[...] = frame
+        length = pitch * frame.shape[0]
+        mapped = {"name": ring.name, "length": length}
+        return {"kind": "raster", "raster": raster, "mapping": mapped, "offset": 0, "pitch": pitch}
+
+    small = np.arange(2 * 2 * 3, dtype="u1").reshape(2, 2, 3)
+    large = (np.arange(40 * 30 * 3) % 251).astype("u1").reshape(40, 30, 3)
+    for frame in (small, large, small):
+        (out,) = host.value("run", node="a.copy", parameters={}, inputs=[sent(frame)])["outputs"]
+        assert np.array_equal(host.memory.samples(out), frame)
+    # Mapped again for the longer frame, and that serves the shorter one after it.
+    assert lengths == [small.nbytes, large.nbytes]
+
+
 # The rest start workers, as the host does.
 
 INVERT = """
