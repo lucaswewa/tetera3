@@ -37,9 +37,11 @@ describe('hiding the page', () => {
     expect(hidden(at('top')), 'beside a live region').toBe('true')
     expect(hidden(at('main')), 'beside a live region').toBe('true')
     expect(hidden(at('shown')), 'said shown').toBe('true')
-    for (const id of ['app', 'said', 'script', 'kept', 'inside']) expect(hidden(at(id)), id).toBeNull()
+    for (const id of ['app', 'said', 'script', 'kept', 'inside'])
+      expect(hidden(at(id)), id).toBeNull()
     reveal()
-    for (const id of ['top', 'main', 'shown']) expect(at(id).hasAttribute('aria-hidden'), id).toBe(false)
+    for (const id of ['top', 'main', 'shown'])
+      expect(at(id).hasAttribute('aria-hidden'), id).toBe(false)
     expect(hidden(at('already')), 'hidden before').toBe('true')
     reveal()
     expect(hidden(at('already')), 'hidden before, shown twice').toBe('true')
@@ -71,11 +73,9 @@ describe('what is open over what', () => {
   it('is what opened after, while it is open, and what of that holds the pointer', () => {
     const scope = effectScope()
     const [dialog, tooltip, list] = [ref(true), ref(false), ref(false)]
-    const [overDialog, overTooltip] = scope.run(() => [
-      useLayer(dialog, true),
-      useLayer(tooltip, false),
-      useLayer(list, true),
-    ]) ?? []
+    const [overDialog, overTooltip] =
+      scope.run(() => [useLayer(dialog, true), useLayer(tooltip, false), useLayer(list, true)]) ??
+      []
     expect(overDialog?.covered(), 'alone').toBe(false)
     tooltip.value = true
     expect(overDialog?.covered(), 'a tooltip over it').toBe(true)
