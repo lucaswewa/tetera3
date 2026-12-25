@@ -159,3 +159,30 @@ fn a_tables_header_is_read_field_by_field_its_size_only_in_abi_1() {
     assert_eq!(one, (1, Some(40)));
     assert_eq!(two, (2, None), "nothing past another ABI's version is read");
 }
+
+/// What `export!` expands into, and every macro it uses, is the symbol's attribute,
+/// `#[unsafe(no_mangle)]`, and calls into this crate's own functions. The lints don't look
+/// inside the expansion of another crate's macro, nor see a comment in a macro's body: an
+/// unsafe block there would escape `unsafe_code` and the rule that each has its `// SAFETY:`
+/// comment. So every unsafe block is in this crate's functions, where both apply.
+#[test]
+fn the_macros_expand_to_no_unsafe_code_but_the_symbols_attribute() {
+    let source = include_str!("../lib.rs");
+    let macros = &source[source.find("macro_rules!").expect("the crate's macros")..];
+    let code: Vec<&str> = (macros.lines())
+        .filter(|line| !line.trim_start().starts_with("//"))
+        .collect();
+    let code = code.join("\n");
+    let attribute = "#[unsafe(no_mangle)]";
+    assert_eq!(
+        code.matches("unsafe").count(),
+        code.matches(attribute).count(),
+        "a macro's expansion holds unsafe code beyond `{attribute}`: move it into a function \
+         of this crate, where the lints see it"
+    );
+    assert_eq!(
+        code.matches(attribute).count(),
+        2,
+        "`export!`'s symbol and `__export_abi!`'s"
+    );
+}

@@ -49,12 +49,16 @@
       - it registers nodes alone;
       - each node's descriptor passes the pipeline's check, with ports of scalars and tables, run on the CPU. A node for either backend runs on the CPU; one for a GPU alone is refused.
 
-   **`Library::check(provides)`** compares what it registers with its manifest's `provides`, by ID, exactly. P2.09's host calls it before the registrar installs the library. A refusal names the extension and the library, and says why. **Libraries are never unloaded,** not even one refused.
-9. **The glue:** `tetera_ext_sdk::export!(about, register)`, or `export!(extension)`, expands into the symbol and its table. They come from macros in `tetera-ext-abi`, which the SDK re-exports, so the extension's crate has no unsafe code of its own.
+   A refusal names the extension and the library, and says why. **Libraries are never unloaded,** not even one refused.
+9. **What a library registers is checked against its manifest,** by `Library::check(&provides)`, which P2.09's host calls between `load` and the registrar's `install`. Any other kind of extension that a package's manifest describes is checked the same way, and says so in the same words: P2.11b's Python modules too.
+   - **What it compares:** for each of the manifest's lists, in its order (`devices`, `nodes`, `workflows`, `panels`, `card_types`), the set of IDs the extension registers of that kind with the set the list names. Two sets are equal whatever their order, a node registered at two versions is one ID, and an ID the list names twice is one. Every set must be equal: a thing registered that the manifest doesn't name, and a thing the manifest names that isn't registered, are each refused. A library registers nodes alone, so its other sets are empty.
+   - **How it says what differs:** one `InvalidArgument` for all of it, ``extension `<id>`'s library `<path>` doesn't register what its manifest provides: `` followed by a clause for each kind that differs, in the lists' order, joined by `; `: ``it registers <kind> <registered>, and its manifest provides <provided>``. `<kind>` is `devices`, `nodes`, `workflows`, `panels` or `card types`; each list is its IDs, each once, sorted and quoted, as `["numbers.add", "numbers.sum"]`, or `[]`. P2.11b's names its module where this names the library.
+10. **The glue:** `tetera_ext_sdk::export!(about, register)`, or `export!(extension)`, expands into the symbol and its table. They come from macros in `tetera-ext-abi`, which the SDK re-exports, so the extension's crate has no unsafe code of its own.
+   - **What the macros expand into** is the symbol's attribute, `#[unsafe(no_mangle)]`, a static table, and calls into `tetera-ext-abi`'s own functions: never an unsafe block. The lints don't look inside the expansion of another crate's macro, and no lint sees a comment in a macro's body, so an unsafe block there would escape `unsafe_code` and the rule that each has its `// SAFETY:` comment. Every unsafe block is in `tetera-ext-abi`'s functions, where both apply. A test reads the macros' source, and fails on any `unsafe` but the attribute.
    - The extension is made once, the first time the host asks.
    - It is installed in a registrar of the library's own the first time it describes itself, so its `register` runs as it does in the server.
    - The registrar's nodes prepare the steps, for the library's life.
-10. **Its nodes are proxies** in the host's registry, `tetera_node_api::Node`, beside the stock nodes. Their descriptors and parameters' schemas are the library's. The pipeline checks their outputs' number and types as it checks any node's.
+11. **Its nodes are proxies** in the host's registry, `tetera_node_api::Node`, beside the stock nodes. Their descriptors and parameters' schemas are the library's. The pipeline checks their outputs' number and types as it checks any node's.
 
 ## Consequences
 
@@ -69,7 +73,7 @@
   - a library loaded once stays loaded until the server restarts;
   - extension authors must keep `panic = "unwind"`, Rust's default.
 - **To watch:**
-  - **The lint:** `export!` building under `forbid(unsafe_code)` rests on rustc's leaving the expansion of another crate's macro alone. The SDK's test builds `export!` under the workspace's lints, so a change shows at once.
+  - **The lint:** `export!` building under `forbid(unsafe_code)` rests on rustc's leaving the expansion of another crate's macro alone. The SDK's test builds `export!` under the workspace's lints, so a change shows at once. The same blindness is why rule 10 keeps every unsafe block out of the macros: a phase that adds to them (P2.10b, P2.12, P2.25) adds functions to `tetera-ext-abi`, not unsafe code to an expansion.
   - **Threads:** an extension that calls the host's functions from a thread of its own breaks rule 7. The glue's API gives it no way to.
   - **Initialisers:** a library's initialisers run when it loads, before any check but its package's. Extensions are trusted code, their packages checked first (P2.09).
 
