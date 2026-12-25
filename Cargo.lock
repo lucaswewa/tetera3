@@ -2626,6 +2626,7 @@ dependencies = [
  "clap",
  "ext-invert",
  "ext-spiral-scan",
+ "getrandom 0.4.4",
  "serde",
  "serde_json",
  "teta-wot",
