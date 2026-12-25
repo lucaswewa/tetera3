@@ -3,8 +3,8 @@
 // openings to within a little of their count after the first. reka-ui 2.12's dialog kept every one
 // it had closed, and its select kept every list: its layers' reading of what is open over what
 // stays in Vue's reactivity, keyed by each closed element (P0.03's notes, after P1.30). A list
-// chosen from by the pointer, and a tooltip pressed while shown, are kept so still: the last two
-// tests hold that, until reka-ui lets them go.
+// chosen from by the pointer, and a tooltip pressed while shown, are kept so still, as the last two
+// tests hold.
 import { expect, test, type CDPSession, type Page } from '@playwright/test'
 
 /** How many times each opens. */
@@ -48,26 +48,37 @@ test.beforeEach(async ({ page }) => {
   })
 })
 
-/** `once` done TIMES times, each count after the first held to the first. */
-async function leavesNothing(page: Page, once: () => Promise<void>) {
+/** `once` done TIMES times: the count after the first time, the rest, and how to say them. */
+async function counts(page: Page, once: () => Promise<void>) {
   const cdp = await page.context().newCDPSession(page)
   await cdp.send('Performance.enable')
   await once()
   const first = await counted(page, cdp)
-  const seen: Count[] = []
+  const rest: Count[] = []
   for (let time = 1; time < TIMES; time++) {
     await once()
-    seen.push(await counted(page, cdp))
+    rest.push(await counted(page, cdp))
   }
   const said = (count: Count) => `${count.nodes}/${count.listeners}`
-  expect(
-    seen.filter(
-      (count) =>
-        count.nodes - first.nodes > MARGIN.nodes ||
-        count.listeners - first.listeners > MARGIN.listeners,
-    ),
-    `nodes/listeners after the first: ${said(first)}; after the rest: ${seen.map(said).join(' ')}`,
-  ).toEqual([])
+  const over = (count: Count) =>
+    count.nodes - first.nodes > MARGIN.nodes || count.listeners - first.listeners > MARGIN.listeners
+  return {
+    over: rest.filter(over),
+    last: rest.at(-1) ?? first,
+    said: `nodes/listeners after the first: ${said(first)}; after the rest: ${rest.map(said).join(' ')}`,
+  }
+}
+
+/** Each count after the first held to the first. */
+async function leavesNothing(page: Page, once: () => Promise<void>) {
+  const { over, said } = await counts(page, once)
+  expect(over, said).toEqual([])
+}
+
+/** What reka-ui keeps still: the last count above the first, by more than the margin. */
+async function keptStill(page: Page, once: () => Promise<void>) {
+  const { over, last, said } = await counts(page, once)
+  expect(over, `${said}. reka-ui lets it go: this is to leave nothing, as above`).toContain(last)
 }
 
 test('a dialog opened and closed by the pointer leaves nothing', async ({ page }) => {
@@ -118,12 +129,14 @@ test("a select's list opened and closed by the keyboard leaves nothing", async (
   })
 })
 
-test("a select's list chosen from by the pointer leaves nothing", async ({ page }) => {
-  // Not yet: reka-ui 2.12 keeps a list pressed while open, as it keeps a tooltip.
-  test.fail()
+// reka-ui 2.12's capture listener reads its layers on every press while one is open, and so keeps
+// what is pressed so: these two hold that it does, until reka-ui lets them go, and they then become
+// cases like those above.
+
+test("a select's list chosen from by the pointer is kept still, by reka-ui", async ({ page }) => {
   const select = page.getByRole('combobox', { name: 'Objective' })
   let choice = 0
-  await leavesNothing(page, async () => {
+  await keptStill(page, async () => {
     await select.click()
     const name = ['4× objective', '10× objective'][choice++ % 2] ?? ''
     await page.getByRole('listbox').getByRole('option', { name }).click()
@@ -132,15 +145,15 @@ test("a select's list chosen from by the pointer leaves nothing", async ({ page 
   })
 })
 
-test('a tooltip pressed while shown leaves nothing', async ({ page }) => {
-  // Not yet: reka-ui 2.12 keeps a tooltip pressed while shown, as it keeps a select's list.
-  test.fail()
+test('a tooltip pressed while shown is kept still, by reka-ui', async ({ page }) => {
   const home = page.getByRole('button', { name: 'Home', exact: true })
-  await leavesNothing(page, async () => {
+  // What is drawn: the tooltip's role is on a hidden copy, for its control to be described by.
+  const tooltip = page.locator('.ui-tooltip')
+  await keptStill(page, async () => {
     await home.hover()
-    await expect(page.getByRole('tooltip')).toHaveCount(1)
+    await expect(tooltip).toBeVisible()
     await home.click()
-    await expect(page.getByRole('tooltip')).toHaveCount(0)
+    await expect(tooltip).toHaveCount(0)
     await page.mouse.move(2, 2)
   })
 })
