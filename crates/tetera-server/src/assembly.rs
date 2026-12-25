@@ -2,7 +2,10 @@
 //!
 //! 1. A [`Registrar`], with every built-in extension installed: the device providers, the
 //!    pipeline's glue nodes and the stock nodes, the workflows, and the samples when the
-//!    server is built with `samples`. One that is refused stops the server.
+//!    server is built with `samples`. One that is refused stops the server. Then the packages
+//!    installed in the data root's `extensions`, by `tetera_ext_host::load` (P2.09), Python's
+//!    through a `tetera_ext_python::Python` (P2.11b): one that is refused or fails is kept
+//!    with why, and the server starts all the same.
 //! 2. The settings store, `tetera_api_system::settings`, and the compute backend,
 //!    `tetera_compute::Compute::detect`, or the CPU alone as the OpenAPI document is made
 //!    ([`host_with`]).
@@ -15,14 +18,17 @@
 //!    previews made by the stock nodes' recipe, `tetera_nodes_stock::preview::recipe`
 //!    (ADR-0023).
 //! 6. The [`Instrument`] and the [`Host`], with the acquisition, the engine, the backend,
-//!    the [`Logs`], and where the server listens, [`Listening`], among its services.
+//!    the [`Logs`], where the server listens, [`Listening`], the packages and Python, and
+//!    the configuration's `[power]`, among its services.
 //! 7. Each API crate's `things(&host)`, and a teta-wot server of them all, under
-//!    [`API_PREFIX`]: a Thing's name that two crates give is refused, naming both. The app's
+//!    [`API_PREFIX`], with who may call them as the configuration's `[network]` says
+//!    ([`Network`]): a Thing's name that two crates give is refused, naming both. The app's
 //!    routes, when it is built, are at the root, beside teta-wot's own pages.
 
 use crate::API_TITLE;
 use crate::config::{self, Config, Folders};
 use crate::logging::TracingLog;
+use crate::network::Network;
 use crate::web::{self, WebRoot};
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -39,6 +45,7 @@ use tetera_ext_api::semver::Version;
 use tetera_ext_api::ui::SettingsStore;
 use tetera_ext_api::workflow::{Device, Devices, Instrument, Role};
 use tetera_ext_api::{About, Registrar, extension};
+use tetera_ext_python::Python;
 use tetera_pipeline::Engine;
 
 /// A crate's entry point: what it registers.
@@ -56,8 +63,9 @@ pub struct Builtin {
 }
 
 /// The extensions built into the server, in the order they are installed: the device
-/// providers, the pipeline's glue nodes and the stock nodes; then the samples, if it is built
-/// with them. The capture workflow comes after them all, installed by [`host_with`] once the
+/// providers, the simulated ones and M2's, which register nothing until their phases; the
+/// pipeline's glue nodes and the stock nodes; then the samples, if it is built with them.
+/// The capture workflow comes after them all, installed by [`host_with`] once the
 /// acquisition it takes its frames through has started.
 pub fn builtins() -> Vec<Builtin> {
     let first_party = [
@@ -70,6 +78,26 @@ pub fn builtins() -> Vec<Builtin> {
             id: "tetera.sim-camera",
             name: "The simulated camera",
             register: tetera_sim_camera::register,
+        },
+        Builtin {
+            id: "tetera.grbl",
+            name: "The grblHAL stage",
+            register: tetera_grbl::register,
+        },
+        Builtin {
+            id: "tetera.pylon",
+            name: "Basler's cameras, through pylon",
+            register: tetera_pylon::register,
+        },
+        Builtin {
+            id: "tetera.vimba",
+            name: "Allied Vision's cameras, through Vimba X",
+            register: tetera_vimba::register,
+        },
+        Builtin {
+            id: "tetera.tucsen",
+            name: "Tucsen's cameras",
+            register: tetera_tucsen::register,
         },
         Builtin {
             id: "tetera.pipeline",
@@ -212,6 +240,19 @@ pub fn host_with(
         ))
     })?;
     let mut registrar = registrar(&builtins())?;
+    // The packages installed, after the built-in extensions, and before the devices are made
+    // and the engine takes the nodes (P2.09).
+    let python = Arc::new(Python::new(
+        &config.python,
+        &folders.environments,
+        clock.clone(),
+    ));
+    let extensions = tetera_ext_host::load(
+        &config.extensions,
+        &folders.extensions,
+        &python,
+        &mut registrar,
+    )?;
     let settings = tetera_api_system::settings(&folders.settings)?;
     let compute = Arc::new(compute(&folders.kernels)?);
     tracing::info!(backend = %compute.kind(), why = compute.why(), "the compute backend");
@@ -266,7 +307,10 @@ pub fn host_with(
         .service(engine)
         .service(compute)
         .service(logs)
-        .service(listening);
+        .service(listening)
+        .service(extensions)
+        .service(python)
+        .service(Arc::new(config.power.clone()));
     if let Some(frame) = frame {
         host = host.service(frame);
     }
@@ -297,6 +341,7 @@ pub fn things(host: &Host) -> Vec<(&'static str, ThingSet)> {
         ("tetera-api-media", tetera_api_media::things(host)),
         ("tetera-api-data", tetera_api_data::things(host)),
         ("tetera-api-system", tetera_api_system::things(host)),
+        ("tetera-api-ext", tetera_api_ext::things(host)),
         ("tetera-api-sim", tetera_api_sim::things(host)),
     ]
 }
@@ -313,9 +358,13 @@ pub fn http_options() -> HttpOptions {
 }
 
 /// A teta-wot server of `sets`, each a crate's, their Things and routes under
-/// [`API_PREFIX`], and of `app`'s routes, if it is given, at the root: a Thing's name that
-/// two crates give is refused, naming both.
-pub fn server(sets: Vec<(&'static str, ThingSet)>, app: Option<WebRoot>) -> Result<ThingServer> {
+/// [`API_PREFIX`], with who may call them as `network` says; and of `app`'s routes, if it is
+/// given, at the root: a Thing's name that two crates give is refused, naming both.
+pub fn server(
+    sets: Vec<(&'static str, ThingSet)>,
+    app: Option<WebRoot>,
+    network: &Network,
+) -> Result<ThingServer> {
     let mut given: BTreeMap<String, &str> = BTreeMap::new();
     for (by, set) in &sets {
         for name in set.names() {
@@ -333,6 +382,7 @@ pub fn server(sets: Vec<(&'static str, ThingSet)>, app: Option<WebRoot>) -> Resu
     for (_, set) in sets {
         builder = set.add_to(builder);
     }
+    builder = network.secure(builder);
     if let Some(app) = app {
         builder = builder.merge(web::routes(app));
     }
@@ -344,6 +394,7 @@ mod tests {
     use super::*;
     use std::sync::atomic::{AtomicUsize, Ordering};
     use std::time::Duration;
+    use tetera_api_core::names;
     use tetera_ext_api::core::{Cancel, ManualClock, StagePos, SystemClock, Um};
     use tetera_ext_api::data::DatasetKind;
     use tetera_ext_api::devices::{DeviceDescriptor, DeviceProvider};
@@ -416,7 +467,7 @@ mod tests {
             .and_then(|any| any.downcast_ref::<VirtualStage>()))
         .expect("the simulated stage, as its own type");
         let things = vec![("tetera-api-devices", tetera_api_devices::things(&host))];
-        let server = server(things, None).unwrap();
+        let server = server(things, None, &Network::default()).unwrap();
         runtime.block_on(async {
             let things = server.runtime();
             things.start().await.unwrap();
@@ -493,15 +544,78 @@ mod tests {
         let named: Vec<_> = builtins.iter().map(|b| b.id.to_owned()).collect();
         assert_eq!(ids, named);
         assert_eq!(
-            &named[..4],
+            &named[..8],
             [
                 "tetera.sim-stage",
                 "tetera.sim-camera",
+                "tetera.grbl",
+                "tetera.pylon",
+                "tetera.vimba",
+                "tetera.tucsen",
                 "tetera.pipeline",
                 "tetera.nodes-stock",
             ]
         );
-        assert_eq!(named.len(), if cfg!(feature = "samples") { 6 } else { 4 });
+        assert_eq!(named.len(), if cfg!(feature = "samples") { 10 } else { 8 });
+    }
+
+    /// Runs `check` on the host the server assembles from the configuration `toml`, its data
+    /// root a scratch folder named for `name`, inside a runtime, as `serve` builds it.
+    fn on_a_host(name: &str, toml: &str, check: impl FnOnce(&Host, &Config)) {
+        let scratch = Scratch::new(name);
+        let mut config = Config::from_toml(toml, &scratch.0).unwrap();
+        config.data.root = scratch.0.clone();
+        let runtime = tokio::runtime::Builder::new_multi_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let _entered = runtime.enter();
+        let host = host_with(
+            &config,
+            &config.folders(),
+            Arc::new(SystemClock::new()),
+            Arc::new(Logs::new(None)),
+            Arc::new(Listening::new()),
+            |_| Compute::cpu_only(),
+        )
+        .unwrap();
+        check(&host, &config);
+    }
+
+    #[test]
+    fn the_packages_and_python_are_among_the_hosts_services() {
+        on_a_host("assembly-packages", "", |host, config| {
+            let services = host.services();
+            let extensions = services.get::<tetera_ext_host::Extensions>();
+            assert_eq!(extensions.expect("the packages").installed(), 0);
+            let python = services.get::<Python>().expect("Python");
+            assert_eq!(python.environments(), config.folders().environments);
+            let power = services.get::<tetera_api_system::PowerSettings>();
+            assert_eq!(*power.expect("[power]"), config.power);
+        });
+    }
+
+    #[test]
+    fn each_crate_serves_the_things_named_for_it_in_the_order_names_gives_them() {
+        let simulated = "[devices]\nstage = \"sim-stage\"\ncamera = \"sim-camera\"\n";
+        on_a_host("assembly-things", simulated, |host, _| {
+            let mut served = Vec::new();
+            for (by, set) in things(host) {
+                for name in set.names() {
+                    // A workflow's Thing has a name no crate gives.
+                    if let Some(given) = names::given_by(name) {
+                        assert_eq!(given, by, "{name}");
+                        served.push(name.to_owned());
+                    }
+                }
+            }
+            // On the simulator, every one but the devices it has none of, and power (P2.16).
+            let expected: Vec<_> = (names::GIVEN.iter())
+                .map(|g| g.name)
+                .filter(|n| ![names::ILLUMINATION, names::OBJECTIVE, names::POWER].contains(n))
+                .collect();
+            assert_eq!(served, expected);
+        });
     }
 
     #[test]
@@ -664,7 +778,7 @@ mod tests {
                 ThingSet::new().thing("camera", Probe::default()),
             ),
         ];
-        let e = server(sets, None).unwrap_err();
+        let e = server(sets, None, &Network::default()).unwrap_err();
         assert_eq!(
             e.message(),
             "the Thing `camera` is given by both tetera-api-devices and tetera-api-sim"

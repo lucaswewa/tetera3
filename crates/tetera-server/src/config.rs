@@ -6,7 +6,7 @@
 //!
 //! ```toml
 //! [server]
-//! port = 5000              # on 127.0.0.1 alone, in M1
+//! port = 5000              # on the address [network] says: 127.0.0.1 until P2.21
 //!
 //! [data]
 //! root = 'C:\ProgramData\Tetera'
@@ -25,6 +25,15 @@
 //!
 //! A role the file doesn't name is left empty. A device's own settings aren't here: they
 //! are kept in the settings store, under its owner, `device.<kind>`.
+//!
+//! M2's kickoff added a table for each of its phases that the configuration reaches, each
+//! a type its phase owns, empty until that phase fills it in: `[network]`
+//! ([`crate::network::Settings`], P2.21), `[service]` ([`crate::service::Settings`],
+//! P2.15), `[power]` (`tetera_api_system::PowerSettings`, P2.16), `[extensions]`
+//! (`tetera_ext_host::Settings`, P2.09) and `[python]` (`tetera_ext_python::Settings`,
+//! P2.11b). Each derives `Debug`, `Clone`, `Default`, `PartialEq` and `Deserialize`, with
+//! `#[serde(default, deny_unknown_fields)]`, so that a file names only what it changes, and
+//! a key the server doesn't know is refused.
 
 use serde::Deserialize;
 use std::path::{Path, PathBuf};
@@ -46,8 +55,8 @@ pub const PORT: u16 = 5000;
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Server {
-    /// The port, on this PC's loopback address alone (plan Q4): 5000; 0 for one the
-    /// system picks.
+    /// The port, on the address the configuration's `[network]` says, this PC's loopback
+    /// alone until P2.21 (plan Q4): 5000; 0 for one the system picks.
     pub port: u16,
 }
 
@@ -147,7 +156,7 @@ impl Web {
 }
 
 /// The server's configuration.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Config {
     /// Where it listens.
@@ -160,6 +169,16 @@ pub struct Config {
     pub devices: Devices,
     /// The built app.
     pub web: Web,
+    /// The address it listens on, and who may call it (P2.21).
+    pub network: crate::network::Settings,
+    /// The Windows service (P2.15).
+    pub service: crate::service::Settings,
+    /// Restarting the service, and rebooting or shutting down the PC (P2.16).
+    pub power: tetera_api_system::PowerSettings,
+    /// The packages installed (P2.09).
+    pub extensions: tetera_ext_host::Settings,
+    /// Python, for the extensions written in it (P2.11b).
+    pub python: tetera_ext_python::Settings,
 }
 
 impl Config {
@@ -170,7 +189,11 @@ impl Config {
         let mut config: Config = toml::from_str(text)
             .map_err(|e| Error::invalid_argument(format!("the configuration: {e}")))?;
         if config.data.root.is_relative() {
-            config.data.root = folder.join(&config.data.root);
+            // Resolved, so that the root is shown as where the data is, not as
+            // `configs\..\target\checkpoint-a` (P1.30's notes). Windows resolves `..` from
+            // the words alone, without the disk.
+            let joined = folder.join(&config.data.root);
+            config.data.root = std::path::absolute(&joined).unwrap_or(joined);
         }
         if let Some(root) = config.web.root.as_mut()
             && root.is_relative()
@@ -238,6 +261,10 @@ pub struct Folders {
     pub datasets: PathBuf,
     /// The compiled kernels: `cache\kernels` (`tetera-compute`).
     pub kernels: PathBuf,
+    /// The packages installed: `extensions` (`tetera-ext-host`).
+    pub extensions: PathBuf,
+    /// The Python extensions' environments: `cache\python` (`tetera-ext-python`).
+    pub environments: PathBuf,
 }
 
 impl Folders {
@@ -250,6 +277,8 @@ impl Folders {
             jobs: root.join("jobs"),
             datasets: root.join("datasets"),
             kernels: root.join("cache").join("kernels"),
+            extensions: root.join("extensions"),
+            environments: root.join("cache").join("python"),
         }
     }
 }
@@ -302,12 +331,33 @@ mod tests {
     fn a_relative_data_root_is_from_the_files_folder() {
         let c = parsed("[data]\nroot = 'data'\n").unwrap();
         assert_eq!(c.data.root, Path::new(r"D:\lab").join("data"));
+        // Resolved, as checkpoint-a.toml's `..\target\checkpoint-a` is.
+        let c = parsed("[data]\nroot = '..\\target\\data'\n").unwrap();
+        assert_eq!(c.data.root, PathBuf::from(r"D:\target\data"));
         let c = parsed("[data]\nroot = 'E:\\Tetera'\n").unwrap();
         assert_eq!(c.data.root, PathBuf::from(r"E:\Tetera"));
         assert_eq!(
             c.folders().kernels,
             PathBuf::from(r"E:\Tetera\cache\kernels")
         );
+        assert_eq!(
+            c.folders().extensions,
+            PathBuf::from(r"E:\Tetera\extensions")
+        );
+        assert_eq!(
+            c.folders().environments,
+            PathBuf::from(r"E:\Tetera\cache\python")
+        );
+    }
+
+    #[test]
+    fn m2s_tables_are_read_empty_and_refuse_what_they_dont_know() {
+        let text = "[network]\n[service]\n[power]\n[extensions]\n[python]\n";
+        assert_eq!(parsed(text).unwrap(), Config::default());
+        for table in ["network", "service", "power", "extensions", "python"] {
+            let e = parsed(&format!("[{table}]\nunheard = 1\n")).unwrap_err();
+            assert!(e.message().contains("unheard"), "[{table}]: {e}");
+        }
     }
 
     #[test]
@@ -366,17 +416,61 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
+    /// The folder of the configurations the repository ships.
+    fn configs() -> PathBuf {
+        Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("..")
+            .join("..")
+            .join("configs")
+    }
+
     #[test]
     fn the_shipped_configurations_read() {
-        let configs = concat!(env!("CARGO_MANIFEST_DIR"), "/../../configs");
-        let simulated = Config::load(&Path::new(configs).join("simulated.toml")).unwrap();
+        let configs = configs();
+        let simulated = Config::load(&configs.join("simulated.toml")).unwrap();
         assert_eq!(
             simulated.devices.named(),
             [(Role::Stage, "sim-stage"), (Role::Camera, "sim-camera")]
         );
         assert_eq!(simulated.server.port, 5000);
         // The app, as `npm run build` in `web/` makes it, wherever the server runs.
-        let app = Path::new(configs).join("..").join("web").join("dist");
+        let app = configs.join("..").join("web").join("dist");
         assert_eq!(simulated.web.folder(), app);
+    }
+
+    #[test]
+    fn every_file_in_configs_reads() {
+        // Each file there, whichever phase wrote it (P0.01's notes): a key that a change
+        // renamed or took away is found here, not when someone starts the server with it.
+        let mut read = Vec::new();
+        for entry in std::fs::read_dir(configs()).unwrap() {
+            let path = entry.unwrap().path();
+            if path.extension().is_some_and(|e| e == "toml") {
+                Config::load(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+                read.push(path.file_name().unwrap().to_string_lossy().into_owned());
+            }
+        }
+        for shipped in [
+            "simulated.toml",
+            "checkpoint-a.toml",
+            "basler-emulated.toml",
+            "allied-vision-simulated.toml",
+            "grblhal-simulated.toml",
+        ] {
+            assert!(read.iter().any(|r| r == shipped), "{shipped} in {read:?}");
+        }
+    }
+
+    #[test]
+    fn each_device_stand_in_has_its_configuration() {
+        // The configurations M2's devices are tried with on their SDKs' stand-ins (Q11, Q2).
+        for (file, role, kind) in [
+            ("basler-emulated.toml", Role::Camera, "pylon"),
+            ("allied-vision-simulated.toml", Role::Camera, "vimba"),
+            ("grblhal-simulated.toml", Role::Stage, "grbl"),
+        ] {
+            let config = Config::load(&configs().join(file)).unwrap();
+            assert_eq!(config.devices.kind(role), Some(kind), "{file}");
+        }
     }
 }

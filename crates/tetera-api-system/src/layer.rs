@@ -133,7 +133,7 @@ impl Logs {
         &self.shared.ring
     }
 
-    /// Each record kept from now on, as it is kept, but those [`quietly`] logs: at most
+    /// Each record kept from now on, as it is kept, but those `quietly` logs: at most
     /// [`FOLLOW_BUFFER`] of them waiting, and those after missed until some are taken.
     /// Dropping it lets it go.
     pub fn follow(&self) -> Receiver<LogEntry> {

@@ -1,0 +1,19 @@
+[package]
+name = "tetera-ext-python"
+description = "Python extensions: their worker processes, environments and nodes (P2.11b)."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+serde.workspace = true
+tetera-ext-api.workspace = true
+
+[dev-dependencies]
+toml.workspace = true
+
+[lints]
+workspace = true

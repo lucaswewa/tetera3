@@ -8,21 +8,18 @@ repository.workspace = true
 license.workspace = true
 publish.workspace = true
 
-# The HTTP and WebSocket crates are in the lock already, at these versions, through teta-wot
-# and axum, so the next kickoff can move them to the root as they are (P1.16's notes). Only
-# hyper's client half is new to the lock: `want` 0.3.2 and `try-lock` 0.2.5, both MIT, and
-# both more than two weeks old when P1.16 added them.
+# The HTTP and WebSocket crates, from the root since M2's kickoff, as P1.16 added them.
 [dependencies]
-bytes = "1.12.2"
-futures-util = "0.3.34"
-http-body-util = "0.1.5"
-hyper = { version = "1.13.1", features = ["client", "http1"] }
-hyper-util = { version = "0.1.21", features = ["client-legacy", "http1", "tokio"] }
+bytes.workspace = true
+futures-util.workspace = true
+http-body-util.workspace = true
+hyper.workspace = true
+hyper-util.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 tetera-core.workspace = true
 tokio.workspace = true
-tokio-tungstenite = "0.29.0"
+tokio-tungstenite.workspace = true
 uuid.workspace = true
 
 # The client's tests serve teta-wot's Things in this process, with the errors Tetera's

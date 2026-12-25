@@ -373,3 +373,226 @@ paths = [
     "docs/adr/README.md",
     "docs/demos/checkpoint-a.md",
 ]
+
+# M2: Real devices, extensions and the service (docs/phases/m2.md). Each phase's ADR is its
+# own, as in M0 and M1. A crate two phases share is theirs one after the other, never at once:
+# P2.06 and P2.07; P2.10, P2.10b and P2.12; P2.11, P2.11b and P2.12b; P2.01 and P2.02.
+
+# The kickoff runs alone, before wave 1, as P1.00 did. Besides its skeletons it moves the
+# `extensions` Thing from tetera-api-system to tetera-api-ext, and M1's phases' own
+# dependencies into the root, which touch those crates' manifests.
+[phases."P2.00"]
+title = "Kickoff: M2's specs, skeletons and entry points"
+paths = [
+    "crates/tetera-genicam/",
+    "crates/tetera-pylon/",
+    "crates/tetera-vimba/",
+    "crates/tetera-grbl/",
+    "crates/tetera-tucsen/",
+    "crates/tetera-shm/",
+    "crates/tetera-ext-abi/",
+    "crates/tetera-ext-python/",
+    "crates/tetera-ext-host/",
+    "crates/tetera-ext-sdk/",
+    "crates/tetera-api-ext/",
+    "crates/tetera-kit/",
+    "crates/tetera-server/",
+    "crates/tetera-api-system/",
+    "crates/tetera-api-core/src/names.rs",
+    "crates/tetera-api-core/Cargo.toml",
+    "crates/tetera-api-data/Cargo.toml",
+    "crates/tetera-api-devices/Cargo.toml",
+    "crates/tetera-api-media/Cargo.toml",
+    "crates/tetera-api-sim/Cargo.toml",
+    "crates/tetera-client/Cargo.toml",
+    "crates/tetera-sim-sample/Cargo.toml",
+    "configs/",
+    "docs/phases/owners.toml",
+    "docs/phases/m2.md",
+    "Cargo.toml",
+    "xtask/layers.toml",
+    "xtask/src/layers.rs",
+    "xtask/src/gate/mod.rs",
+    "xtask/src/gate/libraries.rs",
+    "xtask/src/gate/python.rs",
+    "docs/adr/0015-*",
+    "THIRD_PARTY_NOTICES.md",
+    "licenses/",
+]
+
+# Waits for the MIChrome 20 and P0.04 (the owner's decision for M2).
+[phases."P2.01"]
+title = "Tucsen I: the SDK, sessions, opening and capabilities"
+paths = ["crates/tetera-tucsen/", "docs/hardware/tucsen.md", "docs/adr/0036-*"]
+
+[phases."P2.02"]
+title = "Tucsen II: streaming, unplugging and the stall watchdog"
+paths = ["crates/tetera-tucsen/", "docs/hardware/tucsen.md", "docs/adr/0036-*"]
+
+[phases."P2.03"]
+title = "The GenICam camera core"
+paths = ["crates/tetera-genicam/", "docs/adr/0025-*"]
+
+# ADR-0025 is P2.03's: what P2.04 and P2.05, side by side in wave 2, add to it goes in their
+# notes, for the orchestrator to write in.
+[phases."P2.04"]
+title = "Basler cameras through pylon, on its emulator"
+paths = ["crates/tetera-pylon/"]
+
+[phases."P2.05"]
+title = "Allied Vision cameras through Vimba X, on its simulator"
+paths = ["crates/tetera-vimba/"]
+
+[phases."P2.06"]
+title = "grblHAL I: serial and TCP links, the protocol, status reports"
+paths = ["crates/tetera-grbl/", "docs/adr/0026-*"]
+
+[phases."P2.07"]
+title = "grblHAL II: moves, jogs, homing, halts, alarms and reconnecting, on grblHAL's simulator"
+paths = ["crates/tetera-grbl/", "docs/adr/0026-*"]
+
+[phases."P2.08"]
+title = "Shared memory on Windows"
+paths = ["crates/tetera-shm/", "docs/adr/0027-*"]
+
+[phases."P2.09"]
+title = "Packages and installing them"
+paths = ["crates/tetera-ext-host/", "docs/adr/0028-*"]
+
+[phases."P2.10"]
+title = "The Rust ABI and SDK: libraries loaded, and their nodes"
+paths = [
+    "crates/tetera-ext-abi/",
+    "crates/tetera-ext-sdk/",
+    "extensions/fixtures/",
+    "xtask/src/gate/libraries.rs",
+    "docs/adr/0029-*",
+]
+
+[phases."P2.10b"]
+title = "Frames and images across the ABI"
+paths = [
+    "crates/tetera-ext-abi/",
+    "crates/tetera-ext-sdk/",
+    "extensions/fixtures/",
+    "xtask/src/gate/libraries.rs",
+    "docs/adr/0029-*",
+]
+
+# Waits for the owner's answer on Python, a new kind of dependency.
+[phases."P2.11"]
+title = "The Python package: the worker's half and the authors' API"
+paths = ["python/tetera_ext/", "xtask/src/gate/python.rs", "docs/adr/0030-*"]
+
+[phases."P2.11b"]
+title = "The Python worker: processes, environments and nodes"
+paths = ["crates/tetera-ext-python/", "xtask/src/gate/python.rs", "docs/adr/0030-*"]
+
+[phases."P2.12"]
+title = "Workflows, panels and card types from libraries"
+paths = [
+    "crates/tetera-ext-abi/",
+    "crates/tetera-ext-sdk/",
+    "extensions/fixtures/",
+    "xtask/src/gate/libraries.rs",
+    "docs/adr/0029-*",
+]
+
+[phases."P2.12b"]
+title = "Workflows and panels from Python"
+paths = [
+    "crates/tetera-ext-python/",
+    "python/tetera_ext/",
+    "xtask/src/gate/python.rs",
+    "docs/adr/0030-*",
+]
+
+[phases."P2.13"]
+title = "The developer kit and the guide"
+paths = ["crates/tetera-kit/", "docs/extensions/", "extensions/samples/"]
+
+[phases."P2.14"]
+title = "The extensions Thing"
+paths = ["crates/tetera-api-ext/"]
+
+[phases."P2.15"]
+title = "The Windows service"
+paths = [
+    "crates/tetera-server/src/service/",
+    "crates/tetera-server/tests/service*",
+    "packaging/",
+    "docs/adr/0031-*",
+]
+
+[phases."P2.16"]
+title = "Power and the host's health on Windows"
+paths = ["crates/tetera-api-system/", "docs/adr/0032-*"]
+
+# Settings' sections, and the seeding binary of the kit, are this phase's in M2: no other M2
+# phase touches them.
+[phases."P2.17"]
+title = "The app: extensions, a package uploaded, and the live view's node"
+paths = [
+    "web/src/features/extensions/",
+    "web/e2e/features/extensions/",
+    "web/src/features/settings/sections.ts",
+    "web/src/features/settings/SettingsPage.vue",
+    "web/e2e/features/settings/",
+    "crates/tetera-testkit/src/bin/seed.rs",
+    "crates/tetera-testkit/tests/seed.rs",
+    "crates/tetera-testkit/Cargo.toml",
+]
+
+[phases."P2.18"]
+title = "The app: Power, and the host's health"
+paths = [
+    "web/src/features/power/",
+    "web/src/views/Power.vue",
+    "web/e2e/features/power/",
+    "web/src/features/status/",
+    "web/e2e/features/status/",
+]
+
+[phases."P2.19"]
+title = "Checkpoint B"
+paths = [
+    "configs/",
+    "web/e2e/checkpoint-b/",
+    "docs/notes/README.md",
+    "docs/adr/README.md",
+    "docs/hardware/README.md",
+    "docs/demos/checkpoint-b.md",
+]
+
+# Waits for the stage (Q2).
+[phases."P2.20"]
+title = "grblHAL on the real stage"
+paths = ["crates/tetera-grbl/", "docs/hardware/grblhal.md"]
+
+[phases."P2.21"]
+title = "The lab's network: where the server listens, and a token"
+paths = [
+    "crates/tetera-server/src/network/",
+    "crates/tetera-server/tests/network*",
+    "docs/adr/0033-*",
+]
+
+# Not `generated/`, as P1.10's row.
+[phases."P2.22"]
+title = "The app on the lab's network: the token, and the client's headers"
+paths = [
+    "web/src/api/",
+    "web/e2e/api/",
+    "web/src/features/sign-in/",
+    "web/e2e/features/sign-in/",
+    "web/src/features/settings/upload.ts",
+]
+
+# A contract phase (plan §7.5): it runs alone, and may touch every caller its changes reach.
+[phases."P2.23"]
+title = "The extension API at 1.0"
+paths = ["crates/tetera-ext-api/", "docs/adr/0035-*"]
+
+[phases."P2.24"]
+title = "A node in the live view"
+paths = ["crates/tetera-api-media/", "docs/adr/0034-*"]

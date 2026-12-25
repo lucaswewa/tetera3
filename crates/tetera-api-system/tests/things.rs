@@ -1,9 +1,9 @@
 //! The system Things, served in process by teta-wot's server on a port the system picks,
 //! under the API's prefix, over the HAL's fakes on a manual clock: the status as the devices,
 //! the jobs and the lock change; the log, in pages, filtered, as it is kept, and its files;
-//! the settings, across a restart; the host; and the extensions. P1.16's test kit isn't
-//! written yet, so this serves them as `tetera-api-core`'s and `tetera-api-devices`' tests
-//! do (P1.18's notes).
+//! the settings, across a restart; and the host. P1.16's test kit isn't written yet, so
+//! this serves them as `tetera-api-core`'s and `tetera-api-devices`' tests do (P1.18's
+//! notes). The extensions' test went with their Thing to `tetera-api-ext`, at M2's kickoff.
 
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -207,10 +207,7 @@ impl Bench {
         }
         let host = host.build();
         let set = tetera_api_system::things(&host);
-        assert_eq!(
-            set.names(),
-            ["system", "status", "settings", "logs", "extensions"]
-        );
+        assert_eq!(set.names(), ["system", "status", "settings", "logs"]);
         assert!(
             set.has_routes(),
             "the log's files are downloaded beside the Things"
@@ -838,19 +835,6 @@ async fn the_system_says_the_host_its_versions_its_gpus_and_its_backend() {
     assert_eq!(bench.get("/system/uptime").await, 0.0);
     bench.fakes.clock.advance(Duration::from_millis(1_500));
     assert_eq!(bench.get("/system/uptime").await, 1_500.0);
-    bench.stop().await;
-}
-
-#[tokio::test]
-async fn the_extensions_say_who_registered_what() {
-    let bench = Bench::start().await;
-    let extensions = bench.get("/extensions/extensions").await;
-    assert_eq!(extensions[0]["id"], "tetera.test");
-    assert_eq!(extensions[0]["version"], "1.0.0");
-    assert_eq!(
-        bench.get("/extensions/registered").await,
-        json!([{"what": "panel", "id": "test.host", "version": null, "by": "tetera.test"}])
-    );
     bench.stop().await;
 }
 

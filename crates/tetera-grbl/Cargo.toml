@@ -1,0 +1,17 @@
+[package]
+name = "tetera-grbl"
+description = "The grblHAL stage over USB serial or TCP, on grblHAL's simulator first (P2.06, P2.07)."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+license.workspace = true
+publish.workspace = true
+
+# `serial2`, the serial port, is P2.06's to add as it uses it, at the version the root names
+# (P2.00's notes).
+[dependencies]
+tetera-ext-api.workspace = true
+
+[lints]
+workspace = true

@@ -1,0 +1,25 @@
+[package]
+name = "tetera-shm"
+description = "Shared memory on Windows: frames a worker process reads without a copy (P2.08)."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+license.workspace = true
+publish.workspace = true
+
+# Its dependencies, `tetera-core` and `windows-sys` with the features it calls, are P2.08's
+# to add as it uses them.
+[dependencies]
+
+# Allowed unsafe code (CLAUDE.md, xtask/layers.toml): its own lints, the workspace's with
+# `unsafe_code` denied rather than forbidden, so that each block allows it where it must,
+# with a `// SAFETY:` comment.
+[lints.rust]
+unsafe_code = "deny"
+missing_docs = "warn"
+
+[lints.clippy]
+all = { level = "warn", priority = -1 }
+undocumented_unsafe_blocks = "warn"
+dbg_macro = "warn"

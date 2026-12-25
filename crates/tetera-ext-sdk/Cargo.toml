@@ -1,0 +1,15 @@
+[package]
+name = "tetera-ext-sdk"
+description = "What a Rust extension built as a library uses: its export glue, without unsafe code (P2.10)."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+license.workspace = true
+publish.workspace = true
+
+# Its dependencies, `tetera-ext-abi` and `tetera-ext-api`, are P2.10's to add as it uses them.
+[dependencies]
+
+[lints]
+workspace = true

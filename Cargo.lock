@@ -15,7 +15,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "df3ca8d1551af9c10613a1d38022524dc2ea76206f87b36e9d273bbe8e3e8d05"
 dependencies = [
  "cfg-if",
- "getrandom 0.3.4",
  "getrandom 0.4.4",
  "once_cell",
  "serde",
@@ -2065,7 +2064,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "32497e9a4c7b38532efcdebeef879707aa9f794296a4f0244f6f69e9bc8574bd"
 dependencies = [
  "fastrand",
- "getrandom 0.3.4",
+ "getrandom 0.4.4",
  "once_cell",
  "rustix",
  "windows-sys",
@@ -2158,6 +2157,7 @@ dependencies = [
  "tokio",
  "tower",
  "tracing",
+ "windows-service",
 ]
 
 [[package]]
@@ -2244,6 +2244,17 @@ dependencies = [
  "tokio",
  "tracing",
  "tracing-subscriber",
+]
+
+[[package]]
+name = "tetera-api-ext"
+version = "0.1.0"
+dependencies = [
+ "serde_json",
+ "teta-wot",
+ "tetera-api-core",
+ "tetera-ext-api",
+ "tokio",
 ]
 
 [[package]]
@@ -2372,6 +2383,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "tetera-ext-abi"
+version = "0.1.0"
+dependencies = [
+ "tetera-ext-api",
+]
+
+[[package]]
 name = "tetera-ext-api"
 version = "0.1.0"
 dependencies = [
@@ -2387,6 +2405,40 @@ dependencies = [
  "tetera-node-api",
  "tetera-ui-api",
  "tetera-workflow-api",
+]
+
+[[package]]
+name = "tetera-ext-host"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "tetera-ext-api",
+ "tetera-ext-python",
+ "toml",
+]
+
+[[package]]
+name = "tetera-ext-python"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "tetera-ext-api",
+ "toml",
+]
+
+[[package]]
+name = "tetera-ext-sdk"
+version = "0.1.0"
+
+[[package]]
+name = "tetera-genicam"
+version = "0.1.0"
+
+[[package]]
+name = "tetera-grbl"
+version = "0.1.0"
+dependencies = [
+ "tetera-ext-api",
 ]
 
 [[package]]
@@ -2445,6 +2497,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "tetera-kit"
+version = "0.1.0"
+
+[[package]]
 name = "tetera-node-api"
 version = "0.1.0"
 dependencies = [
@@ -2485,6 +2541,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "tetera-pylon"
+version = "0.1.0"
+dependencies = [
+ "tetera-ext-api",
+]
+
+[[package]]
 name = "tetera-server"
 version = "0.1.0"
 dependencies = [
@@ -2498,23 +2561,34 @@ dependencies = [
  "tetera-api-core",
  "tetera-api-data",
  "tetera-api-devices",
+ "tetera-api-ext",
  "tetera-api-media",
  "tetera-api-sim",
  "tetera-api-system",
  "tetera-compute",
  "tetera-ext-api",
+ "tetera-ext-host",
+ "tetera-ext-python",
+ "tetera-grbl",
  "tetera-jobs",
  "tetera-nodes-stock",
  "tetera-pipeline",
+ "tetera-pylon",
  "tetera-sim-camera",
  "tetera-sim-stage",
  "tetera-store",
+ "tetera-tucsen",
+ "tetera-vimba",
  "tetera-wf-capture",
  "tokio",
  "toml",
  "tracing",
  "tracing-subscriber",
 ]
+
+[[package]]
+name = "tetera-shm"
+version = "0.1.0"
 
 [[package]]
 name = "tetera-sim-camera"
@@ -2585,6 +2659,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "tetera-tucsen"
+version = "0.1.0"
+dependencies = [
+ "tetera-ext-api",
+]
+
+[[package]]
 name = "tetera-ui-api"
 version = "0.1.0"
 dependencies = [
@@ -2593,6 +2674,13 @@ dependencies = [
  "serde",
  "serde_json",
  "tetera-core",
+]
+
+[[package]]
+name = "tetera-vimba"
+version = "0.1.0"
+dependencies = [
+ "tetera-ext-api",
 ]
 
 [[package]]
@@ -3088,6 +3176,12 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "a28ac98ddc8b9274cb41bb4d9d4d5c425b6020c50c46f25559911905610b4a88"
 
 [[package]]
+name = "widestring"
+version = "1.2.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "72069c3113ab32ab29e5584db3c6ec55d416895e60715417b5b883a357c3e471"
+
+[[package]]
 name = "winapi"
 version = "0.3.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3166,6 +3260,17 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "7781fa89eaf60850ac3d2da7af8e5242a5ea78d1a11c49bf2910bb5a73853eb5"
 dependencies = [
  "windows-link",
+]
+
+[[package]]
+name = "windows-service"
+version = "0.8.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "857224b3b211c6f3616921f081ee54721ee3ad2ace2fac6a6337e032f7b4dcf2"
+dependencies = [
+ "bitflags",
+ "widestring",
+ "windows-sys",
 ]
 
 [[package]]

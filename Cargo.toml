@@ -1,8 +1,9 @@
 [workspace]
 resolver = "3"
-# Members by glob (plan §7.3): the crates, the extensions in their groups, as
-# `extensions/samples/ext-invert`, and the tooling.
-members = ["crates/*", "extensions/*/*", "xtask"]
+# Members by glob (plan §7.3): the crates, the Rust extensions in their groups, as
+# `extensions/samples/ext-invert`, and the tooling. A Python extension sits beside them as
+# `extensions/<group>/py-<name>`, with no `Cargo.toml`, so the pattern leaves it out (P2.00).
+members = ["crates/*", "extensions/*/ext-*", "xtask"]
 # Throwaway probes keep their own lock files and builds (spikes/README.md).
 exclude = ["spikes"]
 
@@ -51,6 +52,21 @@ tetera-api-sim = { path = "crates/tetera-api-sim" }
 tetera-server = { path = "crates/tetera-server" }
 tetera-client = { path = "crates/tetera-client" }
 tetera-testkit = { path = "crates/tetera-testkit" }
+# M2's (P2.00): the devices,
+tetera-genicam = { path = "crates/tetera-genicam" }
+tetera-pylon = { path = "crates/tetera-pylon" }
+tetera-vimba = { path = "crates/tetera-vimba" }
+tetera-grbl = { path = "crates/tetera-grbl" }
+tetera-tucsen = { path = "crates/tetera-tucsen" }
+# the extensions' ABI, their packages and Python,
+tetera-shm = { path = "crates/tetera-shm" }
+tetera-ext-abi = { path = "crates/tetera-ext-abi" }
+tetera-ext-python = { path = "crates/tetera-ext-python" }
+tetera-ext-host = { path = "crates/tetera-ext-host" }
+tetera-ext-sdk = { path = "crates/tetera-ext-sdk" }
+# their Things, and their kit.
+tetera-api-ext = { path = "crates/tetera-api-ext" }
+tetera-kit = { path = "crates/tetera-kit" }
 
 # Third-party crates for M0 and M1, each at least two weeks old when added and under a
 # licence in deny.toml's list (CLAUDE.md, "Dependencies"). Versions are Tetera's, which
@@ -97,9 +113,50 @@ turbojpeg = { version = "1.5.1", default-features = false, features = ["cmake", 
 # Tetera's HTTP interface, not on crates.io. Only the `tetera-api-*` crates and the
 # server may depend on it (xtask/layers.toml). `docs-offline` compiles in Swagger UI and
 # ReDoc, so that /docs and /redoc load nothing from the internet (P1.00); it adds no crate,
-# and their notices are in THIRD_PARTY_NOTICES.md. Turned on here, for every crate that
-# depends on it, so that teta-wot is built once.
-teta-wot = { git = "https://github.com/lucaswewa/teta-wot", tag = "v0.2.0", features = ["docs-offline"] }
+# and their notices are in THIRD_PARTY_NOTICES.md. `windows-service` runs the server under the
+# Service Control Manager (`teta_wot::server::service`, P2.15); it adds `windows-service`
+# 0.8.1 and `widestring` 1.2.1 (P2.00's notes). Turned on here, for every crate that depends on
+# it, so that teta-wot is built once.
+teta-wot = { git = "https://github.com/lucaswewa/teta-wot", tag = "v0.2.0", features = ["docs-offline", "windows-service"] }
+
+# M1's phases' own, moved here by M2's kickoff from the crates that added them, as they were
+# (P0.01's notes): each was in the lock already, through teta-wot or axum, or vetted by the
+# phase that added it.
+# Puts what was busy in front of teta-wot's lock-busy error (P1.09).
+anyhow = "1.0.105"
+# What a Thing's `start` gives back (P1.19, P1.23).
+futures-core = "0.3.34"
+# The MJPEG streams' bodies, and the client's streams (P1.23, P1.16).
+futures-util = "0.3.34"
+# A dataset as a ZIP, its files stored as they are, so none of its codecs (P1.19). 9.0.5 is
+# the first with every advisory fixed. A package (P2.09) needs deflate to read what ordinary
+# tools pack: `features = ["deflate-flate2-zlib-rs"]` in its own crate adds no crate, as
+# flate2 1.1.11 and zlib-rs 0.6.9 are in the lock already.
+zip = { version = "9.0.5", default-features = false }
+# The client's HTTP and WebSocket halves (P1.16), and the kit's uploads (P1.25): hyper's
+# client half added `want` 0.3.2 and `try-lock` 0.2.5.
+bytes = "1.12.2"
+http-body-util = "0.1.5"
+hyper = { version = "1.13.1", features = ["client", "http1"] }
+hyper-util = { version = "0.1.21", features = ["client-legacy", "http1", "tokio"] }
+tokio-tungstenite = "0.29.0"
+# Patterns checked as teta-wot checks them (P1.25).
+regex = "1.13.2"
+# A picture laid on the slide, from PNG, JPEG or TIFF (P1.02).
+image = { version = "0.25.10", default-features = false, features = ["jpeg", "png", "tiff"] }
+
+# M2's (P2.00), each at least two weeks old when added and under a licence in deny.toml's
+# list; their release times are in P2.00's notes.
+# The grblHAL stage's serial port (P2.06). 2026-12-10, BSD-2-Clause OR Apache-2.0; 0.2.41 is
+# 2026-12-16's, too new for the kickoff.
+serial2 = "0.2.40"
+# Windows' own calls, for the crates allowed unsafe code (xtask/layers.toml): the shared
+# memory's file mappings and the workers' job object (P2.08). Each crate turns on the
+# features it calls. In the lock already.
+windows-sys = "0.61.2"
+# The lab's network's token, made from the system's random numbers (P2.21). In the lock
+# already.
+getrandom = "0.4.4"
 
 # Every crate takes these with `[lints] workspace = true`, except the few allowed unsafe
 # code (xtask/layers.toml, [unsafe]), which set their own. The gates turn warnings into

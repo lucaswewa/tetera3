@@ -1,0 +1,21 @@
+[package]
+name = "tetera-ext-host"
+description = "Packages: a .tetx read, checked and installed, and loaded at the next start (P2.09)."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+license.workspace = true
+publish.workspace = true
+
+# `tetera-ext-abi`, which loads a Rust package's library, is P2.09's to add as it calls it.
+[dependencies]
+serde.workspace = true
+tetera-ext-api.workspace = true
+tetera-ext-python.workspace = true
+
+[dev-dependencies]
+toml.workspace = true
+
+[lints]
+workspace = true

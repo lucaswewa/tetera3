@@ -7,7 +7,7 @@
 # the edges under [allow]. Dev-dependencies are exempt: tests may use anything.
 #
 # Rows for every crate the plan names through M2. Each milestone's kickoff adds its own;
-# a crate with no row fails the check.
+# a crate with no row fails the check, except an extension (below).
 
 # The crates allowed unsafe code (plan §4.6). Only these may set their own `[lints]`
 # instead of taking the workspace's, which forbid it.
@@ -57,10 +57,9 @@ tetera-nodes-stock = 3
 tetera-wf-capture = 3
 tetera-ext-host = 3
 tetera-ext-sdk = 3
-# The sample extensions (P1.29), in `extensions/samples/`. A crate under `extensions/`
-# depends on tetera-ext-api alone, as any extension does (ADR-0013, ADR-0015).
-ext-invert = 3
-ext-spiral-scan = 3
+# The extensions, in `extensions/<group>/ext-<name>`, need no row: each depends on
+# tetera-ext-api, and on tetera-ext-sdk too if it is built as a library the server loads,
+# which says where it stands (ADR-0013, ADR-0015, P2.00).
 
 tetera-api-core = 4
 tetera-api-devices = 4

@@ -1,0 +1,24 @@
+# Basler's camera, on pylon's camera emulator (P2.04, plan Q11), with the simulated stage. pylon
+# makes its emulated cameras only when `PYLON_CAMEMU` says how many, so start the server with
+# it set:
+#
+#   $env:PYLON_CAMEMU = 2
+#   cargo run -p tetera-server -- --config configs/basler-emulated.toml
+#
+# The camera's own settings, such as which camera, are the device's, in the settings store
+# under `device.pylon` (P2.04); Settings > Devices shows them. Every key the server reads is in
+# crates/tetera-server/src/config.rs, with its default. Until P2.04 the camera's role is empty,
+# and the status says so.
+
+[server]
+port = 5000
+
+[log]
+filter = "info"
+
+[devices]
+stage = "sim-stage"
+camera = "pylon"
+
+[web]
+root = '..\web\dist'
