@@ -488,7 +488,14 @@ paths = ["python/tetera_ext/", "xtask/src/gate/python.rs", "docs/adr/0030-*"]
 
 [phases."P2.11b"]
 title = "The Python worker: processes, environments and nodes"
-paths = ["crates/tetera-ext-python/", "xtask/src/gate/python.rs", "docs/adr/0030-*"]
+paths = [
+    "crates/tetera-ext-python/",
+    "xtask/src/gate/python.rs",
+    "docs/adr/0030-*",
+    # The host's call to `Module::check`, in P2.09's crate, where its comment marks the place.
+    "crates/tetera-ext-host/src/loading.rs",
+    "crates/tetera-ext-host/src/tests/loading.rs",
+]
 
 [phases."P2.12"]
 title = "Workflows, panels and card types from libraries"

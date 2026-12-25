@@ -12,3 +12,4 @@
 *.exe binary
 *.raw binary
 *.bin binary
+*.tetx binary

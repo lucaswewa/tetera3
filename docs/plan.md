@@ -50,7 +50,7 @@ Everything runs on this laptop, which is also the instrument. The owner moves th
 | CPU, memory | Intel i7-12700H (14 cores, 20 threads), 16 GB |
 | GPU | RTX 3070 Ti Laptop, 8 GB |
 | Disks | C: 188 GB free; D: 923 GB free |
-| Toolchain | Rust 1.100 (MSVC), Visual Studio 2026 Community with C++ (CMake inside it, not on the path), CUDA 13.5, Node. No Python and no NASM yet: the doctor (P0.07) lists what is missing |
+| Toolchain | Rust 1.100 (MSVC), Visual Studio 2026 Community with C++ (CMake inside it, not on the path), CUDA 13.5, Node. NASM since M1, for libjpeg-turbo (P1.05); Python 3.13 and uv since M2, for Python extensions, by the owner's word on 2026-12-24 (P2.11). The doctor (P0.07) lists what is missing |
 | Devices | The MIChrome 20 on USB 3, with Tucsen's Windows SDK, once the owner moves it here. The grblHAL stage later (Q2) |
 | Stand-ins | Basler: pylon's camera emulator. Allied Vision: Vimba X's camera simulator (its Camera Simulator TL). The stage: grblHAL's own simulator, until the stage is connected (Q2, Q11) |
 
