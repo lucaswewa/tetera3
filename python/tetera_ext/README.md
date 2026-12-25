@@ -59,7 +59,7 @@ out[:] = 4095 - frame
 - **An input can't be written,** and can't be made writable: it is mapped read-only.
 - **The samples** are `uint8`, `<u2` (`uint16`) or `<f4` (`float32`), at an offset, with rows a pitch apart.
 - **`shm.MappingError`** says why a mapping can't be mapped: a name that isn't one, a mapping that is gone, or one too small for its array. A name that is gone is never made by asking for it.
-- **A worker keeps the last 8 mappings it used** mapped, as the host uses them again, until the host lets one go.
+- **A worker keeps the last 8 views it used,** one for each mapping and access, as the host uses them again, until the host lets the mapping go.
 
 ## How to try it
 

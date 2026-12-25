@@ -289,6 +289,36 @@ def test_a_mapping_used_again_for_a_longer_frame_is_mapped_again_for_it(served, 
     assert lengths == [small.nbytes, large.nbytes]
 
 
+def test_a_mapping_lent_as_an_input_then_for_an_output_is_mapped_for_each(served):
+    # A ring (P2.08) serves a worker's inputs and outputs alike, so memory lent as an input may
+    # be lent for an output the next time, and the other way.
+    declare_copy()
+
+    @node("a.scribble", "Writes on its input, if it can.")
+    def scribble(image: Image(channels=3)) -> float:
+        image.flags.writeable = True
+        image[...] = 0
+        return 0.0
+
+    host = served()
+    frame = np.arange(12, dtype="u1").reshape(2, 2, 3)
+    lent = host.memory.put(frame, raster_of(frame))
+    host.value("run", node="a.copy", parameters={}, inputs=[lent])
+    # For an output, the view kept to read won't do.
+    memory = {k: lent[k] for k in ("mapping", "offset", "pitch")}
+    host.give = lambda message: {"type": "done", "value": memory}
+    turned = np.ascontiguousarray(frame[::-1])
+    other = host.memory.put(turned, raster_of(turned))
+    (out,) = host.value("run", node="a.copy", parameters={}, inputs=[other])["outputs"]
+    assert out["mapping"] == lent["mapping"]
+    assert np.array_equal(host.memory.samples(lent), turned)
+    # As an input again, the view kept to write isn't lent to a node.
+    answer = host.ask("run", node="a.scribble", parameters={}, inputs=[lent])
+    assert answer["type"] == "error", answer
+    assert answer["kind"] == "internal" and "WRITEABLE" in answer["message"], answer
+    assert np.array_equal(host.memory.samples(lent), turned)
+
+
 # The rest start workers, as the host does.
 
 INVERT = """
