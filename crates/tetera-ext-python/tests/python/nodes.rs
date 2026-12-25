@@ -7,10 +7,12 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 use tetera_compute::Compute;
 use tetera_core::frame::BayerPattern;
-use tetera_core::{ErrorKind, ManualClock};
+use tetera_core::{Cancel, ErrorKind, ManualClock};
 use tetera_ext_api::{About, Registrar, extension, semver::Version};
 use tetera_node_api::node::pointer_of;
-use tetera_node_api::{AnyImage, Channels, Image, Mask, Mosaic, Recipe, Sites, Table, Value};
+use tetera_node_api::{
+    AnyImage, Channels, Context, Image, Mask, Mosaic, Recipe, Sites, Table, Value,
+};
 use tetera_pipeline::{Engine, Options};
 
 /// The kinds module's nodes, by ID.
@@ -219,6 +221,23 @@ fn parameters_are_checked_before_the_worker_is_asked_and_its_refusal_is_placed()
         &[2.0.into()],
     );
     assert_eq!(tripled.unwrap(), [Value::Scalar(6.0)]);
+}
+
+#[test]
+fn a_step_cancelled_before_it_runs_is_never_sent_to_its_worker() {
+    let (_, module) = load("behaviour");
+    let registrar = installed(&module);
+    let worker = module.worker();
+    let node = registrar.nodes().find("fixture.crash", None).unwrap();
+    let mut step = node.prepare(&json!({})).unwrap();
+    let cancel = Cancel::new();
+    cancel.cancel();
+    let context = Context::cpu().with_cancel(&cancel);
+    let e = step.run(&context, &[&Value::Scalar(0.0)]).unwrap_err();
+    assert_eq!(e.kind(), ErrorKind::Cancelled);
+    assert_eq!(e.message(), "`fixture.crash` was cancelled before it ran");
+    // Sent, it would have ended its worker.
+    assert_eq!(module.worker(), worker);
 }
 
 #[test]

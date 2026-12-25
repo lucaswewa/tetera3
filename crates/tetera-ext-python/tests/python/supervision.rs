@@ -309,10 +309,15 @@ fn a_node_the_host_wont_take_is_refused_and_so_is_a_worker_of_another_protocol()
 
 #[test]
 fn a_worker_started_again_must_describe_the_nodes_it_described_as_it_was_loaded() {
+    // Where the module marks that its worker has started once, for this test's process: an
+    // earlier process of the same ID may have left one, and this one's goes as the test ends.
+    let started = Removed(
+        super::environments()
+            .join(ID)
+            .join(format!("changing-{}", std::process::id())),
+    );
+    let _ = std::fs::remove_file(&started.0);
     let (clock, module) = load("changing");
-    let started = super::environments()
-        .join(ID)
-        .join(format!("changing-{}", std::process::id()));
     let registrar = installed(&module);
     let first = |registrar: &Registrar| run(registrar, "fixture.first", json!({}), &[1.0.into()]);
     let e = first(&registrar).unwrap_err();
@@ -331,7 +336,16 @@ fn a_worker_started_again_must_describe_the_nodes_it_described_as_it_was_loaded(
     assert_eq!(module.worker(), None);
     let e = first(&registrar).unwrap_err();
     assert!(e.message().contains("starts again, in 2 s."), "{e}");
-    let _ = std::fs::remove_file(started);
+    drop(started);
+}
+
+/// A file, removed as it drops.
+struct Removed(std::path::PathBuf);
+
+impl Drop for Removed {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.0);
+    }
 }
 
 #[test]

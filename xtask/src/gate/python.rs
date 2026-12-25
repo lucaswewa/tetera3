@@ -7,7 +7,7 @@
 //! the tests themselves never touch the network. A step that can't run fails, saying what to
 //! install.
 //!
-//! **The Python fixtures' environments** (P2.11b), before the workspace's tests: uv makes an
+//! **The Python fixtures' environments** (P2.11b), before the tests, in both gates: uv makes an
 //! environment for each fixture of `tetera-ext-python`'s tests from its lock, in
 //! `target\python-fixtures`, fetching what its cache lacks, so that the tests, which make
 //! their own environments with uv offline, find every package in uv's cache and never reach
@@ -55,10 +55,6 @@ const SYNC: [&str; 10] = [
 
 /// The step that makes the environments of the Python fixtures in the workspace at `root`,
 /// before the tests, which make their own offline; none where there are no fixtures.
-#[allow(
-    dead_code,
-    reason = "P2.11b's: `gate/mod.rs` runs it before the tests, once the orchestrator wires it"
-)]
 pub fn environments(root: &Path) -> Vec<Step<'_>> {
     let fixtures = fixtures(root);
     if fixtures.is_empty() {

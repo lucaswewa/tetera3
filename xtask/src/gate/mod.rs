@@ -96,6 +96,8 @@ fn quick<'a>(root: &'a Path, options: &Options) -> Vec<Step<'a>> {
     let mut steps = shared(root);
     // Before the tests, which load them (P2.10).
     steps.push(libraries::step(root));
+    // Before the tests, which make theirs offline from what these leave in uv's cache (P2.11b).
+    steps.extend(python::environments(root));
     let base = options.base.clone();
     steps.push(Step::new("tests of the changed crates", move || {
         let scope = match git::changed_files(root, &base) {
@@ -195,6 +197,8 @@ fn pr<'a>(root: &'a Path, options: &Options) -> Vec<Step<'a>> {
     }));
     // Before the tests, which load them (P2.10).
     steps.push(libraries::step(root));
+    // Before the tests, which make theirs offline from what these leave in uv's cache (P2.11b).
+    steps.extend(python::environments(root));
     steps.push(Step::cargo("tests", root, &["test", "--workspace"]));
     steps.push(Step::new("the server with the samples", move || {
         samples(root)
@@ -624,21 +628,23 @@ mod tests {
     }
 
     #[test]
-    fn the_extensions_libraries_are_built_before_the_tests_and_python_is_checked() {
+    fn what_the_tests_load_is_made_before_them_and_the_python_package_is_checked_in_pr_alone() {
         let root = crate::workspace::root();
         let options = Options::parse(&[]).unwrap();
         let named =
             |steps: Vec<Step>| -> Vec<String> { steps.into_iter().map(|s| s.name).collect() };
+        // Whether `step` comes before `tests` in `steps`.
+        let before = |steps: &[String], step: &str, tests: &str| {
+            let made = steps.iter().position(|n| n == step);
+            made.is_some() && made < steps.iter().position(|n| n == tests)
+        };
         let quick = named(quick(&root, &options));
-        let built = quick.iter().position(|n| n == libraries::NAME);
-        let tests = quick
-            .iter()
-            .position(|n| n == "tests of the changed crates");
-        assert!(built.is_some() && built < tests, "{quick:#?}");
+        let tests = "tests of the changed crates";
+        assert!(before(&quick, libraries::NAME, tests), "{quick:#?}");
+        assert!(before(&quick, python::ENVIRONMENTS, tests), "{quick:#?}");
         let pr = named(pr(&root, &options));
-        let built = pr.iter().position(|n| n == libraries::NAME);
-        let tests = pr.iter().position(|n| n == "tests");
-        assert!(built.is_some() && built < tests, "{pr:#?}");
+        assert!(before(&pr, libraries::NAME, "tests"), "{pr:#?}");
+        assert!(before(&pr, python::ENVIRONMENTS, "tests"), "{pr:#?}");
         assert!(pr.iter().any(|n| n == python::NAME), "{pr:#?}");
         assert!(!quick.iter().any(|n| n == python::NAME), "{quick:#?}");
     }
