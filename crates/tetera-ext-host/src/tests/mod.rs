@@ -3,6 +3,7 @@
 
 mod fixtures;
 mod installed;
+mod libraries;
 mod loading;
 mod manifest;
 mod names;
@@ -15,6 +16,7 @@ use raw::Raw;
 use std::io::Cursor;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
 
 /// A folder of the test's own, removed when it drops.
 struct Scratch(PathBuf);
@@ -116,5 +118,57 @@ fn refused(bytes: Vec<u8>) -> Refusal {
                 .collect::<Vec<_>>()
         ),
         Err(refusal) => refusal,
+    }
+}
+
+/// What `f` gives, and the warnings and errors it logs, on this thread, each by its message.
+fn warnings<T>(f: impl FnOnce() -> T) -> (T, Vec<String>) {
+    let said = Arc::new(Mutex::new(Vec::new()));
+    let given = tracing::subscriber::with_default(Warnings(said.clone()), f);
+    let said = said.lock().unwrap().clone();
+    (given, said)
+}
+
+/// A subscriber that keeps each warning's and error's message. It is written here, as the
+/// crate takes nothing from `tracing-subscriber`.
+struct Warnings(Arc<Mutex<Vec<String>>>);
+
+impl tracing::Subscriber for Warnings {
+    fn enabled(&self, _: &tracing::Metadata<'_>) -> bool {
+        true
+    }
+
+    fn new_span(&self, _: &tracing::span::Attributes<'_>) -> tracing::span::Id {
+        tracing::span::Id::from_u64(1)
+    }
+
+    fn record(&self, _: &tracing::span::Id, _: &tracing::span::Record<'_>) {}
+
+    fn record_follows_from(&self, _: &tracing::span::Id, _: &tracing::span::Id) {}
+
+    fn event(&self, event: &tracing::Event<'_>) {
+        if matches!(
+            *event.metadata().level(),
+            tracing::Level::WARN | tracing::Level::ERROR
+        ) {
+            let mut message = Message(String::new());
+            event.record(&mut message);
+            self.0.lock().unwrap().push(message.0);
+        }
+    }
+
+    fn enter(&self, _: &tracing::span::Id) {}
+
+    fn exit(&self, _: &tracing::span::Id) {}
+}
+
+/// An event's message.
+struct Message(String);
+
+impl tracing::field::Visit for Message {
+    fn record_debug(&mut self, field: &tracing::field::Field, value: &dyn std::fmt::Debug) {
+        if field.name() == "message" {
+            self.0 = format!("{value:?}");
+        }
     }
 }

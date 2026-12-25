@@ -47,12 +47,14 @@ impl Loader for Loaders<'_> {
     fn library(
         &self,
         about: About,
-        _provides: &Provides,
+        provides: &Provides,
         library: &Path,
     ) -> Result<Box<dyn Extension>> {
         let library = tetera_ext_abi::load(about, library)?;
-        // P2.10's check goes here once it has merged, `library.check(provides)?`: a library
-        // that describes other than its manifest provides is refused (notes, Left).
+        // What it registers, against what its manifest provides, before the registrar
+        // installs it (ADR-0029, rule 9): a library that describes other than its manifest
+        // provides is refused, saying what differs.
+        library.check(provides)?;
         Ok(Box::new(library))
     }
 

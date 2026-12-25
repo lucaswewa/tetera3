@@ -360,8 +360,9 @@ fn on_an_empty_data_root_nothing_is_installed_and_nothing_registered() {
     assert_eq!(names(&folder), [".incoming"]);
 }
 
-/// The real loaders, `tetera-ext-abi`'s and `tetera-ext-python`'s: what comes of a library
-/// that is no DLL Windows loads, whichever of them is there, the kickoff's stub or P2.10's.
+/// The real loaders, `tetera-ext-abi`'s and `tetera-ext-python`'s: a library whose headers
+/// pass the platform's guard, but which is no DLL Windows loads, is refused by P2.10's
+/// loader, and the server goes on. `tests/libraries.rs` loads a real one.
 #[test]
 fn a_library_its_loader_cant_load_never_stops_the_server() {
     let scratch = Scratch::new();
@@ -369,15 +370,14 @@ fn a_library_its_loader_cant_load_never_stops_the_server() {
     let mut registrar = Registrar::new();
     let python = python(&scratch.0.join("python"));
     let extensions = load(&Settings::default(), &root, &python, &mut registrar).unwrap();
-    let planned = extensions.plan().get(ID).unwrap();
-    assert!(
-        matches!(
-            planned.outcome,
-            Outcome::Refused { .. } | Outcome::Failed(_)
+    match &extensions.plan().get(ID).unwrap().outcome {
+        Outcome::Refused { by: None, why } => assert!(
+            why.contains("extension `org.example.invert`'s library")
+                && why.contains("can't be loaded: "),
+            "{why}"
         ),
-        "{:?}",
-        planned.outcome
-    );
+        other => panic!("{other:?}"),
+    }
     assert!(registrar.extensions().is_empty());
     assert_eq!(extensions.installed(), 1);
     assert_eq!(extensions.loaded(), 0);
