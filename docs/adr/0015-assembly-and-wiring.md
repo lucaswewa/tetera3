@@ -115,7 +115,7 @@ It is logged as an error, and its `Slot` says why. The server serves on: it show
 
   | Key | Default | What it is |
   |---|---|---|
-  | `[server] port` | 5000 | The port, on 127.0.0.1 alone until P2.21 gives `[network]` its address (plan Q4) |
+  | `[server] port` | 5000 | The port, on the address `[network]` gives: loopback unless the configuration names another (P2.21, ADR-0033; plan Q4) |
   | `[data] root` | `C:\ProgramData\Tetera` | The data root |
   | `[log] filter` | `info` | As `RUST_LOG` says it. `RUST_LOG` is read over it. |
   | `[log] file` | true | Whether to log to the data root's `logs` too |
