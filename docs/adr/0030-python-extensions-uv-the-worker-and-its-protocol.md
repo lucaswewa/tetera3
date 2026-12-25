@@ -20,7 +20,9 @@
 
 1. **The owner allowed Python 3.13, uv, NumPy 2.5.5 and pytest on 2026-12-24.** The question put was: "May M2 use Python 3.13, uv, NumPy 2.5.5 and pytest on the terms I gave earlier, and shall I start wave 1's first four sessions now?" The owner answered "Yes, start them". The terms:
    - **Python's packages follow the two rules** that crates and npm packages follow. Each version is at least two weeks old, to the hour, by PyPI's upload time. Its licences are as ADR-0007's tiers have them, with 0BSD read as public domain.
-   - **NumPy's bundled licences are allowed for NumPy alone,** as IJG is for `turbojpeg-sys`.
+   - **NumPy's bundled licences are allowed for NumPy alone,** as IJG is for `turbojpeg-sys`. Besides OpenBLAS and LAPACK, under BSD licences, NumPy 2.5.5's Windows wheel bundles two runtimes. The orchestrator read both as within this term on 2026-12-24, and told the owner:
+     - **GCC's runtime,** libgfortran, statically linked into OpenBLAS's DLL, under `GPL-3.0-or-later WITH GCC-exception-3.1`. The question put to the owner said that the builders' licence file names Flang's runtime, that P2.00 recalled GCC's, and that only the wheel shows which. The owner's yes covered either.
+     - **Microsoft's C++ runtime, `msvcp140.dll`,** which the wheel's licence file doesn't name. It is inside NumPy's wheel, and delvewheel renamed it, so that only NumPy's own modules load it. It is under Visual Studio's terms for shipping it with programs, the terms of the C runtime DLL that our own binaries load (`.cargo/config.toml`).
    - **The versions are pinned** in `python/tetera_ext/uv.lock`, made with `exclude-newer` two weeks back. Nothing goes into the system's Python.
    - **The gates may fetch from PyPI the first time,** into uv's cache and a `.venv` beside the package, as cargo and `npm ci` fetch theirs. The tests themselves never touch the network.
 2. **The SDK is `python/tetera_ext`:** its code in `src/tetera_ext`, its tests in `tests`, its `pyproject.toml` and `uv.lock`.
@@ -163,7 +165,7 @@
 - **To watch:**
   - **a node in native code holding Python's lock** answers no ping meanwhile;
   - **a worker could write past its output's samples,** within the mapping. Extensions are trusted code, and the SDK never does;
-  - **NumPy's Windows wheel bundles OpenBLAS and the GCC runtime,** under the licences in P2.11's notes, and Microsoft's C++ runtime, which its licence file doesn't name.
+  - **NumPy's Windows wheel bundles OpenBLAS, GCC's runtime and Microsoft's C++ runtime** (decision 1). A later NumPy may bundle others, so whoever moves the lock on reads its wheel's licence file again.
 
 ## Alternatives considered
 
