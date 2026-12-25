@@ -23,6 +23,10 @@ tracing.workspace = true
 # A fixture's nodes in a recipe, as the server's engine runs them, on the CPU.
 tetera-compute.workspace = true
 tetera-pipeline.workspace = true
+# The echo fixture built in, to compare with its library (P2.10b). One fixture alone may be
+# linked so, as each exports the one symbol. The root has no entry for the fixtures: for the
+# next kickoff to move.
+ext-fixture-echo = { path = "../../extensions/fixtures/ext-fixture-echo" }
 
 # Allowed unsafe code (CLAUDE.md, xtask/layers.toml): its own lints, the workspace's with
 # `unsafe_code` denied rather than forbidden, so that each block allows it where it must,

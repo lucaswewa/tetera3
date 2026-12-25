@@ -1,17 +1,54 @@
 //! The host's side of ABI 1 (ADR-0029): the table Tetera lends a library for each call, with
 //! the call's context, a [`Call`] that keeps what the library told it.
 //!
+//! - **`output`** makes each output the library asks for: a scalar or a table, taken at
+//!   once; or a frame's, an image's or a JPEG image's buffer, the host's, at the sizes asked,
+//!   its samples zero and a guard after them, for the library to fill.
+//! - **`release`** takes back each input the host lent and each output it made with a
+//!   buffer, once each: what the library hasn't given back when its call returns, it kept
+//!   past its call ([`Call::kept`]).
+//!
 //! Each function catches its own panics, so that none unwinds into the library's code: a
 //! panic is the call's failure, and the server goes on.
 
 use crate::abi::{self, Ctx, Header, HostTable, Status, Str, Value};
 use crate::glue::message;
 use crate::json::Failure;
-use crate::values;
+use crate::values::{self, Output};
+use std::fmt;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
 /// The most outputs a step's run makes.
 pub const MAX_OUTPUTS: usize = 64;
+
+/// The largest output the host makes, in bytes: 4 GiB.
+pub const MAX_OUTPUT: usize = 4 << 30;
+
+/// What a call lends a library: an input, or an output made, by its index.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Loaned {
+    /// Input `i`, lent.
+    Input(usize),
+    /// Output `i`, made.
+    Output(usize),
+}
+
+impl fmt::Display for Loaned {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Input(i) => write!(f, "input {i}"),
+            Self::Output(i) => write!(f, "output {i}"),
+        }
+    }
+}
+
+/// A buffer lent to the library for a call, which it gives back once, by its address.
+#[derive(Debug)]
+struct Loan {
+    what: Loaned,
+    data: usize,
+    released: bool,
+}
 
 /// What one call to a library told the host: its context, lent to the host's functions.
 #[derive(Debug, Default)]
@@ -25,7 +62,9 @@ pub(crate) struct Call {
     /// Whether a step is running: outputs are made only then.
     pub running: bool,
     /// The outputs made, by index.
-    pub outputs: Vec<Option<tetera_node_api::Value>>,
+    pub outputs: Vec<Option<Output>>,
+    /// The buffers lent, in the order lent.
+    loans: Vec<Loan>,
     /// What the library logged, at its level.
     #[cfg(test)]
     pub logged: Vec<(u32, String)>,
@@ -50,6 +89,43 @@ impl Call {
         Failure::joined(&self.failures)
             .unwrap_or_else(|| Failure::internal("it said nothing of why"))
     }
+
+    /// Lends `value` as `what`, to be given back once, if it has a buffer.
+    pub fn lend(&mut self, what: Loaned, value: &Value) {
+        if !value.data.is_null() {
+            self.loans.push(Loan {
+                what,
+                data: value.data as usize,
+                released: false,
+            });
+        }
+    }
+
+    /// Takes back the buffer at `data`, lent once: the first lent there not given back yet,
+    /// as two inputs may be one buffer.
+    fn release(&mut self, data: *mut u8) -> Result<(), String> {
+        let at = data as usize;
+        let mut lent = (self.loans.iter_mut()).filter(|loan| !data.is_null() && loan.data == at);
+        let Some(first) = lent.next() else {
+            return Err("it released a value the host didn't lend it".into());
+        };
+        let mut last = first.what;
+        for loan in std::iter::once(first).chain(lent) {
+            if !loan.released {
+                loan.released = true;
+                return Ok(());
+            }
+            last = loan.what;
+        }
+        Err(format!("it released {last} twice"))
+    }
+
+    /// What the library didn't give back, in the order lent: each kept past its call, once
+    /// the call has returned.
+    pub fn kept(&self) -> Vec<Loaned> {
+        let kept = self.loans.iter().filter(|loan| !loan.released);
+        kept.map(|loan| loan.what).collect()
+    }
 }
 
 #[cfg(test)]
@@ -57,6 +133,10 @@ thread_local! {
     /// The host's function to panic in, on this thread: for the tests of its guard.
     pub(crate) static PANIC_IN: std::cell::Cell<Option<&'static str>> =
         const { std::cell::Cell::new(None) };
+    /// The address of each output's buffer the host made on this thread, in order: for the
+    /// tests that find an output is the host's.
+    pub(crate) static MADE: std::cell::RefCell<Vec<usize>> =
+        const { std::cell::RefCell::new(Vec::new()) };
 }
 
 /// The host's table, ABI 1's.
@@ -69,6 +149,7 @@ pub(crate) static HOST: HostTable = HostTable {
     output,
     fail,
     log,
+    release,
 };
 
 /// Runs `body` on the call `ctx` is, as the host's function `function`, its panic caught and
@@ -139,24 +220,48 @@ unsafe extern "C" fn output(ctx: Ctx, index: usize, spec: *const Value, out: *mu
             return refuse(call, "made twice".into());
         }
         // SAFETY: the library lends a table's text for the call.
-        let made = match unsafe { values::take(spec) } {
+        let made = match unsafe { values::output(spec) } {
             Ok(made) => made,
             Err(why) => return refuse(call, why),
         };
-        // A scalar or a table is the host's once taken: nothing is left to fill. Its text is
-        // the library's, and gone with the call.
-        // SAFETY: checked non-null above; the library lends it for the call.
-        unsafe {
-            out.write(Value {
+        let given = match &made {
+            // A scalar or a table is the host's once taken: nothing is left to fill. Its text
+            // is the library's, and gone with the call.
+            Output::Taken(_) => Value {
                 text: Str::EMPTY,
                 ..*spec
-            });
-        }
+            },
+            // A buffer, the host's, lent to be filled and given back.
+            Output::Made(made) => {
+                let lent = made.lent();
+                call.lend(Loaned::Output(index), &lent);
+                #[cfg(test)]
+                MADE.with_borrow_mut(|made| made.push(lent.data as usize));
+                lent
+            }
+        };
+        // SAFETY: checked non-null above; the library lends it for the call.
+        unsafe { out.write(given) };
         if call.outputs.len() <= index {
             call.outputs.resize_with(index + 1, || None);
         }
         call.outputs[index] = Some(made);
         Status::OK
+    })
+}
+
+#[allow(unsafe_code)]
+unsafe extern "C" fn release(ctx: Ctx, value: *const Value) -> Status {
+    guarded(ctx, "release", |call| {
+        // SAFETY: the library lends the value for the call; a null one gives back nothing.
+        let data = unsafe { value.as_ref() }.map_or(std::ptr::null_mut(), |value| value.data);
+        match call.release(data) {
+            Ok(()) => Status::OK,
+            Err(why) => {
+                call.failures.push(Failure::internal(why));
+                Status::FAILED
+            }
+        }
     })
 }
 

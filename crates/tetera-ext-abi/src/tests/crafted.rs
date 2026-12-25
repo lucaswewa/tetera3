@@ -36,14 +36,30 @@ pub(super) enum Run {
     Ignores,
     /// Answers a status ABI 1 hasn't.
     Status,
-    /// Makes output 0, an image, which ABI 1 doesn't carry.
+    /// Asks for output 0, an image of no pixels, which the host can't make.
     Image,
     /// Makes nothing, and answers OK.
     Nothing,
+    /// Gives input 0 back, and makes output 0, a 2 × 2 image of `u8`s, writing a byte past
+    /// it before it gives it back.
+    WritesPast,
+    /// Keeps input 0: never gives it back.
+    KeepsInput,
+    /// Gives input 0 back, and makes output 0, which it keeps.
+    KeepsOutput,
+    /// Gives input 0 back twice.
+    ReleasesTwice,
+    /// Gives input 0 back, and then a value the host never lent it.
+    ReleasesStranger,
+    /// Notes where input 0 was lent, gives it back, and makes output 0, a 2 × 2 image of
+    /// 7s, which it gives back.
+    Notes,
 }
 
 thread_local! {
     static DESCRIBE: RefCell<Describe> = const { RefCell::new(Describe::Nothing) };
+    /// Where a step that notes it was lent its input 0, on this thread.
+    static LENT: Cell<usize> = const { Cell::new(0) };
     /// The crafted steps released on this thread, as each is released on the thread that
     /// drops it.
     static RELEASED: Cell<usize> = const { Cell::new(0) };
@@ -59,6 +75,11 @@ pub(super) fn released() -> usize {
     RELEASED.get()
 }
 
+/// Where the last step that notes it was lent its input 0 on this thread.
+pub(super) fn lent() -> usize {
+    LENT.get()
+}
+
 /// The description of extension `about`, as ABI 1 has it, with these nodes.
 pub(super) fn description(about: &About, nodes: serde_json::Value) -> serde_json::Value {
     serde_json::json!({ "about": about, "nodes": nodes })
@@ -72,6 +93,24 @@ pub(super) fn scalar_node(id: &str) -> serde_json::Value {
         "summary": "A crafted node.",
         "inputs": [{ "name": "x", "type": { "kind": "scalar" }, "summary": "A number." }],
         "outputs": [{ "name": "y", "type": { "kind": "scalar" }, "summary": "A number." }],
+        "parameters": { "type": "object" },
+        "backends": "cpu",
+    })
+}
+
+/// A node's descriptor, 1.0.0, of any image in and the same out, as JSON.
+pub(super) fn image_node(id: &str) -> serde_json::Value {
+    let input =
+        serde_json::json!({ "name": "image", "type": { "kind": "image" }, "summary": "An image." });
+    let output = serde_json::json!({
+        "name": "image", "type": { "kind": "image" }, "follows": "image", "summary": "An image."
+    });
+    serde_json::json!({
+        "id": id,
+        "version": "1.0.0",
+        "summary": "A crafted node.",
+        "inputs": [input],
+        "outputs": [output],
         "parameters": { "type": "object" },
         "backends": "cpu",
     })
@@ -130,6 +169,12 @@ unsafe extern "C" fn prepare(
             "crafted.status" => *step = made(Run::Status),
             "crafted.image" => *step = made(Run::Image),
             "crafted.nothing" => *step = made(Run::Nothing),
+            "crafted.writes_past" => *step = made(Run::WritesPast),
+            "crafted.keeps_input" => *step = made(Run::KeepsInput),
+            "crafted.keeps_output" => *step = made(Run::KeepsOutput),
+            "crafted.releases_twice" => *step = made(Run::ReleasesTwice),
+            "crafted.releases_stranger" => *step = made(Run::ReleasesStranger),
+            "crafted.notes" => *step = made(Run::Notes),
             // A step given, and a failure said: the host releases the step.
             "crafted.given_and_failed" => {
                 *step = made(Run::Nothing);
@@ -155,13 +200,22 @@ unsafe extern "C" fn prepare(
     Status::OK
 }
 
+/// A 2 × 2 image of `u8`s, as a crafted step asks for it.
+const SMALL: Value = Value {
+    kind: Kind::IMAGE_U8,
+    channels: 1,
+    width: 2,
+    height: 2,
+    ..Value::NONE
+};
+
 #[allow(unsafe_code)]
 unsafe extern "C" fn run(
     h: *const HostTable,
     ctx: Ctx,
     step: *mut c_void,
-    _: *const Value,
-    _: usize,
+    inputs: *const Value,
+    count: usize,
 ) -> Status {
     let h = host(h);
     let scalar = Value {
@@ -170,9 +224,15 @@ unsafe extern "C" fn run(
         ..Value::NONE
     };
     let mut out = Value::NONE;
-    // SAFETY: the step is one `prepare` made; the context, and the specs and the value to fill
-    // lent, are the call's.
+    // SAFETY: the step is one `prepare` made; the context, the inputs, and the specs and the
+    // value to fill lent, are the call's. A step that writes does so within the buffer the
+    // host made, or, past it, within the guard the host allocated after it.
     unsafe {
+        let first = (count > 0).then(|| &*inputs);
+        let give_back = |value: Option<&Value>| match value {
+            Some(value) => (h.release)(ctx, value),
+            None => Status::FAILED,
+        };
         match *step.cast::<Crafted>() {
             Run::Gap => (h.output)(ctx, 1, &scalar, &raw mut out),
             Run::Twice => {
@@ -186,13 +246,52 @@ unsafe extern "C" fn run(
             }
             Run::Status => Status(7),
             Run::Image => {
-                let image = Value {
-                    kind: Kind(2),
-                    ..Value::NONE
+                let none = Value {
+                    width: 0,
+                    height: 0,
+                    ..SMALL
                 };
-                (h.output)(ctx, 0, &image, &raw mut out)
+                (h.output)(ctx, 0, &none, &raw mut out)
             }
             Run::Nothing => Status::OK,
+            Run::WritesPast => {
+                give_back(first);
+                if (h.output)(ctx, 0, &SMALL, &raw mut out) != Status::OK {
+                    return Status::FAILED;
+                }
+                out.data.add(out.len).write(0);
+                (h.release)(ctx, &out)
+            }
+            Run::KeepsInput => Status::OK,
+            Run::KeepsOutput => {
+                give_back(first);
+                (h.output)(ctx, 0, &SMALL, &raw mut out)
+            }
+            Run::ReleasesTwice => {
+                give_back(first);
+                give_back(first);
+                Status::OK
+            }
+            Run::ReleasesStranger => {
+                give_back(first);
+                let stranger = [0_u8; 4];
+                let not_lent = Value {
+                    data: stranger.as_ptr().cast_mut(),
+                    len: 4,
+                    ..SMALL
+                };
+                (h.release)(ctx, &not_lent);
+                Status::OK
+            }
+            Run::Notes => {
+                LENT.set(first.map_or(0, |value| value.data as usize));
+                give_back(first);
+                if (h.output)(ctx, 0, &SMALL, &raw mut out) != Status::OK {
+                    return Status::FAILED;
+                }
+                std::slice::from_raw_parts_mut(out.data, out.len).fill(7);
+                (h.release)(ctx, &out)
+            }
         }
     }
 }
