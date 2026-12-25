@@ -131,7 +131,7 @@ What needed no change: packed formats, which a driver unpacks; BGR and YCbCr, wh
 
 - **`configure` always `Busy` while streaming,** as Tetera's was. Rejected: GenICam cameras keep their exposure and gain writable while grabbing, and a stop and start costs TUCam 0.5 to 0.6 s. Stopping for each change would cost the live view that much at every touch of a slider. Whether TUCam takes them while capturing is M2's to check; where it can't, its driver stops and starts itself.
 - **`wait(timeout)` without a `Cancel`,** as Tetera's was. Rejected: a job's cancel must end a wait at once, not at its timeout.
-- **Vendor features as text,** as microscope's were. Rejected for the HAL: the app needs each feature's type and range to draw its panel. Text stays inside `GenicamSdk`, where the SDKs want it.
+- **Vendor features as text,** as microscope's were. Rejected for the HAL: the app needs each feature's type and range to draw its panel. Text was to stay inside `GenicamSdk`, where the SDKs want it; ADR-0025 types the values there too, as Vimba X's calls are typed and GenApi gives pylon each node's type (P2.03).
 - **An `External` trigger,** as Tetera had. Left out: none of the three cameras is wired to one. It is a vendor feature until a later ADR adds it.
 - **A gain in each camera's own units,** with its capabilities saying which (the walk-through's gap 4). Rejected by P0.14: one gain should mean one thing across cameras, as `FrameMeta`'s does, and a frame's gain would mean nothing without its camera. A camera whose factors aren't known has no HAL gain, and its gain is a vendor feature meanwhile.
 - **An exposure range for each mode and the camera's,** whichever is narrower. Rejected: TUCam's step changes with the bit depth too, so the range is the format's.
