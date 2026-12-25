@@ -596,3 +596,13 @@ paths = ["crates/tetera-ext-api/", "docs/adr/0035-*"]
 [phases."P2.24"]
 title = "A node in the live view"
 paths = ["crates/tetera-api-media/", "docs/adr/0034-*"]
+
+[phases."P2.25"]
+title = "Devices from libraries: a camera, a stage and a light across the ABI"
+paths = [
+    "crates/tetera-ext-abi/",
+    "crates/tetera-ext-sdk/",
+    "extensions/fixtures/",
+    "xtask/src/gate/libraries.rs",
+    "docs/adr/0037-*",
+]

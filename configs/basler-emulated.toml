@@ -6,7 +6,7 @@
 #   cargo run -p tetera-server -- --config configs/basler-emulated.toml
 #
 # The camera's own settings, such as which camera, are the device's, in the settings store
-# under `device.pylon` (P2.04); Settings > Devices shows them. Every key the server reads is in
+# under `device.pylon` (P2.04); Settings > Camera shows them. Every key the server reads is in
 # crates/tetera-server/src/config.rs, with its default. Until P2.04 the camera's role is empty,
 # and the status says so.
 
