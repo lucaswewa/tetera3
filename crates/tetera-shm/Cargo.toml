@@ -1,6 +1,6 @@
 [package]
 name = "tetera-shm"
-description = "Shared memory on Windows: frames a worker process reads without a copy (P2.08)."
+description = "Shared memory on Windows: frames a worker process reads without a copy, and the workers' job object (P2.08)."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -8,9 +8,27 @@ repository.workspace = true
 license.workspace = true
 publish.workspace = true
 
-# Its dependencies, `tetera-core` and `windows-sys` with the features it calls, are P2.08's
-# to add as it uses them.
 [dependencies]
+tetera-core.workspace = true
+# What a mapping or a job that won't close says, as it drops.
+tracing.workspace = true
+# Windows' own calls (ADR-0027): the file mappings in the paging file, their views, and the
+# workers' job object. `Win32_Security` gives the calls that take security attributes, and
+# `Win32_System_Threading` the job's limits and the waits. In the lock already; features add
+# no crate.
+windows-sys = { workspace = true, features = [
+    "Win32_Foundation",
+    "Win32_Security",
+    "Win32_System_JobObjects",
+    "Win32_System_Memory",
+    "Win32_System_Threading",
+] }
+
+[dev-dependencies]
+# A ring's regions, taken and released in any order (src/tests/ring.rs).
+proptest.workspace = true
+# Who may open a mapping, as its DACL says (src/tests/mapping.rs): for the tests alone.
+windows-sys = { workspace = true, features = ["Win32_Security_Authorization"] }
 
 # Allowed unsafe code (CLAUDE.md, xtask/layers.toml): its own lints, the workspace's with
 # `unsafe_code` denied rather than forbidden, so that each block allows it where it must,

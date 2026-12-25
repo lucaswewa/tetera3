@@ -2628,6 +2628,12 @@ dependencies = [
 [[package]]
 name = "tetera-shm"
 version = "0.1.0"
+dependencies = [
+ "proptest",
+ "tetera-core",
+ "tracing",
+ "windows-sys",
+]
 
 [[package]]
 name = "tetera-sim-camera"
