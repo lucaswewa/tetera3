@@ -120,12 +120,13 @@
     - little-endian `u8`, `u16` or `f32`, a pixel's channels side by side;
     - each row `pitch` bytes after the one before. The pitch is at least a row's bytes, and a whole number of samples;
     - the mapping is `length` bytes or longer, and holds the last row's last sample.
-20. **The host makes each mapping and names it:** `Local\tetera-`, then 1 to 100 lower-case letters, digits and dashes. The worker opens nothing else.
+20. **The host makes each mapping and names it:** `Local\tetera-`, then 1 to 100 lower-case letters, digits and dashes. The worker opens nothing else. P2.08's names are `Local\tetera-<pid>-<n>`: the host's process id and a counter, in decimal.
     - **It opens a mapping before it maps it,** and never makes one. `mmap` given a name that is gone would make a new, empty mapping.
     - **An input's mapping is mapped read-only:** a node that writes to its input gets an exception, and can't make it writable.
     - **An output's memory is the host's answer to `output`.** The worker checks an output's type before it asks, copies its samples in, and names the same memory in its answer.
     - **The worker keeps the last 8 mappings it used mapped,** for the next run, until the host lets one go with `unmap`. A mapping lasts while any process maps it, so its memory is the system's until the worker lets go.
-    - **A name is never used again for other memory** while a worker may still map the first.
+    - **A name is never made twice.** P2.08's host passes over a name that is taken, so a name a worker still maps is never made anew.
+    - **A ring uses a region's mapping again,** under its name, for later frames: the same memory, so a view the worker keeps stays good. A later frame may be longer than the first, up to the mapping's whole pages. When a message's `length` is greater than the view the worker keeps, the worker maps the mapping again, for that length.
 
 ### Nodes
 
@@ -147,7 +148,9 @@
 - **A virtual environment's `python.exe` is a launcher:** the worker is its child, with another process id. On this machine, killing the launcher ended the worker, and the launcher ended with the worker's exit code. P2.11b's tests should see P2.08's job object end both.
 - **The log may mix encodings:** the worker's own lines are UTF-8, and a program it starts writes in its own. Read it leniently.
 - **Pings,** above: native code that holds Python's lock delays the answer. A node's time limit is the surer stop.
-- **Mappings,** above: the worker may keep a mapping's memory until it is told `unmap`, or ends.
+- **Mappings,** above: the worker may keep a mapping's memory until it is told `unmap`, or ends. P2.08 adds two things for this to `tetera-shm`:
+  - **`Region::capacity()`,** the mapping's whole length. Sent as the mapping's `length`, it lets one view serve the region for every frame it is taken for. A region's own length works too: the worker maps again when a later frame is longer.
+  - **`Ring::gone()`,** the names a ring has let go since it was last asked: replaced by a larger mapping, or given up. The host sends `unmap` for each, so that the section really goes.
 - **An output's answer must name the memory the host gave for it,** and the raster it was given for. Otherwise the host refuses it: a worker can't make the host read memory it chose.
 
 ## Consequences
