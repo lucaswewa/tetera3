@@ -166,6 +166,26 @@ fn dropped(rig: &common::Rig) -> (u64, DropReason) {
 }
 
 #[test]
+fn a_stamp_never_goes_back_though_the_exposure_grows() {
+    let rig = rig(Shape::Pylon);
+    let frames = rig.stream();
+    rig.frame(&frames);
+    let last = rig.frame(&frames).meta().exposure_start.mono;
+    let longer = CameraConfig {
+        exposure: Duration::from_millis(30),
+        ..rig.camera.config()
+    };
+    rig.camera
+        .configure(&longer)
+        .expect("a longer exposure, live");
+    // The frame on its way was exposed for the shorter: its arrival, less the longer
+    // exposure, falls before the last frame's start.
+    let next = rig.frame(&frames).meta().exposure_start.mono;
+    assert!(next >= last, "{next:?} before {last:?}");
+    rig.camera.stop().expect("it stops");
+}
+
+#[test]
 fn frames_the_link_lost_are_counted_from_the_cameras_numbers() {
     let rig = rig(Shape::Full);
     let frames = rig.stream();

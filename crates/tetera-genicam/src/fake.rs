@@ -89,6 +89,9 @@ pub enum Fault {
     FailSet(String),
     /// An automatic setting run `Once` never settles, as pylon's emulator's doesn't.
     NeverSettle,
+    /// The SDK says, late, that the camera's first opening was lost: a removal callback
+    /// that comes once the camera is open again.
+    LateLoss,
 }
 
 /// How a shape's frames are stamped.
@@ -540,11 +543,11 @@ struct RunState {
 
 impl Run {
     /// The token its next wait on the clock listens to, and how late its frame comes;
-    /// `None` once it is stopped. Read together, so that a stop or a nudge after this is
-    /// heard by the wait.
+    /// `None` once it needs no wait, stopped or failed. Read together, so that a stop, a
+    /// failure or a nudge after this is heard by the wait.
     fn arm(&self) -> Option<(Cancel, Duration)> {
         let state = lock(&self.state);
-        (!state.stopped).then(|| (state.nudge.clone(), state.late))
+        (!state.stopped && !state.failed).then(|| (state.nudge.clone(), state.late))
     }
 
     fn nudge(&self) {
@@ -589,6 +592,8 @@ struct Cam {
     faults: Faults,
     grab: Option<Grab>,
     lost: Option<Lost>,
+    /// What the camera's first opening was given, to say it lost late.
+    first_lost: Option<Lost>,
     opens: u64,
     listings: u64,
     writes: Vec<(String, FeatureValue)>,
@@ -638,6 +643,7 @@ impl Cam {
             faults: Faults::default(),
             grab: None,
             lost: None,
+            first_lost: None,
             opens: 0,
             listings: 0,
             writes: Vec::new(),
@@ -1416,6 +1422,7 @@ impl FakeSdk {
             Fault::FailOpen(n) => cam.faults.fail_open += n,
             Fault::FailSet(name) => cam.faults.fail_set.push(name),
             Fault::NeverSettle => cam.faults.never_settle = true,
+            Fault::LateLoss => said = cam.first_lost.clone(),
         }
         drop(cam);
         if let Some(run) = run {
@@ -1501,6 +1508,9 @@ impl GenicamSdk for FakeSdk {
         cam.handles += 1;
         let handle = cam.handles;
         cam.held = Some(handle);
+        if cam.first_lost.is_none() {
+            cam.first_lost = Some(lost.clone());
+        }
         cam.lost = Some(lost);
         Ok(Box::new(FakeDevice {
             inner: self.inner.clone(),
@@ -1680,10 +1690,9 @@ fn stream(
                 Plan { start, at }
             }
         };
-        let Some((token, late)) = run.arm() else {
-            return;
-        };
-        let _ = clock.wait_until(plan.at.saturating_add(late), &token);
+        if let Some((token, late)) = run.arm() {
+            let _ = clock.wait_until(plan.at.saturating_add(late), &token);
+        }
         if run.is_stopped() {
             return;
         }

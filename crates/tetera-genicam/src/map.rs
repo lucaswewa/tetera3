@@ -1014,7 +1014,8 @@ fn factors(
             } else {
                 binned
             };
-            binned >= least && binned % inc.max(1) == 0
+            // A size is its least and whole steps, as GenICam's `Width` is.
+            binned >= least && (binned - least).is_multiple_of(inc.max(1))
         });
         if fits {
             factors.push(factor);

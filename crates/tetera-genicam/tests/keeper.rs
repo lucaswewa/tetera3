@@ -181,6 +181,26 @@ fn a_camera_that_wont_open_is_tried_until_it_does() {
 }
 
 #[test]
+fn news_of_an_earlier_opening_is_ignored() {
+    let rig = rig(Shape::Pylon);
+    let frames = rig.stream();
+    rig.frame(&frames);
+    rig.sdk.fault(Fault::FailStream);
+    rig.until(disconnected);
+    assert_eq!(rig.until(reconnected), rig.clock.now());
+    rig.started();
+    rig.sdk.fault(Fault::LateLoss);
+    rig.frame(&frames);
+    rig.frame(&frames);
+    assert!(
+        rig.events.try_iter().all(|e| disconnected(&e).is_none()),
+        "the camera's second opening goes on"
+    );
+    assert_eq!(rig.sdk.opens(), 2);
+    rig.camera.stop().expect("it stops");
+}
+
+#[test]
 fn vendor_features_are_set_again_once_the_camera_is_back() {
     let rig = rig(Shape::Full);
     rig.camera.set_feature("Gamma", &json!(2.0)).expect("set");
@@ -223,6 +243,10 @@ fn a_software_triggers_frame_is_watched_for() {
     };
     rig.camera.configure(&config).expect("a software trigger");
     let frames = rig.stream();
+    assert!(
+        rig.clock.wait_for_waiters(1, WAIT),
+        "the keeper waits for a trigger"
+    );
     // With no trigger outstanding, nothing is late: a minute passes, and nothing is said.
     rig.clock.advance(Duration::from_secs(60));
     rig.camera.trigger().expect("a trigger");
@@ -379,6 +403,7 @@ fn a_snap_whose_camera_goes_says_so() {
             "the snap and its frame"
         );
         rig.sdk.fault(Fault::Unplug { said: true });
+        rig.until(disconnected);
         let error = shot
             .join()
             .expect("the snap's thread")
