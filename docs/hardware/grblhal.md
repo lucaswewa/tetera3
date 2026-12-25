@@ -1,6 +1,6 @@
 # grblHAL, on its simulator
 
-**Status: Waiting.** grblHAL's simulator isn't unpacked yet, so this page holds what grblHAL's and grbl 1.1's documentation say, for P2.06's protocol and fake. The probe (`spikes/grbl-probe/`, P0.06) is written and tested against these formats. Its session on the simulator, and the differences it finds, come once the owner has built the simulator. P0.14 proceeds without them meanwhile, saying so (`docs/phases/m0.md`, P0.06's fallback).
+**Status: Waiting.** grblHAL's simulator isn't unpacked yet, so this page holds what grblHAL's and grbl 1.1's documentation say, for P2.06's protocol and fake. The probe (`spikes/grbl-probe/`, P0.06) is written and tested against these formats. Its session on the simulator, and the differences it finds, come on a later branch once the owner has built the simulator. P0.14 went ahead without them, saying so, and P0.06 merged on 2026-12-25 as its fallback leaves it (`docs/phases/m0.md`).
 
 Sources, read 2026-12-21:
 
