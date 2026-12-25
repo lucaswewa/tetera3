@@ -1,4 +1,5 @@
-"""A worker: imports an extension's module, and runs its nodes for the host (ADR-0030).
+"""A worker: imports an extension's module, and runs its nodes and workflows for the host
+(ADR-0030).
 
 The host starts it in the extension's folder, with the SDK's folder on its path, and talks to it
 through its standard input and output:
@@ -6,8 +7,8 @@ through its standard input and output:
     python -P -m tetera_ext.worker <module>
 
 It imports the module, tells the host it has, or why it hasn't, and answers the host's questions
-until the host closes the channel, which ends it even in the middle of a node's run. It ignores
-Ctrl+C and Ctrl+Break: it ends with its host.
+until the host closes the channel, which ends it even in the middle of a node's or a workflow's
+run. It ignores Ctrl+C and Ctrl+Break: it ends with its host.
 """
 
 import importlib
@@ -19,7 +20,10 @@ import traceback
 from typing import Any
 
 from . import nodes, schema, shm, values
+from . import panels as _panels
+from . import workflows as _workflows
 from .errors import Error
+from .instrument import Instrument
 from .protocol import Channel, Closed, HostError, Message, ProtocolError
 
 # Its exit codes.
@@ -33,18 +37,38 @@ REFUSED = 3
 """The host refused the hello: it speaks another protocol, say."""
 
 
-def serve(channel: Channel, found: dict[str, nodes.Node], maps: shm.Maps | None = None) -> None:
-    """Answers the host's questions with the nodes `found`, until it closes the channel.
+def serve(
+    channel: Channel,
+    found: dict[str, nodes.Node],
+    maps: shm.Maps | None = None,
+    *,
+    workflows: dict[str, _workflows.Workflow] | None = None,
+    panels: dict[str, dict[str, Any]] | None = None,
+    card_types: dict[str, dict[str, Any]] | None = None,
+) -> None:
+    """Answers the host's questions with the nodes `found`, and the `workflows`, `panels` and
+    `card_types`, until it closes the channel.
 
-    - `describe`: each node's descriptor, and its limit if it has one.
+    - `describe`: each node's descriptor, and its limit if it has one; each workflow's
+      descriptor; and each panel and card type.
     - `check`: a node's parameters, checked, with the defaults of those left out.
     - `run`: a node's outputs, from its inputs and parameters, and how long it took.
     - `unmap`: lets go the mappings named, which the host is done with.
+    - `work`: runs a workflow with its settings, asking the host to drive the instrument: what
+      it did, and what it gives back.
     """
     maps = shm.Maps() if maps is None else maps
+    workflows = {} if workflows is None else workflows
+    panels = {} if panels is None else panels
+    card_types = {} if card_types is None else card_types
 
     def describe(_: Message) -> Any:
-        return {"nodes": [node.describe() for node in found.values()]}
+        return {
+            "nodes": [node.describe() for node in found.values()],
+            "workflows": [flow.describe() for flow in workflows.values()],
+            "panels": list(panels.values()),
+            "card_types": list(card_types.values()),
+        }
 
     def named(message: Message) -> nodes.Node:
         name = message.get("node")
@@ -96,7 +120,23 @@ def serve(channel: Channel, found: dict[str, nodes.Node], maps: shm.Maps | None 
             maps.forget(name)
         return None
 
-    channel.serve({"describe": describe, "check": check, "run": run, "unmap": unmap})
+    def work(message: Message) -> Any:
+        name = message.get("workflow")
+        flow = workflows.get(name) if isinstance(name, str) else None
+        if flow is None:
+            has = ", ".join(f"`{n}`" for n in workflows) or "none"
+            raise Error.not_found(f"there is no workflow `{name}`; there are {has}")
+        return flow.run(Instrument(channel), message.get("settings", {}))
+
+    channel.serve(
+        {
+            "describe": describe,
+            "check": check,
+            "run": run,
+            "unmap": unmap,
+            "work": work,
+        }
+    )
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -121,7 +161,13 @@ def main(argv: list[str] | None = None) -> int:
         channel.hello(module, failed)
         if failed is not None:
             return UNIMPORTED
-        serve(channel, nodes.declared())
+        serve(
+            channel,
+            nodes.declared(),
+            workflows=_workflows.declared(),
+            panels=_panels.declared(),
+            card_types=_panels.declared_card_types(),
+        )
     except Closed:
         return CLOSED
     except HostError as e:

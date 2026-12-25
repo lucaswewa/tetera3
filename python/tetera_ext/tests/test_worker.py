@@ -592,3 +592,79 @@ def test_a_mask_and_a_table_go_through_the_host(start, tmp_path):
     assert worker.host.memory.samples(mask).tolist() == [[0, 255, 255], [0, 255, 0]]
     assert table == {"kind": "table", "value": {"bright": 3, "of": 6}}
 
+
+
+STACK = """
+    from typing import Annotated
+
+    from tetera_ext import Between, Instrument, Outcome, Plane, card_type, panel, workflow
+
+    @workflow("stack", "Z-stack", "Takes frames above and below where the stage is.",
+              category="scan")
+    def stack(instrument: Instrument, *, frames: Annotated[int, Between(1, 9)] = 3) -> Outcome:
+        start = instrument.state().position
+        instrument.dataset("Stack", "stack", planned=frames)
+        for i in range(frames):
+            offset = float(i - (frames - 1) // 2)
+            instrument.move_to(z=start.z + offset)
+            with instrument.snap() as frame:
+                instrument.add(frame, plane=Plane(i, offset))
+        made = instrument.finish()
+        return Outcome(f"Took {made.frames} frames", {"dataset": made.id})
+
+    panel("stack.view", "Stack", place="view", thing="stack", elements=[])
+    card_type("stack.card", "Stack", icon="stacks", kinds=["stack"], workflow="stack")
+"""
+
+
+def test_a_workflow_runs_in_a_worker_through_the_hosts_instrument(start, tmp_path):
+    write(tmp_path, "stacks.py", STACK)
+    worker = start("stacks")
+    worker.hello()
+    described = worker.host.value("describe")
+    assert [w["descriptor"]["id"] for w in described["workflows"]] == ["stack"]
+    assert [p["id"] for p in described["panels"]] == ["stack.view"]
+    assert [c["name"] for c in described["card_types"]] == ["stack.card"]
+    done = worker.host.value("work", workflow="stack", settings={"frames": 3})
+    assert done == {"summary": "Took 3 frames", "output": {"dataset": "d-1"}}
+    bench = worker.host.bench
+    assert bench.calls == ["state", "dataset"] + ["move", "snap", "add", "release"] * 3 + [
+        "finish"
+    ]
+    assert [w["place"]["plane"] for w in bench.written] == [
+        {"index": 0, "offset_um": -1.0},
+        {"index": 1, "offset_um": 0.0},
+        {"index": 2, "offset_um": 1.0},
+    ]
+    assert bench.position["z"] == 4.0
+    assert bench.lent == {}
+    worker.close()
+    assert worker.wait() == CLOSED
+
+
+WAITS = """
+    import sys
+    import threading
+
+    from tetera_ext import Instrument, workflow
+
+    @workflow("waits", "Waits", "Takes a frame, then waits for ever.", category="capture")
+    def waits(instrument: Instrument):
+        frame = instrument.snap()
+        print("in the workflow", file=sys.stderr, flush=True)
+        threading.Event().wait()
+"""
+
+
+def test_a_worker_ends_with_its_host_even_in_the_middle_of_a_workflow(start, tmp_path):
+    write(tmp_path, "waits.py", WAITS)
+    worker = start("waits")
+    worker.hello()
+    worker.host.send(id=1, type="work", workflow="waits", settings={})
+    snap = worker.host.next()
+    assert (snap["type"], snap["call"]) == ("instrument", "snap")
+    worker.host.send(id=snap["id"], **worker.host.bench.answer(snap))
+    worker.wait_to_log("in the workflow")
+    worker.close()
+    assert worker.wait() == CLOSED
+    assert worker.host.said() == []

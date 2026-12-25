@@ -21,7 +21,7 @@ from collections.abc import Callable
 from typing import Any
 
 from . import __version__
-from .errors import KINDS, Error, described
+from .errors import KINDS, Cancelled, Error, described
 
 # The protocol's version. Both sides must speak the same one.
 PROTOCOL = 1
@@ -238,7 +238,7 @@ class Channel:
             except (Closed, ProtocolError):
                 # The channel is of no more use.
                 raise
-            except (Exception, SystemExit) as e:
+            except (Exception, SystemExit, Cancelled) as e:
                 self.send(id, "error", **described(e))
             finally:
                 self._answering = False

@@ -1,9 +1,9 @@
 """A fake host, written in Python: the tests' other end of a worker's channel (ADR-0030).
 
 It frames messages as the host does, hears the worker's in a thread of its own, makes named file
-mappings for frames as `tetera-shm` does, and starts a worker as P2.11b's host will. Every wait
-is for a condition, with a limit of `PATIENCE_S` only so that a test that goes wrong fails
-rather than hangs.
+mappings for frames as `tetera-shm` does, answers a workflow's calls to the instrument with a
+bench of its own, and starts a worker as P2.11b's host will. Every wait is for a condition, with
+a limit of `PATIENCE_S` only so that a test that goes wrong fails rather than hangs.
 """
 
 import itertools
@@ -178,6 +178,8 @@ class Host:
             "type": "done",
             "value": self.memory.output(asked),
         }
+        # How a workflow's call to the instrument is answered.
+        self.bench = Bench(self.memory)
         self._thread = threading.Thread(target=self._hear, name="host", daemon=True)
         self._thread.start()
 
@@ -254,6 +256,8 @@ class Host:
             assert message is not None, f"the worker ended before it answered `{type}`"
             if message["type"] == "output":
                 self.send(id=message["id"], **self.give(message))
+            elif message["type"] == "instrument":
+                self.send(id=message["id"], **self.bench.answer(message))
             else:
                 assert message["id"] == id, f"{message} came, when question {id} was asked"
                 assert message["type"] in ("done", "error"), message
@@ -264,6 +268,132 @@ class Host:
         answer = self.ask(type, **fields)
         assert answer["type"] == "done", answer
         return answer["value"]
+
+
+class Bench:
+    """The instrument, as the host answers a workflow's calls to it: a stage, a camera that
+    takes 4 × 2 frames of 12-bit sites, each the frame's number, and a light; the calls asked,
+    in order; and the frames written to datasets. Once `cancel` is called, or the call named
+    `cancel_after` is answered, each call is answered as cancelled."""
+
+    def __init__(self, memory: Memory) -> None:
+        self.memory = memory
+        self.asked: list[Message] = []
+        self.position = {"x": 1.0, "y": 2.0, "z": 3.0}
+        self.lent: dict[int, Mapping] = {}
+        self.taken = 0
+        self.dataset: dict[str, Any] | None = None
+        self.written: list[dict[str, Any]] = []
+        self.cancelled = False
+        self.cancel_after: str | None = None
+        # Answers given in place of the bench's own, by call.
+        self.answers: dict[str, dict[str, Any]] = {}
+
+    def cancel(self) -> None:
+        """Cancels the run: each call from now is answered as cancelled."""
+        self.cancelled = True
+
+    def answer(self, message: Message) -> dict[str, Any]:
+        """The answer to a call, `done` or `error`, as a message's fields."""
+        asked = {k: v for k, v in message.items() if k not in ("id", "type")}
+        self.asked.append(asked)
+        call = asked["call"]
+        if call == "release":
+            # Released even once cancelled, as the host does.
+            self.lent.pop(asked["frame"]).close()
+            return {"type": "done", "value": None}
+        if self.cancelled:
+            return {"type": "error", "kind": "cancelled", "message": "the run was cancelled"}
+        if call in self.answers:
+            return self.answers[call]
+        try:
+            value = getattr(self, f"_{call}")(asked)
+        except LookupError as e:
+            return {"type": "error", "kind": "not_found", "message": str(e)}
+        if call == self.cancel_after:
+            self.cancel()
+        return {"type": "done", "value": value}
+
+    @property
+    def calls(self) -> list[str]:
+        """The calls asked, in order."""
+        return [asked["call"] for asked in self.asked]
+
+    def _state(self, _: Message) -> Any:
+        return {
+            "position": self.position,
+            "travel": {"x": [0.0, 100.0], "y": [0.0, 100.0], "z": [-50.0, 50.0]},
+            "camera": {"exposure_ms": 10.0, "gain": 1.0, "streaming": False},
+            "lights": [{"channel": "transmitted", "on": True, "level": 0.5}],
+            "objective": None,
+        }
+
+    def _move(self, asked: Message) -> Any:
+        if "to" in asked:
+            self.position = self.position | asked["to"]
+        else:
+            self.position = {a: self.position[a] + asked["by"][a] for a in "xyz"}
+        return self.position
+
+    def _light(self, asked: Message) -> Any:
+        return {"channel": asked["channel"], "on": asked.get("on", True), "level": 0.5}
+
+    def _camera(self, asked: Message) -> Any:
+        return {"exposure_ms": asked.get("exposure_ms", 10.0), "gain": 1.0, "streaming": False}
+
+    def _snap(self, _: Message) -> Any:
+        self.taken += 1
+        number = self.taken
+        raster = raw(4, 2, "RGGB", 12, "u16")
+        mapping = Mapping(16, np.full(8, number, dtype="<u2").tobytes())
+        self.lent[number] = mapping
+        return {
+            "frame": number,
+            "value": Memory.value(mapping, raster, 0, 8),
+            "exposure_ms": 10.0,
+            "gain": 1.0,
+            "position": self.position,
+        }
+
+    def _dataset(self, asked: Message) -> Any:
+        self.dataset = asked
+        return None
+
+    def _add(self, asked: Message) -> Any:
+        if asked["frame"] not in self.lent:
+            raise LookupError(f"frame {asked['frame']} isn't lent")
+        self.written.append(asked)
+        return len(self.written) - 1
+
+    def _finish(self, _: Message) -> Any:
+        return {"id": "d-1", "frames": len(self.written)}
+
+    def _progress(self, _: Message) -> Any:
+        return None
+
+    def _log(self, _: Message) -> Any:
+        return None
+
+    def _sleep(self, _: Message) -> Any:
+        return None
+
+    def _check(self, _: Message) -> Any:
+        return None
+
+    def ask(self, type: str, **fields: Any) -> Any:
+        """Answers a call as a worker's channel would give it: its value, or the host's error
+        raised."""
+        from tetera_ext.protocol import HostError
+
+        assert type == "instrument", type
+        answer = self.answer({"id": 0, "type": type, **fields})
+        if answer["type"] == "error":
+            raise HostError(answer["kind"], answer["message"])
+        return answer["value"]
+
+    def close(self) -> None:
+        for mapping in self.lent.values():
+            mapping.close()
 
 
 class Ends:
@@ -307,6 +437,7 @@ class Ends:
         self.host.wait_for_end()
         for fd in list(self._open):
             self._close(fd)
+        self.host.bench.close()
         self.host.memory.close()
 
 
@@ -386,6 +517,7 @@ class Worker:
         except subprocess.TimeoutExpired:
             self.process.kill()
             self.process.wait()
+        self.host.bench.close()
         self.host.memory.close()
         for stream in (self.process.stdout, self.process.stderr):
             if stream is not None:
