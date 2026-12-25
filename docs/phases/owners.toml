@@ -495,6 +495,8 @@ paths = [
     # The host's call to `Module::check`, in P2.09's crate, where its comment marks the place.
     "crates/tetera-ext-host/src/loading.rs",
     "crates/tetera-ext-host/src/tests/loading.rs",
+    # Each gate's call to the fixtures' environments, before the tests, and its test.
+    "xtask/src/gate/mod.rs",
 ]
 
 [phases."P2.12"]
