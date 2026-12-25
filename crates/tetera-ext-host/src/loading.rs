@@ -61,12 +61,14 @@ impl Loader for Loaders<'_> {
     fn module(
         &self,
         about: About,
-        _provides: &Provides,
+        provides: &Provides,
         package: &Path,
         entry: &str,
     ) -> Result<Box<dyn Extension>> {
         let module = self.python.load(about, package, entry)?;
-        // P2.11b's check goes here, as a library's does: `module.check(provides)?`.
+        // As a library's (ADR-0029, rule 9): a module whose worker describes other nodes than
+        // its manifest provides is refused, saying what differs, and its worker stops.
+        module.check(provides)?;
         Ok(Box::new(module))
     }
 }

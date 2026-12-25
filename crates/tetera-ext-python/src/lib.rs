@@ -4,23 +4,47 @@
 //! dies fails its steps and not the server; its nodes, and later its workflows (P2.12b), in
 //! the host's registries.
 //!
-//! A skeleton until P2.11b (docs/phases/m2.md): [`Python::load`] refuses every module, so
-//! that `tetera-ext-host` (P2.09) can call it before then.
+//! - **An environment** for each extension, made by uv from its package's `uv.lock` under the
+//!   data root's `cache\python`, once: a later start uses it as it is, with no network
+//!   ([`environment`]).
+//! - **The SDK** is the host's own, carried in this crate and written beside the environments,
+//!   so that both ends of the protocol are always of the same version ([`sdk`]).
+//! - **A worker** for each extension: the environment's interpreter itself, not its launcher,
+//!   so that the process put in its job straight after the spawn is the one that runs Python;
+//!   its standard error is the server's log ([`worker`]).
+//! - **Supervised:** a call past its time limit ends the worker, a worker that ends fails the
+//!   step it was running and is started again by a later step, after a pause that grows on the
+//!   clock, and no worker outlives the server ([`supervised`]).
+//! - **Its nodes** are proxies in the host's registry, their frames lent through a ring of the
+//!   worker's own ([`nodes`], [`frames`]).
+//!
+//! [`Python::load`] gives a [`Module`], which [`Module::check`] checks against its manifest's
+//! `provides` as `tetera-ext-abi`'s `Library::check` checks a library (ADR-0029, rule 9).
 
-use serde::Deserialize;
+mod channel;
+mod environment;
+mod frames;
+mod log;
+mod module;
+mod nodes;
+mod sdk;
+mod settings;
+mod supervised;
+mod worker;
+
+pub use module::Module;
+pub use settings::Settings;
+
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use tetera_ext_api::core::{Clock, Error, Result};
-use tetera_ext_api::{About, Extension, Registrar};
-
-/// The server's configuration's `[python]` table: empty until P2.11b, which says there
-/// where uv is and which Python it asks for.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
-#[serde(default, deny_unknown_fields)]
-pub struct Settings {}
+use supervised::Supervised;
+use tetera_core::{Clock, Result, ResultExt};
+use tetera_ext_api::About;
+use worker::Launch;
 
 /// Python, for the extensions of one start: their environments, and their workers, which
-/// stop with it. The server makes one, and keeps it among the host's services.
+/// stop with the modules that hold them. The server makes one, and keeps it among the host's
+/// services.
 pub struct Python {
     /// What the configuration says.
     settings: Settings,
@@ -62,65 +86,40 @@ impl Python {
 
     /// The module `entry`, by its dotted name, of the extension `about`, installed in the
     /// folder `package` with its `pyproject.toml` and `uv.lock`: an extension the registrar
-    /// installs, which registers what its worker provides.
-    /// [`ErrorKind::InvalidArgument`](tetera_ext_api::core::ErrorKind) for every module
-    /// until P2.11b, naming the extension and the module.
+    /// installs, which registers the nodes its worker describes. Check them against its
+    /// manifest with [`Module::check`] before installing it.
+    ///
+    /// Its environment is made first if it hasn't been, which may take minutes and the
+    /// network ([`Settings::environment`]); then its worker is started, and asked for its
+    /// nodes ([`Settings::start`]).
+    ///
+    /// [`ErrorKind::InvalidArgument`](tetera_core::ErrorKind), naming the extension and the
+    /// module, if the module doesn't import, or describes a node the host won't take; of
+    /// another kind if its environment can't be made or its worker fails as it starts.
     pub fn load(&self, about: About, package: &Path, entry: &str) -> Result<Module> {
-        Err(Error::invalid_argument(format!(
-            "{}'s module `{entry}` in {} isn't started: Python extensions run from P2.11b",
-            about.id,
-            package.display()
-        )))
-    }
-}
-
-/// A Python extension's module, its worker started: an extension the registrar installs.
-#[derive(Debug)]
-pub struct Module {
-    /// Who it is, as its package's manifest says.
-    about: About,
-}
-
-impl Extension for Module {
-    fn about(&self) -> About {
-        self.about.clone()
-    }
-
-    fn register(&self, _r: &mut Registrar) -> Result<()> {
-        Ok(())
+        let id = about.id.clone();
+        let made = environment::prepared(
+            &self.settings,
+            &self.environments,
+            &self.clock,
+            &id,
+            package,
+        )
+        .with_context(|| format!("extension `{id}`'s environment"))?;
+        let sdk = sdk::written(&self.environments)
+            .with_context(|| format!("extension `{id}`'s worker"))?;
+        let launch = Launch {
+            id,
+            entry: entry.to_owned(),
+            package: package.to_path_buf(),
+            environment: made,
+            sdk,
+        };
+        let (supervised, nodes) = Supervised::start(launch, &self.settings, self.clock.clone())?;
+        let run = self.settings.run;
+        Ok(Module::new(about, entry, Arc::new(supervised), nodes, run))
     }
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use tetera_ext_api::core::ManualClock;
-    use tetera_ext_api::semver::Version;
-
-    #[test]
-    fn its_table_is_empty_and_refuses_what_it_doesnt_know() {
-        let settings: Settings = toml::from_str("").unwrap();
-        assert_eq!(settings, Settings::default());
-        assert!(toml::from_str::<Settings>("uv = 'uv.exe'\n").is_err());
-    }
-
-    #[test]
-    fn until_p2_11b_every_module_is_refused_naming_it() {
-        let clock: Arc<dyn Clock> = Arc::new(ManualClock::default());
-        let python = Python::new(
-            &Settings::default(),
-            Path::new(r"D:\data\cache\python"),
-            clock,
-        );
-        assert_eq!(python.environments(), Path::new(r"D:\data\cache\python"));
-        let about = About::new("org.example.threshold", "Threshold", Version::new(1, 0, 0));
-        let e = (python.load(
-            about,
-            Path::new(r"D:\data\extensions\threshold"),
-            "threshold",
-        ))
-        .unwrap_err();
-        assert!(e.message().contains("org.example.threshold"), "{e}");
-        assert!(e.message().contains("`threshold`"), "{e}");
-    }
-}
+mod tests;

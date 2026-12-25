@@ -10,9 +10,19 @@ publish.workspace = true
 
 [dependencies]
 serde.workspace = true
+serde_json.workspace = true
+tetera-core.workspace = true
 tetera-ext-api.workspace = true
+tetera-node-api.workspace = true
+# The workers' mappings and their job object (P2.08, ADR-0027): this crate has no unsafe code.
+tetera-shm.workspace = true
+tracing.workspace = true
 
 [dev-dependencies]
+# A fixture's nodes in a recipe, as the server's engine runs them, on the CPU, as P2.10's tests
+# run a library's.
+tetera-compute.workspace = true
+tetera-pipeline.workspace = true
 toml.workspace = true
 
 [lints]

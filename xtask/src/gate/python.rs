@@ -6,6 +6,12 @@
 //! Python 3.13, with the versions `uv.lock` pins. It fetches those from PyPI the first time;
 //! the tests themselves never touch the network. A step that can't run fails, saying what to
 //! install.
+//!
+//! **The Python fixtures' environments** (P2.11b), before the workspace's tests: uv makes an
+//! environment for each fixture of `tetera-ext-python`'s tests from its lock, in
+//! `target\python-fixtures`, fetching what its cache lacks, so that the tests, which make
+//! their own environments with uv offline, find every package in uv's cache and never reach
+//! the network themselves.
 
 use super::{Outcome, Step};
 use std::env;
@@ -24,6 +30,91 @@ const ARGS: [&str; 3] = ["run", "--locked", "pytest"];
 /// What to install when uv can't run.
 const INSTALL: &str = "install uv 0.13 or later, and Python 3.13 from python.org, which the \
                        package's tests run on (ADR-0030)";
+
+/// The step that makes the Python fixtures' environments.
+pub const ENVIRONMENTS: &str = "the Python fixtures' environments";
+
+/// The folder of `tetera-ext-python`'s fixtures, in the workspace.
+const FIXTURES: [&str; 4] = ["crates", "tetera-ext-python", "tests", "fixtures"];
+
+/// What uv is asked to make a fixture's environment with: as `tetera-ext-python` makes an
+/// extension's, frozen to its lock, from the system's Python alone; but on the network, to
+/// fill uv's cache, which the tests then take from offline.
+const SYNC: [&str; 10] = [
+    "sync",
+    "--frozen",
+    "--no-dev",
+    "--no-install-project",
+    "--no-config",
+    "--link-mode",
+    "copy",
+    "--python-preference",
+    "only-system",
+    "--no-python-downloads",
+];
+
+/// The step that makes the environments of the Python fixtures in the workspace at `root`,
+/// before the tests, which make their own offline; none where there are no fixtures.
+#[allow(
+    dead_code,
+    reason = "P2.11b's: `gate/mod.rs` runs it before the tests, once the orchestrator wires it"
+)]
+pub fn environments(root: &Path) -> Vec<Step<'_>> {
+    let fixtures = fixtures(root);
+    if fixtures.is_empty() {
+        return Vec::new();
+    }
+    let made = root.join("target").join("python-fixtures");
+    vec![Step::new(ENVIRONMENTS, move || make(&fixtures, &made))]
+}
+
+/// The fixtures in the workspace at `root`: each folder of `tetera-ext-python`'s fixtures
+/// with a `uv.lock`, by name.
+fn fixtures(root: &Path) -> Vec<PathBuf> {
+    let folder = FIXTURES
+        .iter()
+        .fold(root.to_path_buf(), |path, part| path.join(part));
+    let mut fixtures: Vec<PathBuf> = std::fs::read_dir(folder)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|entry| entry.path())
+        .filter(|path| path.join("uv.lock").is_file())
+        .collect();
+    fixtures.sort();
+    fixtures
+}
+
+/// Makes each fixture's environment in a folder of `made` named as the fixture is.
+fn make(fixtures: &[PathBuf], made: &Path) -> Outcome {
+    let path = env::var_os("PATH");
+    let home = env::var_os("USERPROFILE");
+    let Some(uv) = uv(path.as_deref(), home.as_deref(), Path::is_file) else {
+        return Outcome::Failed(format!("uv isn't installed: {INSTALL}"));
+    };
+    for fixture in fixtures {
+        let name = fixture.file_name().unwrap_or_default();
+        let status = Command::new(&uv)
+            .args(SYNC)
+            .current_dir(fixture)
+            .env("UV_PROJECT_ENVIRONMENT", made.join(name))
+            .env_remove("VIRTUAL_ENV")
+            .status();
+        match status {
+            Ok(status) if status.success() => {}
+            Ok(status) => {
+                return Outcome::Failed(format!(
+                    "`uv {}` for the fixture {} ended with {status}; if `uv.lock` is behind \
+                     `pyproject.toml`, run `uv lock` there",
+                    SYNC.join(" "),
+                    fixture.display()
+                ));
+            }
+            Err(error) => return Outcome::Failed(format!("couldn't run uv: {error}; {INSTALL}")),
+        }
+    }
+    Outcome::Passed(String::new())
+}
 
 /// The package's step, in the workspace at `root`; none where there is no package.
 pub fn steps(root: &Path) -> Vec<Step<'_>> {
@@ -100,6 +191,31 @@ mod tests {
     #[test]
     fn there_is_no_step_without_a_package() {
         assert!(steps(Path::new("no-such-folder")).is_empty());
+    }
+
+    #[test]
+    fn the_fixtures_have_their_step_and_a_workspace_without_them_none() {
+        let root = crate::workspace::root();
+        let names: Vec<String> = environments(&root).into_iter().map(|s| s.name).collect();
+        assert_eq!(names, [ENVIRONMENTS]);
+        let fixtures = fixtures(&root);
+        let named: Vec<_> = fixtures.iter().map(|f| f.file_name().unwrap()).collect();
+        assert_eq!(named, ["nodes"]);
+        assert!(environments(Path::new("no-such-folder")).is_empty());
+    }
+
+    #[test]
+    fn a_fixtures_environment_is_made_as_its_extensions_would_be_but_online() {
+        assert_eq!(&SYNC[..2], ["sync", "--frozen"]);
+        for arg in [
+            "--no-install-project",
+            "--no-config",
+            "only-system",
+            "--no-python-downloads",
+        ] {
+            assert!(SYNC.contains(&arg), "{arg}");
+        }
+        assert!(!SYNC.contains(&"--offline"));
     }
 
     #[test]

@@ -1,7 +1,7 @@
 # ADR-0030: Python extensions: uv, the worker and its protocol
 
 - **Status:** Accepted
-- **Date:** 2026-12-24
+- **Date:** 2026-12-24; P2.11b's half, rules 26 to 35, 2026-12-25
 - **Phase:** P2.11, the Python package: the worker's half and the authors' API. P2.11b adds the host's half, and P2.12b workflows and panels.
 
 ## Context
@@ -157,6 +157,30 @@
   - **`Ring::gone()`,** the names a ring has let go since it was last asked: replaced by a larger mapping, or given up. The host sends `unmap` for each, so that the section really goes.
 - **An output's answer must name the memory the host gave for it,** and the raster it was given for. Otherwise the host refuses it: a worker can't make the host read memory it chose.
 
+### The host's half (P2.11b)
+
+`tetera-ext-python` keeps these, in [P2.11b's notes](../notes/P2.11b.md)' words where they say more.
+
+26. **Each extension's environment is made by uv, once, from its lock,** in the data root's `cache\python\<id>\<digest>`. The digest is the first 16 hexadecimal digits of the SHA-256 of its `pyproject.toml` and `uv.lock`. So a package whose lock changes gets an environment of its own, and one made is never changed.
+    - **uv is asked:** `uv sync --frozen --no-dev --no-install-project --no-config --no-progress --color never --link-mode copy --compile-bytecode --python-preference only-system --no-python-downloads`, in the package's folder, with `UV_PROJECT_ENVIRONMENT` naming the folder, and `--offline` when `[python] offline` says. Nothing goes into the system's Python, and uv never fetches one.
+    - **uv runs in a job of its own,** its output in the log. Past `[python] environment_s`, 600 s by default, it is ended. An error names how it ended and its last lines.
+    - **One maker at a time** for each extension, by a lock file, `making.lock` beside its environments. A record, `tetera-environment.json`, written last, says an environment was made whole. One without it is made again, from nothing.
+    - **uv is found** as `[python] uv` names it, else as `TETERA_UV` does, else on the `PATH`, else in `%USERPROFILE%\.local\bin`. A setting that names no file is an error: it is never looked for elsewhere.
+27. **The worker is the environment's interpreter, not its launcher.** The host starts `pyvenv.cfg`'s `home\python.exe`, with `__PYVENV_LAUNCHER__` naming the environment's `Scripts\python.exe`. The interpreter then takes the environment as its own, as it does when the launcher starts it: its `sys.prefix`, its `sys.executable` and its `site-packages`. It clears the variable for the programs it starts. So the process the host puts in the job straight after the spawn is the one that runs Python: the window that the launcher left (above) is closed, as the interpreter starts nothing before a node does.
+    - **Its environment variables:** every one whose name begins with `PYTHON`, and `VIRTUAL_ENV`, removed; then `PYTHONPATH` the SDK's folder, and `PYTHONNOUSERSITE`, `PYTHONDONTWRITEBYTECODE` and `PYTHONUNBUFFERED` set.
+28. **Each worker has a job of its own:** P2.08's `Job`, which ends its processes as it closes. Ending a worker for its time ends what its nodes started too, and a server that is killed leaves nothing, as the system closes its handles.
+29. **The host carries the SDK:** `tetera-ext-python` holds the files of `python/tetera_ext/src/tetera_ext`, and writes them once into `cache\python\sdk\<digest>\tetera_ext`, named for what they hold. That folder goes on `PYTHONPATH`. A `hello` that names another protocol, another SDK or another module is refused, and the worker ended.
+30. **A worker's start and each run have a time limit, on the clock:** its start, to the answer to `describe`, `[python] start_s`, 120 s; a run, its node's `timeout_s`, else `[python] run_s`, 120 s. Past it, the host ends the worker's job, and the step fails with `timeout`.
+31. **A worker that dies or is ended is started again, after a pause:**
+    - **the step it was running fails** with `internal`, saying how the worker ended, and the last lines of its log;
+    - **its steps fail at once meanwhile,** saying when it starts again;
+    - **the pause** is `[python] restart_s`, 1 s, doubled at each failure in a row, up to `[python] restart_most_s`, 60 s. A run that succeeds ends the row;
+    - **it starts again at the first run after the pause,** and must describe the nodes it described as it was loaded, or it fails again.
+32. **One question at a time:** the runs of one extension's nodes wait for each other, as its worker runs one at a time.
+33. **A worker stops once its module and its nodes have dropped,** as the server's registries do when it stops. Its standard input is closed and its job ended, and the host waits until it has ended. A run in progress isn't stopped before its limit: `Context::cancelled()` is asked before each run.
+34. **A module is refused** (`invalid_argument`) if it doesn't import, in its `hello`'s words, or if it describes a node the host won't take: one that `Descriptor::check` refuses, one that runs other than on the CPU alone, one that is stateful, one named twice, or one with a limit that isn't above 0. One whose worker ends or breaks as it starts fails (`internal`), and one that takes longer than its limit, `timeout`.
+35. **The host checks a step's parameters as it is prepared,** against the node's schema, at the parameter that won't do, and the worker checks them again at each run. The host sends no `check`. **`Module::check(&provides)`** compares the nodes its worker described with its manifest's `provides`, as `Library::check` does (ADR-0029, rule 9), and P2.09's host calls it before the registrar installs the module.
+
 ## Consequences
 
 - **Gains:**
@@ -173,6 +197,7 @@
   - **a node in native code holding Python's lock** answers no ping meanwhile;
   - **a worker could write past its output's samples,** within the mapping. Extensions are trusted code, and the SDK never does;
   - **NumPy's Windows wheel bundles OpenBLAS, GCC's runtime and Microsoft's C++ runtime** (decision 1). A later NumPy may bundle others, so whoever moves the lock on reads its wheel's licence file again.
+  - **uv's cache is its user's:** a service that runs as another account has a cache of its own, which `UV_CACHE_DIR` can name (P2.11b's notes).
 
 ## Alternatives considered
 
