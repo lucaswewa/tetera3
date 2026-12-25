@@ -85,6 +85,10 @@ fn what_a_library_registers_is_checked_against_its_manifests_provides() {
         "calc.table",
     ];
     library.check(&nodes(&all)).unwrap();
+    // Sets: in any order, and an ID named twice is one.
+    library
+        .check(&nodes(&[&all[..], &["calc.add"]].concat()))
+        .unwrap();
     let missing = library.check(&nodes(&all[1..])).unwrap_err();
     assert_eq!(missing.kind(), ErrorKind::InvalidArgument);
     assert_eq!(
