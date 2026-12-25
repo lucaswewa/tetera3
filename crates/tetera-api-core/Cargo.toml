@@ -10,9 +10,8 @@ publish.workspace = true
 
 [dependencies]
 # Puts what was busy in front of teta-wot's lock-busy error, so that a 409 says who holds
-# the instrument, as Tetera's `error.rs` used it. Not in the root yet: it is in the lock
-# already, at this version, through teta-wot (P1.09's notes).
-anyhow = "1.0.105"
+# the instrument, as Tetera's `error.rs` used it.
+anyhow.workspace = true
 schemars.workspace = true
 serde.workspace = true
 serde_json.workspace = true

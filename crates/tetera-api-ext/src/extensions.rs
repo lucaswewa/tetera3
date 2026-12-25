@@ -1,8 +1,10 @@
 //! The `extensions` Thing: the extensions installed, who each is and the versions of the
 //! extension API it works with; and what each registry holds, the devices, nodes,
-//! workflows, panels and card types, each with the extension that registered it. In M1
-//! every extension is built into the server; M2's `tetera-api-ext` takes the Thing over, and
-//! adds where each was installed from (plan §4.4).
+//! workflows, panels and card types, each with the extension that registered it.
+//!
+//! P1.18 wrote it in `tetera-api-system`, when every extension was built into the server;
+//! M2's kickoff moved it here, as it is (plan §4.4). P2.14 adds the packages installed, what
+//! came of each at this start, and installing, replacing and removing one.
 
 use std::sync::Arc;
 use teta_wot::prelude::{FunctionalProperty, Thing, ThingDefinition};

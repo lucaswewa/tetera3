@@ -3,6 +3,8 @@
 //! to the terminal and to `target/gates/<time>-<gate>/summary.md`, to paste into a pull
 //! request.
 
+pub mod libraries;
+pub mod python;
 pub mod web;
 
 use crate::{Findings, Options, clock, count, git, layers, owners, stamp, workspace};
@@ -92,6 +94,8 @@ fn shared<'a>(root: &'a Path) -> Vec<Step<'a>> {
 
 fn quick<'a>(root: &'a Path, options: &Options) -> Vec<Step<'a>> {
     let mut steps = shared(root);
+    // Before the tests, which load them (P2.10).
+    steps.push(libraries::step(root));
     let base = options.base.clone();
     steps.push(Step::new("tests of the changed crates", move || {
         let scope = match git::changed_files(root, &base) {
@@ -189,10 +193,14 @@ fn pr<'a>(root: &'a Path, options: &Options) -> Vec<Step<'a>> {
     steps.push(Step::check("ownership", move || {
         owners::check_branch(root, &options)
     }));
+    // Before the tests, which load them (P2.10).
+    steps.push(libraries::step(root));
     steps.push(Step::cargo("tests", root, &["test", "--workspace"]));
     steps.push(Step::new("the server with the samples", move || {
         samples(root)
     }));
+    // The Python package's own checks (P2.11).
+    steps.extend(python::steps(root));
     steps.push(Step::new("licences and advisories", move || {
         let installed = Command::new(cargo())
             .args(["deny", "--version"])
@@ -613,6 +621,26 @@ mod tests {
         );
         assert!(SAMPLES[0].ends_with(&["--", "-D", "warnings"]));
         assert!(SAMPLES[2].ends_with(&["--bin", "tetera-server-samples"]));
+    }
+
+    #[test]
+    fn the_extensions_libraries_are_built_before_the_tests_and_python_is_checked() {
+        let root = crate::workspace::root();
+        let options = Options::parse(&[]).unwrap();
+        let named =
+            |steps: Vec<Step>| -> Vec<String> { steps.into_iter().map(|s| s.name).collect() };
+        let quick = named(quick(&root, &options));
+        let built = quick.iter().position(|n| n == libraries::NAME);
+        let tests = quick
+            .iter()
+            .position(|n| n == "tests of the changed crates");
+        assert!(built.is_some() && built < tests, "{quick:#?}");
+        let pr = named(pr(&root, &options));
+        let built = pr.iter().position(|n| n == libraries::NAME);
+        let tests = pr.iter().position(|n| n == "tests");
+        assert!(built.is_some() && built < tests, "{pr:#?}");
+        assert!(pr.iter().any(|n| n == python::NAME), "{pr:#?}");
+        assert!(!quick.iter().any(|n| n == python::NAME), "{quick:#?}");
     }
 
     #[test]

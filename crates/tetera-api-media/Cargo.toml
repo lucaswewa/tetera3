@@ -9,12 +9,10 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
-# What a Thing's `start` gives back. Not in the root yet: it is in the lock already, at this
-# version, through teta-wot, as P1.09's `tetera-api-core` takes it (P1.23's notes).
-anyhow = "1.0.105"
-# The MJPEG streams' bodies, a stream of parts. Not in the root yet: it is in the lock
-# already, at this version, through teta-wot (P1.23's notes).
-futures-util = "0.3.34"
+# What a Thing's `start` gives back.
+anyhow.workspace = true
+# The MJPEG streams' bodies, a stream of parts.
+futures-util.workspace = true
 schemars.workspace = true
 serde.workspace = true
 serde_json.workspace = true

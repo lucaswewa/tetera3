@@ -1,6 +1,7 @@
 //! The system Things: `system`, the host, its version and its hardware; `status`, each
 //! device's health, the jobs running and who holds the lock; `settings`, kept per owner;
-//! `logs`, the server's log, in pages; and `extensions`, what each registry holds.
+//! and `logs`, the server's log, in pages. The `extensions` Thing, P1.18's here in M1, is
+//! `tetera-api-ext`'s from M2's kickoff; P2.16 adds `power` ([`PowerSettings`]).
 //!
 //! The server calls three entry points (ADR-0015):
 //!
@@ -16,9 +17,9 @@
 //! Each Thing's module says what it serves, and where it came from: Tetera's `tetera-api`
 //! and `tetera-log`, and microscope's `system` Thing and log endpoints.
 
-mod extensions;
 mod layer;
 mod logs;
+mod power;
 pub mod ring;
 mod settings;
 mod status;
@@ -27,6 +28,7 @@ mod system;
 
 pub use layer::{FOLLOW_BUFFER, Logs};
 pub use logs::{FILES, LogFile, Run, previous};
+pub use power::PowerSettings;
 pub use settings::{APP, Changed, Set, Whose, Write, is_apps};
 pub use status::{DeviceHealth, JobSummary, Level, Status};
 pub use store::FileSettings;
@@ -45,8 +47,8 @@ pub fn settings(folder: &Path) -> Result<Arc<dyn SettingsStore>> {
     Ok(Arc::new(FileSettings::open(folder)?))
 }
 
-/// The Things this crate serves for `host`: `system`, `status`, `settings`, `logs` and
-/// `extensions`, and the route the log's files are downloaded from.
+/// The Things this crate serves for `host`: `system`, `status`, `settings` and `logs`,
+/// and the route the log's files are downloaded from.
 ///
 /// The `logs` Thing serves the [`Logs`] among the host's services, and an empty log if
 /// there is none; the `system` Thing shows the [`Machine`] among them, if there is one, and
@@ -58,7 +60,6 @@ pub fn things(host: &Host) -> ThingSet {
         .thing(names::STATUS, status::StatusThing::new(host))
         .thing(names::SETTINGS, settings::SettingsThing::new(host))
         .thing(names::LOGS, logs::LogsThing::new(logs.clone()))
-        .thing(names::EXTENSIONS, extensions::ExtensionsThing::new(host))
         .routes(logs::routes(logs))
 }
 

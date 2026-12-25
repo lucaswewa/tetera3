@@ -13,6 +13,7 @@ use std::thread::JoinHandle;
 use std::time::Duration;
 use tetera_api_core::ThingSet;
 use tetera_ext_api::core::{Cancel, Clock, SystemClock};
+use tetera_server::network::Network;
 use tetera_server::web::WebRoot;
 
 /// How long a run may take before it is killed: it assembles the instrument first, on a
@@ -357,8 +358,8 @@ impl Served {
                 .build()
                 .unwrap();
             runtime.block_on(async move {
-                let server =
-                    tetera_server::assembly::server(make(), app).expect("the server builds");
+                let server = tetera_server::assembly::server(make(), app, &Network::default())
+                    .expect("the server builds");
                 let listener = tokio::net::TcpListener::from_std(listener).unwrap();
                 let stopped = async move {
                     let _ = stopped.await;

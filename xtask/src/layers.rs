@@ -6,9 +6,13 @@
 //! as teta-wot to the crates allowed them, makes every crate take the workspace's lints
 //! unless it may write unsafe code, and names each crate's folder after it.
 //!
-//! A crate under `extensions/`, in `extensions/<group>/<crate>`, is an extension, and
-//! depends on `tetera-ext-api` alone, which re-exports what it needs (ADR-0013, ADR-0015).
-//! Its dev-dependencies are exempt here too.
+//! A crate under `extensions/`, in `extensions/<group>/<crate>`, is an extension: it depends
+//! on `tetera-ext-api`, which re-exports what it needs, and on `tetera-ext-sdk` too if it is
+//! built as a library the server loads (ADR-0013, ADR-0015, P2.10). It needs no row in the
+//! table, as those two say where it stands. Its dev-dependencies are exempt here too. The
+//! workspace's members are `extensions/*/ext-*`, so that a Python extension,
+//! `extensions/<group>/py-<name>`, sits beside the Rust ones; a folder there that is neither
+//! would be left out unseen, and fails the check.
 
 use crate::{Findings, glob, workspace};
 use serde::Deserialize;
@@ -17,8 +21,15 @@ use std::path::Path;
 
 const TABLE: &str = "xtask/layers.toml";
 
-/// The one crate an extension depends on.
+/// The crate every extension depends on.
 const EXTENSION_API: &str = "tetera-ext-api";
+
+/// The crate an extension built as a library depends on too, for its export glue (P2.10).
+const EXTENSION_SDK: &str = "tetera-ext-sdk";
+
+/// The prefixes of an extension's folder: a Rust extension's, which the workspace's members
+/// take, and a Python one's, which has no `Cargo.toml`.
+const EXTENSION_FOLDERS: [&str; 2] = ["ext-", "py-"];
 
 const LAYERS: [&str; 7] = [
     "core",
@@ -168,15 +179,17 @@ pub fn check(manifests: &[Manifest], table: &Table) -> Vec<String> {
                 m.dir, m.name
             ));
         }
-        if let Some(inside) = m.dir.strip_prefix("extensions/") {
-            problems.extend(extension(m, inside));
-        }
         if !m.workspace_lints && !table.unsafe_code.contains(&m.name) {
             problems.push(format!(
                 "{}: `{}` must take the workspace's lints, with `[lints] workspace = true`; \
                  only the crates under unsafe-code in {TABLE} set their own",
                 m.dir, m.name
             ));
+        }
+        if let Some(inside) = m.dir.strip_prefix("extensions/") {
+            // What an extension may depend on says where it stands: no row, no layer.
+            problems.extend(extension(m, inside));
+            continue;
         }
         let Some(&layer) = table.crates.get(&m.name) else {
             problems.push(format!(
@@ -227,7 +240,8 @@ pub fn check(manifests: &[Manifest], table: &Table) -> Vec<String> {
 }
 
 /// The problems of `m`, an extension in `extensions/<inside>`: its folder is
-/// `<group>/<crate>`, and it depends on `tetera-ext-api` alone.
+/// `<group>/<crate>`, and it depends on `tetera-ext-api`, and on `tetera-ext-sdk` if it is
+/// built as a library, alone.
 fn extension(m: &Manifest, inside: &str) -> Vec<String> {
     let mut problems = Vec::new();
     match inside.split_once('/') {
@@ -237,12 +251,53 @@ fn extension(m: &Manifest, inside: &str) -> Vec<String> {
             m.dir, m.name, m.name
         )),
     }
-    for dep in m.deps.iter().filter(|d| !d.dev && d.name != EXTENSION_API) {
+    let allowed = |d: &&Dep| d.name == EXTENSION_API || d.name == EXTENSION_SDK;
+    for dep in m.deps.iter().filter(|d| !d.dev && !allowed(d)) {
         problems.push(format!(
             "{}: `{}` depends on `{}`, but an extension depends on `{EXTENSION_API}` alone, \
-             which re-exports the contracts, serde, serde_json, schemars and semver",
+             which re-exports the contracts, serde, serde_json, schemars and semver, and on \
+             `{EXTENSION_SDK}` too if it is built as a library",
             m.dir, m.name, dep.name
         ));
+    }
+    problems
+}
+
+/// Why `folder`, a folder in `extensions/<group>/`, won't do, if it won't: one that is neither
+/// a Rust extension's, `ext-<name>`, nor a Python one's, `py-<name>`, would be left out of the
+/// workspace unseen.
+fn stray(group: &str, folder: &str) -> Option<String> {
+    let named = EXTENSION_FOLDERS
+        .iter()
+        .any(|p| folder.strip_prefix(p).is_some_and(|rest| !rest.is_empty()));
+    (!named).then(|| {
+        format!(
+            "extensions/{group}/{folder}: an extension's folder is `ext-<name>`, a Rust crate \
+             the workspace builds, or `py-<name>`, a Python package; this is neither, so the \
+             workspace would leave it out unseen"
+        )
+    })
+}
+
+/// The folders in `extensions/<group>/` on disk that [`stray`] refuses.
+fn strays(root: &Path) -> Vec<String> {
+    let mut problems = Vec::new();
+    let folders = |dir: &Path| -> Vec<String> {
+        let Ok(entries) = std::fs::read_dir(dir) else {
+            return Vec::new();
+        };
+        let mut names: Vec<String> = (entries.flatten())
+            .filter(|e| e.path().is_dir())
+            .map(|e| e.file_name().to_string_lossy().into_owned())
+            .collect();
+        names.sort();
+        names
+    };
+    let extensions = root.join("extensions");
+    for group in folders(&extensions) {
+        for folder in folders(&extensions.join(&group)) {
+            problems.extend(stray(&group, &folder));
+        }
     }
     problems
 }
@@ -260,6 +315,7 @@ pub fn check_workspace(root: &Path) -> Result<Findings, String> {
         .collect::<Result<Vec<_>, _>>()?;
     let mut problems = table.validate();
     problems.extend(check(&manifests, &table));
+    problems.extend(strays(root));
     Ok(Findings::new(
         format!("{} crates", manifests.len()),
         problems,
@@ -279,7 +335,7 @@ tetera-hal = 1
 tetera-job-api = 1
 tetera-ext-api = 1
 tetera-compute = 2
-ext-invert = 3
+tetera-ext-sdk = 3
 tetera-api-core = 4
 
 [allow]
@@ -380,9 +436,61 @@ teta-wot = ["tetera-api-*"]
     }
 
     #[test]
-    fn a_crate_with_no_row_fails() {
+    fn a_crate_with_no_row_fails_but_an_extension_needs_none() {
         let found = problems(&[member("tetera-mystery", "")]);
         assert!(found[0].contains("`tetera-mystery` has no row in xtask/layers.toml"));
+        // The test table has no row for any extension.
+        let extension = extension_member(
+            "ext-mystery",
+            "[dependencies]\ntetera-ext-api.workspace = true",
+        );
+        assert_eq!(problems(&[extension]), Vec::<String>::new());
+    }
+
+    #[test]
+    fn an_extensions_folder_is_a_rust_crates_or_a_python_packages() {
+        for folder in ["ext-invert", "py-threshold"] {
+            assert_eq!(stray("samples", folder), None, "{folder}");
+        }
+        for folder in ["invert", "ext-", "py-", "rs-invert", "Ext-invert"] {
+            let found = stray("samples", folder).expect(folder);
+            assert!(
+                found.starts_with(&format!("extensions/samples/{folder}:")),
+                "{found}"
+            );
+            assert!(found.contains("leave it out unseen"), "{found}");
+        }
+    }
+
+    #[test]
+    fn a_stray_folder_in_extensions_fails_the_workspaces_check() {
+        let root = std::env::temp_dir().join(format!("xtask-strays-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("xtask")).unwrap();
+        std::fs::write(
+            root.join("Cargo.toml"),
+            "[workspace]\nmembers = [\"extensions/*/ext-*\"]\n",
+        )
+        .unwrap();
+        std::fs::write(root.join(TABLE), "[crates]\n").unwrap();
+        for folder in ["samples/py-threshold", "samples/invert", "lab/Ext-thing"] {
+            std::fs::create_dir_all(root.join("extensions").join(folder)).unwrap();
+        }
+        // A file beside the folders, in a group or above them, is no extension's.
+        std::fs::write(root.join("extensions/samples/README.md"), "").unwrap();
+        std::fs::write(root.join("extensions/README.md"), "").unwrap();
+        let findings = check_workspace(&root);
+        let _ = std::fs::remove_dir_all(&root);
+        let problems = findings.unwrap().problems;
+        let at: Vec<_> = problems
+            .iter()
+            .map(|p| p.split(':').next().unwrap())
+            .collect();
+        assert_eq!(
+            at,
+            ["extensions/lab/Ext-thing", "extensions/samples/invert"],
+            "{problems:?}"
+        );
     }
 
     #[test]
@@ -424,6 +532,12 @@ teta-wot = ["tetera-api-*"]
              [dev-dependencies]\ntetera-core.workspace = true\nproptest = \"1\"",
         );
         assert_eq!(problems(&[good]), Vec::<String>::new());
+        // Built as a library the server loads, it takes the SDK's export glue too (P2.10).
+        let library = extension_member(
+            "ext-threshold",
+            "[dependencies]\ntetera-ext-api.workspace = true\ntetera-ext-sdk.workspace = true",
+        );
+        assert_eq!(problems(&[library]), Vec::<String>::new());
         let bad = extension_member(
             "ext-invert",
             "[dependencies]\ntetera-ext-api.workspace = true\ntetera-core.workspace = true\n\
@@ -473,7 +587,24 @@ teta-wot = ["tetera-api-*"]
         assert_eq!(real.validate(), Vec::<String>::new());
         assert_eq!(real.crates.get("tetera-core"), Some(&0));
         assert_eq!(real.crates.get("tetera-server"), Some(&5));
-        assert_eq!(real.crates.get("ext-invert"), Some(&3));
-        assert_eq!(real.crates.get("ext-spiral-scan"), Some(&3));
+        // Extensions need no row; M2's crates have theirs (P2.00).
+        assert_eq!(real.crates.get("ext-invert"), None);
+        assert_eq!(real.crates.get("tetera-ext-sdk"), Some(&3));
+        assert_eq!(real.crates.get("tetera-api-ext"), Some(&4));
+        assert_eq!(real.crates.get("tetera-kit"), Some(&6));
+        // The crates CLAUDE.md allows unsafe code, and no others.
+        let mut unsafe_code = real.unsafe_code.clone();
+        unsafe_code.sort();
+        assert_eq!(
+            unsafe_code,
+            [
+                "tetera-compute",
+                "tetera-ext-abi",
+                "tetera-pylon",
+                "tetera-shm",
+                "tetera-tucsen",
+                "tetera-vimba",
+            ]
+        );
     }
 }

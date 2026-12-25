@@ -1,5 +1,6 @@
 //! Tetera's server, L5 (plan §4.1, ADR-0015): the binary that serves the instrument over
-//! HTTP, on this PC alone in M1 (plan Q4).
+//! HTTP, on this PC's loopback alone until the lab's network is P2.21's ([`network`], plan
+//! Q4), in the console or as the Windows service ([`service`], P2.15).
 //!
 //! It reads its configuration ([`config`]), with the command line's port over it; starts
 //! logging to standard error and to a file in the data root ([`logging`]); assembles the
@@ -22,13 +23,15 @@
 pub mod assembly;
 pub mod config;
 pub mod logging;
+pub mod network;
+pub mod service;
 pub mod web;
 
 use clap::Parser;
 use config::{Config, Folders};
+use network::Network;
 use std::future::Future;
 use std::io::Write;
-use std::net::{Ipv4Addr, SocketAddr};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::sync::Arc;
@@ -50,7 +53,7 @@ pub const STDOUT: &str = "-";
 #[command(
     name = "tetera-server",
     version,
-    about = "Serves the Tetera instrument over HTTP, on this PC alone."
+    about = "Serves the Tetera instrument over HTTP."
 )]
 pub struct Cli {
     /// The configuration file; without one, C:\ProgramData\Tetera\tetera.toml if it is
@@ -65,6 +68,9 @@ pub struct Cli {
     /// data root of its own, removed after.
     #[arg(long, value_name = "FILE")]
     pub emit_api: Option<PathBuf>,
+    /// The Windows service's options (P2.15).
+    #[command(flatten)]
+    pub service: service::Args,
 }
 
 impl Cli {
@@ -78,8 +84,13 @@ impl Cli {
     }
 }
 
-/// Runs the server as `cli` asks, until it is asked to stop: its exit code.
+/// Runs the server as `cli` asks, until it is asked to stop: its exit code. The service is
+/// asked first ([`service::run`]), as installing it needs no configuration and the Service
+/// Control Manager runs the server its own way; otherwise it runs in the console.
 pub fn run(cli: &Cli) -> ExitCode {
+    if let Some(code) = service::run(cli) {
+        return code;
+    }
     let config = match cli.config() {
         Ok(config) => config,
         Err(e) => {
@@ -109,21 +120,13 @@ pub fn run(cli: &Cli) -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
-    // Loopback alone in M1 (plan Q4).
-    let address = SocketAddr::from((Ipv4Addr::LOCALHOST, config.server.port));
-    let served = runtime.block_on(async move {
-        let listener = TcpListener::bind(address)
-            .await
-            .map_err(|e| Error::invalid_argument(format!("{address} can't be listened on: {e}")))?;
-        serve(
-            config,
-            clock,
-            logs,
-            listener,
-            teta_wot::server::shutdown_signal(),
-        )
-        .await
-    });
+    let shutdown = teta_wot::server::shutdown_signal();
+    stopped(runtime.block_on(listen(config, clock, logs, shutdown)))
+}
+
+/// The exit code for how the server stopped, which is logged: 0 when it stopped as asked; 1
+/// on an error, which standard error is told too.
+pub fn stopped(served: Result<()>) -> ExitCode {
     match served {
         Ok(()) => {
             tracing::info!("stopped");
@@ -138,8 +141,12 @@ pub fn run(cli: &Cli) -> ExitCode {
 }
 
 /// Starts logging as `config` says, the file in `folders`' logs: the log, as the `logs`
-/// Thing will read it.
-fn start_logging(config: &Config, folders: &Folders, clock: Arc<dyn Clock>) -> Result<Arc<Logs>> {
+/// Thing will read it. Once in a process: the console's start and the service's call it.
+pub fn start_logging(
+    config: &Config,
+    folders: &Folders,
+    clock: Arc<dyn Clock>,
+) -> Result<Arc<Logs>> {
     let rust_log = std::env::var("RUST_LOG").ok();
     let directives = logging::directives(&config.log.filter, rust_log.as_deref());
     let (path, file) = if config.log.file {
@@ -154,11 +161,28 @@ fn start_logging(config: &Config, folders: &Folders, clock: Arc<dyn Clock>) -> R
     Ok(logs)
 }
 
+/// Listens where the configuration's `[network]` says, at its port, and serves the instrument
+/// there until `shutdown` completes ([`serve`]): what [`run`] does on a runtime of its own,
+/// and the service on the Service Control Manager's, with its stop (P2.15).
+pub async fn listen(
+    config: Config,
+    clock: Arc<dyn Clock>,
+    logs: Arc<Logs>,
+    shutdown: impl Future<Output = ()> + Send + 'static,
+) -> Result<()> {
+    let network = Network::new(&config.network, &config.folders())?;
+    let address = network.address(config.server.port);
+    let listener = TcpListener::bind(address)
+        .await
+        .map_err(|e| Error::invalid_argument(format!("{address} can't be listened on: {e}")))?;
+    serve(config, clock, logs, listener, shutdown).await
+}
+
 /// Serves the instrument `config` describes on `listener` until `shutdown` completes:
 /// assembled, its Things served with the app beside them if it is built, and the listening
 /// line printed; then stopped gracefully, the Things first, then the devices. Its host knows
 /// where it listens, and `logs` names the Thing and the action of each record logged in an
-/// action.
+/// action. Who may call it is as the configuration's `[network]` says ([`Network`]).
 pub async fn serve(
     config: Config,
     clock: Arc<dyn Clock>,
@@ -172,11 +196,12 @@ pub async fn serve(
         .map_err(|e| Error::internal(format!("the listener has no address: {e}")))?;
     // The devices and files open off the runtime's threads.
     let assembled = tokio::task::spawn_blocking(move || {
+        let network = Network::new(&config.network, &folders)?;
         // Bound already: the system Thing's port is known before the Things are built.
         let listening = Arc::new(Listening::on(local));
         let host = assembly::host(&config, &folders, clock, logs.clone(), listening)?;
         let app = web::find(&config.web.folder());
-        let server = assembly::server(assembly::things(&host), app.clone())?;
+        let server = assembly::server(assembly::things(&host), app.clone(), &network)?;
         logs.attach(server.runtime().invocations());
         Ok::<_, Error>((host, server, app))
     });
@@ -251,7 +276,7 @@ fn write(out: &Path, text: &str) -> Result<()> {
 
 /// The OpenAPI document `/openapi.json` serves for the instrument `config` describes, made
 /// without serving, as pretty JSON. The instrument is assembled as for serving, but on the
-/// CPU alone ([`emit_compute`]) and with a data root of its own in the temporary folder,
+/// CPU alone (`emit_compute`) and with a data root of its own in the temporary folder,
 /// removed after: so the document is the same each time, and on every computer, and making
 /// it never starts CUDA. The routes merged in beside the Things aren't in it.
 pub fn openapi(config: &Config) -> Result<String> {
@@ -275,7 +300,8 @@ pub fn openapi(config: &Config) -> Result<String> {
         listening,
         emit_compute,
     )?;
-    let server = assembly::server(assembly::things(&host), None)?;
+    let network = Network::new(&config.network, &config.folders())?;
+    let server = assembly::server(assembly::things(&host), None, &network)?;
     let document = teta_wot::server::openapi(server.runtime(), &assembly::http_options());
     let text = serde_json::to_string_pretty(&document)
         .map_err(|e| Error::internal(format!("the document won't write: {e}")))?;
@@ -336,11 +362,12 @@ mod tests {
     }
 
     #[test]
-    fn the_command_line_takes_its_three_options() {
+    fn the_command_line_takes_its_three_options_and_the_services() {
         let cli = Cli::parse_from(["tetera-server", "-c", "lab.toml", "--emit-api", "-"]);
         assert_eq!(cli.config.as_deref(), Some(Path::new("lab.toml")));
         assert_eq!(cli.emit_api.as_deref(), Some(Path::new(STDOUT)));
         assert_eq!(cli.port, None);
+        assert_eq!(cli.service, service::Args::default());
         assert!(Cli::try_parse_from(["tetera-server", "--port", "port"]).is_err());
         assert!(Cli::try_parse_from(["tetera-server", "--address", "0.0.0.0"]).is_err());
     }

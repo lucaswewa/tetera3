@@ -6,7 +6,8 @@
 //! - **A workflow's Thing is named by its ID,** so an autofocus workflow `autofocus`, or a
 //!   scan `smart_scan`, is served where OpenFlexure serves its own.
 //! - **The names the API crates' own Things are served under are given here, in one list,**
-//!   [`GIVEN`], and no workflow may take one: [`workflow_name_problem`].
+//!   [`GIVEN`], and no workflow may take one: [`workflow_name_problem`]. Nor may it take the
+//!   root of a crate's routes, which its Thing would share: [`ROUTES`].
 //! - **The server keeps some names for its own routes,** as teta-wot does: its
 //!   [`RESERVED_THING_NAMES`], and the names a configuration file can't give
 //!   ([`reserved`]). The Things are under [`API_PREFIX`](crate::API_PREFIX) and the app at the
@@ -45,10 +46,10 @@ pub const STATUS: &str = "status";
 pub const SETTINGS: &str = "settings";
 /// The server's log (P1.18).
 pub const LOGS: &str = "logs";
-/// What each registry holds, and where it came from (P1.18; plan §4.4 moves it to
-/// `tetera-api-ext` in M2).
+/// What each registry holds, and where it came from (P1.18; `tetera-api-ext`'s from M2's
+/// kickoff, plan §4.4), and the packages installed (P2.14).
 pub const EXTENSIONS: &str = "extensions";
-/// Shutting the instrument down, and restarting it (plan §4.4, after M1).
+/// Restarting the service, and rebooting or shutting down the PC (plan §4.4, P2.16).
 pub const POWER: &str = "power";
 /// The simulated instrument's controls (P1.25).
 pub const SIMULATION: &str = "simulation";
@@ -83,8 +84,8 @@ pub const GIVEN: &[Given] = &[
     given(STATUS, "tetera-api-system"),
     given(SETTINGS, "tetera-api-system"),
     given(LOGS, "tetera-api-system"),
-    given(EXTENSIONS, "tetera-api-system"),
     given(POWER, "tetera-api-system"),
+    given(EXTENSIONS, "tetera-api-ext"),
     given(SIMULATION, "tetera-api-sim"),
 ];
 
@@ -92,6 +93,13 @@ pub const GIVEN: &[Given] = &[
 pub fn given_by(name: &str) -> Option<&'static str> {
     GIVEN.iter().find(|g| g.name == name).map(|g| g.by)
 }
+
+/// The roots of the routes the API crates merge beside their Things, under the API's prefix,
+/// where these aren't a Thing's own name: `captures`, tetera-api-data's datasets (P1.19). A
+/// workflow's Thing of that name would answer some of their paths and share the rest, so
+/// none may take one (P1.19's notes; M2's kickoff). A crate whose routes take a new root adds
+/// it here first.
+pub const ROUTES: &[Given] = &[given("captures", "tetera-api-data")];
 
 /// The names the server keeps for its own routes, which no Thing may have, as teta-wot
 /// refuses them: its routes', and those a configuration file can't give.
@@ -127,7 +135,11 @@ pub fn workflow_name_problem(id: &str) -> Option<String> {
     if let Some(problem) = thing_name_problem(id) {
         return Some(problem);
     }
-    given_by(id).map(|by| format!("`{id}` is the name of {by}'s own Thing"))
+    if let Some(by) = given_by(id) {
+        return Some(format!("`{id}` is the name of {by}'s own Thing"));
+    }
+    (ROUTES.iter().find(|r| r.name == id))
+        .map(|r| format!("`{id}` is the root of {}'s routes", r.by))
 }
 
 /// A workflow Thing's panel: what the app draws for it.
@@ -209,6 +221,13 @@ mod tests {
         assert!(taken.contains("tetera-api-data"), "{taken}");
         let kept = workflow_name_problem("docs").unwrap();
         assert!(kept.contains("keeps it"), "{kept}");
+        let routes = workflow_name_problem("captures").unwrap();
+        assert_eq!(routes, "`captures` is the root of tetera-api-data's routes");
+        // Each root is a Thing's name, and no crate's own Thing has it.
+        for root in ROUTES {
+            assert_eq!(thing_name_problem(root.name), None, "{root:?}");
+            assert_eq!(given_by(root.name), None, "{root:?}");
+        }
     }
 
     #[test]

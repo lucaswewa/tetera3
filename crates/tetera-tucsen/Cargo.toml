@@ -1,0 +1,24 @@
+[package]
+name = "tetera-tucsen"
+description = "Tucsen's cameras through TUCam, the MIChrome 20 first (P2.01, P2.02)."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+tetera-ext-api.workspace = true
+
+# Allowed unsafe code (CLAUDE.md, xtask/layers.toml): its own lints, the workspace's with
+# `unsafe_code` denied rather than forbidden, so that each block allows it where it must,
+# with a `// SAFETY:` comment.
+[lints.rust]
+unsafe_code = "deny"
+missing_docs = "warn"
+
+[lints.clippy]
+all = { level = "warn", priority = -1 }
+undocumented_unsafe_blocks = "warn"
+dbg_macro = "warn"

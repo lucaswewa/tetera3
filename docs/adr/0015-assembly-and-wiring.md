@@ -9,6 +9,7 @@
 - **Amended:** 2026-12-23, by P0.01, after P1.18 and the server's wiring of its Things (#55): P1.18 has filled its entry points, after the table.
 - **Amended:** 2026-12-23, by P0.01, after P1.17's shared frame (#61) and the server's wiring of it (#62): the stage the instrument is given counts in the frame among the host's services.
 - **Amended:** 2026-12-23, by P0.01, after P1.22 and P1.24 and the server's wiring of them (#69): the capture workflow is installed once the acquisition has started, given it; and the simulator draws on the GPU when the compute backend has one.
+- **Amended:** 2026-12-24, by P2.00, for M2: M2's entry points, each a stub until its phase fills it ("M2's entry points", below); the `extensions` Thing moved to `tetera-api-ext`; the configuration's tables and the data root's folders for M2's phases; and the extensions' members' pattern, `extensions/*/ext-*`, with no row in the layer table.
 
 ## Context
 
@@ -27,14 +28,14 @@ Tetera's server assembled its instrument in one crate, `tetera-api`, whose `buil
 
 Each crate has one entry point of a fixed signature. P1.00 wrote each as a stub, so the server calls them all from the start of M1.
 
-- **A provider registers:** `pub fn register(r: &mut Registrar) -> tetera_core::Result<()>`. These are `tetera-sim-stage`, `tetera-sim-camera`, `tetera-pipeline` for its glue nodes (as the extension `tetera.pipeline`, before the stock nodes), `tetera-nodes-stock`, and the samples `ext-invert` and `ext-spiral-scan`.
+- **A provider registers:** `pub fn register(r: &mut Registrar) -> tetera_core::Result<()>`. These are `tetera-sim-stage`, `tetera-sim-camera`, M2's device providers `tetera-grbl`, `tetera-pylon`, `tetera-vimba` and `tetera-tucsen`, `tetera-pipeline` for its glue nodes (as the extension `tetera.pipeline`, before the stock nodes), `tetera-nodes-stock`, and the samples `ext-invert` and `ext-spiral-scan`.
   - `tetera-wf-capture` registers with `register_with(acquisition) -> impl Fn(&mut Registrar) -> Result<()>`, as the extension `tetera.wf-capture`. The server installs it once the acquisition has started, after the built-in extensions, because a workflow's context has no way to the acquisition's capture buffer or its lossless subscription (P0.01's notes, wave 3; #69). It registers no node, as the engine has taken the registrar's by then.
   - The server installs each as an extension: `extension::from_fn(About::new(id, name, version), register)`.
   - Its ID is `tetera.<crate>` without the crate's `tetera-`, as `tetera.sim-camera`. The samples' are `org.tetera.samples.invert` and `org.tetera.samples.spiral-scan`, as Tetera's were.
   - Its version is the server's.
   - The order is the device providers, the nodes, then the samples. The capture workflow comes after them all, once the acquisition has started (below).
   - One that is refused stops the server, naming it.
-- **An API crate serves:** `pub fn things(host: &Host) -> ThingSet`. These are `tetera-api-core`, `-devices`, `-media`, `-data`, `-system` and `-sim`; `tetera-api-ext` joins in M2.
+- **An API crate serves:** `pub fn things(host: &Host) -> ThingSet`. These are `tetera-api-core`, `-devices`, `-media`, `-data`, `-system`, `-ext` and `-sim`. `tetera-api-ext` joined at M2's kickoff, with M1's `extensions` Thing moved into it from `-system`, as it was.
 - **A service opens, once, at start.** The server calls each:
 
   | Entry point | Until its phase fills it | Phase |
@@ -60,7 +61,7 @@ Each crate has one entry point of a fixed signature. P1.00 wrote each as a stub,
 - a `Slot` for each role the configuration names: its kind, and why no device fills it, if none does;
 - the **services**: what the server gives beyond the contracts, by type.
 
-The server puts these services in: `Acquisition`, `Engine`, `Compute`, `Logs`, `Listening`, and the stage's `StageFrame` when there is a stage.
+The server puts these services in: `Acquisition`, `Engine`, `Compute`, `Logs`, `Listening`, and the stage's `StageFrame` when there is a stage. From M2's kickoff, also `tetera_ext_host::Extensions`, what came of the packages installed; `tetera_ext_python::Python`; and `tetera_api_system::PowerSettings`, the configuration's `[power]`.
 - A crate takes a service only if its Uses row names the service's crate, as `tetera-api-media` takes `tetera_acquire::Acquisition`.
 - `tetera-api-core` uses the contracts and teta-wot alone, so it names none of them. That is why the services are kept by type, and the backend as plain words.
 
@@ -69,7 +70,7 @@ A host is built with `Host::builder(registrar, instrument, jobs, clock)`, then `
 ### The `ThingSet`
 
 - **A `ThingSet` holds an API crate's Things by name,** of any types, and its routes. `add_to` adds them to teta-wot's builder.
-- **The server serves the crates' sets in one order:** core, devices, media, data, system, sim.
+- **The server serves the crates' sets in one order:** core, devices, media, data, system, ext, sim. `tetera-api-ext` comes where the `extensions` Thing was, so the Things' order is M1's.
 - **A Thing's name that two crates give is refused at start,** naming both: "the Thing `camera` is given by both tetera-api-devices and tetera-api-sim". teta-wot refuses a name one crate gives twice, and its own reserved names.
 - **Routes are merged in front of the Things',** as teta-wot's `merge` has it. Two crates' routes must not answer the same path and method: axum refuses the merge at start.
 - **The OpenAPI document covers the Things alone.** teta-wot leaves the merged routes out of it, so the app's types for them are written by hand.
@@ -88,7 +89,7 @@ A host is built with `Host::builder(registrar, instrument, jobs, clock)`, then `
 
 Once, at start, off the runtime's threads:
 
-1. **The registrar,** with every built-in extension installed.
+1. **The registrar,** with every built-in extension installed. Then **the packages installed** in the data root's `extensions`, by `tetera_ext_host::load`, before the devices are made and the engine takes the nodes: one that is refused or fails is kept with why, and the server starts all the same (P2.09).
 2. **The settings store and the compute backend.** With a CUDA device, the simulator's renderers are installed on it, before any simulated device is made (P1.22's notes, #69).
 3. **The devices the configuration names,** in `Role::ORDER`: stage, objective, illumination, camera.
    - Each comes from its provider, with its settings from the store, kept for the owner `device.<kind>`.
@@ -97,7 +98,7 @@ Once, at start, off the runtime's threads:
 4. **The job service and the store.**
 5. **The engine,** over every node registered, and **the acquisition,** on the camera. Then **the capture workflow,** given the acquisition.
 6. **The `Instrument` and the `Host`.**
-7. **Each API crate's `things(&host)`,** and one teta-wot server of them all.
+7. **Each API crate's `things(&host)`,** and one teta-wot server of them all, with who may call them as `network::Network` says (P2.21).
 
 **A device that can't be made leaves its role empty.** This happens when:
 - its kind isn't registered;
@@ -114,12 +115,19 @@ It is logged as an error, and its `Slot` says why. The server serves on: it show
 
   | Key | Default | What it is |
   |---|---|---|
-  | `[server] port` | 5000 | The port, on 127.0.0.1 alone in M1 (plan Q4). There is no address key until M2. |
+  | `[server] port` | 5000 | The port, on 127.0.0.1 alone until P2.21 gives `[network]` its address (plan Q4) |
   | `[data] root` | `C:\ProgramData\Tetera` | The data root |
   | `[log] filter` | `info` | As `RUST_LOG` says it. `RUST_LOG` is read over it. |
   | `[log] file` | true | Whether to log to the data root's `logs` too |
   | `[devices] stage`, `objective`, `illumination`, `camera` | none | The kind that fills each role, as `sim-camera` |
   | `[web] root` | `web\dist`, from the folder the server runs in | The built app's folder, served at `/` |
+  | `[network]` | empty | Where it listens, and who may call it: `network::Settings` (P2.21) |
+  | `[service]` | empty | The Windows service: `service::Settings` (P2.15) |
+  | `[power]` | empty | Restarting and shutting down: `tetera_api_system::PowerSettings` (P2.16) |
+  | `[extensions]` | empty | The packages installed: `tetera_ext_host::Settings` (P2.09) |
+  | `[python]` | empty | Python, for its extensions: `tetera_ext_python::Settings` (P2.11b) |
+
+  Each of M2's tables is a type its phase owns, which the kickoff made empty: it derives `Debug`, `Clone`, `Default`, `PartialEq` and `Deserialize`, with `#[serde(default, deny_unknown_fields)]`, so its phase adds keys without touching the server.
 
 - **A device's own settings aren't in the file.** They are kept in the settings store, where the app's panels write them.
 - **The data root holds a folder for each crate:**
@@ -131,19 +139,23 @@ It is logged as an error, and its `Slot` says why. The server serves on: it show
   | `jobs` | `tetera-jobs` |
   | `datasets` | `tetera-store` |
   | `cache\kernels` | `tetera-compute` |
+  | `extensions` | `tetera-ext-host` (P2.09) |
+  | `cache\python` | `tetera-ext-python` (P2.11b) |
 
   The server names them (`config::Folders`), so no two crates take the same one.
-- **`configs/simulated.toml` names the simulated stage and camera,** and the app's folder, `..\web\dist`.
+- **`configs/simulated.toml` names the simulated stage and camera,** and the app's folder, `..\web\dist`. From M2's kickoff, `basler-emulated.toml`, `allied-vision-simulated.toml` and `grblhal-simulated.toml` name each device's stand-in (plan Q2, Q11), and a test reads every file in `configs/`.
 
 ### The command line
 
 - **Its options:**
   - `--config <FILE>`;
   - `--port <PORT>`, over the file's, 0 for one the system picks;
-  - `--emit-api <FILE>`, `-` for standard output.
+  - `--emit-api <FILE>`, `-` for standard output;
+  - the service's, `service::Args`, flattened in: none until P2.15 adds `--install` and `--uninstall`.
 - **Its exit codes:** 0 when it stopped as asked, 1 when it failed, 2 when the command line or the configuration won't do.
 - **It says when it serves.** Once its port is bound, its Things built and its signals heard, it prints `tetera-server: listening on http://<address>` on its standard output.
 - **It stops on teta-wot's `shutdown_signal`:** Ctrl-C, Ctrl-Break, the console closing, logging off or shutting down. It stops gracefully: the Things stop first, then the devices close as the host goes.
+- **The service is asked first** (`service::run`, P2.15): installing needs no configuration, and the Service Control Manager runs the server its own way, through the same `listen` as the console, with its stop for the shutdown.
 
 ### Logging
 
@@ -186,14 +198,33 @@ It is logged as an error, and its `Slot` says why. The server serves on: it show
 
 ### Extensions in the workspace
 
-- **An extension's crate is in `extensions/<group>/<crate>`.** The workspace's members include `extensions/*/*`. Each has a row in `xtask/layers.toml`, at layer 3.
-- **The layer check refuses an extension that depends on anything but `tetera-ext-api`,** which re-exports the contracts, serde, serde_json, schemars and semver. Its dev-dependencies are exempt. The check also refuses an extension whose folder isn't named after it.
+- **A Rust extension's crate is in `extensions/<group>/ext-<name>`, and a Python one's package in `extensions/<group>/py-<name>`.** The workspace's members are `extensions/*/ext-*`, so a Python package, which has no `Cargo.toml`, sits beside the crates; cargo refuses a member's folder without one. The layer check refuses any other folder there, which the members would leave out unseen.
+- **An extension needs no row in `xtask/layers.toml`.** The layer check refuses one that depends on anything but `tetera-ext-api`, which re-exports the contracts, serde, serde_json, schemars and semver, and `tetera-ext-sdk`, if it is built as a library the server loads (P2.10). Its dev-dependencies are exempt. The check also refuses an extension whose folder isn't named after it.
 - **`gate quick` tests the crate of each extension folder that changed.** It also tests the server when `configs/` changes.
 - **The samples join the server behind its cargo feature, `samples`.**
 
+### M2's entry points
+
+P2.00 wrote each as a stub, which the server calls from M2's start, so that no M2 phase edits the server:
+
+| Entry point | Until its phase fills it | Phase |
+|---|---|---|
+| `tetera_grbl::register`, `tetera_pylon::register`, `tetera_vimba::register`, `tetera_tucsen::register`, as `tetera.grbl`, `tetera.pylon`, `tetera.vimba` and `tetera.tucsen` | registers nothing | P2.07, P2.04, P2.05, P2.01 |
+| `tetera_ext_host::load(settings, folder, python, registrar) -> Result<Arc<Extensions>>` | finds nothing installed | P2.09 |
+| `tetera_ext_abi::load(about, library) -> Result<Library>`, a library as an `Extension` | refuses every library | P2.10 |
+| `tetera_ext_python::Python::new(settings, environments, clock)`, and `Python::load(about, package, entry) -> Result<Module>`, a module as an `Extension` | refuses every module | P2.11b |
+| `tetera_api_ext::things(host) -> ThingSet` | M1's `extensions` Thing | P2.14 |
+| `network::Network::new(settings, folders)`, its `address(port)` and `secure(builder)`, in the server | loopback alone, and anyone may call | P2.21 |
+| `service::run(cli) -> Option<ExitCode>`, in the server | every start runs in the console | P2.15 |
+| `xtask/src/gate/libraries.rs`'s step, before both gates' tests | skipped | P2.10 |
+| `xtask/src/gate/python.rs`'s steps, in `gate pr` | skipped | P2.11 |
+
+`tetera-ext-host` calls `tetera-ext-python`, and `tetera-ext-abi` once P2.09 depends on it; the server calls the host. `tetera-genicam`, `tetera-shm`, `tetera-ext-sdk` and `tetera-kit` have no entry point the server calls, and got their skeletons alone. A phase keeps its entry point's signature, as in M1; the server, `configs/` and the layer table are P2.00's.
+
 ## Consequences
 
-- **Each M1 phase fills its crate and touches nothing else.** A phase that needs a new entry point, or a new service in the host, asks the orchestrator. The server is P1.00's, and the `Host` is P1.09's from wave 1. P1.09 may add to the host, and keeps what the server calls.
+- **Each M1 phase fills its crate and touches nothing else.** A phase that needs a new entry point, or a new service in the host, asks the orchestrator. The server is P1.00's, and the `Host` is P1.09's from wave 1. P1.09 may add to the host, and keeps what the server calls. In M2 the same holds, the server being P2.00's.
+- **M2's built-in device providers are installed before their phases,** registering nothing: the extensions listed include `tetera.grbl`, `tetera.pylon`, `tetera.vimba` and `tetera.tucsen` from M2's start, and a configuration naming `grbl`, `pylon` or `vimba` leaves its role empty, saying no such device is registered, until the phase merges.
 - **The simulated configuration logs two errors at start** until P1.01 and P1.13 register `sim-stage` and `sim-camera`.
 - **`gate pr` builds the server with its `samples` feature,** in a step of its own: clippy, and the server's tests with the samples installed, so a sample can't break the server unseen. `gate quick` and `gate pr`'s other steps build the default features alone.
 - **The app's types follow the devices configured.** A device Thing whose device fails at start is missing from the document, and from the types made from it.

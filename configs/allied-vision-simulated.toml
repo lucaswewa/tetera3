@@ -1,0 +1,22 @@
+# Allied Vision's camera, on Vimba X's camera simulator (P2.05, plan Q11), with the simulated
+# stage:
+#
+#   cargo run -p tetera-server -- --config configs/allied-vision-simulated.toml
+#
+# The camera's own settings, such as which camera, are the device's, in the settings store
+# under `device.vimba` (P2.05); Settings > Devices shows them. Every key the server reads is in
+# crates/tetera-server/src/config.rs, with its default. Until P2.05 the camera's role is empty,
+# and the status says so.
+
+[server]
+port = 5000
+
+[log]
+filter = "info"
+
+[devices]
+stage = "sim-stage"
+camera = "vimba"
+
+[web]
+root = '..\web\dist'
