@@ -8,8 +8,10 @@ repository.workspace = true
 license.workspace = true
 publish.workspace = true
 
-# Its dependencies, `tetera-core` and `tetera-hal`, are P2.03's to add as it uses them.
 [dependencies]
+serde_json.workspace = true
+tetera-core.workspace = true
+tetera-hal.workspace = true
 
 [lints]
 workspace = true
