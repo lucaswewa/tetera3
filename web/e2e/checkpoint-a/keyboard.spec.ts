@@ -62,15 +62,32 @@ async function tabs(page: Page, count: number, up = false) {
   }
 }
 
-/** Chooses `option` in the select that has the focus: opened by Enter, then the arrows. */
+/**
+ * Chooses `option` in the select that has the focus: opened by Enter, then the arrows. The list
+ * takes the keys once it has the focus, which is when it highlights an option, and it moves its
+ * highlight after each key: each is waited for, so that no key is lost or runs past the option.
+ */
 async function choose(page: Page, option: string) {
   await page.keyboard.press('Enter')
   const list = page.getByRole('listbox')
   await expect(list).toBeVisible()
   const wanted = list.getByRole('option', { name: option, exact: true })
+  // The text of the one option highlighted, or undefined while none is, or more than one.
+  const highlighted = async () => {
+    const texts = await list.locator('[role="option"][data-highlighted]').allTextContents()
+    return texts.length === 1 ? texts[0]?.replace(/\s+/g, ' ').trim() : undefined
+  }
+  await expect.poll(highlighted).toBeDefined()
   for (let moved = 0; moved < 10; moved += 1) {
     if ((await wanted.getAttribute('data-highlighted')) !== null) break
+    const before = await highlighted()
     await page.keyboard.press('ArrowDown')
+    await expect
+      .poll(async () => {
+        const now = await highlighted()
+        return now !== undefined && now !== before
+      })
+      .toBe(true)
   }
   await expect(wanted).toHaveAttribute('data-highlighted')
   await page.keyboard.press('Enter')
