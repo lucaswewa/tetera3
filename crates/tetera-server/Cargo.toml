@@ -29,6 +29,7 @@ required-features = ["samples"]
 clap.workspace = true
 ext-invert = { workspace = true, optional = true }
 ext-spiral-scan = { workspace = true, optional = true }
+getrandom.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 teta-wot.workspace = true
