@@ -584,6 +584,8 @@ paths = [
     "crates/tetera-server/src/network/",
     "crates/tetera-server/tests/network*",
     "docs/adr/0033-*",
+    # For `getrandom`, the token's random numbers, which M2's kickoff put at the root.
+    "crates/tetera-server/Cargo.toml",
 ]
 
 # Not `generated/`, as P1.10's row.
