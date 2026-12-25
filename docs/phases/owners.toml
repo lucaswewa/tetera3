@@ -507,6 +507,10 @@ paths = [
     "extensions/fixtures/",
     "xtask/src/gate/libraries.rs",
     "docs/adr/0029-*",
+    # The host's call to `Library::permit`, giving a library its manifest's permissions, in
+    # P2.09's crate, beside its call to `Library::check`.
+    "crates/tetera-ext-host/src/loading.rs",
+    "crates/tetera-ext-host/src/tests/loading.rs",
 ]
 
 [phases."P2.12b"]
@@ -516,6 +520,10 @@ paths = [
     "python/tetera_ext/",
     "xtask/src/gate/python.rs",
     "docs/adr/0030-*",
+    # The loaders given the manifest's permissions, and the host's call to `Module::permit`,
+    # in P2.09's crate, beside its call to `Module::check`.
+    "crates/tetera-ext-host/src/loading.rs",
+    "crates/tetera-ext-host/src/tests/loading.rs",
 ]
 
 [phases."P2.13"]
