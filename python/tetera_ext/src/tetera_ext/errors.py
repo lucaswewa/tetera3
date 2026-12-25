@@ -5,7 +5,8 @@ A node says why it failed by raising `Error`, with one of these kinds:
     raise Error.invalid_argument("the image is too small to find cells in")
 
 Any other exception a node raises is `internal`, and a `TimeoutError` is `timeout`. The host
-gives the kind to whatever called the node, as it would a Rust node's error.
+gives the kind to whatever called the node, as it would a Rust node's error. A workflow's run
+that is cancelled ends with `Cancelled`, which is `cancelled`.
 """
 
 import traceback
@@ -69,10 +70,22 @@ class Error(Exception):
         return cls("internal", message)
 
 
+class Cancelled(BaseException):
+    """A workflow's run was cancelled: each call to the instrument raises it from then on, and
+    it ends the workflow, whose run is then cancelled. It isn't an `Exception`, so that
+    `except Exception` doesn't stop it."""
+
+    def __init__(self, message: str = "the run was cancelled") -> None:
+        super().__init__(message)
+        self.message = message
+
+
 def described(e: BaseException) -> dict[str, Any]:
     """An exception as an `error` answer says it: its kind, its message, its traceback, and,
     for parameters that won't do, where in them (`at`, a JSON Pointer)."""
-    if isinstance(e, Error):
+    if isinstance(e, Cancelled):
+        told = {"kind": "cancelled", "message": e.message}
+    elif isinstance(e, Error):
         told: dict[str, Any] = {"kind": e.kind, "message": e.message}
         at = getattr(e, "at", None)
         if at is not None:

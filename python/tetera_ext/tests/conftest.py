@@ -1,16 +1,19 @@
 """What the tests share: a channel in this process with its fake host, workers started as the host
-starts them, and nodes declared afresh for each test."""
+starts them, and nodes, workflows, panels and card types declared afresh for each test."""
 
 import pytest
 from fake_host import Ends, Worker
 
-from tetera_ext import nodes
+from tetera_ext import nodes, panels, workflows
 
 
 @pytest.fixture(autouse=True)
 def none_declared(monkeypatch):
-    """Each test declares its own nodes."""
+    """Each test declares its own nodes, workflows, panels and card types."""
     monkeypatch.setattr(nodes, "_NODES", {})
+    monkeypatch.setattr(workflows, "_WORKFLOWS", {})
+    monkeypatch.setattr(panels, "_PANELS", {})
+    monkeypatch.setattr(panels, "_CARD_TYPES", {})
 
 
 @pytest.fixture

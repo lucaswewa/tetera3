@@ -192,7 +192,7 @@ def write(
     if expected.kind == "table":
         if not isinstance(made, dict):
             raise Error.internal(f"{about} is a table, but it gave {_given(made)}")
-        return {"kind": "table", "value": _json(made, about)}
+        return {"kind": "table", "value": _json(made, about, "a table")}
     layout, samples = _raster(made, expected, about)
     memory = host.ask("output", index=index, raster=layout.json())
     if not isinstance(memory, dict):
@@ -343,8 +343,15 @@ def _sent(number: Any) -> float | str:
     return n
 
 
-def _json(value: Any, about: str) -> Any:
-    """A table's `value`, as JSON holds it: NumPy's numbers as Python's."""
+def jsonable(value: Any, about: str) -> Any:
+    """`value`, as JSON holds it, NumPy's numbers as Python's: or why JSON can't hold it, `about`
+    naming it."""
+    return _json(value, about, "JSON")
+
+
+def _json(value: Any, about: str, what: str) -> Any:
+    """`value`, as JSON holds it: NumPy's numbers as Python's. `about` is `what`, such as a
+    table, in an error."""
     if value is None or isinstance(value, str | bool):
         return value
     if isinstance(value, np.bool_):
@@ -354,13 +361,13 @@ def _json(value: Any, about: str) -> Any:
     if isinstance(value, numbers.Real):
         n = float(value)
         if not math.isfinite(n):
-            raise Error.internal(f"{about} is a table, and JSON has no {n}")
+            raise Error.internal(f"{about} is {what}, and JSON has no {n}")
         return n
     if isinstance(value, dict):
         for key in value:
             if not isinstance(key, str):
-                raise Error.internal(f"{about} is a table, and its keys are text, not {key!r}")
-        return {key: _json(item, about) for key, item in value.items()}
+                raise Error.internal(f"{about} is {what}, and its keys are text, not {key!r}")
+        return {key: _json(item, about, what) for key, item in value.items()}
     if isinstance(value, list | tuple):
-        return [_json(item, about) for item in value]
-    raise Error.internal(f"{about} is a table, and JSON holds no {type(value).__name__}")
+        return [_json(item, about, what) for item in value]
+    raise Error.internal(f"{about} is {what}, and JSON holds no {type(value).__name__}")
