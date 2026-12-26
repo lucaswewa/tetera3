@@ -7,8 +7,16 @@ use crate::loading::Loader;
 use crate::{Extensions, Guard, Outcome, Settings, Writer, load};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
-use tetera_ext_api::core::{Clock, Error, ManualClock, Result};
+use std::time::Duration;
+use tetera_ext_api::core::{Cancel, Clock, Error, ErrorKind, ManualClock, Result, SystemClock};
+use tetera_ext_api::data::{MemoryStore, Store};
+use tetera_ext_api::hal::fake::{FakeStage, Pace};
+use tetera_ext_api::job::fake::FakeJobService;
+use tetera_ext_api::job::{Job, JobService, JobState};
 use tetera_ext_api::semver::Version;
+use tetera_ext_api::ui::MemorySettings;
+use tetera_ext_api::workflow::fake::MemoryLog;
+use tetera_ext_api::workflow::{Device, Devices, Instrument, Request, run};
 use tetera_ext_api::{About, Extension, Permission, Provides, Registrar, extension};
 use tetera_ext_python::Python;
 
@@ -407,22 +415,17 @@ const KINDS: [&str; 10] = [
     "fixture.scale",
 ];
 
-/// A Python extension's package, its ID `id`: `tetera-ext-python`'s fixture, its project, its
-/// lock and its module `kinds` as they are there, with a manifest that provides `nodes`.
-fn kinds(id: &str, nodes: &[&str]) -> Vec<u8> {
+/// A Python extension's package of `manifest`: `tetera-ext-python`'s fixture, its project,
+/// its lock and its module `module`, as they are there.
+fn fixture(manifest: &str, module: &str) -> Vec<u8> {
     let fixture = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("..")
         .join("tetera-ext-python")
         .join("tests")
         .join("fixtures")
         .join("nodes");
-    let manifest = (super::python().replace(ID, id))
-        .replace(
-            "nodes = [\"example.invert\"]",
-            &format!("nodes = {nodes:?}"),
-        )
-        .replace("entry = \"invert\"", "entry = \"kinds\"");
     let read = |name: &str| std::fs::read(fixture.join(name)).unwrap();
+    let file = format!("{module}.py");
     let mut writer = Writer::new();
     writer
         .file("manifest.toml", manifest.as_bytes())
@@ -431,9 +434,21 @@ fn kinds(id: &str, nodes: &[&str]) -> Vec<u8> {
         .unwrap()
         .file("uv.lock", &read("uv.lock"))
         .unwrap()
-        .file("kinds.py", &read("kinds.py"))
+        .file(&file, &read(&file))
         .unwrap();
     writer.finish().unwrap()
+}
+
+/// A Python extension's package, its ID `id`: the fixture's module `kinds`, with a manifest
+/// that provides `nodes`.
+fn kinds(id: &str, nodes: &[&str]) -> Vec<u8> {
+    let manifest = (super::python().replace(ID, id))
+        .replace(
+            "nodes = [\"example.invert\"]",
+            &format!("nodes = {nodes:?}"),
+        )
+        .replace("entry = \"invert\"", "entry = \"kinds\"");
+    fixture(&manifest, "kinds")
 }
 
 /// The real loaders, with Python: a module whose worker describes the nodes its manifest
@@ -480,4 +495,105 @@ fn a_module_is_loaded_only_if_it_registers_what_its_manifest_provides() {
     nodes.dedup();
     assert_eq!(nodes, KINDS);
     assert_eq!(extensions.loaded(), 1);
+}
+
+/// The workflows of `tetera-ext-python`'s fixture module `flows`.
+const FLOWS: [&str; 12] = [
+    "stack", "each", "frames", "obeys", "deaf", "sleeps", "blocks", "exits", "moves", "fails",
+    "oops", "fibs",
+];
+
+/// How long a run is waited for, in real time, before the test fails: only what would
+/// otherwise hang.
+const NET: Duration = Duration::from_secs(120);
+
+/// A Python extension's package: the fixture's module `flows`, with a manifest that provides
+/// its workflows, its panel and its card type, and names `permissions`, as TOML.
+fn flows(permissions: &str) -> Vec<u8> {
+    let provides = format!(
+        "workflows = {FLOWS:?}\npanels = [\"fixture.stack\"]\ncard_types = [\"fixture.stack\"]"
+    );
+    let manifest = (super::python())
+        .replace(
+            "permissions = [\"gpu\"]",
+            &format!("permissions = {permissions}"),
+        )
+        .replace("nodes = [\"example.invert\"]", &provides)
+        .replace("entry = \"invert\"", "entry = \"flows\"");
+    fixture(&manifest, "flows")
+}
+
+/// A run of `registrar`'s workflow `moves`, on a fake stage that moves at once: its job, once
+/// it has ended.
+fn moves(registrar: &Registrar) -> Job {
+    let clock: Arc<dyn Clock> = Arc::new(SystemClock::new());
+    let store = Arc::new(MemoryStore::new(clock.clone()));
+    let project = store.ensure_project("Loading").unwrap().id;
+    let stage = Arc::new(FakeStage::new(clock.clone(), Pace::Instant));
+    let instrument = Instrument::new(
+        store,
+        Arc::new(MemorySettings::new()),
+        Arc::new(registrar.workflows().clone()),
+        Arc::new(MemoryLog::new()),
+    )
+    .with_devices(Devices::new().with(Device::Stage(stage)));
+    let jobs = FakeJobService::new(clock);
+    let request = Request::new("moves", project, "test");
+    let id = run::submit(&jobs, &instrument, request).unwrap().id;
+    let (net, done) = (Cancel::new(), Cancel::new());
+    let watchdog = std::thread::spawn({
+        let (net, done) = (net.clone(), done.clone());
+        move || {
+            if SystemClock::new().wait_for(NET, &done).is_ok() {
+                net.cancel();
+            }
+        }
+    });
+    let ended = jobs.wait(id, Duration::MAX, &net);
+    done.cancel();
+    let _ = watchdog.join();
+    ended.unwrap_or_else(|e| panic!("`moves` didn't end: {e}"))
+}
+
+/// The real loaders, with Python: a module is given the permissions its manifest names, and
+/// no other. One whose manifest names `instrument` runs a workflow that moves the stage; one
+/// whose manifest names only `gpu` is refused the instrument, saying which permission it
+/// lacks, as one never given any is (`tetera-ext-python`'s tests). Both are made from the
+/// same environment, made once, from what uv's cache holds, which the gates fill before the
+/// tests.
+#[test]
+fn a_module_is_given_the_permissions_its_manifest_names_and_no_other() {
+    let held = Scratch::new();
+    let clock: Arc<dyn Clock> = Arc::new(SystemClock::new());
+    let settings = tetera_ext_python::Settings {
+        offline: true,
+        ..tetera_ext_python::Settings::default()
+    };
+    let python = Python::new(&settings, &held.0.join("python"), clock);
+    let run = |permissions: &str| {
+        let scratch = Scratch::new();
+        let root = installed(&scratch, [flows(permissions)]);
+        let mut registrar = Registrar::new();
+        let extensions = load(&Settings::default(), &root, &python, &mut registrar).unwrap();
+        assert_eq!(
+            outcome(extensions.plan()),
+            Some(("1.2.3".into(), Outcome::Load)),
+            "{:?}",
+            extensions.plan()
+        );
+        moves(&registrar)
+    };
+    let job = run(r#"["gpu", "instrument"]"#);
+    assert_eq!(job.state, JobState::Succeeded, "{job:?}");
+    assert_eq!(job.result.unwrap().summary, "Moved to x 50000.0 µm");
+    let job = run(r#"["gpu"]"#);
+    assert_eq!(job.state, JobState::Failed, "{job:?}");
+    let error = job.error.unwrap();
+    assert_eq!(
+        (error.kind, error.message.as_str()),
+        (
+            ErrorKind::InvalidArgument,
+            "the instrument isn't lent: the manifest doesn't name the `instrument` permission"
+        )
+    );
 }

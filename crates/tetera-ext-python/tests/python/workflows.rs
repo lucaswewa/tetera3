@@ -53,7 +53,7 @@ fn provides() -> Provides {
 }
 
 /// What a module given the instrument is permitted.
-const LENT: &[Permission] = &[Permission::Instrument];
+const LENT: Option<&[Permission]> = Some(&[Permission::Instrument]);
 
 /// A copy of the fixture's package, in a folder of its own, removed when it drops: its
 /// project, its lock and its modules.
@@ -150,12 +150,12 @@ impl Bench {
         Self::of(&clock, devices, LENT, &settings())
     }
 
-    /// `devices` on `clock`, the module given `permissions`, the workers' times as `python`
-    /// says.
+    /// `devices` on `clock`, the module given `permissions`, or never given any, the workers'
+    /// times as `python` says.
     fn of(
         clock: &Arc<dyn Clock>,
         devices: Devices,
-        permissions: &[Permission],
+        permissions: Option<&[Permission]>,
         python: &Settings,
     ) -> Self {
         let package = Package::new();
@@ -163,7 +163,9 @@ impl Bench {
         let module =
             loaded.unwrap_or_else(|e| panic!("`flows` doesn't load: {e}{}", hint(&e.to_string())));
         module.check(&provides()).unwrap();
-        module.permit(permissions);
+        if let Some(permissions) = permissions {
+            module.permit(permissions);
+        }
         let mut registrar = Registrar::new();
         registrar.install(&module).unwrap();
         let store = Arc::new(MemoryStore::new(clock.clone()));
@@ -409,22 +411,24 @@ fn frames_are_lent_until_they_go_and_only_so_many() {
 
 #[test]
 fn without_the_permission_the_instrument_isnt_lent() {
-    let clock: Arc<dyn Clock> = Arc::new(SystemClock::new());
-    let (_, devices) = fakes(&clock, Pace::Instant);
-    // Another permission lends it nothing.
-    let bench = Bench::of(&clock, devices, &[Permission::Gpu], &settings());
-    let job = bench.run("each", json!({}));
-    assert_eq!(job.state, JobState::Failed);
-    assert_eq!(
-        failed(&job),
-        (
-            ErrorKind::InvalidArgument,
-            "the instrument isn't lent: the manifest doesn't name the `instrument` permission"
-        )
-    );
-    // What isn't the instrument's it may do.
-    let job = bench.run("fails", json!({}));
-    assert_eq!(failed(&job), (ErrorKind::Hardware, "the lamp is out"));
+    // A module never given a permission has none, and one given another has only that.
+    for permissions in [None, Some(&[Permission::Gpu][..])] {
+        let clock: Arc<dyn Clock> = Arc::new(SystemClock::new());
+        let (_, devices) = fakes(&clock, Pace::Instant);
+        let bench = Bench::of(&clock, devices, permissions, &settings());
+        let job = bench.run("each", json!({}));
+        assert_eq!(job.state, JobState::Failed, "given {permissions:?}");
+        assert_eq!(
+            failed(&job),
+            (
+                ErrorKind::InvalidArgument,
+                "the instrument isn't lent: the manifest doesn't name the `instrument` permission"
+            )
+        );
+        // What isn't the instrument's it may do.
+        let job = bench.run("fails", json!({}));
+        assert_eq!(failed(&job), (ErrorKind::Hardware, "the lamp is out"));
+    }
 }
 
 #[test]
