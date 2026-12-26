@@ -1,0 +1,23 @@
+[package]
+name = "ext-hello"
+description = "An extension, as a library the server loads: a node with a gain, and a walk along x."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+license.workspace = true
+publish.workspace = true
+
+# Built as a DLL, which the server loads, and which `tetera-kit pack` packs.
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+# An extension depends on the extension API, which re-exports the contracts, serde,
+# serde_json, schemars and semver, and on the SDK, which exports it as a library; the layer
+# check refuses any other.
+tetera-ext-api.workspace = true
+tetera-ext-sdk.workspace = true
+
+[lints]
+workspace = true

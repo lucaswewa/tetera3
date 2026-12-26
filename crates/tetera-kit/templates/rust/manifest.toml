@@ -1,0 +1,22 @@
+# What the server needs to know of the extension before it loads its library (ADR-0028).
+[extension]
+id = "{id}"
+name = "{name}"
+publisher = "{publisher}"
+# The library says the same, which the server checks as it loads it.
+version = "0.1.0"
+license = "MIT"
+description = "Multiplies an image's samples by a gain, and takes frames along x into a dataset."
+extension_api = "{api}"
+# Its workflow drives the stage and the camera, which the server lends only if this names them.
+permissions = ["instrument"]
+
+# Everything its library registers, by ID: the server refuses a library that registers more,
+# or less.
+[extension.provides]
+nodes = ["{node}"]
+workflows = ["{workflow}"]
+
+# Its library, a DLL, at this path in the package.
+[rust]
+library = "lib/{module}.dll"
