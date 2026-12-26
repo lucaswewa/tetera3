@@ -1,8 +1,9 @@
-"""`{workflow}`: frames along a spiral from where the stage is, into a scan's dataset, and back
-to the middle. Each frame is named for its point on the spiral, `point 1` the middle, and the
-dataset keeps the spiral as its plan. Every point is checked against the stage's travel before
-anything moves. If the run is cancelled, the stage stays where it is, and the dataset keeps what
-was taken, marked incomplete."""
+"""`{workflow}`: frames along a spiral from where the stage is, into a dataset, and back.
+
+The frames go into a scan's dataset, and the stage back to the middle. Each frame is named for its
+point on the spiral, `point 1` the middle, and the dataset keeps the spiral as its plan. Every
+point is checked against the stage's travel before anything moves. If the run is cancelled, the
+stage stays where it is, and the dataset keeps what was taken, marked incomplete."""
 
 import math
 from collections.abc import Iterator
