@@ -15,6 +15,7 @@ fn the_defaults_give_uv_and_the_workers_their_time_and_use_the_network() {
     assert_eq!(settings.run, Duration::from_secs(120));
     assert_eq!(settings.restart, Duration::from_secs(1));
     assert_eq!(settings.restart_most, Duration::from_secs(60));
+    assert_eq!(settings.grace, Duration::from_secs(10));
     assert_eq!(toml::from_str::<Settings>("").unwrap(), settings);
 }
 
@@ -28,6 +29,7 @@ fn each_setting_is_read_from_the_servers_configuration() {
         run_s = 0.25
         restart_s = 2
         restart_most_s = 300
+        grace_s = 2.5
     "#;
     let settings: Settings = toml::from_str(text).unwrap();
     assert_eq!(
@@ -40,6 +42,7 @@ fn each_setting_is_read_from_the_servers_configuration() {
             run: Duration::from_millis(250),
             restart: Duration::from_secs(2),
             restart_most: Duration::from_secs(300),
+            grace: Duration::from_millis(2_500),
         }
     );
 }
@@ -55,6 +58,7 @@ fn a_time_that_isnt_above_0_and_a_setting_there_is_none_of_are_refused() {
             "restart_most_s = 1e300",
             "a time in seconds above 0, not 100000000",
         ),
+        ("grace_s = 0", "a time in seconds above 0, not 0"),
         ("run = 5", "unknown field `run`"),
         ("offline = 'yes'", "invalid type"),
     ] {

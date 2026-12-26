@@ -280,6 +280,12 @@ class Bench:
         self.memory = memory
         self.asked: list[Message] = []
         self.position = {"x": 1.0, "y": 2.0, "z": 3.0}
+        # How far the stage goes: `None` for an axis it hasn't, or for no stage.
+        self.travel: dict[str, list[float] | None] | None = {
+            "x": [0.0, 100.0],
+            "y": [0.0, 100.0],
+            "z": [-50.0, 50.0],
+        }
         self.lent: dict[int, Mapping] = {}
         self.taken = 0
         self.dataset: dict[str, Any] | None = None
@@ -322,7 +328,7 @@ class Bench:
     def _state(self, _: Message) -> Any:
         return {
             "position": self.position,
-            "travel": {"x": [0.0, 100.0], "y": [0.0, 100.0], "z": [-50.0, 50.0]},
+            "travel": self.travel,
             "camera": {"exposure_ms": 10.0, "gain": 1.0, "streaming": False},
             "lights": [{"channel": "transmitted", "on": True, "level": 0.5}],
             "objective": None,

@@ -102,6 +102,14 @@ def test_each_call_and_its_answer(bench, instrument):
     assert type(sent[11]["place"]["plane"]["index"]) is int
 
 
+def test_a_stage_without_an_axis_and_no_stage_at_all(bench, instrument):
+    bench.travel = {"x": None, "y": None, "z": [-50.0, 50.0]}
+    assert instrument.state().travel == Travel(None, None, (-50.0, 50.0))
+    bench.travel, bench.position = None, None
+    state = instrument.state()
+    assert (state.travel, state.position) == (None, None)
+
+
 def test_a_frames_place_is_its_burst_plane_site_or_point(bench, instrument):
     frame = instrument.snap()
     instrument.add(frame, burst=3)

@@ -24,6 +24,15 @@ tracing.workspace = true
 tetera-compute.workspace = true
 tetera-pipeline.workspace = true
 toml.workspace = true
+# A fixture's workflows on the simulator's stage and camera, on the system's clock; and in the
+# workspace's own server, started by the test kit, the fixture installed as P2.09's host
+# installs a package, its workflows run from their Things through the client (P2.12b).
+tetera-client.workspace = true
+tetera-ext-host.workspace = true
+tetera-sim-camera.workspace = true
+tetera-sim-stage.workspace = true
+tetera-testkit.workspace = true
+tokio.workspace = true
 
 [lints]
 workspace = true

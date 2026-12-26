@@ -668,3 +668,39 @@ def test_a_worker_ends_with_its_host_even_in_the_middle_of_a_workflow(start, tmp
     worker.close()
     assert worker.wait() == CLOSED
     assert worker.host.said() == []
+
+
+FAILS = """
+    from tetera_ext import Cancelled, Error, Instrument, workflow
+
+    @workflow("fails", "Fails", "Fails at once.", category="capture")
+    def fails(instrument: Instrument):
+        raise Error.hardware("the lamp is out")
+
+    @workflow("fibs", "Fibs", "Says it was cancelled.", category="capture")
+    def fibs(instrument: Instrument):
+        raise Cancelled("it wasn't")
+"""
+
+
+def test_a_workflow_that_fails_answers_why_and_logs_its_traceback(start, tmp_path):
+    write(tmp_path, "fails.py", FAILS)
+    worker = start("fails")
+    worker.hello()
+    worker.host.send(id=1, type="work", workflow="fails", settings={})
+    answer = worker.host.next()
+    assert (answer["type"], answer["kind"], answer["message"]) == (
+        "error",
+        "hardware",
+        "the lamp is out",
+    )
+    logged = worker.wait_to_log('raise Error.hardware("the lamp is out")')
+    assert "Traceback" in logged
+    # A cancel is no failure: nothing is logged of it.
+    worker.host.send(id=2, type="work", workflow="fibs", settings={})
+    answer = worker.host.next()
+    told = (answer["type"], answer["kind"], answer["message"])
+    assert told == ("error", "cancelled", "it wasn't")
+    worker.close()
+    assert worker.wait() == CLOSED
+    assert "it wasn't" not in worker.log()

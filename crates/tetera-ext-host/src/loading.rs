@@ -1,7 +1,7 @@
 //! A package loaded at a start (ADR-0028): its code through its loader, a library through
 //! `tetera_ext_abi::load` and a module through `Python::load`, each given its `About` and its
-//! `provides` from its manifest, to check the code against, and then installed by the
-//! registrar.
+//! `provides` from its manifest, to check the code against, and its permissions, to give the
+//! code, and then installed by the registrar.
 
 use crate::installed::Outcome;
 use crate::manifest::{Code, Manifest};
@@ -11,27 +11,31 @@ use std::any::Any;
 use std::panic::{self, AssertUnwindSafe};
 use std::path::Path;
 use tetera_ext_api::core::{Error, ErrorKind, Result};
-use tetera_ext_api::{About, Extension, Provides, Registrar};
+use tetera_ext_api::{About, Extension, Permission, Provides, Registrar};
 use tetera_ext_python::Python;
 
 /// What loads a package's code: the loaders of `tetera-ext-abi` and `tetera-ext-python`, or a
 /// test's. Each is given what the manifest says the extension provides, to check its code
-/// against before the registrar installs it.
+/// against before the registrar installs it, and the permissions its manifest names, to give
+/// its code: code not given a permission doesn't have it.
 pub(crate) trait Loader {
-    /// The library at `library`, a DLL, as the extension `about`, which provides `provides`.
+    /// The library at `library`, a DLL, as the extension `about`, which provides `provides`
+    /// and is permitted `permissions`.
     fn library(
         &self,
         about: About,
         provides: &Provides,
+        permissions: &[Permission],
         library: &Path,
     ) -> Result<Box<dyn Extension>>;
 
     /// The module `entry` of the package unpacked in `package`, as the extension `about`,
-    /// which provides `provides`.
+    /// which provides `provides` and is permitted `permissions`.
     fn module(
         &self,
         about: About,
         provides: &Provides,
+        permissions: &[Permission],
         package: &Path,
         entry: &str,
     ) -> Result<Box<dyn Extension>>;
@@ -48,6 +52,8 @@ impl Loader for Loaders<'_> {
         &self,
         about: About,
         provides: &Provides,
+        // P2.12 gives them to the library, by `Library::permit`, beside its check.
+        _permissions: &[Permission],
         library: &Path,
     ) -> Result<Box<dyn Extension>> {
         let library = tetera_ext_abi::load(about, library)?;
@@ -62,6 +68,7 @@ impl Loader for Loaders<'_> {
         &self,
         about: About,
         provides: &Provides,
+        permissions: &[Permission],
         package: &Path,
         entry: &str,
     ) -> Result<Box<dyn Extension>> {
@@ -69,6 +76,9 @@ impl Loader for Loaders<'_> {
         // As a library's (ADR-0029, rule 9): a module whose worker describes other nodes than
         // its manifest provides is refused, saying what differs, and its worker stops.
         module.check(provides)?;
+        // Its manifest's permissions (ADR-0030, rule 40): its workflows have the instrument
+        // only with `instrument`.
+        module.permit(permissions);
         Ok(Box::new(module))
     }
 }
@@ -83,11 +93,17 @@ pub(crate) fn load(
 ) -> std::result::Result<Box<dyn Extension>, Outcome> {
     let about = manifest.about();
     let provides = &manifest.extension.provides;
+    let permissions = &manifest.extension.permissions;
     let loaded = panic::catch_unwind(AssertUnwindSafe(|| match &manifest.code {
-        Code::Rust { library } => {
-            loader.library(about.clone(), provides, &names::local(folder, library))
+        Code::Rust { library } => loader.library(
+            about.clone(),
+            provides,
+            permissions,
+            &names::local(folder, library),
+        ),
+        Code::Python { entry, .. } => {
+            loader.module(about.clone(), provides, permissions, folder, entry)
         }
-        Code::Python { entry, .. } => loader.module(about.clone(), provides, folder, entry),
     }));
     let extension = match loaded {
         Ok(Ok(extension)) => extension,

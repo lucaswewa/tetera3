@@ -57,12 +57,12 @@ class Position(NamedTuple):
 
 @dataclass(frozen=True)
 class Travel:
-    """How far the stage goes along each axis, its least and its most, µm. A move beyond it is
-    refused."""
+    """How far the stage goes along each axis, its least and its most, µm, or `None` for an axis
+    it hasn't. A move beyond it is refused."""
 
-    x: tuple[float, float]
-    y: tuple[float, float]
-    z: tuple[float, float]
+    x: tuple[float, float] | None
+    y: tuple[float, float] | None
+    z: tuple[float, float] | None
 
 
 @dataclass(frozen=True)
@@ -223,9 +223,7 @@ class Instrument:
         objective = answer.get("objective")
         return State(
             position=_position(answer.get("position")),
-            travel=None
-            if travel is None
-            else Travel(**{axis: tuple(travel[axis]) for axis in "xyz"}),
+            travel=None if travel is None else Travel(**{a: _span(travel.get(a)) for a in "xyz"}),
             camera=None if camera is None else Camera(**camera),
             lights=[Light(**light) for light in answer.get("lights", [])],
             objective=None if objective is None else Objective(**objective),
@@ -376,6 +374,11 @@ class Instrument:
 def _position(given: dict[str, float] | None) -> Position | None:
     """A position the host gave, if it gave one."""
     return None if given is None else Position(given["x"], given["y"], given["z"])
+
+
+def _span(given: list[float] | None) -> tuple[float, float] | None:
+    """An axis's travel the host gave, if the stage has the axis."""
+    return None if given is None else (given[0], given[1])
 
 
 def _number(given: Any, what: str) -> float:
