@@ -1,13 +1,17 @@
 // The Settings tab's sections: each in its group, this browser's first; the one the address names,
-// or Display; and Simulation listed only while the service serves it.
+// or Display; and Simulation and Extensions each listed only while the service serves it.
 import { describe, expect, it } from 'vitest'
 import { FIRST, GROUPS, SECTIONS, groupOf, listed, sectionNamed } from './sections'
+
+/** The sections' titles, as they are listed while the service serves `served`. */
+const titles = (served?: ReadonlySet<string>) =>
+  listed(served).flatMap((group) => group.sections.map((section) => section.title))
 
 describe('the sections', () => {
   it('are this browser’s, then the microscope’s, each once', () => {
     expect(GROUPS.map((group) => [group.title, group.sections.map((s) => s.title)])).toEqual([
       ['This browser', ['Display', 'Stage control']],
-      ['The microscope', ['Stage', 'Camera', 'Simulation', 'System']],
+      ['The microscope', ['Stage', 'Camera', 'Simulation', 'Extensions', 'System']],
     ])
     expect(new Set(SECTIONS.map((section) => section.id)).size).toBe(SECTIONS.length)
     for (const section of SECTIONS) expect(groupOf(section).sections).toContain(section)
@@ -23,8 +27,6 @@ describe('the sections', () => {
   })
 
   it('list Simulation only while the service serves it', () => {
-    const titles = (served?: ReadonlySet<string>) =>
-      listed(served).flatMap((group) => group.sections.map((section) => section.title))
     expect(titles(undefined)).not.toContain('Simulation')
     expect(titles(new Set(['stage', 'camera']))).not.toContain('Simulation')
     expect(titles(new Set(['simulation']))).toEqual([
@@ -33,6 +35,20 @@ describe('the sections', () => {
       'Stage',
       'Camera',
       'Simulation',
+      'System',
+    ])
+  })
+
+  it('list Extensions only while the service serves it', () => {
+    expect(titles(undefined)).not.toContain('Extensions')
+    expect(titles(new Set(['simulation']))).not.toContain('Extensions')
+    expect(titles(new Set(['extensions', 'simulation']))).toEqual([
+      'Display',
+      'Stage control',
+      'Stage',
+      'Camera',
+      'Simulation',
+      'Extensions',
       'System',
     ])
   })
