@@ -80,6 +80,14 @@ async fn a_server_leaves_the_host_unread_and_makes_every_power_action_a_dry_run(
     assert!(said.get("host").is_none(), "no reading of the host: {said}");
     let unread = said["host_unread"].as_str().unwrap_or_default();
     assert!(unread.contains("TETERA_HOST_HEALTH"), "it says why: {said}");
+    // And its log says so as it starts, so that it is never quietly healthy.
+    let logged = server
+        .wait_said("the status doesn't read the host", NET)
+        .unwrap();
+    assert!(
+        logged.contains("TETERA_HOST_HEALTH"),
+        "the log says why: {logged}"
+    );
     let power = client.thing("power").await.unwrap();
     let actions: Value = power.read("actions").await.unwrap();
     assert_eq!(actions["dry_run"], true, "{actions}");
