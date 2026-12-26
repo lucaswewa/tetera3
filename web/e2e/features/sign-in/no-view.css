@@ -1,0 +1,8 @@
+/*
+ * Applied while the sign-in's dialogs are screenshot (P2.22): their rounded corners are drawn over
+ * the tab behind them, which other phases fill and whose live image changes from one moment to
+ * the next, so the tab is hidden behind them.
+ */
+main .view {
+  visibility: hidden !important;
+}

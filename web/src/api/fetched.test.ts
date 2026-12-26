@@ -4,7 +4,7 @@
 // URL as before.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { effectScope, nextTick, shallowRef } from 'vue'
-import { Client } from './client'
+import { Client, TIME_LIMIT } from './client'
 import type { ApiError } from './errors'
 import { SAVE_KEPT, filenameOf, saveFile, useDownloads, useImageSource } from './fetched'
 import { BEARER, NO_SECURITY, ROOT, fakeServer, memoryStorage, never } from './testing'
@@ -242,6 +242,23 @@ describe('a download', () => {
     expect(urls.revoked).toEqual([])
     await tick(1)
     expect(urls.revoked).toEqual([`blob:${ROOT}1`])
+  })
+
+  it('takes however long it takes, as the browser’s own download does', async () => {
+    objectUrls()
+    const clicked = saved()
+    const { client, server } = service({ kept: SECRET })
+    server.routes.set(
+      'GET /api/v1/slow',
+      () =>
+        new Promise<Response>((resolve) =>
+          setTimeout(() => resolve(new Response('late')), TIME_LIMIT * 3),
+        ),
+    )
+    const saving = saveFile(client, '/api/v1/slow')
+    await tick(TIME_LIMIT * 3)
+    await saving
+    expect(clicked.map((c) => c.download)).toEqual(['slow'])
   })
 
   it('is named as the link names it, or by its URL’s last part', async () => {

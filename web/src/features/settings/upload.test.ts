@@ -3,7 +3,7 @@
 // shows read back; every way it fails thrown as the client's own error, with the service's words;
 // and on the lab's network, the service's token given, and waited for (P2.22, ADR-0033).
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { ApiError, Client, TOKEN_KEY, Token } from '../../api'
+import { ApiError, Client, TIME_LIMIT, TOKEN_KEY, Token } from '../../api'
 import { ROOT, fakeServer, json, memoryStorage, problem } from '../../api/testing'
 import type { ThingDescription } from '../../api/td'
 import { pictureSaid, uploadHref, uploadPicture, uploadUrl, type PictureFile } from './upload'
@@ -67,6 +67,31 @@ describe('the upload', () => {
     const asked = pageFetch(() => json({ name: 'x', width: 1, height: 1, uploaded: true }))
     await uploadPicture(client, '/api/v1/simulation/sample_image', new File([], 'x'))
     expect(new Headers(asked[0]?.init.headers).get('Content-Type')).toBe('application/octet-stream')
+  })
+
+  it('takes however long the picture takes, as the browser’s own upload did', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    try {
+      const said = { name: 'slide 1.png', width: 64, height: 48, uploaded: true }
+      // As the page's fetch does, it gives up when its signal aborts.
+      vi.stubGlobal(
+        'fetch',
+        (_url: URL | string, init: RequestInit) =>
+          new Promise<Response>((resolve, reject) => {
+            const sent = setTimeout(() => resolve(json(said)), TIME_LIMIT * 3)
+            init.signal?.addEventListener('abort', () => {
+              clearTimeout(sent)
+              reject(init.signal?.reason)
+            })
+          }),
+      )
+      const laid = uploadPicture(client, '/api/v1/simulation/sample_image', slide())
+      const settled = laid.catch((e: unknown) => e)
+      await vi.advanceTimersByTimeAsync(TIME_LIMIT * 3)
+      expect(await settled).toEqual(said)
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it('throws the service’s words for a file it refuses', async () => {
