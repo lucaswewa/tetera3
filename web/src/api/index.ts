@@ -8,12 +8,16 @@ export {
   FIRST_RETRY,
   LINGER,
   LONGEST_RETRY,
+  OCTET_STREAM,
   STEADY,
   TIME_LIMIT,
+  TOKEN_CHECK,
+  type Bytes,
   type ClientOptions,
   type Opener,
   type RequestInit_,
   type RequestOptions,
+  type SignedIn,
   type SocketLike,
   type StreamListener,
   type StreamOptions,
@@ -52,7 +56,7 @@ export {
   type FrameState,
   type FrameViewer,
 } from './frames'
-export { BinaryStream, type BinaryListener, type BinaryState } from './binary'
+export { BinaryStream, POLICY_VIOLATION, type BinaryListener, type BinaryState } from './binary'
 export {
   ENDS,
   FIRST_POLL,
@@ -92,9 +96,19 @@ export type {
   Form,
   Link,
   PropertyAffordance,
+  SecurityScheme,
   ThingDescription,
 } from './td'
 export { ConsumedThing, consume, type ObserveOptions, type RunOptions } from './thing'
+export {
+  TOKEN_KEY,
+  Token,
+  asksForToken,
+  tokenOf,
+  type Asked,
+  type TokenOptions,
+  type TokenStorage,
+} from './token'
 export {
   TypedThing,
   type ActionName,

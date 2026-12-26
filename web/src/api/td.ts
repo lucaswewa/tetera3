@@ -79,6 +79,17 @@ export interface Link {
   readonly [member: string]: unknown
 }
 
+/** A security scheme, as a description defines it: `bearer` for the service's token (ADR-0033). */
+export interface SecurityScheme {
+  /** `bearer`, `basic` or `nosec`. */
+  readonly scheme: string
+  /** Where the credentials go: `header`, in the header `name`, `Authorization`. */
+  readonly in?: string
+  readonly name?: string
+  readonly description?: string
+  readonly [member: string]: unknown
+}
+
 /** A Thing's description. */
 export interface ThingDescription {
   readonly id?: string
@@ -86,6 +97,13 @@ export interface ThingDescription {
   readonly description?: string
   /** The URL teta-wot resolves its own paths against: never read here (see above). */
   readonly base?: string
+  /**
+   * The schemes every interaction needs, by name: `bearer_sc` when the service asks for its
+   * token, `no_security` when it doesn't (ADR-0033).
+   */
+  readonly security?: string | readonly string[]
+  /** The schemes `security` names, by name. */
+  readonly securityDefinitions?: Readonly<Record<string, SecurityScheme>>
   readonly properties?: Readonly<Record<string, PropertyAffordance>>
   readonly actions?: Readonly<Record<string, ActionAffordance>>
   readonly events?: Readonly<Record<string, EventAffordance>>

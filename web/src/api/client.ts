@@ -1,19 +1,24 @@
 /**
  * The client of the service's API (ADR-0022), after microscope's WoT client (its ADR-0014) and
- * Tetera's typed client (its ADR-0039). It sends JSON through `fetch`, with a time limit on each
- * call merged with its caller's abort; follows server-sent events and MJPEG streams through
- * `fetch` too, so that one header hook covers every request; and fails one way, as an
- * `ApiError`.
+ * Tetera's typed client (its ADR-0039). It sends JSON, or bytes as they are, through `fetch`, with
+ * a time limit on each call merged with its caller's abort; follows server-sent events and MJPEG
+ * streams through `fetch` too, so that one header hook covers every request; and fails one way,
+ * as an `ApiError`.
+ *
+ * On the lab's network it gives the service's token (ADR-0033, `token.ts`) on every call and
+ * stream. A call or a stream the service refuses with 401 waits for the token to be given, and is
+ * tried again with it.
  *
  * Its URLs are the Things' descriptions' (`td.ts`), resolved against its root, `/api/v1/` on
  * the page's own origin. Only the entry points are written here: `thing_descriptions/` and
- * `things/`.
+ * `things/`, and teta-wot's list of invocations, which checks a token.
  */
 import { markRaw } from 'vue'
 import { ApiError, fromResponse, unanswered } from './errors'
 import { parseMultipart, multipartBoundary } from './mjpeg'
 import { byteChunks, parseEventStream, textChunks, type SseMessage } from './sse'
 import type { ThingDescription } from './td'
+import { Token, tokenOf } from './token'
 
 /** Where the API is, on the service's origin (ADR-0015, ADR-0021). */
 export const API_ROOT = '/api/v1/'
@@ -51,27 +56,67 @@ export interface ClientOptions {
   root?: string | URL | undefined
   /** The `fetch` to call: by default the page's. */
   fetch?: typeof globalThis.fetch | undefined
-  /** Headers for every request, such as M2's `Authorization`. */
+  /** Headers for every request, beside the token's. */
   headers?: (() => Record<string, string>) | undefined
+  /** The service's token (ADR-0033): by default, one kept in the page's local storage. */
+  token?: Token | undefined
   /** How long each call waits for its answer, unless told, ms. */
   timeLimit?: number | undefined
   /** Opens a WebSocket: by default the page's. */
   openSocket?: Opener | undefined
 }
 
-/** A call's limits: its caller's abort, and its time, ms. */
+/** A call's limits: its caller's abort, and its time, ms: `Infinity` for none. */
 export interface RequestOptions {
   signal?: AbortSignal | undefined
   timeLimit?: number | undefined
 }
 
-/** A request: its method, its body sent as JSON whatever its value, and its limits. */
+/** Bytes sent as they are: a file, a blob, or a buffer. */
+export type Bytes = Blob | BufferSource
+
+/**
+ * A request: its method; its body, sent as JSON whatever its value, or bytes as they are; and
+ * its limits.
+ */
 export interface RequestInit_ extends RequestOptions {
   method?: string | undefined
   /** The body, sent as JSON: `false`, `0` and `null` too. Left out, there is none. */
   body?: unknown
+  /** A body of bytes, sent as they are, in `body`'s place: a file's, as an upload's. */
+  bytes?: Bytes | undefined
+  /** The media type of `bytes`: a blob's own, unless told, else `application/octet-stream`. */
+  contentType?: string | undefined
   /** The media type asked for: JSON unless told. */
   accept?: string | undefined
+}
+
+/** The media type of bytes that say none. */
+export const OCTET_STREAM = 'application/octet-stream'
+
+/** A request's body, and its media type: JSON, bytes, or none. */
+function bodyOf(init: RequestInit_): { data: BodyInit; type: string } | undefined {
+  const json = 'body' in init && init.body !== undefined
+  if (init.bytes !== undefined) {
+    if (json) throw new TypeError('a request has one body: JSON or bytes, not both')
+    const own = init.bytes instanceof Blob ? init.bytes.type : ''
+    return { data: init.bytes, type: init.contentType ?? (own === '' ? OCTET_STREAM : own) }
+  }
+  return json ? { data: JSON.stringify(init.body), type: 'application/json' } : undefined
+}
+
+/**
+ * Where a token is checked as the sign-in gives it: teta-wot's list of every invocation, which
+ * each of its services serves and asks the token of, and which changes nothing (ADR-0033).
+ */
+export const TOKEN_CHECK = 'action_invocations'
+
+/** What a token given to `signIn` came to: taken and kept, or refused by the service. */
+export type SignedIn = 'taken' | 'refused'
+
+/** Lets an answer's body go unread, so that its connection is free at once. */
+async function drop(response: Response): Promise<void> {
+  await response.body?.cancel().catch(() => undefined)
 }
 
 /** How a stream is followed. */
@@ -86,14 +131,19 @@ export interface StreamOptions {
   onEnd?: ((error: ApiError) => void) | undefined
 }
 
-/** A signal that aborts at the caller's abort or at the time limit, whichever comes first. */
+/**
+ * A signal that aborts at the caller's abort or at the time limit, whichever comes first: at the
+ * caller's alone for a limit that isn't finite.
+ */
 function limited({ signal, timeLimit = TIME_LIMIT }: RequestOptions) {
   const controller = new AbortController()
   let late = false
-  const timer = setTimeout(() => {
-    late = true
-    controller.abort(new DOMException(`no answer within ${timeLimit} ms`, 'TimeoutError'))
-  }, timeLimit)
+  const timer = Number.isFinite(timeLimit)
+    ? setTimeout(() => {
+        late = true
+        controller.abort(new DOMException(`no answer within ${timeLimit} ms`, 'TimeoutError'))
+      }, timeLimit)
+    : undefined
   const forward = () => controller.abort(signal?.reason)
   if (signal?.aborted === true) forward()
   else signal?.addEventListener('abort', forward, { once: true })
@@ -120,7 +170,10 @@ export interface StreamListener {
   message?(message: SseMessage): void
   /** The stream is open: at once if it was already when the follower joined. */
   opened?(): void
-  /** The stream broke, or couldn't be opened: it is followed again after a wait. */
+  /**
+   * The stream broke, or couldn't be opened: it is followed again after a wait, or, when the
+   * service wants the token, once it is given.
+   */
   broke?(error: ApiError): void
   /** The stream won't be followed again: the server refused it. */
   ended?(error: ApiError): void
@@ -140,6 +193,8 @@ export class Client {
   readonly root: URL
   /** Opens a WebSocket, for the binary streams. */
   readonly openSocket: Opener
+  /** The service's token, kept for the browser, and asked for when it is wanted (ADR-0033). */
+  readonly token: Token
   readonly #fetch: typeof globalThis.fetch
   readonly #headers: () => Record<string, string>
   readonly #timeLimit: number
@@ -154,10 +209,20 @@ export class Client {
     const fetch = options.fetch ?? ((input, init) => globalThis.fetch(input, init))
     this.#fetch = fetch
     this.#headers = options.headers ?? (() => ({}))
+    this.token = options.token ?? new Token()
     this.#timeLimit = options.timeLimit ?? TIME_LIMIT
     this.openSocket = options.openSocket ?? ((url) => new WebSocket(url))
     // Never made reactive: a proxy can't reach its private fields.
     markRaw(this)
+  }
+
+  /** The headers of every request: the hook's, and the token's, `sent`, if there is one. */
+  #headersWith(sent: string | undefined): Record<string, string> {
+    const authorization = this.token.header(sent)
+    return {
+      ...this.#headers(),
+      ...(authorization === undefined ? {} : { Authorization: authorization }),
+    }
   }
 
   /** `path` resolved against the API's root: `things/` is `/api/v1/things/`. */
@@ -170,12 +235,17 @@ export class Client {
     return this.#open
   }
 
-  /** Every Thing's description, by its name. */
+  /**
+   * Every Thing's description, by its name. Anyone may read them, and they say whether the
+   * service asks for its token: the token reads that from them.
+   */
   async descriptions(options: RequestOptions = {}): Promise<Record<string, ThingDescription>> {
-    return (await this.request(this.url('thing_descriptions/'), options)) as Record<
+    const read = (await this.request(this.url('thing_descriptions/'), options)) as Record<
       string,
       ThingDescription
     >
+    this.token.describe(read)
+    return read
   }
 
   /** Every Thing's name, and its description's URL: what the connection's heartbeat reads. */
@@ -209,24 +279,50 @@ export class Client {
     return this.call(url, { ...options, accept: '*/*' }, (response) => response.blob())
   }
 
-  /** Sends a request, and reads its answer with `read`, within the call's limits. */
+  /**
+   * Sends a request, and reads its answer with `read`, within the call's limits. One the service
+   * refuses with 401 waits for the token to be given, however long, and is sent again with it; the
+   * caller's abort ends the wait. The time limit is each sending's.
+   */
   async call<T>(
     url: URL,
     init: RequestInit_,
     read: (response: Response) => Promise<T>,
   ): Promise<T> {
+    for (;;) {
+      const sent = this.token.current
+      try {
+        return await this.#send(url, init, read, sent)
+      } catch (e) {
+        if (!(e instanceof ApiError) || e.kind !== 'unauthenticated') throw e
+        try {
+          await this.token.refused(sent, init.signal)
+        } catch (reason) {
+          throw unanswered('aborted', reason)
+        }
+      }
+    }
+  }
+
+  /** Sends a request once, with the token `sent`, and reads its answer within the call's limits. */
+  async #send<T>(
+    url: URL,
+    init: RequestInit_,
+    read: (response: Response) => Promise<T>,
+    sent: string | undefined,
+  ): Promise<T> {
+    const body = bodyOf(init)
     const limit = limited({ signal: init.signal, timeLimit: init.timeLimit ?? this.#timeLimit })
     const headers: Record<string, string> = {
       Accept: init.accept ?? 'application/json',
-      ...this.#headers(),
+      ...this.#headersWith(sent),
     }
-    const hasBody = 'body' in init && init.body !== undefined
-    if (hasBody) headers['Content-Type'] = 'application/json'
+    if (body !== undefined) headers['Content-Type'] = body.type
     try {
       const response = await this.#fetch(url, {
         method: init.method ?? 'GET',
         headers,
-        body: hasBody ? JSON.stringify(init.body) : undefined,
+        body: body?.data,
         signal: limit.signal,
       })
       if (!response.ok) throw await fromResponse(response)
@@ -238,6 +334,28 @@ export class Client {
     } finally {
       limit.done()
     }
+  }
+
+  /**
+   * Signs the browser in with `given`, the service's token, as its sign-in's dialog gives it:
+   * checked by a call that needs it, and kept if the service takes it, when what waits for it is
+   * sent again with it. `refused` when the service refuses it; an `ApiError` when it can't say.
+   */
+  async signIn(given: string, options: RequestOptions = {}): Promise<SignedIn> {
+    const token = tokenOf(given)
+    if (token === '') return 'refused'
+    try {
+      // The answer is let go unread: only whether there is one matters.
+      await this.#send(this.url(TOKEN_CHECK), options, (r) => drop(r), token)
+    } catch (e) {
+      if (!(e instanceof ApiError)) throw e
+      if (e.kind === 'unauthenticated') return 'refused'
+      // No answer, or the service's fault: whether it takes the token is unknown. Any other
+      // answer of 4xx is the check's, given once the token was taken.
+      if (e.status === undefined || e.status >= 500) throw e
+    }
+    this.token.give(token)
+    return 'taken'
   }
 
   /**
@@ -290,8 +408,9 @@ export class Client {
   /**
    * Follows the server-sent events at `url`, telling `onMessage` of each, until the returned
    * function is called or `signal` aborts. A stream that breaks, or a service that gives no
-   * answer, or one of 5xx, is followed again after a wait: 250 ms, doubling to 5 s; any other
-   * answer that isn't a success ends it.
+   * answer, or one of 5xx, is followed again after a wait: 250 ms, doubling to 5 s. One of 401 is
+   * followed again once the token is given, and so is one ended as the browser signs out. Any
+   * other answer that isn't a success ends it.
    */
   events(url: URL, onMessage: (message: SseMessage) => void, options: StreamOptions = {}) {
     return this.#follow(url, 'text/event-stream', options, async (body) => {
@@ -320,7 +439,7 @@ export class Client {
         },
         onError: (error) => {
           created.open = false
-          if (error.transient) each((one) => one.broke?.(error))
+          if (error.transient || error.kind === 'unauthenticated') each((one) => one.broke?.(error))
         },
         onEnd: (error) => {
           clearTimeout(created.closing)
@@ -388,9 +507,18 @@ export class Client {
         const attempt = new AbortController()
         const stopAttempt = () => attempt.abort(signal.reason)
         signal.addEventListener('abort', stopAttempt, { once: true })
+        const sent = this.token.current
+        // Signing out ends what the token opened: the stream is followed again with the next.
+        let signedOut = false
+        const leaveToken = this.token.onForget(() => {
+          if (sent === undefined) return
+          signedOut = true
+          attempt.abort(unanswered('aborted'))
+        })
+        let needsToken = false
         let openedAt: number | undefined
         try {
-          const response = await this.#answer(url, accept, attempt, signal)
+          const response = await this.#answer(url, accept, attempt, signal, sent)
           if (response.body === null) throw new ApiError('server', 'the stream has no body')
           openedAt = performance.now()
           this.#open += 1
@@ -399,14 +527,22 @@ export class Client {
           throw new ApiError('network', 'the stream ended')
         } catch (e) {
           if (signal.aborted) break
-          const error = e instanceof ApiError ? e : unanswered('network', e)
+          const error = signedOut
+            ? new ApiError('unauthenticated', 'the browser signed out')
+            : e instanceof ApiError
+              ? e
+              : unanswered('network', e)
           options.onError?.(error)
-          if (!error.transient) {
+          if (error.kind === 'unauthenticated') {
+            needsToken = true
+          } else if (!error.transient) {
             options.onEnd?.(error)
             break
+          } else {
+            this.#trouble(error)
           }
-          this.#trouble(error)
         } finally {
+          leaveToken()
           signal.removeEventListener('abort', stopAttempt)
           attempt.abort()
           if (openedAt !== undefined) {
@@ -415,6 +551,13 @@ export class Client {
           }
         }
         try {
+          if (needsToken) {
+            // Followed again at once with the token, once it is given: once signed out, only if
+            // the service still wants one, as signing out refuses nothing.
+            await (signedOut ? this.token.needed(signal) : this.token.refused(sent, signal))
+            wait = FIRST_RETRY
+            continue
+          }
           await this.pause(wait, signal)
         } catch {
           break
@@ -428,14 +571,15 @@ export class Client {
   }
 
   /**
-   * The answer to a stream's request, through `attempt`: its headers within the time limit,
-   * and its body for as long as the stream's `signal` lasts.
+   * The answer to a stream's request, through `attempt`, with the token `sent`: its headers within
+   * the time limit, and its body for as long as the stream's `signal` lasts.
    */
   async #answer(
     url: URL,
     accept: string,
     attempt: AbortController,
     signal: AbortSignal,
+    sent: string | undefined,
   ): Promise<Response> {
     let late = false
     const timer = setTimeout(() => {
@@ -444,7 +588,7 @@ export class Client {
     }, this.#timeLimit)
     try {
       const response = await this.#fetch(url, {
-        headers: { Accept: accept, ...this.#headers() },
+        headers: { Accept: accept, ...this.#headersWith(sent) },
         signal: attempt.signal,
       })
       if (!response.ok) throw await fromResponse(response)

@@ -8,10 +8,15 @@
 // baseline or soak, which measure the machine as it is. In every run it leaves the host unread,
 // TETERA_HOST_HEALTH=0, and makes every power action a dry run, `[power] dry_run = true`
 // (P2.16): no test's verdict depends on how loaded the machine is, and none can power it off.
+//
+// A test that asks for the token has a service that asks every caller for it, on loopback, as a
+// service on the lab's network does (ADR-0033): `[network] token = true`. The service makes the
+// token in its data root as it first starts, keeps it there across restarts, and the test reads it
+// there, as an administrator does.
 import { test as base, type BrowserContext } from '@playwright/test'
 import { spawn, type ChildProcess } from 'node:child_process'
 import { existsSync } from 'node:fs'
-import { mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { createInterface } from 'node:readline'
@@ -99,16 +104,22 @@ export function serverEnvironment(): NodeJS.ProcessEnv {
   return { ...environment, TETERA_HOST_HEALTH: '0' }
 }
 
+/** Where a service that asks for the token keeps it, in its data root (ADR-0033). */
+export const TOKEN_FILE = join('network', 'token.txt')
+
 /** A service of a test's own. */
 export class Service {
   /** Where its data is kept, removed when it is disposed of. */
   readonly folder: string
+  /** Whether it asks every caller for its token. */
+  readonly asksForToken: boolean
   readonly #server: Server
   readonly #config: string
   readonly #context: BrowserContext
   readonly #baseURL: string
   #process: ChildProcess | undefined
   #port: number | undefined
+  #token: string | undefined
   #output: string[] = []
 
   private constructor(
@@ -117,24 +128,29 @@ export class Service {
     config: string,
     context: BrowserContext,
     baseURL: string,
+    asksForToken: boolean,
   ) {
     this.#server = server
     this.folder = folder
     this.#config = config
     this.#context = context
     this.#baseURL = baseURL
+    this.asksForToken = asksForToken
   }
 
   /**
    * A service, started, with `devices` in their roles (none by default), and named in
    * `context`'s cookie for the dev server at `baseURL`: the plain server, or with `samples`,
-   * the server with the sample extensions.
+   * the server with the sample extensions; asking every caller for its token with `token`.
    */
   static async start(
     context: BrowserContext,
     baseURL: string,
     devices: Readonly<Record<string, string>> = {},
-    { samples = false }: { readonly samples?: boolean } = {},
+    {
+      samples = false,
+      token = false,
+    }: { readonly samples?: boolean; readonly token?: boolean } = {},
   ): Promise<Service> {
     const server = samples ? SERVER_SAMPLES : SERVER
     if (!existsSync(server.path)) {
@@ -155,6 +171,8 @@ export class Service {
         'file = false',
         '[devices]',
         ...roles,
+        // On loopback, as every test's service is: the token only if it is asked for.
+        ...(token ? ['[network]', 'token = true'] : []),
         '[web]',
         // No app: the dev server serves it.
         `root = '${join(folder, 'no-app')}'`,
@@ -164,9 +182,18 @@ export class Service {
         '',
       ].join('\n'),
     )
-    const service = new Service(server, folder, config, context, baseURL)
+    const service = new Service(server, folder, config, context, baseURL, token)
     await service.restart()
     return service
+  }
+
+  /**
+   * The token it asks every caller for, as its file in the data root holds it: read there as it
+   * started, as an administrator reads it. Only for a service that asks for one.
+   */
+  get token(): string {
+    if (this.#token === undefined) throw new Error('the service asks for no token')
+    return this.#token
   }
 
   /** Its port, while it runs. */
@@ -227,6 +254,10 @@ export class Service {
     })
     this.#process = child
     this.#port = port
+    // Made before the server listens (ADR-0033), and the same at each start after.
+    if (this.asksForToken) {
+      this.#token = (await readFile(join(this.folder, TOKEN_FILE), 'utf8')).trim()
+    }
     await this.#context.addCookies([{ name: COOKIE, value: String(port), url: this.#baseURL }])
   }
 
@@ -255,8 +286,8 @@ export class Service {
 }
 
 /**
- * Fixtures: `service`, the test's own, with `serviceDevices` in their roles, and the sample
- * extensions if `serviceSamples` asks for them.
+ * Fixtures: `service`, the test's own, with `serviceDevices` in their roles, the sample
+ * extensions if `serviceSamples` asks for them, and its token if `serviceToken` does.
  */
 interface Fixtures {
   /** The devices of the test's service, by role, as `[devices]` names them: none. */
@@ -266,6 +297,11 @@ interface Fixtures {
    * place of the plain server. Not by default.
    */
   serviceSamples: boolean
+  /**
+   * Whether the test's service asks every caller for its token, as on the lab's network
+   * (ADR-0033). Not by default, as on loopback.
+   */
+  serviceToken: boolean
   /** The test's service, started; stopped, and its data removed, after the test. */
   service: Service
 }
@@ -274,11 +310,13 @@ interface Fixtures {
 export const test = base.extend<Fixtures>({
   serviceDevices: [{}, { option: true }],
   serviceSamples: [false, { option: true }],
-  service: async ({ context, baseURL, serviceDevices, serviceSamples }, use) => {
+  serviceToken: [false, { option: true }],
+  service: async ({ context, baseURL, serviceDevices, serviceSamples, serviceToken }, use) => {
     if (baseURL === undefined)
       throw new Error('the tests have no baseURL: see playwright.config.ts')
     const service = await Service.start(context, baseURL, serviceDevices, {
       samples: serviceSamples,
+      token: serviceToken,
     })
     try {
       await use(service)

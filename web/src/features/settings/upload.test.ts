@@ -1,9 +1,10 @@
 // A picture laid on the simulated slide: found at the description's `edit-media` link, its bytes
-// PUT as they are with its name in the query, through the page's own fetch; what the slide shows
-// read back; and every way it fails thrown as the client's own error, with the service's words.
+// PUT as they are with its name in the query, as a call's body through the client; what the slide
+// shows read back; every way it fails thrown as the client's own error, with the service's words;
+// and on the lab's network, the service's token given, and waited for (P2.22, ADR-0033).
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { ApiError, Client } from '../../api'
-import { ROOT, json, problem } from '../../api/testing'
+import { ApiError, Client, TOKEN_KEY, Token } from '../../api'
+import { ROOT, fakeServer, json, memoryStorage, problem } from '../../api/testing'
 import type { ThingDescription } from '../../api/td'
 import { pictureSaid, uploadHref, uploadPicture, uploadUrl, type PictureFile } from './upload'
 
@@ -114,6 +115,28 @@ describe('the upload', () => {
         signal: controller.signal,
       }),
     ).rejects.toMatchObject({ kind: 'aborted' })
+  })
+
+  it('gives the token on the lab’s network, and waits for it, as every call does', async () => {
+    const server = fakeServer({
+      'PUT /api/v1/simulation/sample_image': () =>
+        json({ name: 'slide 1.png', width: 64, height: 48, uploaded: true }),
+    })
+    server.token = 's3cret'
+    const storage = memoryStorage({ [TOKEN_KEY]: 'last year’s' })
+    const token = new Token({ storage, events: null })
+    const guarded = new Client({ root: ROOT, fetch: server.fetch, token })
+    const file = slide()
+    const laid = uploadPicture(guarded, '/api/v1/simulation/sample_image', file)
+    await vi.waitFor(() => expect(token.asked.value).toBe('refused'))
+    token.give('s3cret')
+    expect(await laid).toMatchObject({ name: 'slide 1.png', uploaded: true })
+    expect(server.received.map((r) => r.headers.get('Authorization'))).toEqual([
+      'Bearer last year’s',
+      'Bearer s3cret',
+    ])
+    // The same bytes, sent again as they were.
+    expect(server.received.map((r) => r.bytes)).toEqual([file, file])
   })
 
   it('says what the slide shows of a picture', () => {

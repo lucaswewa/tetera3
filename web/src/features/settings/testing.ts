@@ -2,11 +2,11 @@
 // (src/server-ui/testing.ts), with the Things its sections draw, as P1.17, P1.18 and P1.25 serve
 // them: the stage, its frame's inversions and its own panel; the camera, its panel and its
 // `configured` event; the simulation, its panel, its devices and its upload, linked as
-// `edit-media`, whose bytes the page's own `fetch` sends; the system's data root and port; and the
-// status, whose lock a test holds. The tab is mounted at a route of P1.11's router, the other tabs
-// stubs, with Pinia and the fake service's client, as the app has it.
+// `edit-media`, whose bytes the client sends as a call's body (P2.22), each recorded as the fake
+// service's route takes it; the system's data root and port; and the status, whose lock a test
+// holds. The tab is mounted at a route of P1.11's router, the other tabs stubs, with Pinia and
+// the fake service's client, as the app has it.
 import { createPinia, setActivePinia, type Pinia } from 'pinia'
-import { vi } from 'vitest'
 import { createApp, defineComponent, h, type Component } from 'vue'
 import { createMemoryHistory, type Router } from 'vue-router'
 import { provideClient, useConnectionStore } from '../../api'
@@ -213,7 +213,7 @@ function things(parts: SettingsParts): Record<string, ServedThing> {
 /** Where the simulation's pictures are uploaded, as P1.25 links it. */
 export const UPLOAD = '/api/v1/simulation/sample_image'
 
-/** A picture uploaded, as the page's `fetch` sent it. */
+/** A picture uploaded, as the client sent it. */
 export interface Upload {
   readonly url: URL
   readonly method: string
@@ -248,7 +248,13 @@ export class SettingsService extends Service {
           { href: UPLOAD, type: 'application/json', rel: 'edit-media' },
         ],
       }
-      this.server.routes.set(`PUT ${UPLOAD}`, () => {
+      this.server.routes.set(`PUT ${UPLOAD}`, (request: Received) => {
+        this.uploads.push({
+          url: request.url,
+          method: request.method,
+          type: request.headers.get('Content-Type'),
+          body: request.bytes,
+        })
         const answer = this.uploadAnswer()
         if (answer.ok) {
           const name = this.uploads.at(-1)?.url.searchParams.get('name') ?? null
@@ -267,18 +273,6 @@ export class SettingsService extends Service {
         return stream.response
       })
     }
-    // The page's own fetch, which uploads a picture's bytes: kept, then asked of the service.
-    vi.stubGlobal('fetch', (input: RequestInfo | URL, init: RequestInit = {}) => {
-      const url = new URL(String(input instanceof Request ? input.url : input))
-      const headers = new Headers(init.headers)
-      this.uploads.push({
-        url,
-        method: init.method ?? 'GET',
-        type: headers.get('Content-Type'),
-        body: init.body,
-      })
-      return this.server.fetch(input, init)
-    })
   }
 
   /** Refuses each upload with a problem, as the service refuses a file that isn't a picture. */

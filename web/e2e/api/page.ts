@@ -9,16 +9,34 @@ interface Connected {
   stop(): void
 }
 
+/** A client in the page, as far as the tests use it: its calls, and its token (ADR-0033). */
+export interface PageClient {
+  readonly token: {
+    readonly wanted: { readonly value: boolean }
+    readonly kept: { readonly value: boolean }
+    readonly asked: { readonly value: string | undefined }
+    readonly waiting: number
+  }
+  url(path: string): URL
+  descriptions(): Promise<Record<string, { security?: unknown }>>
+  request(url: URL): Promise<unknown>
+  signIn(token: string): Promise<'taken' | 'refused'>
+}
+
 /** What the page holds: the harness, and what a test keeps there. */
 export interface InPage {
   harness: {
     connect(): Connected
+    pageClient(): PageClient
     showFrames(
       sizes: readonly (readonly [number, number])[],
       chunk?: number,
     ): Promise<[number, number][]>
   }
   connection: Connected
+  client: PageClient
+  /** A call a test started, and what came of it. */
+  called?: Promise<unknown>
   harnessFailed?: string
 }
 

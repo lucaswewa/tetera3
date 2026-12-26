@@ -6,12 +6,11 @@
  * what it holds, and answers with what `sample_image` then shows; or with a problem, 422 for a
  * file that isn't such a picture, or is too large.
  *
- * P1.10's client sends a body as JSON alone, so the bytes go by the page's own `fetch`, to the
- * link resolved as the client resolves every form, and its answer is read as the client reads a
- * failure.
+ * The client sends the bytes as a call's body (P2.22), to the link resolved as it resolves every
+ * form: with the service's token on the lab's network, as every call goes, and with no time limit,
+ * since a large picture takes its time over a slow network.
  */
 import { ApiError, type Client, type ThingDescription, type ValueOf } from '../../api'
-import { fromResponse, unanswered } from '../../api/errors'
 import { lastSegment, resolve } from '../../api/td'
 
 /** The link relation of the Thing's upload. */
@@ -59,7 +58,8 @@ export function isPictureInfo(value: unknown): value is PictureInfo {
 
 /**
  * Lays `file` on the slide, through the upload at `href`: what the slide shows of it. It throws an
- * `ApiError` for an answer that isn't a success, with the service's words, and for none.
+ * `ApiError` for an answer that isn't a success, with the service's words, and for none. One the
+ * service refuses for want of its token waits for the token, as every call does, and goes again.
  */
 export async function uploadPicture(
   client: Client,
@@ -68,21 +68,14 @@ export async function uploadPicture(
   { signal }: { signal?: AbortSignal } = {},
 ): Promise<PictureInfo> {
   const url = uploadUrl(client, href, file.name)
-  let response: Response
-  try {
-    response = await globalThis.fetch(url, {
-      method: 'PUT',
-      headers: {
-        Accept: 'application/json',
-        'Content-Type': file.type === '' ? 'application/octet-stream' : file.type,
-      },
-      body: file,
-      signal,
-    })
-  } catch (error) {
-    throw unanswered(signal?.aborted === true ? 'aborted' : 'network', error)
-  }
-  if (!response.ok) throw await fromResponse(response)
+  // The file's own type, or bytes of none: the client says so as it sends a blob.
+  return client.call(url, { method: 'PUT', bytes: file, signal, timeLimit: Infinity }, (response) =>
+    pictureOf(url, response),
+  )
+}
+
+/** What the slide shows, read from the upload's answer `response` from `url`. */
+async function pictureOf(url: URL, response: Response): Promise<PictureInfo> {
   let answer: unknown
   try {
     answer = await response.json()

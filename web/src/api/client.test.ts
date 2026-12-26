@@ -1,9 +1,19 @@
 // @vitest-environment node
-// The client (ADR-0022), against the fake service: its requests, their limits and failures,
-// and its streams, which break and are followed again, alone or shared.
+// The client (ADR-0022), against the fake service: its requests, their bodies, limits and
+// failures; its streams, which break and are followed again, alone or shared; and the service's
+// token on the lab's network (ADR-0033), given, waited for, checked and forgotten.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { Client, FIRST_RETRY, LINGER, STEADY, TIME_LIMIT, type ClientOptions } from './client'
-import type { ApiError } from './errors'
+import {
+  Client,
+  FIRST_RETRY,
+  LINGER,
+  OCTET_STREAM,
+  STEADY,
+  TIME_LIMIT,
+  TOKEN_CHECK,
+  type ClientOptions,
+} from './client'
+import { ApiError } from './errors'
 import type { SseMessage } from './sse'
 import {
   ROOT,
@@ -11,12 +21,14 @@ import {
   fakeServer,
   jpeg,
   json,
+  memoryStorage,
   never,
   timeUntil,
   type FakeEventStream,
   type Received,
   type Route,
 } from './testing'
+import { TOKEN_KEY, Token } from './token'
 
 beforeEach(() => {
   vi.useFakeTimers({
@@ -406,5 +418,297 @@ describe('waits', () => {
     stop()
     await tick()
     expect(client.waiting).toBe(0)
+  })
+})
+
+describe('bodies of bytes', () => {
+  it('are sent as they are: a blob of its own type, bytes of none, or as told', async () => {
+    const { client, server } = connect({ 'PUT /api/v1/upload': () => json({ laid: true }) })
+    const png = new Blob([Uint8Array.of(0x89, 0x50)], { type: 'image/png' })
+    const buffer = Uint8Array.of(1, 2, 3).buffer
+    const put = (init: Parameters<Client['request']>[1]) =>
+      client.request(url('upload'), { method: 'PUT', ...init })
+    expect(await put({ bytes: png })).toEqual({ laid: true })
+    await put({ bytes: new Blob([Uint8Array.of(1)]) })
+    await put({ bytes: buffer })
+    await put({ bytes: png, contentType: 'application/zip' })
+    expect(server.received.map((r) => r.headers.get('Content-Type'))).toEqual([
+      'image/png',
+      OCTET_STREAM,
+      OCTET_STREAM,
+      'application/zip',
+    ])
+    expect(server.received[0]!.bytes).toBe(png)
+    expect(server.received[0]!.body).toBeUndefined()
+    expect(server.received[2]!.bytes).toBe(buffer)
+  })
+
+  it('are never sent beside a body of JSON', async () => {
+    const { client, server } = connect()
+    const both = client.request(url('upload'), { method: 'PUT', body: 1, bytes: new Blob([]) })
+    await expect(both).rejects.toBeInstanceOf(TypeError)
+    expect(server.received).toHaveLength(0)
+  })
+
+  it('may take as long as they take, told no time limit', async () => {
+    const { client } = connect({ 'PUT /api/v1/upload': () => never() })
+    const controller = new AbortController()
+    const sent = failure(
+      client.request(url('upload'), {
+        method: 'PUT',
+        bytes: new Blob([Uint8Array.of(1)]),
+        timeLimit: Infinity,
+        signal: controller.signal,
+      }),
+    )
+    await tick(10 * TIME_LIMIT)
+    controller.abort()
+    expect(await sent).toMatchObject({ kind: 'aborted' })
+  })
+})
+
+describe('the token', () => {
+  /** The token a test's service asks for. */
+  const SECRET = 's3cret'
+
+  /**
+   * A service on the lab's network, which asks for `SECRET`, and its client, which keeps `kept`
+   * in a storage of the test's own.
+   */
+  function guarded(routes: Record<string, Route> = {}, kept?: string, options: ClientOptions = {}) {
+    const storage = memoryStorage(kept === undefined ? {} : { [TOKEN_KEY]: kept })
+    const token = new Token({ storage, events: null })
+    const { client, server } = connect(routes, { token, ...options })
+    server.token = SECRET
+    return { client, server, token, storage }
+  }
+
+  const asking = { stage: describeThing('stage', {}, { security: 'token' }) }
+  const authorization = (server: { received: Received[] }) =>
+    server.received.map((r) => r.headers.get('Authorization'))
+
+  it('is given on every call and every stream, beside the header hook’s headers', async () => {
+    const { client, server } = guarded(
+      {
+        'GET /api/v1/stage/step': 1,
+        'GET /api/v1/stage/properties': (r: Received) => server.eventStream(r).response,
+      },
+      SECRET,
+      { headers: () => ({ 'X-Tab': 'one' }) },
+    )
+    expect(await client.request(url('stage/step'))).toBe(1)
+    const stop = client.events(url('stage/properties'), () => undefined)
+    await tick()
+    expect(authorization(server)).toEqual([`Bearer ${SECRET}`, `Bearer ${SECRET}`])
+    expect(server.received.map((r) => r.headers.get('X-Tab'))).toEqual(['one', 'one'])
+    stop()
+  })
+
+  it('changes nothing on loopback, where the service asks for none and none is kept', async () => {
+    const { client, server } = connect({
+      'GET /api/v1/thing_descriptions/': { stage: describeThing('stage', {}) },
+      'GET /api/v1/stage/step': 1,
+    })
+    await client.descriptions()
+    expect(await client.request(url('stage/step'))).toBe(1)
+    expect(authorization(server)).toEqual([null, null])
+    expect([client.token.wanted.value, client.token.asked.value]).toEqual([false, undefined])
+  })
+
+  it('is wanted as the descriptions say, which anyone may read', async () => {
+    const { client, token } = guarded({ 'GET /api/v1/thing_descriptions/': asking })
+    expect(await client.descriptions()).toEqual(asking)
+    expect([token.wanted.value, token.asked.value]).toEqual([true, 'missing'])
+  })
+
+  it('is waited for by a call refused without it, which goes again once it is given', async () => {
+    const { client, server, token } = guarded({
+      'PUT /api/v1/stage/step': () => new Response(null, { status: 201 }),
+    })
+    const troubles: string[] = []
+    client.onTrouble((error) => troubles.push(error.kind))
+    const call = client.request(url('stage/step'), { method: 'PUT', body: 5 })
+    // However long it takes: the wait has no time limit, only its caller's abort.
+    await tick(3 * TIME_LIMIT)
+    expect([token.asked.value, token.waiting, server.received.length]).toEqual(['missing', 1, 1])
+    token.give(SECRET)
+    expect(await call).toBeNull()
+    expect(authorization(server)).toEqual([null, `Bearer ${SECRET}`])
+    expect(server.received.map((r) => r.body)).toEqual(['5', '5'])
+    // A refusal is no trouble: the service answered.
+    expect(troubles).toEqual([])
+  })
+
+  it('is forgotten when refused, which is said, and the call goes again with the next', async () => {
+    const { client, server, token, storage } = guarded({ 'GET /api/v1/stage/step': 2 }, 'old')
+    const call = client.request(url('stage/step'))
+    await tick()
+    expect([token.kept.value, token.asked.value]).toEqual([false, 'refused'])
+    expect(storage.kept.has(TOKEN_KEY)).toBe(false)
+    token.give(SECRET)
+    expect(await call).toBe(2)
+    expect(authorization(server)).toEqual(['Bearer old', `Bearer ${SECRET}`])
+  })
+
+  it('sends the bytes of a call refused again as they were', async () => {
+    const { client, server, token } = guarded({ 'PUT /api/v1/upload': () => json({ laid: true }) })
+    const file = new Blob([Uint8Array.of(7)], { type: 'image/png' })
+    const call = client.request(url('upload'), { method: 'PUT', bytes: file, timeLimit: Infinity })
+    await tick()
+    token.give(SECRET)
+    expect(await call).toEqual({ laid: true })
+    expect(server.received.map((r) => r.bytes)).toEqual([file, file])
+    expect(server.received[1]!.headers.get('Content-Type')).toBe('image/png')
+  })
+
+  it('is waited for no longer once its caller gives up', async () => {
+    const { client, token } = guarded({ 'GET /api/v1/stage/step': 2 })
+    const controller = new AbortController()
+    const call = failure(client.request(url('stage/step'), { signal: controller.signal }))
+    await tick()
+    expect(token.waiting).toBe(1)
+    controller.abort()
+    const error = await call
+    expect(error).toBeInstanceOf(ApiError)
+    expect(error).toMatchObject({ kind: 'aborted' })
+    expect(token.waiting).toBe(0)
+  })
+
+  describe('signing in', () => {
+    const check = `GET /api/v1/${TOKEN_CHECK}`
+
+    it('keeps a token the service takes, and lets what waits go on with it', async () => {
+      const { client, server, token, storage } = guarded({
+        [check]: [],
+        'GET /api/v1/stage/step': 3,
+      })
+      const call = client.request(url('stage/step'))
+      await tick()
+      expect(await client.signIn(`  ${SECRET}\n`)).toBe('taken')
+      expect(storage.kept.get(TOKEN_KEY)).toBe(SECRET)
+      expect(await call).toBe(3)
+      const asked = server.received.find((r) => r.url.pathname.endsWith(TOKEN_CHECK))
+      expect(asked?.headers.get('Authorization')).toBe(`Bearer ${SECRET}`)
+      expect(token.asked.value).toBeUndefined()
+    })
+
+    it('keeps nothing of a token the service refuses, nor of none', async () => {
+      const { client, server, token, storage } = guarded({ [check]: [] })
+      void client.request(url('stage/step'))
+      await tick()
+      expect(await client.signIn('wrong')).toBe('refused')
+      expect(await client.signIn('   ')).toBe('refused')
+      expect([token.kept.value, token.asked.value, token.waiting]).toEqual([false, 'missing', 1])
+      expect(storage.kept.size).toBe(0)
+      // The empty one never reached the service.
+      expect(server.received).toHaveLength(2)
+    })
+
+    it('can’t say, and keeps nothing, when the service doesn’t answer or fails', async () => {
+      const { client, server, token } = guarded({
+        [check]: () => json({ detail: 'internal' }, 500),
+      })
+      expect(await failure(client.signIn(SECRET))).toMatchObject({ kind: 'server' })
+      server.kill()
+      expect(await failure(client.signIn(SECRET))).toMatchObject({ kind: 'network' })
+      expect(token.kept.value).toBe(false)
+    })
+  })
+
+  describe('streams', () => {
+    it('follows one refused without it again once it is given, and not before', async () => {
+      const { client, server, token } = guarded({
+        'GET /api/v1/stage/properties': (r: Received) => server.eventStream(r).response,
+      })
+      const errors: string[] = []
+      let opened = 0
+      client.events(url('stage/properties'), () => undefined, {
+        onOpen: () => (opened += 1),
+        onError: (e) => errors.push(e.kind),
+      })
+      await tick(60_000)
+      expect([errors, opened, server.received.length]).toEqual([['unauthenticated'], 0, 1])
+      expect(token.asked.value).toBe('missing')
+      token.give(SECRET)
+      await tick()
+      expect([opened, server.received.length]).toEqual([1, 2])
+      expect(authorization(server)).toEqual([null, `Bearer ${SECRET}`])
+    })
+
+    it('ends one opened with the token as the browser signs out, until the next', async () => {
+      let stream: FakeEventStream | undefined
+      const { client, server, token } = guarded(
+        {
+          'GET /api/v1/stage/properties': (r: Received) =>
+            (stream = server.eventStream(r)).response,
+        },
+        SECRET,
+      )
+      token.describe(asking)
+      const errors: ApiError[] = []
+      client.events(url('stage/properties'), () => undefined, { onError: (e) => errors.push(e) })
+      await tick()
+      expect(stream?.open).toBe(true)
+      token.forget()
+      await tick(60_000)
+      expect(stream?.open).toBe(false)
+      expect(errors.map((e) => e.kind)).toEqual(['unauthenticated'])
+      expect([token.asked.value, server.received.length]).toEqual(['signed-out', 1])
+      token.give(SECRET)
+      await tick()
+      expect([stream?.open, server.received.length]).toEqual([true, 2])
+    })
+
+    it('follows one again at once, signed out of a service that asks for no token', async () => {
+      // A token kept from before, which the service, which asks for none, doesn't read.
+      const storage = memoryStorage({ [TOKEN_KEY]: 'old' })
+      const token = new Token({ storage, events: null })
+      const { client, server } = connect(
+        {
+          'GET /api/v1/thing_descriptions/': { stage: describeThing('stage', {}) },
+          'GET /api/v1/stage/properties': (r: Received) => server.eventStream(r).response,
+        },
+        { token },
+      )
+      await client.descriptions()
+      client.events(url('stage/properties'), () => undefined)
+      await tick()
+      token.forget()
+      await tick()
+      expect(server.received.map((r) => r.headers.get('Authorization'))).toEqual([
+        'Bearer old',
+        'Bearer old',
+        null,
+      ])
+      expect([token.wanted.value, token.asked.value, token.waiting]).toEqual([false, undefined, 0])
+    })
+
+    it('leaves one opened without the token as the browser signs out', async () => {
+      const { client, server, token } = guarded()
+      server.token = undefined
+      server.routes.set('GET /api/v1/s', (r: Received) => server.eventStream(r).response)
+      client.events(url('s'), () => undefined)
+      await tick()
+      token.give(SECRET)
+      token.forget()
+      await tick(60_000)
+      expect(server.received).toHaveLength(1)
+    })
+
+    it('tells a shared stream’s followers it broke for want of the token', async () => {
+      const { client, server, token } = guarded({
+        'GET /api/v1/stage/properties': (r: Received) => server.eventStream(r).response,
+      })
+      const told: string[] = []
+      client.listen(url('stage/properties'), {
+        opened: () => told.push('opened'),
+        broke: (e) => told.push(`broke:${e.kind}`),
+        ended: (e) => told.push(`ended:${e.kind}`),
+      })
+      await tick()
+      token.give(SECRET)
+      await tick()
+      expect(told).toEqual(['broke:unauthenticated', 'opened'])
+    })
   })
 })
