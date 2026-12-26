@@ -50,7 +50,7 @@ The status gains `host`, a list beside `devices`, and `extensions`. Each check o
 | `memory` | PowerShell: `Get-CimInstance Win32_OperatingSystem` | physical memory below a tenth free, or committed memory within a tenth of its limit; or it can't be read | below a thirtieth, of either |
 | `gpu`, when CUDA is the backend | `nvidia-smi --query-gpu=temperature.gpu,memory.used,memory.total,name` | from 85 °C; memory 95 % in use | from 95 °C |
 
-- **Tetera's thresholds,** ported. Windows adds committed memory: an allocation fails when the commit limit is reached, whatever memory is free, as the laptop's NVIDIA driver showed when it crashed short of commit (the e2e servers' notes).
+- **Tetera's thresholds,** ported. Windows adds committed memory: an allocation fails when the commit limit is reached, whatever memory is free, as the end-to-end tests' servers did on the GPU, ending without a word as they started short of commit (P1.10's notes).
 - **Read every 30 s, on the host's clock,** by a thread of the `status` Thing, the first time as it starts, without holding the server's start. PowerShell takes most of a second to start, so the memory isn't read every second as Tetera's was. Each reading is due 30 s after the reader last woke, so one due before the last was told is taken at once: a test moves its manual clock as a reading is taken, and never waits for a time. After the PC sleeps, the system's clock wakes the reader once, at the time it woke.
 - **`changed` says a change of a level or a reason, not of a reading alone.** The free space changes with every file written; the status says the newest reading whenever it is read.
 - **A GPU `nvidia-smi` doesn't answer is healthy,** and says so, as Tetera's was: CUDA works without `nvidia-smi`.
