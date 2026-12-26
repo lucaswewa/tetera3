@@ -569,6 +569,9 @@ paths = [
     "web/src/features/extensions/",
     "web/e2e/features/extensions/",
     "web/src/features/settings/sections.ts",
+    # P1.28's test of the sections, which lists each group's sections: Extensions joins the
+    # microscope's.
+    "web/src/features/settings/sections.test.ts",
     "web/src/features/settings/SettingsPage.vue",
     "web/e2e/features/settings/",
     "crates/tetera-testkit/src/bin/seed.rs",
