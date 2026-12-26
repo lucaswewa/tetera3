@@ -56,6 +56,7 @@ export {
   type FrameState,
   type FrameViewer,
 } from './frames'
+export { SAVE_KEPT, filenameOf, saveFile, useDownloads, useImageSource } from './fetched'
 export { BinaryStream, POLICY_VIOLATION, type BinaryListener, type BinaryState } from './binary'
 export {
   ENDS,

@@ -2,9 +2,10 @@
 // Capture (P1.26), after microscope's CaptureControl.vue: a run of the `capture` workflow as it is
 // set (P1.24), the live image flashing as it is pressed. Every capture is kept in the Gallery, so
 // once it is taken the tab says so, with its first download; what failed is said instead. A
-// microscope that can't capture says so.
-import { computed, ref, shallowRef } from 'vue'
-import { ApiError, messageOf, useConnectionStore, useThing } from '../../api'
+// microscope that can't capture says so. On one that asks for its token, the download is fetched
+// with it (P2.22, ADR-0033), and one that fails is said as a failure.
+import { computed, ref, shallowRef, watch } from 'vue'
+import { ApiError, messageOf, useConnectionStore, useDownloads, useThing } from '../../api'
 import { flashLiveImages } from '../live-image'
 import Button from '../../ui/Button.vue'
 import Notice from '../../ui/Notice.vue'
@@ -18,6 +19,12 @@ const described = computed(() => connection.descriptions !== undefined)
 const running = ref(false)
 const captured = shallowRef<Captured>()
 const failure = shallowRef<{ title: string; message: string }>()
+const files = useDownloads(connection.client)
+watch(files.failure, (error) => {
+  if (error !== undefined) {
+    failure.value = { title: 'Couldn’t download the capture', message: messageOf(error) }
+  }
+})
 
 async function take(): Promise<void> {
   const workflow = capture.value
@@ -73,7 +80,12 @@ async function describe(dataset: string): Promise<Captured> {
     >
       <p>{{ captured.name ?? 'The capture' }} is kept in the Gallery.</p>
       <p v-if="captured.download" class="download">
-        <a :href="captured.download.href" download>{{ captured.download.label }}</a>
+        <a
+          :href="captured.download.href"
+          download
+          @click="files.save($event, captured.download.href)"
+          >{{ captured.download.label }}</a
+        >
       </p>
     </Notice>
     <Notice

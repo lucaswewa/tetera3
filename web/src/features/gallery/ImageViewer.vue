@@ -7,8 +7,11 @@
 //
 // Its keys: + and − zoom, 0 shows all of it, the arrows pan, comma and full stop go to the
 // frame before and the next, and Escape closes it.
+//
+// On a microscope that asks for its token, a picture is fetched with it (P2.22, ADR-0033), and
+// shown from an object URL; one that can't be fetched is said as one that couldn't be loaded.
 import { computed, nextTick, onMounted, ref, shallowRef, useId, useTemplateRef, watch } from 'vue'
-import { messageOf, useConnectionStore, useThing, type TypedThing } from '../../api'
+import { messageOf, useConnectionStore, useImageSource, useThing, type TypedThing } from '../../api'
 import Field from '../../ui/Field.vue'
 import IconButton from '../../ui/IconButton.vue'
 import NumberField from '../../ui/NumberField.vue'
@@ -46,6 +49,11 @@ const viewer = computed(() => card.value.viewer.type)
 /** What is drawn: a picture from its URL, or a frame's pixels on the canvas. */
 type Source = { kind: 'image'; src: string; index: number } | { kind: 'pixels'; index: number }
 const source = shallowRef<Source>()
+/** The picture's `src`: its URL, or its bytes fetched with the token. */
+const imageSource = useImageSource(
+  () => (source.value?.kind === 'image' ? source.value.src : undefined),
+  { client: connection.client, failed: () => broke() },
+)
 const picture = ref<Size>()
 const waiting = ref(true)
 const failure = ref<string>()
@@ -265,7 +273,7 @@ function key(event: KeyboardEvent): void {
     <ZoomPan ref="zoom" class="surface" :picture="picture">
       <img
         v-if="source?.kind === 'image'"
-        :src="source.src"
+        :src="imageSource"
         :alt="alt"
         draggable="false"
         @load="loaded"

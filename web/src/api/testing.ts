@@ -172,6 +172,23 @@ export class FakeServer {
     return scheme?.toLowerCase() === 'bearer' && given === this.token
   }
 
+  /**
+   * Asks every caller for `token` from now on, as a service on the lab's network does, and says so
+   * in each Thing's description, as teta-wot does: a test's service of any feature, guarded.
+   */
+  askForToken(token: string): void {
+    this.token = token
+    const key = `GET ${PREFIX}/thing_descriptions/`
+    const described = this.routes.get(key)
+    if (described === undefined) return
+    this.routes.set(key, async (request: Received) => {
+      const answer = typeof described === 'function' ? await described(request) : json(described)
+      const all = (await answer.json()) as Record<string, ThingDescription>
+      const guarded = Object.entries(all).map(([name, td]) => [name, { ...td, ...BEARER }])
+      return json(Object.fromEntries(guarded))
+    })
+  }
+
   /** Whether it is down: then no request has an answer. */
   get down(): boolean {
     return this.#down

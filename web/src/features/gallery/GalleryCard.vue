@@ -4,8 +4,11 @@
 // it has none; its name; what the card tells of its state; and its fields. At its foot, its
 // downloads, the secondary ones behind a disclosure; its card's actions; and Delete. With
 // thumbnails only, the card is its box, its thumbnail, its name and when it was begun. The page
-// asks before what can't be undone: the card only says what was pressed.
+// asks before what can't be undone: the card only says what was pressed. On a microscope that asks
+// for its token, the thumbnail and the downloads are fetched with it (P2.22, ADR-0033), and a
+// download that fails says so.
 import { computed, ref, useId, watch } from 'vue'
+import { messageOf, useDownloads, useImageSource } from '../../api'
 import Button from '../../ui/Button.vue'
 import Icon from '../../ui/Icon.vue'
 import {
@@ -54,6 +57,8 @@ const thumbnail = computed(() =>
 /** The thumbnail failed to load: the symbol is shown instead, until it changes. */
 const broken = ref(false)
 watch(thumbnail, () => (broken.value = false))
+const thumbnailSource = useImageSource(thumbnail, { failed: () => (broken.value = true) })
+const files = useDownloads()
 const downloads = computed(() => downloadsOf(props.entry, props.root))
 const primary = computed(() => downloads.value.filter((download) => !download.secondary))
 const secondary = computed(() => downloads.value.filter((download) => download.secondary))
@@ -91,8 +96,8 @@ function view() {
       @click="view"
     >
       <img
-        v-if="thumbnail !== undefined && !broken"
-        :src="thumbnail"
+        v-if="thumbnailSource !== undefined && !broken"
+        :src="thumbnailSource"
         alt=""
         loading="lazy"
         @error="broken = true"
@@ -127,6 +132,7 @@ function view() {
           class="button outlined"
           :href="download.href"
           download
+          @click="files.save($event, download.href)"
         >
           <DrawnIcon :drawing="GALLERY_ICONS.download" />{{ download.label }}
         </a>
@@ -134,7 +140,9 @@ function view() {
           <summary class="button bare">More downloads</summary>
           <ul class="list">
             <li v-for="download in secondary" :key="download.label">
-              <a :href="download.href" download>{{ download.label }}</a>
+              <a :href="download.href" download @click="files.save($event, download.href)">{{
+                download.label
+              }}</a>
             </li>
           </ul>
         </details>
@@ -155,6 +163,9 @@ function view() {
           @click="emit('remove')"
         />
       </div>
+      <p v-if="files.failure.value !== undefined" class="failed" role="alert">
+        The download failed: {{ messageOf(files.failure.value) }}
+      </p>
     </template>
   </article>
 </template>
@@ -358,5 +369,12 @@ a.button {
 
 .small .picture {
   aspect-ratio: 1;
+}
+
+/* A download that failed, fetched with the token. */
+.failed {
+  margin: 0;
+  color: var(--danger);
+  font-size: var(--font-size-small);
 }
 </style>

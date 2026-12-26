@@ -1,7 +1,8 @@
 // The Gallery's viewer (P1.27), after microscope's test of its image viewer: a frame's preview, or
 // its raw pixels drawn where it has none; zoomed and panned by its buttons, its keys and the
 // pointer; a dataset's frames gone through and played; a picture an image viewer names; deep zoom
-// said to come later; what failed, said; and Escape, or its button, closing it.
+// said to come later; what failed, said; Escape, or its button, closing it; and on a microscope
+// that asks for its token, the picture fetched with it (P2.22, ADR-0033).
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { nextTick } from 'vue'
 import { ROOT } from '../../api/testing'
@@ -50,6 +51,8 @@ afterEach(() => {
   vi.unstubAllGlobals()
   vi.restoreAllMocks()
   document.body.innerHTML = ''
+  // A test given the token kept it in the page's storage, as the browser does.
+  localStorage.clear()
 })
 
 function view(service: GalleryService, shown: Entry): MountedGallery {
@@ -317,5 +320,37 @@ describe('the viewer', () => {
     expect(m.emitted.close).toHaveLength(1)
     button(m, 'Close the viewer').click()
     expect(m.emitted.close).toHaveLength(2)
+  })
+})
+
+describe('on a microscope that asks for its token', () => {
+  const SECRET = 's3cret'
+  const preview = () => `/api/v1/captures/${datasetId(1)}/frames/0/preview`
+
+  /** The service, asking for its token, which the browser has kept. */
+  function guarded(): GalleryService {
+    const service = new GalleryService([entry(1)])
+    service.server.askForToken(SECRET)
+    service.client.token.give(SECRET)
+    return service
+  }
+
+  it('shows a picture fetched with the token, from an object URL', async () => {
+    const service = guarded()
+    service.server.routes.set(
+      `GET ${preview()}`,
+      () => new Response(new Blob(['a JPEG'], { type: 'image/jpeg' })),
+    )
+    const m = view(service, entry(1))
+    await until(() => expect(m.find('.viewer img').getAttribute('src')).toMatch(/^blob:/))
+    const asked = service.server.requests(`GET ${preview()}`)
+    expect(asked.map((r) => r.headers.get('Authorization'))).toEqual([`Bearer ${SECRET}`])
+    load(m)
+    await until(() => expect(status(m)).toEqual([]))
+  })
+
+  it('says a picture it couldn’t fetch couldn’t be loaded', async () => {
+    const m = view(guarded(), entry(1))
+    await until(() => expect(status(m)).toEqual(['Frame 1 can’t be shown: it couldn’t be loaded']))
   })
 })
