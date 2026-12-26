@@ -3,7 +3,8 @@
 // and `extensions`, described as teta-wot describes them, their values as a test sets them; the
 // log's ring, paged and filtered as P1.18's `search` pages it, and its `record` event, which a
 // test logs to; a service that starts a new run; and a component mounted as the app has it, with
-// Pinia, the fake service's client and the shell's shortcuts.
+// Pinia, the fake service's client and the shell's shortcuts. P2.18 added statuses with the
+// host's checks and the extensions' health, as P2.16 says them.
 import { createPinia, setActivePinia } from 'pinia'
 import { createApp, defineComponent, h, reactive, type Component } from 'vue'
 import {
@@ -157,6 +158,106 @@ export function stageInAlarm(at = '2026-12-23T09:06:00Z'): Status {
         : device,
     ),
   }
+}
+
+/** Why the host isn't read on the servers the tests start, as P2.16 says it. */
+export const HOST_UNREAD =
+  "`TETERA_HOST_HEALTH` is `0`, as on the servers the tests start: the data root's disk, the " +
+  "memory and the GPU aren't checked"
+
+/** One of the host's checks. */
+type HostCheck = NonNullable<Status['host']>[number]
+
+/** The laptop's checks as P2.16 reads them, each healthy: its disk, its memory and its GPU. */
+export const HOST: readonly HostCheck[] = [
+  {
+    check: 'disk',
+    level: 'healthy',
+    reasons: [],
+    reading: 'C:\\ProgramData\\Tetera: 151.3 GiB free of 451.9 GiB',
+    since: '2026-12-23T09:00:00Z',
+  },
+  {
+    check: 'memory',
+    level: 'healthy',
+    reasons: [],
+    reading: '9.8 GiB of 15.7 GiB free; 12.4 GiB of the 24.7 GiB commit limit left',
+    since: '2026-12-23T09:00:00Z',
+  },
+  {
+    check: 'gpu',
+    level: 'healthy',
+    reasons: [],
+    reading: 'NVIDIA GeForce RTX 3070 Ti Laptop GPU: 54 °C, 1210 of 8192 MiB in use',
+    since: '2026-12-23T09:00:00Z',
+  },
+]
+
+/** The status with the host read, healthy unless told, and the extensions loaded. */
+export function hostRead(parts: Partial<Status> = {}): Status {
+  return healthy({
+    host: [...HOST],
+    host_unread: null,
+    extensions: { level: 'healthy', reasons: [], loaded: 6 },
+    ...parts,
+  })
+}
+
+/** The status with `check` at `level`, for `reasons` read as `reading`, the instrument at it. */
+function checked(
+  check: HostCheck['check'],
+  level: Status['level'],
+  reading: string,
+  reasons: string[],
+  at: string,
+): Status {
+  return hostRead({
+    level,
+    at,
+    host: HOST.map((one) =>
+      one.check === check ? { ...one, level, reading, reasons, since: at } : one,
+    ),
+  })
+}
+
+/** The status with the data root's disk low: Degraded, saying why. */
+export function diskLow(at = '2026-12-23T09:07:00Z'): Status {
+  const reading = 'C:\\ProgramData\\Tetera: 4.2 GiB free of 451.9 GiB'
+  return checked('disk', 'degraded', reading, [`${reading}, low`], at)
+}
+
+/** The status with the memory nearly gone: a Fault, saying why. */
+export function memoryGone(at = '2026-12-23T09:08:00Z'): Status {
+  const reading = '0.4 GiB of 15.7 GiB free; 3.1 GiB of the 24.7 GiB commit limit left'
+  return checked('memory', 'fault', reading, ['memory nearly gone: 0.4 GiB of 15.7 GiB free'], at)
+}
+
+/** The status with the GPU warm: Degraded, saying why. */
+export function gpuWarm(at = '2026-12-23T09:09:00Z'): Status {
+  const reading = 'NVIDIA GeForce RTX 3070 Ti Laptop GPU: 86 °C, 7020 of 8192 MiB in use'
+  return checked(
+    'gpu',
+    'degraded',
+    reading,
+    ['86 °C, warm', 'memory nearly full: 7020 of 8192 MiB in use'],
+    at,
+  )
+}
+
+/** The status with an extension refused as this start loaded them: Degraded, saying why. */
+export function extensionRefused(at = '2026-12-23T09:10:00Z'): Status {
+  return hostRead({
+    level: 'degraded',
+    at,
+    extensions: {
+      level: 'degraded',
+      reasons: [
+        '`org.example.focus` 1.2.0 was refused by its manifest guard: it asks for extension ' +
+          'API ^2.0.0, and this server offers 1.0.0-alpha.2',
+      ],
+      loaded: 5,
+    },
+  })
 }
 
 /** The extensions the server installs, as P1.18's `extensions` lists them, in part. */

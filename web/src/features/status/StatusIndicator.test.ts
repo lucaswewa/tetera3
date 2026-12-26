@@ -2,7 +2,8 @@
 // icon over its word, read a second after each read ends and only while it is shown and the
 // connection is up; Unknown until it is read, once it goes unconfirmed for 5 s, and as soon as the
 // connection is lost; a change from one known level to another said once; and its details in a
-// dialog, each device, job and claim on the lock as the service said them, or why there are none.
+// dialog, each device, job and claim on the lock as the service said them, or why there are none;
+// and the microscope's computer, its disk, memory and GPU, and the extensions (P2.18).
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { defineComponent, h, nextTick } from 'vue'
 import { LONGEST_CONTACT_RETRY, useConnectionStore } from '../../api'
@@ -10,7 +11,20 @@ import { timeUntil } from '../../api/testing'
 import { until } from '../../ui/testing'
 import { EVERY, STALE, useStatusStore } from './status'
 import StatusIndicator from './StatusIndicator.vue'
-import { SystemThings, cameraGone, healthy, mountWith, stageInAlarm, type Mounted } from './testing'
+import {
+  HOST_UNREAD,
+  SystemThings,
+  cameraGone,
+  diskLow,
+  extensionRefused,
+  gpuWarm,
+  healthy,
+  hostRead,
+  memoryGone,
+  mountWith,
+  stageInAlarm,
+  type Mounted,
+} from './testing'
 
 const mounted: Mounted[] = []
 
@@ -231,6 +245,21 @@ describe('the status indicator', () => {
     await until(() =>
       expect(news(m)).toBe('The microscope has a fault. Stage: in alarm: home it to clear it.'),
     )
+    // The computer's checks, and the extensions, say why as the devices do.
+    service.status = diskLow()
+    await vi.advanceTimersByTimeAsync(EVERY)
+    await until(() =>
+      expect(news(m)).toBe(
+        'The microscope is degraded. Disk: C:\\ProgramData\\Tetera: 4.2 GiB free of 451.9 GiB, low.',
+      ),
+    )
+    service.status = memoryGone()
+    await vi.advanceTimersByTimeAsync(EVERY)
+    await until(() =>
+      expect(news(m)).toBe(
+        'The microscope has a fault. Memory: memory nearly gone: 0.4 GiB of 15.7 GiB free.',
+      ),
+    )
   })
 })
 
@@ -286,6 +315,127 @@ describe('the status’s details', () => {
       const heading = document.getElementById(section.getAttribute('aria-labelledby') ?? '')
       expect(section.contains(heading)).toBe(true)
     }
+  })
+
+  /** The details of `service`'s status, opened from the indicator once it shows `shown`. */
+  async function details(service: SystemThings, shown: string): Promise<HTMLElement> {
+    const m = open(service)
+    await until(() => expect(level(m)).toBe(shown))
+    button(m).click()
+    await until(() => expect(dialog()).not.toBeNull())
+    return dialog()!
+  }
+  const checks = (within: HTMLElement) =>
+    [...within.querySelectorAll<HTMLElement>('[data-host] .checks > li')].map((one) => ({
+      check: one.dataset.check,
+      level: one.dataset.level,
+      name: one.querySelector('strong')?.textContent,
+      word: one.querySelector('.level')?.textContent,
+      reading: one.querySelector('.reading')?.textContent,
+      reasons: [...one.querySelectorAll('.reasons li')].map((r) => r.textContent),
+      when: one.querySelector('.when')?.textContent,
+    }))
+
+  it('say the computer’s disk, memory and GPU, each with what it read, why and since when', async () => {
+    const service = new SystemThings()
+    service.status = gpuWarm()
+    const shown = await details(service, 'degraded')
+    expect(shown.querySelector('[data-host] h3')?.textContent).toBe('The microscope’s computer')
+    expect(checks(shown)).toEqual([
+      {
+        check: 'disk',
+        level: 'healthy',
+        name: 'Disk',
+        word: 'Healthy',
+        reading: 'C:\\ProgramData\\Tetera: 151.3 GiB free of 451.9 GiB',
+        reasons: [],
+        when: expect.stringMatching(/^Since /) as unknown,
+      },
+      {
+        check: 'memory',
+        level: 'healthy',
+        name: 'Memory',
+        word: 'Healthy',
+        reading: '9.8 GiB of 15.7 GiB free; 12.4 GiB of the 24.7 GiB commit limit left',
+        reasons: [],
+        when: expect.stringMatching(/^Since /) as unknown,
+      },
+      {
+        check: 'gpu',
+        level: 'degraded',
+        name: 'GPU',
+        word: 'Degraded',
+        reading: 'NVIDIA GeForce RTX 3070 Ti Laptop GPU: 86 °C, 7020 of 8192 MiB in use',
+        reasons: ['86 °C, warm', 'memory nearly full: 7020 of 8192 MiB in use'],
+        when: expect.stringMatching(/^Since /) as unknown,
+      },
+    ])
+    expect(shown.querySelector('[data-host-unread]')).toBeNull()
+    expect(shown.querySelector('[data-host] .checks svg')).not.toBeNull()
+    // The devices before the computer, and the jobs after it.
+    const headings = [...shown.querySelectorAll('section h3')].map((h) => h.textContent)
+    expect(headings).toEqual([
+      'Devices',
+      'The microscope’s computer',
+      'Extensions',
+      'Jobs',
+      'The instrument’s lock',
+    ])
+  })
+
+  it('say a fault of the computer’s, as the indicator does', async () => {
+    const service = new SystemThings()
+    service.status = memoryGone()
+    const shown = await details(service, 'fault')
+    expect(checks(shown).find((one) => one.check === 'memory')).toMatchObject({
+      level: 'fault',
+      word: 'Fault',
+      reasons: ['memory nearly gone: 0.4 GiB of 15.7 GiB free'],
+    })
+    expect(shown.querySelector('.overall strong')?.textContent).toBe('Fault')
+  })
+
+  it('say why the computer isn’t checked, or that it hasn’t been yet', async () => {
+    const service = new SystemThings()
+    service.status = healthy({ host_unread: HOST_UNREAD })
+    const shown = await details(service, 'healthy')
+    expect(shown.querySelector('[data-host-unread]')?.textContent?.trim()).toBe(
+      "`TETERA_HOST_HEALTH` is `0`, as on the servers the tests start: the data root's disk, " +
+        "the memory and the GPU aren't checked.",
+    )
+    expect(checks(shown)).toEqual([])
+    for (const m of mounted.splice(0)) m.unmount()
+    document.body.innerHTML = ''
+    const before = new SystemThings()
+    const first = await details(before, 'healthy')
+    expect(first.querySelector('[data-host-unread]')?.textContent?.trim()).toBe(
+      'Its disk, memory and GPU haven’t been checked yet.',
+    )
+  })
+
+  it('say the extensions loaded, and each refused or failed, by name and why', async () => {
+    const service = new SystemThings()
+    service.status = extensionRefused()
+    const shown = await details(service, 'degraded')
+    const extensions = shown.querySelector<HTMLElement>('[data-extensions]')
+    expect(extensions?.dataset.level).toBe('degraded')
+    expect(extensions?.querySelector('strong')?.textContent).toBe('5 packages loaded')
+    expect(extensions?.querySelector('.level')?.textContent).toBe('Degraded')
+    expect(
+      [...(extensions?.querySelectorAll('.reasons li') ?? [])].map((r) => r.textContent),
+    ).toEqual(extensionRefused().extensions?.reasons)
+    for (const m of mounted.splice(0)) m.unmount()
+    document.body.innerHTML = ''
+    const one = new SystemThings()
+    one.status = hostRead({ extensions: { level: 'healthy', reasons: [], loaded: 1 } })
+    const loaded = await details(one, 'healthy')
+    expect(loaded.querySelector('[data-extensions] strong')?.textContent).toBe('1 package loaded')
+    expect(loaded.querySelector('[data-extensions] .reasons')).toBeNull()
+    for (const m of mounted.splice(0)) m.unmount()
+    document.body.innerHTML = ''
+    // A host without P2.09's packages says nothing of them.
+    const none = await details(new SystemThings(), 'healthy')
+    expect(none.querySelector('[data-extensions]')).toBeNull()
   })
 
   it('say the jobs running and waiting, and who holds the lock and who waits for it', async () => {

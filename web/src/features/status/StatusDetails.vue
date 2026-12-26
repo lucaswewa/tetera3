@@ -1,12 +1,14 @@
 <script setup lang="ts">
 // The status's details (P1.21), after Tetera's `web/src/features/status/SubsystemsList.vue`: the
 // microscope's level and when its status last changed; each device's level, as an icon and a
-// word, with why and since when; the jobs running and waiting; and who holds the instrument's
-// lock and who waits for it, as the service last said them. Without a status to show, why not.
+// word, with why and since when; the microscope's computer, its disk, memory and GPU, each as a
+// device is, with what it last read, or why it isn't checked; the extensions (P2.18); the jobs
+// running and waiting; and who holds the instrument's lock and who waits for it, as the service
+// last said them. Without a status to show, why not.
 import { computed, useId } from 'vue'
 import { useConnectionStore } from '../../api'
 import LevelIcon from './LevelIcon.vue'
-import { LOOKS, ROLES, clockTime, type JobSummary } from './levels'
+import { CHECKS, LOOKS, ROLES, clockTime, type JobSummary } from './levels'
 import { useInstrumentStatus } from './status'
 
 const store = useInstrumentStatus()
@@ -49,6 +51,18 @@ function jobSaid(job: JobSummary): string {
 
 /** Who a piece of work is for, if it says. */
 const forWhom = (owner: string) => (owner === '' ? '' : `, for ${owner}`)
+
+/** The service's words as a sentence: begun with a capital, and ended. */
+function sentence(text: string): string {
+  const trimmed = text.trim()
+  if (trimmed === '') return trimmed
+  const begun = trimmed.charAt(0).toUpperCase() + trimmed.slice(1)
+  return /[.!?…]$/.test(begun) ? begun : `${begun}.`
+}
+
+/** How many packages loaded, in words. */
+const loadedSaid = (loaded: number) =>
+  loaded === 1 ? '1 package loaded' : `${loaded} packages loaded`
 </script>
 
 <template>
@@ -85,6 +99,50 @@ const forWhom = (owner: string) => (owner === '' ? '' : `, for ${owner}`)
             </ul>
             <p class="when">Since {{ clockTime(device.since) }}</p>
           </li>
+        </ul>
+      </section>
+      <section :aria-labelledby="`${id}-host`" data-host>
+        <h3 :id="`${id}-host`">The microscope’s computer</h3>
+        <p v-if="store.status.host_unread != null" class="none" data-host-unread>
+          {{ sentence(store.status.host_unread) }}
+        </p>
+        <p v-else-if="(store.status.host ?? []).length === 0" class="none" data-host-unread>
+          Its disk, memory and GPU haven’t been checked yet.
+        </p>
+        <ul v-else class="devices checks">
+          <li
+            v-for="one in store.status.host"
+            :key="one.check"
+            :data-check="one.check"
+            :data-level="one.level"
+          >
+            <p class="device">
+              <LevelIcon :level="one.level" />
+              <strong>{{ CHECKS[one.check] ?? one.check }}</strong>
+              <span class="level">{{ LOOKS[one.level].word }}</span>
+            </p>
+            <p class="reading">{{ one.reading }}</p>
+            <ul v-if="one.reasons.length > 0" class="reasons">
+              <li v-for="reason in one.reasons" :key="reason">{{ reason }}</li>
+            </ul>
+            <p class="when">Since {{ clockTime(one.since) }}</p>
+          </li>
+        </ul>
+      </section>
+      <section
+        v-if="store.status.extensions != null"
+        :aria-labelledby="`${id}-extensions`"
+        data-extensions
+        :data-level="store.status.extensions.level"
+      >
+        <h3 :id="`${id}-extensions`">Extensions</h3>
+        <p class="device">
+          <LevelIcon :level="store.status.extensions.level" />
+          <strong>{{ loadedSaid(store.status.extensions.loaded) }}</strong>
+          <span class="level">{{ LOOKS[store.status.extensions.level].word }}</span>
+        </p>
+        <ul v-if="store.status.extensions.reasons.length > 0" class="reasons">
+          <li v-for="reason in store.status.extensions.reasons" :key="reason">{{ reason }}</li>
         </ul>
       </section>
       <section :aria-labelledby="`${id}-jobs`">
@@ -169,6 +227,7 @@ ol {
 
 .kind,
 .level,
+.reading,
 .when,
 .none,
 .note,
@@ -177,6 +236,7 @@ ol {
 }
 
 .reasons,
+.reading,
 .devices .when {
   padding-inline-start: calc(var(--icon) + var(--space-2));
   overflow-wrap: anywhere;
