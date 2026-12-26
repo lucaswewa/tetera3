@@ -11,6 +11,7 @@ import {
   STEADY,
   TIME_LIMIT,
   TOKEN_CHECK,
+  filenameOf,
   type ClientOptions,
 } from './client'
 import { ApiError } from './errors'
@@ -155,9 +156,40 @@ describe('requests', () => {
     expect(troubles).toHaveLength(2)
   })
 
-  it('downloads a blob', async () => {
-    const { client } = connect({ 'GET /api/v1/blob/1': () => new Response('zip') })
-    expect(await (await client.download(url('blob/1'))).text()).toBe('zip')
+  it('downloads a file, named as the service names it, or by its URL’s last part', async () => {
+    const { client } = connect({
+      'GET /api/v1/blob/1': () => new Response('zip'),
+      'GET /api/v1/captures/1/zip': () =>
+        new Response(new Blob(['PK'], { type: 'application/zip' }), {
+          headers: {
+            'Content-Disposition': `attachment; filename="Niere _7_.zip"; filename*=UTF-8''Niere%20%227%22.zip`,
+          },
+        }),
+    })
+    const plain = await client.download(url('blob/1'))
+    expect([await plain.text(), plain.name]).toEqual(['zip', '1'])
+    const named = await client.download(url('captures/1/zip'))
+    expect([await named.text(), named.name, named.type]).toEqual([
+      'PK',
+      'Niere "7".zip',
+      'application/zip',
+    ])
+  })
+})
+
+describe('a file’s name', () => {
+  it('is the Content-Disposition’s: in UTF-8, or plain, quoted or not', () => {
+    expect(filenameOf('attachment; filename="capture 1.zip"')).toBe('capture 1.zip')
+    expect(filenameOf('attachment; filename=log.txt')).toBe('log.txt')
+    expect(filenameOf(`attachment; filename="a.zip"; filename*=UTF-8''%C3%A9t%C3%A9.zip`)).toBe(
+      'été.zip',
+    )
+    expect(filenameOf('attachment; filename="say \\"hi\\".txt"')).toBe('say "hi".txt')
+    expect(filenameOf(`attachment; filename*=UTF-8''%E0%A4%A; filename="plain.zip"`)).toBe(
+      'plain.zip',
+    )
+    expect(filenameOf('attachment')).toBeUndefined()
+    expect(filenameOf(null)).toBeUndefined()
   })
 })
 

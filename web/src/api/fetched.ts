@@ -6,9 +6,9 @@
  *
  * - **A picture** is fetched with the token, and shown from an object URL, let go once it is no
  *   longer shown.
- * - **A download** is fetched with the token and held whole in the browser, as a blob, then saved
- *   as the service names it, or as the link does. A file too large to hold would need a download
- *   ticket, which ADR-0033 doesn't have.
+ * - **A download** is fetched with the token by `client.download`, held whole in the browser, then
+ *   saved as the link names it, or as the service does. A file too large to hold would need a
+ *   download ticket, which ADR-0033 doesn't have.
  *
  * On a service that asks for no token, as on loopback, each is the plain URL as before: the
  * browser fetches it itself, and nothing changes.
@@ -86,60 +86,26 @@ export function useImageSource(
   return readonly(source)
 }
 
-/**
- * The name `header`, a `Content-Disposition`, gives a file: RFC 6266's `filename*`, in UTF-8, or
- * its `filename`. Undefined if it gives none.
- */
-export function filenameOf(header: string | null | undefined): string | undefined {
-  if (header === null || header === undefined) return undefined
-  const extended = /\bfilename\*\s*=\s*[^']*'[^']*'([^;]+)/i.exec(header)?.[1]
-  if (extended !== undefined) {
-    try {
-      return decodeURIComponent(extended.trim())
-    } catch {
-      // Not percent-encoded as it should be: the plain name, if there is one.
-    }
-  }
-  const plain = /\bfilename\s*=\s*("(?:[^"\\]|\\.)*"|[^;]*)/i.exec(header)?.[1]?.trim()
-  if (plain === undefined || plain === '') return undefined
-  return plain.startsWith('"') ? plain.slice(1, -1).replace(/\\(.)/g, '$1') : plain
-}
-
-/** The last part of `href`'s path, decoded if it can be, as the browser names a file by it. */
-function lastPart(href: string): string {
-  const last = new URL(href).pathname.split('/').at(-1) ?? ''
-  try {
-    return decodeURIComponent(last)
-  } catch {
-    return last
-  }
-}
-
 /** How long a saved download's object URL is kept, ms: the browser has started the save by then. */
 export const SAVE_KEPT = 60_000
 
 /**
- * Saves the file at `url` as a link's `download` does, fetched with the token, however long it
- * takes: named `name`, or as the service names it, or by the URL's last part. It throws an
- * `ApiError` as a call does; the caller's `signal` gives up.
+ * Saves the file at `url` as a link's `download` does, fetched with the token by `client.download`,
+ * however long it takes: named `name`, or as the download is. It throws an `ApiError` as a call
+ * does; the caller's `signal` gives up.
  */
 export async function saveFile(
   client: Client,
   url: URL | string,
   { name, signal }: { name?: string | undefined; signal?: AbortSignal | undefined } = {},
 ): Promise<void> {
-  const href = hrefOf(client, url)
-  const { blob, named } = await client.call(
-    new URL(href),
-    { accept: '*/*', timeLimit: Infinity, signal },
-    async (response) => ({
-      blob: await response.blob(),
-      named: filenameOf(response.headers.get('Content-Disposition')),
-    }),
-  )
+  const file = await client.download(new URL(hrefOf(client, url)), {
+    signal,
+    timeLimit: Infinity,
+  })
   const link = document.createElement('a')
-  link.href = URL.createObjectURL(blob)
-  link.download = name ?? named ?? lastPart(href)
+  link.href = URL.createObjectURL(file)
+  link.download = name ?? file.name
   link.hidden = true
   document.body.append(link)
   link.click()

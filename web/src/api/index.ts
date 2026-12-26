@@ -12,6 +12,7 @@ export {
   STEADY,
   TIME_LIMIT,
   TOKEN_CHECK,
+  filenameOf,
   type Bytes,
   type ClientOptions,
   type Opener,
@@ -56,7 +57,7 @@ export {
   type FrameState,
   type FrameViewer,
 } from './frames'
-export { SAVE_KEPT, filenameOf, saveFile, useDownloads, useImageSource } from './fetched'
+export { SAVE_KEPT, saveFile, useDownloads, useImageSource } from './fetched'
 export { BinaryStream, POLICY_VIOLATION, type BinaryListener, type BinaryState } from './binary'
 export {
   ENDS,

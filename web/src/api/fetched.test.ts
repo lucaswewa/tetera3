@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { effectScope, nextTick, shallowRef } from 'vue'
 import { Client, TIME_LIMIT } from './client'
 import type { ApiError } from './errors'
-import { SAVE_KEPT, filenameOf, saveFile, useDownloads, useImageSource } from './fetched'
+import { SAVE_KEPT, saveFile, useDownloads, useImageSource } from './fetched'
 import { BEARER, NO_SECURITY, ROOT, fakeServer, memoryStorage, never } from './testing'
 import { TOKEN_KEY, Token } from './token'
 
@@ -192,22 +192,6 @@ describe('a picture', () => {
     await tick()
     expect([source.value, urls.revoked]).toEqual([new URL(PICTURE, ROOT).href, [`blob:${ROOT}1`]])
     scope.stop()
-  })
-})
-
-describe('a file’s name', () => {
-  it('is the Content-Disposition’s: in UTF-8, or plain, quoted or not', () => {
-    expect(filenameOf('attachment; filename="capture 1.zip"')).toBe('capture 1.zip')
-    expect(filenameOf('attachment; filename=log.txt')).toBe('log.txt')
-    expect(filenameOf(`attachment; filename="a.zip"; filename*=UTF-8''%C3%A9t%C3%A9.zip`)).toBe(
-      'été.zip',
-    )
-    expect(filenameOf('attachment; filename="say \\"hi\\".txt"')).toBe('say "hi".txt')
-    expect(filenameOf(`attachment; filename*=UTF-8''%E0%A4%A; filename="plain.zip"`)).toBe(
-      'plain.zip',
-    )
-    expect(filenameOf('attachment')).toBeUndefined()
-    expect(filenameOf(null)).toBeUndefined()
   })
 })
 
