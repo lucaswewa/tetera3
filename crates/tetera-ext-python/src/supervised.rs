@@ -14,7 +14,7 @@
 //!   and waited for.
 
 use crate::Settings;
-use crate::worker::{Described, Fault, Killer, Launch, Worker};
+use crate::worker::{Description, Fault, Killer, Launch, Worker};
 use serde_json::Value as Json;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread::{self, JoinHandle};
@@ -60,16 +60,18 @@ pub(crate) struct Supervised {
 
 impl Supervised {
     /// A worker for `launch`, started and greeted within the settings' time, supervised on
-    /// `clock`; and its nodes.
+    /// `clock`; and what it describes.
     pub(crate) fn start(
         launch: Launch,
         settings: &Settings,
         clock: Arc<dyn Clock>,
-    ) -> Result<(Self, Vec<Described>)> {
-        let (worker, nodes) = started(&launch, settings, &clock)?;
+    ) -> Result<(Self, Description)> {
+        let (worker, described) = started(&launch, settings, &clock)?;
         let supervised = Self {
             launch,
-            nodes: nodes.iter().map(|node| node.descriptor.clone()).collect(),
+            nodes: (described.nodes.iter())
+                .map(|node| node.descriptor.clone())
+                .collect(),
             settings: settings.clone(),
             clock,
             state: Mutex::new(State::Running {
@@ -77,7 +79,7 @@ impl Supervised {
                 failures: 0,
             }),
         };
-        Ok((supervised, nodes))
+        Ok((supervised, described))
     }
 
     /// The ID of its worker's process, while one runs.
@@ -130,7 +132,7 @@ impl Supervised {
             }
             let failures = *failures;
             let again = started(&self.launch, &self.settings, &self.clock).and_then(|made| {
-                let described = made.1.iter().map(|node| &node.descriptor);
+                let described = made.1.nodes.iter().map(|node| &node.descriptor);
                 if described.ne(self.nodes.iter()) {
                     return Err(Error::internal(format!(
                         "extension `{id}`'s worker, started again, describes other nodes than \
@@ -200,16 +202,30 @@ impl Supervised {
     }
 }
 
-/// A worker for `launch`, spawned, greeted and asked for its nodes within the settings' time
-/// to start.
+/// A worker for `launch`, spawned, greeted and asked what it describes within the settings'
+/// time to start.
 fn started(
     launch: &Launch,
     settings: &Settings,
     clock: &Arc<dyn Clock>,
-) -> Result<(Worker, Vec<Described>)> {
+) -> Result<(Worker, Description)> {
+    greeted(spawned(launch)?, launch, settings, clock)
+}
+
+/// A worker for `launch`, spawned and in its job: not yet greeted.
+pub(crate) fn spawned(launch: &Launch) -> Result<Worker> {
+    Worker::spawn(launch).map_err(|e| e.context(format!("extension `{}`'s worker", launch.id)))
+}
+
+/// `worker`, spawned for `launch`, greeted and asked what it describes within the settings'
+/// time to start.
+pub(crate) fn greeted(
+    mut worker: Worker,
+    launch: &Launch,
+    settings: &Settings,
+    clock: &Arc<dyn Clock>,
+) -> Result<(Worker, Description)> {
     let id = &launch.id;
-    let mut worker =
-        Worker::spawn(launch).map_err(|e| e.context(format!("extension `{id}`'s worker")))?;
     let deadline = clock.now().saturating_add(settings.start);
     let watch = Watch::start(clock.clone(), deadline, worker.killer())?;
     let greeted = worker.greet(&launch.entry);
@@ -220,7 +236,7 @@ fn started(
         )));
     }
     match greeted {
-        Ok(nodes) => Ok((worker, nodes)),
+        Ok(described) => Ok((worker, described)),
         Err(Fault::Call(e)) => Err(e.context(format!("extension `{id}`"))),
         Err(Fault::Worker(why)) => Err(Error::internal(format!(
             "extension `{id}`'s worker failed as it started: {why}"
@@ -237,7 +253,7 @@ fn late_error(what: &str, limit: Duration) -> Error {
 }
 
 /// `d` in seconds, as people read them: to the millisecond, without the zeros after.
-fn seconds(d: Duration) -> String {
+pub(crate) fn seconds(d: Duration) -> String {
     let s = format!("{:.3}", d.as_secs_f64());
     s.trim_end_matches('0').trim_end_matches('.').to_owned()
 }

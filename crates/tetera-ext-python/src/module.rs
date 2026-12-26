@@ -3,17 +3,23 @@
 use crate::nodes::Proxy;
 use crate::supervised::Supervised;
 use crate::worker::Described;
+use crate::workflows::{Permits, PythonWorkflow};
 use std::collections::BTreeSet;
 use std::fmt;
 use std::sync::Arc;
 use std::time::Duration;
 use tetera_core::{Error, Result};
-use tetera_ext_api::{About, Extension, Provides, Registrar};
+use tetera_ext_api::data::CardType;
+use tetera_ext_api::panels::PanelEntry;
+use tetera_ext_api::workflow::{Workflow, WorkflowDescriptor};
+use tetera_ext_api::{About, Extension, Permission, Provides, Registrar};
 use tetera_node_api::Descriptor;
 
 /// A Python extension's module, its worker started: an extension the registrar installs,
-/// which registers the nodes its worker described, each a proxy that runs in the worker.
-/// Its worker stops when it drops, and with it whatever the worker started.
+/// which registers what its worker described. Each node is a proxy that runs in the worker;
+/// each workflow runs on a worker of its own, started for the run (P2.12b); its panels and
+/// card types are data. Its worker stops when it drops, and with it whatever the worker
+/// started.
 pub struct Module {
     /// Who it is, as its package's manifest says.
     about: About,
@@ -23,18 +29,46 @@ pub struct Module {
     worker: Arc<Supervised>,
     /// Its nodes.
     nodes: Vec<Arc<Proxy>>,
+    /// Its workflows.
+    workflows: Vec<Arc<PythonWorkflow>>,
+    /// Its panels.
+    panels: Vec<PanelEntry>,
+    /// Its card types.
+    card_types: Vec<CardType>,
+    /// What its code is permitted, shared with its workflows.
+    permits: Permits,
 }
 
 impl fmt::Debug for Module {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let nodes = Vec::from_iter(self.nodes.iter().map(|n| n.descriptor.id.as_ref()));
+        let workflows = Vec::from_iter(self.workflows().map(|w| w.id.as_str()));
+        let panels = Vec::from_iter(self.panels.iter().map(|p| p.id.as_str()));
+        let card_types = Vec::from_iter(self.card_types.iter().map(|c| c.name.as_str()));
         (f.debug_struct("Module"))
             .field("about", &self.about)
             .field("entry", &self.entry)
             .field("nodes", &nodes)
+            .field("workflows", &workflows)
+            .field("panels", &panels)
+            .field("card_types", &card_types)
+            .field("permitted", &self.permits.given())
             .field("worker", &self.worker.pid())
             .finish()
     }
+}
+
+/// What a module registers, each by its ID, or its name for a card type.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct Registers<'a> {
+    /// Its nodes.
+    pub nodes: BTreeSet<&'a str>,
+    /// Its workflows.
+    pub workflows: BTreeSet<&'a str>,
+    /// Its panels.
+    pub panels: BTreeSet<&'a str>,
+    /// Its card types.
+    pub card_types: BTreeSet<&'a str>,
 }
 
 impl Module {
@@ -62,7 +96,38 @@ impl Module {
             entry: entry.to_owned(),
             worker,
             nodes,
+            workflows: Vec::new(),
+            panels: Vec::new(),
+            card_types: Vec::new(),
+            permits: Permits::default(),
         }
+    }
+
+    /// What its code is permitted, to share with its workflows: nothing until
+    /// [`Module::permit`].
+    pub(crate) fn permits(&self) -> &Permits {
+        &self.permits
+    }
+
+    /// Gives its code `permissions`, its manifest's, as the host does beside [`Module::check`]
+    /// (P2.12b, ADR-0030 rule 40): a run of one of its workflows has the instrument only with
+    /// `instrument`. A module not given a permission doesn't have it. A run reads them as it
+    /// starts.
+    pub fn permit(&self, permissions: &[Permission]) {
+        self.permits.give(permissions);
+    }
+
+    /// The same, registering `workflows`, `panels` and `card_types` too.
+    pub(crate) fn registering(
+        mut self,
+        workflows: Vec<Arc<PythonWorkflow>>,
+        panels: Vec<PanelEntry>,
+        card_types: Vec<CardType>,
+    ) -> Self {
+        self.workflows = workflows;
+        self.panels = panels;
+        self.card_types = card_types;
+        self
     }
 
     /// Its module's dotted name.
@@ -73,6 +138,21 @@ impl Module {
     /// The nodes it registers, as its worker described them.
     pub fn nodes(&self) -> impl Iterator<Item = &Descriptor> {
         self.nodes.iter().map(|node| &node.descriptor)
+    }
+
+    /// The workflows it registers, as its worker described them.
+    pub fn workflows(&self) -> impl Iterator<Item = &WorkflowDescriptor> {
+        self.workflows.iter().map(|workflow| workflow.descriptor())
+    }
+
+    /// The panels it registers, as its worker described them.
+    pub fn panels(&self) -> &[PanelEntry] {
+        &self.panels
+    }
+
+    /// The card types it registers, as its worker described them.
+    pub fn card_types(&self) -> &[CardType] {
+        &self.card_types
     }
 
     /// The ID of its worker's process, while one runs: none while it waits to be started
@@ -87,31 +167,36 @@ impl Module {
         self.worker.ping()
     }
 
-    /// Whether it registers what its manifest provides, `provides`: every node it names,
-    /// whatever the versions, and no other; and nothing else, as a module registers nodes
-    /// alone. [`ErrorKind::InvalidArgument`](tetera_core::ErrorKind) saying what differs, in
-    /// the words of `tetera-ext-abi`'s `Library::check` (ADR-0029, rule 9).
+    /// Whether it registers what its manifest provides, `provides`: every node, workflow,
+    /// panel and card type it names, whatever the versions, and no other; and no device, as a
+    /// module registers none. [`ErrorKind::InvalidArgument`](tetera_core::ErrorKind) saying
+    /// what differs, in the words of `tetera-ext-abi`'s `Library::check` (ADR-0029, rule 9).
     pub fn check(&self, provides: &Provides) -> Result<()> {
-        let registered = self.nodes().map(|d| d.id.as_ref()).collect();
+        let registered = Registers {
+            nodes: self.nodes().map(|d| d.id.as_ref()).collect(),
+            workflows: self.workflows().map(|d| d.id.as_str()).collect(),
+            panels: self.panels.iter().map(|p| p.id.as_str()).collect(),
+            card_types: self.card_types.iter().map(|c| c.name.as_str()).collect(),
+        };
         checked(&self.about.id, &self.entry, &registered, provides)
     }
 }
 
-/// Whether the module `entry` of the extension `id`, which registers the nodes `registered`,
+/// Whether the module `entry` of the extension `id`, which registers what `registered` says,
 /// registers what its manifest provides, `provides`, as [`Module::check`] says.
 pub(crate) fn checked(
     id: &str,
     entry: &str,
-    registered: &BTreeSet<&str>,
+    registered: &Registers<'_>,
     provides: &Provides,
 ) -> Result<()> {
     let none = BTreeSet::new();
     let lists = [
         ("devices", &none, &provides.devices),
-        ("nodes", registered, &provides.nodes),
-        ("workflows", &none, &provides.workflows),
-        ("panels", &none, &provides.panels),
-        ("card types", &none, &provides.card_types),
+        ("nodes", &registered.nodes, &provides.nodes),
+        ("workflows", &registered.workflows, &provides.workflows),
+        ("panels", &registered.panels, &provides.panels),
+        ("card types", &registered.card_types, &provides.card_types),
     ];
     let mut problems = Vec::new();
     for (what, registered, provided) in lists {
@@ -141,6 +226,15 @@ impl Extension for Module {
     fn register(&self, r: &mut Registrar) -> Result<()> {
         for node in &self.nodes {
             r.node(node.clone())?;
+        }
+        for workflow in &self.workflows {
+            r.workflow(workflow.clone())?;
+        }
+        for panel in &self.panels {
+            r.panel(panel.clone())?;
+        }
+        for card in &self.card_types {
+            r.card_type(card.clone())?;
         }
         Ok(())
     }

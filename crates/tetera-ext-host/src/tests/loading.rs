@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use tetera_ext_api::core::{Clock, Error, ManualClock, Result};
 use tetera_ext_api::semver::Version;
-use tetera_ext_api::{About, Extension, Provides, Registrar, extension};
+use tetera_ext_api::{About, Extension, Permission, Provides, Registrar, extension};
 use tetera_ext_python::Python;
 
 type Make = dyn Fn(About) -> Result<Box<dyn Extension>> + Send + Sync;
@@ -19,6 +19,7 @@ type Make = dyn Fn(About) -> Result<Box<dyn Extension>> + Send + Sync;
 struct Asked {
     about: About,
     provides: Provides,
+    permissions: Vec<Permission>,
     path: PathBuf,
     entry: Option<String>,
 }
@@ -45,12 +46,14 @@ impl Fake {
         &self,
         about: About,
         provides: &Provides,
+        permissions: &[Permission],
         path: &Path,
         entry: Option<&str>,
     ) -> Result<Box<dyn Extension>> {
         self.asked.lock().unwrap().push(Asked {
             about: about.clone(),
             provides: provides.clone(),
+            permissions: permissions.to_vec(),
             path: path.to_owned(),
             entry: entry.map(str::to_owned),
         });
@@ -63,19 +66,21 @@ impl Loader for Fake {
         &self,
         about: About,
         provides: &Provides,
+        permissions: &[Permission],
         library: &Path,
     ) -> Result<Box<dyn Extension>> {
-        self.ask(about, provides, library, None)
+        self.ask(about, provides, permissions, library, None)
     }
 
     fn module(
         &self,
         about: About,
         provides: &Provides,
+        permissions: &[Permission],
         package: &Path,
         entry: &str,
     ) -> Result<Box<dyn Extension>> {
-        self.ask(about, provides, package, Some(entry))
+        self.ask(about, provides, permissions, package, Some(entry))
     }
 }
 
@@ -116,12 +121,14 @@ fn a_package_installed_is_loaded_into_the_registrar_at_the_next_start() {
     assert_eq!(registrar.extensions().len(), 1);
     assert_eq!(registrar.extensions()[0].id, ID);
     // Its loader is given who its manifest says it is and what it provides, to check its
-    // code against, and its library's path, Windows'.
+    // code against, the permissions its manifest names, to give its code, and its library's
+    // path, Windows'.
     let asked = fake.asked();
     assert_eq!(asked.len(), 1);
     let Asked {
         about,
         provides,
+        permissions,
         path,
         entry,
     } = &asked[0];
@@ -129,6 +136,8 @@ fn a_package_installed_is_loaded_into_the_registrar_at_the_next_start() {
     assert_eq!(about, &manifest.about());
     assert_eq!(provides, &manifest.extension.provides);
     assert_eq!(provides.nodes, ["example.invert"]);
+    assert_eq!(permissions, &manifest.extension.permissions);
+    assert_eq!(permissions, &[Permission::Gpu]);
     assert_eq!(
         path,
         &root.join(ID).join("1.2.3").join("lib").join("invert.dll")
@@ -155,6 +164,7 @@ fn a_python_package_is_loaded_through_its_module() {
     assert_eq!(asked[0].path, root.join(ID).join("1.2.3"));
     assert_eq!(asked[0].entry.as_deref(), Some("invert"));
     assert_eq!(asked[0].provides.nodes, ["example.invert"]);
+    assert_eq!(asked[0].permissions, [Permission::Gpu]);
     assert_eq!(registrar.extensions()[0].id, ID);
 }
 

@@ -23,7 +23,7 @@ pub(crate) const PROTOCOL: u64 = 1;
 pub(crate) const PACKAGE: &str = "tetera_ext";
 
 /// The SDK's files, in its package's folder: each one's name, and what it holds.
-pub(crate) const FILES: [(&str, &str); 10] = [
+pub(crate) const FILES: [(&str, &str); 13] = [
     (
         "__init__.py",
         include_str!("../../../python/tetera_ext/src/tetera_ext/__init__.py"),
@@ -33,8 +33,16 @@ pub(crate) const FILES: [(&str, &str); 10] = [
         include_str!("../../../python/tetera_ext/src/tetera_ext/errors.py"),
     ),
     (
+        "instrument.py",
+        include_str!("../../../python/tetera_ext/src/tetera_ext/instrument.py"),
+    ),
+    (
         "nodes.py",
         include_str!("../../../python/tetera_ext/src/tetera_ext/nodes.py"),
+    ),
+    (
+        "panels.py",
+        include_str!("../../../python/tetera_ext/src/tetera_ext/panels.py"),
     ),
     (
         "ports.py",
@@ -63,6 +71,10 @@ pub(crate) const FILES: [(&str, &str); 10] = [
     (
         "worker.py",
         include_str!("../../../python/tetera_ext/src/tetera_ext/worker.py"),
+    ),
+    (
+        "workflows.py",
+        include_str!("../../../python/tetera_ext/src/tetera_ext/workflows.py"),
     ),
 ];
 

@@ -126,7 +126,15 @@ def serve(
         if flow is None:
             has = ", ".join(f"`{n}`" for n in workflows) or "none"
             raise Error.not_found(f"there is no workflow `{name}`; there are {has}")
-        return flow.run(Instrument(channel), message.get("settings", {}))
+        try:
+            return flow.run(Instrument(channel), message.get("settings", {}))
+        except (Closed, ProtocolError):
+            raise
+        except (Exception, SystemExit) as e:
+            # Its traceback in the server's log, as the run's error says only what went wrong.
+            # A cancel, a `BaseException`, isn't caught: it is no failure.
+            print("".join(traceback.format_exception(e)), file=sys.stderr, end="")
+            raise
 
     channel.serve(
         {

@@ -1,5 +1,5 @@
-//! P2.11b's tests with Python: the fixture's modules, in `tests/fixtures/nodes`, loaded as the
-//! server loads them, each run by a worker of its own.
+//! P2.11b's and P2.12b's tests with Python: the fixture's modules, in `tests/fixtures/nodes`,
+//! loaded as the server loads them, each run by a worker of its own.
 //!
 //! **Their environment is made offline,** from what uv's cache holds: the gates fill the cache
 //! from the fixture's lock before the tests (`xtask/src/gate/python.rs`), so that no test
@@ -9,14 +9,21 @@
 //! - [`nodes`]: values of every kind through a worker and back, and nodes in a pipeline;
 //! - [`supervision`]: workers that die, hang, take too long, or won't start;
 //! - [`environments`]: where a worker runs, and environments made once;
-//! - [`ends`]: no worker outlives the module that holds it, nor the server.
+//! - [`ends`]: no worker outlives the module that holds it, nor the server;
+//! - [`workflows`]: workflows run as jobs on an instrument, each on a worker of its own, their
+//!   calls answered by the host (P2.12b);
+//! - [`server`]: the fixture installed in the workspace's own server, its workflows run from
+//!   their Things (P2.12b).
 //!
-//! Ported from Tetera's `crates/tetera-ext/src/tests/{worker,process,supervised,environment}.rs`.
+//! Ported from Tetera's `crates/tetera-ext/src/tests/{worker,process,supervised,environment}.rs`
+//! and `python_workflows.rs`.
 
 mod ends;
 mod environments;
 mod nodes;
+mod server;
 mod supervision;
+mod workflows;
 
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock};
@@ -61,8 +68,13 @@ pub fn about() -> About {
 
 /// Python as `settings` say, on `clock`, with the tests' environments, the fixture's made.
 pub fn python_with(settings: &Settings, clock: &Arc<ManualClock>) -> Python {
-    ready();
     let clock: Arc<dyn Clock> = clock.clone();
+    python_on(settings, clock)
+}
+
+/// Python as `settings` say, on any `clock`, with the tests' environments, the fixture's made.
+pub fn python_on(settings: &Settings, clock: Arc<dyn Clock>) -> Python {
+    ready();
     Python::new(settings, &environments(), clock)
 }
 

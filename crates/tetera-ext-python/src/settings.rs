@@ -44,6 +44,10 @@ pub struct Settings {
     /// The longest pause before a worker is started again, `restart_most_s`: 60 s.
     #[serde(rename = "restart_most_s", deserialize_with = "seconds")]
     pub restart_most: Duration,
+    /// How long a workflow's run may go on once its job is cancelled, `grace_s`: 10 s. Past
+    /// it, the run is stopped, and its worker with it (P2.12b).
+    #[serde(rename = "grace_s", deserialize_with = "seconds")]
+    pub grace: Duration,
 }
 
 impl Default for Settings {
@@ -56,6 +60,7 @@ impl Default for Settings {
             run: Duration::from_secs(120),
             restart: Duration::from_secs(1),
             restart_most: Duration::from_secs(60),
+            grace: Duration::from_secs(10),
         }
     }
 }

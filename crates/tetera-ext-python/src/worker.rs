@@ -16,8 +16,11 @@
 //!   module didn't import is answered, so that the worker ends of itself.
 //! - **Its frames** go through a ring of its own, of 8 regions, as many as the views it keeps;
 //!   after each answer, it is told to let go each mapping the ring let go.
+//! - **It describes** its nodes, its workflows, its panels and its card types when asked, each
+//!   checked as the host checks its own (P2.12b); and runs a workflow when asked to `work`,
+//!   answering its calls to the instrument meanwhile.
 
-use crate::channel::{Broken, Channel, Failed, MAX_MESSAGE, Message};
+use crate::channel::{Broken, Channel, Failed, MAX_MESSAGE, Message, Theirs};
 use crate::environment::{self, Environment};
 use crate::frames::{self, Outputs};
 use crate::log::{self, Tail};
@@ -31,6 +34,10 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::thread::JoinHandle;
 use std::time::Duration;
 use tetera_core::{Error, Result};
+use tetera_ext_api::data::CardType;
+use tetera_ext_api::panels::PanelEntry;
+use tetera_ext_api::ui::{Settings, SettingsSchema, Values};
+use tetera_ext_api::workflow::WorkflowDescriptor;
 use tetera_node_api::{Backends, Descriptor, PortType, Value};
 use tetera_shm::{Job, Ring};
 
@@ -60,6 +67,20 @@ pub(crate) struct Described {
     pub descriptor: Descriptor,
     /// How long a run may take, if it says.
     pub timeout: Option<Duration>,
+}
+
+/// What a worker describes: its nodes, its workflows, its panels and its card types, each
+/// checked as the host checks its own.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct Description {
+    /// Its nodes.
+    pub nodes: Vec<Described>,
+    /// Its workflows' descriptors.
+    pub workflows: Vec<WorkflowDescriptor>,
+    /// Its panels.
+    pub panels: Vec<PanelEntry>,
+    /// Its card types.
+    pub card_types: Vec<CardType>,
 }
 
 /// How a call to a worker failed.
@@ -185,13 +206,13 @@ impl Worker {
         self.spent.as_deref()
     }
 
-    /// Its `hello`, answered, and its nodes, as it describes them when asked: the worker of
-    /// `entry`, ready to run them.
+    /// Its `hello`, answered, and what it describes when asked: the worker of `entry`, ready to
+    /// run its nodes and workflows.
     ///
     /// A module that didn't import is [`Fault::Call`], an
-    /// [`InvalidArgument`](tetera_core::ErrorKind) in the worker's words; so is a node the host
-    /// won't take.
-    pub(crate) fn greet(&mut self, entry: &str) -> Result<Vec<Described>, Fault> {
+    /// [`InvalidArgument`](tetera_core::ErrorKind) in the worker's words; so is a node, a
+    /// workflow, a panel or a card type the host won't take.
+    pub(crate) fn greet(&mut self, entry: &str) -> Result<Description, Fault> {
         let hello = self.hear()?;
         if hello.kind != "hello" {
             return Err(self.breaks(format!(
@@ -246,6 +267,25 @@ impl Worker {
     /// Asks whether it answers.
     pub(crate) fn ping(&mut self) -> Result<(), Fault> {
         self.ask("ping", Map::new()).map(drop)
+    }
+
+    /// Runs the workflow `id` with `settings`, answering its calls with `calls`: its answer,
+    /// what it did and what it gives back.
+    pub(crate) fn work(
+        &mut self,
+        id: &str,
+        settings: &Values,
+        calls: &mut Theirs<'_>,
+    ) -> Result<Json, Fault> {
+        let mut fields = Map::new();
+        fields.insert("workflow".to_owned(), id.into());
+        fields.insert("settings".to_owned(), Json::Object(settings.clone()));
+        match self.channel.ask("work", fields, calls) {
+            Ok(value) => Ok(value),
+            Err(Failed::Answer(e)) => Err(Fault::Call(e)),
+            Err(Failed::TooLong(n)) => Err(Fault::Call(too_long("work", n))),
+            Err(Failed::Broken(broken)) => Err(self.ended(broken)),
+        }
     }
 
     /// Runs the node `descriptor` with `parameters` on `inputs`, whose outputs are of the
@@ -388,14 +428,33 @@ struct Told {
     timeout_s: Option<f64>,
 }
 
-/// The nodes a worker describes, in its answer `told` to `describe`, each one checked as
-/// the host takes a node from an extension: or what is wrong, in words.
-pub(crate) fn described(told: Json) -> std::result::Result<Vec<Described>, String> {
-    let nodes = match told {
-        Json::Object(mut told) => told.remove("nodes"),
-        _ => None,
+/// What a worker says of a workflow when asked to describe them.
+#[derive(Debug, Deserialize)]
+struct ToldWorkflow {
+    /// Its descriptor.
+    descriptor: WorkflowDescriptor,
+}
+
+/// What a worker describes, in its answer `told` to `describe`, each node, workflow, panel
+/// and card type checked as the host takes one from an extension: or what is wrong, in words.
+pub(crate) fn described(told: Json) -> std::result::Result<Description, String> {
+    // What isn't an object names no nodes, which is refused.
+    let mut told = match told {
+        Json::Object(told) => told,
+        _ => Map::new(),
     };
-    let nodes: Vec<Told> = serde_json::from_value(nodes.unwrap_or_default())
+    Ok(Description {
+        nodes: nodes(told.remove("nodes"))?,
+        workflows: workflows(told.remove("workflows"))?,
+        panels: panels(told.remove("panels"))?,
+        card_types: card_types(told.remove("card_types"))?,
+    })
+}
+
+/// The nodes a worker describes, `told`, each checked as the host takes a node from an
+/// extension.
+fn nodes(told: Option<Json>) -> std::result::Result<Vec<Described>, String> {
+    let nodes: Vec<Told> = serde_json::from_value(told.unwrap_or_default())
         .map_err(|e| format!("its nodes in a way the host can't read: {e}"))?;
     let mut described = Vec::with_capacity(nodes.len());
     for Told {
@@ -437,4 +496,70 @@ pub(crate) fn described(told: Json) -> std::result::Result<Vec<Described>, Strin
         });
     }
     Ok(described)
+}
+
+/// What a worker describes beside its nodes, `told`: none, if it names none, as these came to
+/// the protocol after the nodes, at the same version (ADR-0030, rule 16).
+fn listed(told: Option<Json>) -> Json {
+    told.unwrap_or_else(|| Json::Array(Vec::new()))
+}
+
+/// The workflows a worker describes, `told`, each checked as the host's registry checks a
+/// workflow (`tetera_workflow_api::workflow::check`): its descriptor, and its settings' schema
+/// and their migrations, of which a Python workflow has none.
+fn workflows(told: Option<Json>) -> std::result::Result<Vec<WorkflowDescriptor>, String> {
+    let told: Vec<ToldWorkflow> = serde_json::from_value(listed(told))
+        .map_err(|e| format!("its workflows in a way the host can't read: {e}"))?;
+    let mut described: Vec<WorkflowDescriptor> = Vec::with_capacity(told.len());
+    for ToldWorkflow { descriptor } in told {
+        let id = descriptor.id.clone();
+        if described.iter().any(|d| d.id == id) {
+            return Err(format!("workflow `{id}` twice"));
+        }
+        taken(&descriptor).map_err(|e| format!("a workflow the host won't take: {e}"))?;
+        described.push(descriptor);
+    }
+    Ok(described)
+}
+
+/// Whether the host takes the workflow `descriptor` describes: its descriptor; its settings,
+/// as their constructor takes them, since a worker's come as data; and their migrations and
+/// schema, as the registry checks them.
+fn taken(descriptor: &WorkflowDescriptor) -> Result<()> {
+    descriptor.check()?;
+    let own = &descriptor.settings;
+    let schema = SettingsSchema::new(
+        own.version,
+        own.schema.clone(),
+        Json::Object(own.defaults.clone()),
+    );
+    let settings = schema.map(Settings::new);
+    (settings.and_then(|s| s.check_migrations().and_then(|()| s.check_schema())))
+        .map_err(|e| e.context(format!("workflow `{}`", descriptor.id)))
+}
+
+/// The panels a worker describes, `told`, each checked as the host's registry checks one.
+fn panels(told: Option<Json>) -> std::result::Result<Vec<PanelEntry>, String> {
+    let told: Vec<PanelEntry> = serde_json::from_value(listed(told))
+        .map_err(|e| format!("its panels in a way the host can't read: {e}"))?;
+    for (i, panel) in told.iter().enumerate() {
+        if told[..i].iter().any(|p| p.id == panel.id) {
+            return Err(format!("panel `{}` twice", panel.id));
+        }
+        (panel.check()).map_err(|e| format!("a panel the host won't take: {}", e.message()))?;
+    }
+    Ok(told)
+}
+
+/// The card types a worker describes, `told`, each checked as the host's registry checks one.
+fn card_types(told: Option<Json>) -> std::result::Result<Vec<CardType>, String> {
+    let told: Vec<CardType> = serde_json::from_value(listed(told))
+        .map_err(|e| format!("its card types in a way the host can't read: {e}"))?;
+    for (i, card) in told.iter().enumerate() {
+        if told[..i].iter().any(|c| c.name == card.name) {
+            return Err(format!("card type `{}` twice", card.name));
+        }
+        (card.check()).map_err(|e| format!("a card type the host won't take: {}", e.message()))?;
+    }
+    Ok(told)
 }

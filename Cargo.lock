@@ -2479,12 +2479,18 @@ version = "0.1.0"
 dependencies = [
  "serde",
  "serde_json",
+ "tetera-client",
  "tetera-compute",
  "tetera-core",
  "tetera-ext-api",
+ "tetera-ext-host",
  "tetera-node-api",
  "tetera-pipeline",
  "tetera-shm",
+ "tetera-sim-camera",
+ "tetera-sim-stage",
+ "tetera-testkit",
+ "tokio",
  "toml",
  "tracing",
 ]

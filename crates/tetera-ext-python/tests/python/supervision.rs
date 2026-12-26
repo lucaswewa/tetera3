@@ -17,7 +17,7 @@ use tetera_node_api::{Context, Node, Value};
 
 /// A port for a node that tells the test it runs: the listener, and its port, which the system
 /// picks.
-fn listener() -> (TcpListener, u16) {
+pub fn listener() -> (TcpListener, u16) {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let port = listener.local_addr().unwrap().port();
     (listener, port)
@@ -39,7 +39,7 @@ pub fn told(listener: TcpListener) -> (TcpStream, u32) {
 }
 
 /// Ends process `pid` from outside, as the task manager would.
-fn kill(pid: u32) {
+pub fn kill(pid: u32) {
     let status = Command::new("taskkill")
         .args(["/F", "/PID", &pid.to_string()])
         .stdout(Stdio::null())

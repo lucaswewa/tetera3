@@ -1,7 +1,7 @@
 # ADR-0030: Python extensions: uv, the worker and its protocol
 
 - **Status:** Accepted
-- **Date:** 2026-12-24; P2.11b's half, rules 26 to 35, 2026-12-25
+- **Date:** 2026-12-24; P2.11b's half, rules 26 to 35, 2026-12-25; P2.12b's workflows, panels and card types, rules 36 to 46, 2026-12-25
 - **Phase:** P2.11, the Python package: the worker's half and the authors' API. P2.11b adds the host's half, and P2.12b workflows and panels.
 
 ## Context
@@ -85,10 +85,11 @@
 
     | Type | Fields | The worker answers `done` with |
     |---|---|---|
-    | `describe` | none | `{"nodes": [{"descriptor": …, "timeout_s": …}]}`: each node's `Descriptor`, and its own time limit, if it has one |
+    | `describe` | none | `{"nodes": [{"descriptor": …, "timeout_s": …}], "workflows": …, "panels": …, "card_types": …}`: each node's `Descriptor`, and its own time limit, if it has one; and its workflows, panels and card types (rule 36) |
     | `check` | `node`, its id; `parameters`, an object | `{"parameters": …}`: the parameters checked, with the defaults of those left out |
     | `run` | `node`; `parameters`; `inputs`, a value for each input, in order | `{"outputs": […], "work_ms": …}`: a value for each output, in order, and the milliseconds the node took, by the worker's clock |
     | `unmap` | `mappings`, a list of names | `null`, once it has let them go |
+    | `work` | `workflow`, its id; `settings`, an object | `{"summary": …, "output": …}`: what the run did, in a sentence, and what it gives back (rule 38) |
 
 14. **A question that won't do is answered with an error, under its id,** and the next is served. The node isn't there: `not_found`. Its parameters or inputs won't do: `invalid_argument`. A type the worker doesn't answer: `invalid_argument`, "it answers no `dance`". A node that fails: its error's kind.
 15. **A message that isn't one breaks the channel.** The worker sends `{"id": 0, "type": "error", "kind": "invalid_argument", "message": …}`, logs it, and ends with 2. These break it:
@@ -181,17 +182,68 @@
 34. **A module is refused** (`invalid_argument`) if it doesn't import, in its `hello`'s words, or if it describes a node the host won't take: one that `Descriptor::check` refuses, one that runs other than on the CPU alone, one that is stateful, one named twice, or one with a limit that isn't above 0. One whose worker ends or breaks as it starts fails (`internal`), and one that takes longer than its limit, `timeout`.
 35. **The host checks a step's parameters as it is prepared,** against the node's schema, at the parameter that won't do, and the worker checks them again at each run. The host sends no `check`. **`Module::check(&provides)`** compares the nodes its worker described with its manifest's `provides`, as `Library::check` does (ADR-0029, rule 9), and P2.09's host calls it before the registrar installs the module.
 
+### Workflows, panels and card types (P2.12b)
+
+`tetera-ext-python` keeps these too, in [P2.12b's notes](../notes/P2.12b.md)' words where they say more. They add messages and fields to version 1 of the protocol (rule 16).
+
+36. **`describe` names a module's workflows, panels and card types,** beside its nodes, as serde writes `tetera-workflow-api`'s `WorkflowDescriptor`, `tetera-ext-api`'s `PanelEntry` and `tetera-data-api`'s `CardType`: `"workflows": [{"descriptor": …}]`, `"panels": […]`, `"card_types": […]`. A list left out is none.
+    - **The host checks each as its registries check their own,** and refuses the module (`invalid_argument`) for one it won't take, in their words: a workflow as `workflow::check` does, its descriptor and its settings, their schema made again with `SettingsSchema::new`, as serde doesn't check it; a panel with `PanelEntry::check`; a card type with `CardType::check`. One named twice is refused.
+    - **A Python workflow's settings are at version 1,** with no migrations, until the SDK can write them.
+    - **`Module::check(&provides)` compares them with the manifest's `provides`,** as it compares the nodes (rule 35).
+37. **In Python, a workflow is a function,** declared with `@workflow(id, name, blurb, *, category, lock="exclusive", panel=None)`:
+    - **its id** is a lower-case letter, then lower-case letters, digits and `_`, at most 48. It names the workflow's Thing, its jobs and its settings;
+    - **its first parameter is the instrument,** an `Instrument`;
+    - **its settings are its keyword-only parameters,** each with a default, as a node's parameters are (rule 21). The app shows them in its panel, and the host keeps those set last;
+    - **it returns what its caller gets back,** anything JSON holds, or an `Outcome(summary, output)`, which says what it did too. A run that returns another value says "`<name>` finished";
+    - **its panel** is a list of `tetera-ui-api`'s panel elements; without one, it is an element for each setting, then a button that runs it.
+
+    `panel(id, title, *, place, thing, elements)` declares a panel, and `card_type(name, title, *, icon, kinds, workflow=None, fields=(), actions=(), downloads=(), viewer="frames")` a card type. What the host's checks refuse, the SDK refuses as they are declared, in the same words, so the module doesn't import.
+38. **Each run has a worker of its own,** started for it as the module's is (rules 27 to 30), and ended with it, with whatever it started. It must describe the workflow as the module's worker did as the module was loaded, or the run fails (`internal`). The module's own worker stays free for the nodes, so that a run's frame can go through a recipe of the same extension's nodes. The host asks it `work`, with the run's settings, which the host has checked against the workflow's schema, with the defaults of those left out; the worker checks them again.
+    - **It answers `done`** with `{"summary", "output"}`, or `error`: the exception's kind, as a node's is (rule 24). The traceback of one that fails goes to the worker's log, and so to the server's.
+    - **`Cancelled`, raised and not caught, answers `cancelled`.** Raised when the run wasn't cancelled, the job fails: "`<id>` says it was cancelled, and it wasn't".
+39. **While it works, the worker asks `instrument`,** with a `call`, and the call's own fields; it waits for each answer, and rule 15 holds:
+
+    | `call` | Fields | The host answers `done` with |
+    |---|---|---|
+    | `state` | none | `{"position", "travel", "camera", "lights", "objective"}`: where the stage is, `{x, y, z}` in µm; how far it goes, `{x: [least, most], y, z}`, `null` for an axis it hasn't; the camera, `{exposure_ms, gain, streaming}`; each light, `{channel, on, level}`; the objective, `{name, magnification}`. `null` for what the instrument hasn't |
+    | `move` | `to`, `{x?, y?, z?}`, µm, an axis left out staying where it is; or `by`, `{x, y, z}` | where the stage is, once it is still |
+    | `light` | `channel`; `on?`; `level?`, 0 to 1 | the light, as it is then |
+    | `camera` | `exposure_ms?`; `gain?` | the camera, as it is then |
+    | `snap` | none | `{"frame", "value", "exposure_ms", "gain", "position"}`: the frame's number, and its samples, a raster's value (rule 17) |
+    | `release` | `frame` | `null` |
+    | `dataset` | `name`; `kind`, a `DatasetKind`, such as `stack`; `planned?`; `metadata?`, an object | `null` |
+    | `add` | `frame`; `name?`; `place?`, `{burst?, plane?: {index, offset_um}, site?: {index, column?, row?}, point?: {index, elapsed_ms}}` | the frame's number in the dataset, from 0 |
+    | `finish` | none | `{"id", "frames"}` |
+    | `progress` | `message`; `fraction?`; `items?`, `{done, of?}` | `null` |
+    | `log` | `message`; `level`, `info` or `warn` | `null` |
+    | `sleep` | `seconds` | `null`, once they have passed on the job's clock |
+    | `check` | none | `null`, or `cancelled` |
+
+    A call that won't do answers `invalid_argument` saying why; a device the instrument hasn't, `not_found`; a move beyond the stage's travel, `invalid_argument`; a device that fails, `hardware`. The SDK raises an `InstrumentError` with the kind and the words.
+40. **The devices are lent only to an extension whose manifest names the `instrument` permission:** without it, `state`, `move`, `light`, `camera` and `snap` answer `invalid_argument`, "the instrument isn't lent: the manifest doesn't name the `instrument` permission". The rest are the run's own. The host gives a module its manifest's permissions as it loads it, beside its check: `Loader::module` is given them, as `Loader::library` is, and calls `Module::permit`. A module not given a permission doesn't have it, and a run reads them as it starts.
+41. **Once the job is cancelled, every call but `release` answers `cancelled`,** with the job's reason, and the run is told. The SDK raises `Cancelled`, a `BaseException`, so that an `except Exception` doesn't catch it. A move under way when the cancel comes is halted, and waited for. A run told of its cancel that then ends well counts as cancelled.
+    - **A run still going `[python] grace_s` after the cancel,** 10 s on the clock by default, is stopped, its worker ended: "`<id>` was cancelled, and was stopped: it still ran 10 s later".
+    - **A run cancelled while its worker starts** is stopped at once, as none of the workflow's own code has run.
+42. **A frame is lent in a mapping of its own,** made for it and never used again, so that what a workflow keeps of its samples stays as it was after it is released. The host keeps a copy of the frame, out of the camera's pool, and what the instrument was as it was taken, until it is released or the run ends. At most 8 frames are lent at once: a 9th `snap` answers `busy`. The SDK releases a frame as it goes, as `release()` is called or its `with` ends, telling the host at the next call.
+    - **A camera that streams, for the preview,** gives its stream's next frame; one that doesn't exposes one.
+43. **A dataset is said by `dataset`, begun by its first `add`,** with that frame's shape, and its pixel size from the objective, and ended by `finish`. One the run leaves open is finished if the run succeeds, and abandoned, kept incomplete with the run's error as its reason, if it fails. Each is the job's, as a Rust workflow's are.
+44. **A call that works the instrument takes the instrument lock first:** a move, a light, the camera's settings, or a snap that exposes. A workflow whose run holds it, `lock="exclusive"`, has it at once; one that opts out waits for it, up to 60 s. Reading a streaming camera's next frame takes none.
+45. **A run has no time limit,** as a time-lapse may take hours, **and its worker isn't pinged as it runs:** a run that hangs is stopped by cancelling it.
+46. **A worker that dies in the middle of a run fails its job** (`internal`): "extension `<ext>`'s worker failed during `<id>`", saying how it ended, and the last lines of its log. The frames it was lent go, its dataset is abandoned, the server goes on, and the next run has a worker of its own.
+
 ## Consequences
 
 - **Gains:**
   - a frame reaches Python without a copy, and goes back in one, into the host's memory;
   - a `print`, an `input()` or a program a node starts can't break a message;
   - the host's words for a node that won't do, or an input or output of another type, are the SDK's too, so an author sees them before the host does;
-  - P2.11b, P2.12b and P2.13 have the whole protocol here.
+  - P2.11b, P2.12b and P2.13 have the whole protocol here;
+  - a workflow that hangs, crashes or is killed fails or is stopped alone: its worker is its run's, and the module's own worker and the server go on.
 - **Costs:**
   - one copy of each output, as a node makes its own array;
   - the parameters are checked at each run, as well as by the host;
   - a worker keeps up to 8 mappings' memory between runs;
+  - each frame lent to a workflow is two copies: out of the camera's pool, and into its mapping. Each run starts a worker, which takes a second or two;
   - the gate needs uv and Python 3.13, and the network the first time.
 - **To watch:**
   - **a node in native code holding Python's lock** answers no ping meanwhile;
