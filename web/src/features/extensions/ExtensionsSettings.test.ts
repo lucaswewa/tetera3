@@ -475,6 +475,7 @@ describe('what waits for the next start', () => {
       'The service can’t be restarted from here: the server runs in a console, not as the service `Tetera`, which isn’t installed: restart it where it runs.',
     )
     expect(restart(m).querySelector('button')).toBeNull()
+    expect(restart(m).querySelector('a')).toBeNull()
   })
 
   it('is nothing when nothing waits', async () => {
@@ -526,6 +527,18 @@ describe('what waits for the next start', () => {
     expect(ran.querySelector('pre')?.textContent).toBe(
       'restart, confirmed with a1b2c3d4e5f60718293a4b5c6d7e8f90',
     )
+  })
+
+  it('links to the Power tab, which can force the restart, where the restart is offered', async () => {
+    const service = waiting()
+    service.values.power!.actions = powerActions('available')
+    const m = await open(service)
+    await until(() => button('Restart the service…', restart(m)))
+    expect(words(restart(m).querySelector('.elsewhere'))).toBe(
+      'Or restart it from the Power tab, which can force it past a hardware job.',
+    )
+    restart(m).querySelector<HTMLAnchorElement>('.elsewhere a')!.click()
+    await until(() => expect(m.router.currentRoute.value.name).toBe('power'))
   })
 
   it('says a refusal in the dialog, in power’s words', async () => {
