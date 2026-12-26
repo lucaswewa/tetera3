@@ -1,6 +1,6 @@
 [package]
 name = "tetera-api-media"
-description = "The media Things: the preview's MJPEG streams, its WebSocket, its frames as JPEG, and the capture buffer (P1.23)."
+description = "The media Things: the preview's MJPEG streams, its WebSocket, its frames as JPEG, the capture buffer (P1.23), and the node in the live view (P2.24)."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -21,13 +21,16 @@ tetera-acquire.workspace = true
 tetera-api-core.workspace = true
 tetera-core.workspace = true
 tetera-ext-api.workspace = true
+# The preview's recipe, which the node in the live view goes into (P2.24).
+tetera-nodes-stock.workspace = true
 tokio.workspace = true
 tracing.workspace = true
 
 [dev-dependencies]
 tetera-client.workspace = true
 tetera-compute.workspace = true
-tetera-nodes-stock.workspace = true
+# The previews decoded, to see what the node in the live view made of them.
+tetera-jpeg.workspace = true
 tetera-pipeline.workspace = true
 tetera-testkit.workspace = true
 # Keeps invocations' logs in the tests, as the server's logging does.

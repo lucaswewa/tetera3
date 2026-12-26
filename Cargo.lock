@@ -2346,6 +2346,7 @@ dependencies = [
  "tetera-compute",
  "tetera-core",
  "tetera-ext-api",
+ "tetera-jpeg",
  "tetera-nodes-stock",
  "tetera-pipeline",
  "tetera-testkit",

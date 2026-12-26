@@ -1,4 +1,6 @@
-//! What the media tests share.
+//! What the media tests share: each test file uses some of it.
+
+#![allow(dead_code)]
 
 /// A JPEG's width and height, as its frame header (SOF0 to SOF2) gives them. Ported from
 /// `tetera-server`'s preview test.
@@ -20,4 +22,14 @@ pub fn jpeg_size(jpeg: &[u8]) -> (u32, u32) {
         at += 2 + usize::from(length);
     }
     panic!("the JPEG has no frame header");
+}
+
+/// The least and the greatest sample of `jpeg`, decoded: far apart for a camera's pattern,
+/// together for an image of one value.
+pub fn range(jpeg: &[u8]) -> (u8, u8) {
+    let decoded = tetera_jpeg::decode(jpeg, 64 << 20).expect("a JPEG libjpeg-turbo reads");
+    let samples = decoded.samples();
+    let low = samples.iter().copied().min().expect("a sample");
+    let high = samples.iter().copied().max().expect("a sample");
+    (low, high)
 }

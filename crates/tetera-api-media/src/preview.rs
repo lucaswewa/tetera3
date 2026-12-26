@@ -13,8 +13,12 @@
 //! - **The capture buffer:** `capture_to_memory` takes a frame into memory, taking the
 //!   instrument lock; `clear_buffers` empties it; `captures` lists it; and `captured` tells
 //!   each capture taken into it, whoever asked for it.
+//! - **The node in the live view** ([`live`](crate::live), ADR-0034): `live_node`, kept,
+//!   run on every preview; `live_nodes`, those it may be; and `live_node_error`, observed,
+//!   why the last was taken out.
 
 use crate::feed::{self, Feed, Part, StreamName};
+use crate::live::{Live, LiveNode};
 use crate::socket::{self, Sockets};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -123,6 +127,8 @@ pub(crate) struct PreviewThing {
     captured: Event<Capture>,
     captures_told: Forwarder,
     camera_told: Forwarder,
+    /// The node in the live view, which makes the preview's recipe.
+    live: Arc<Live>,
 }
 
 impl PreviewThing {
@@ -131,6 +137,7 @@ impl PreviewThing {
         let (on, watching) = watch::channel(true);
         let feeds = StreamName::ALL.map(|n| Feed::new(n, acquisition.clone(), watching.clone()));
         Self {
+            live: Live::new(host, acquisition.clone()),
             clock: acquisition.clock().clone(),
             lock: host.jobs().lock(),
             stream_active: Prop::new(acquisition.is_streaming()),
@@ -414,6 +421,35 @@ impl Thing for PreviewThing {
         let captures = read_only(|t| t.acquisition.captures().ids()).doc(
             "The captures held in memory.\n\nTheir ids, oldest first, as `captured` told them.",
         );
+        let live_node =
+            FunctionalProperty::<PreviewThing, Option<LiveNode>>::blocking_getter(|t| {
+                Ok(t.live.get())
+            })
+            .blocking_setter(|t, node: Option<LiveNode>| {
+                let value = serde_json::to_value(&node).ok();
+                (t.live.set(node)).map_err(|e| error::property(e, value.as_ref()))
+            })
+            .default_value(None)
+            .doc(
+                "The node in the live view.\n\nA registered node's id and its parameters, or none, \
+                 as a reset gives: one of `live_nodes`, run on every preview after it is resized \
+                 and before the display transform, so on the small image, live. Kept, for the \
+                 next start. A node that fails is taken out, as `live_node_error` says, and the \
+                 live view goes on without it; a slow one lowers the streams' rates.",
+            );
+        let live_nodes = read_only(|t| t.live.nodes()).doc(
+            "The nodes the live view can run.\n\nOf each node registered, its latest version, if \
+             it may run live, takes one input, an image, and gives one image: its id, version, \
+             summary, parameters' schema, and the extension that registered it.",
+        );
+        let live_node_error = DataProperty::new(|t: &PreviewThing| &t.live.error)
+            .read_only()
+            .doc(
+                "Why the node in the live view was last taken out.\n\nThe node, and what failed: \
+                 the node itself, as a preview planned or ran with it, or, at a start, its being \
+                 no longer registered or one the live view can run. None until one is, and \
+                 again once a node is chosen. Observed.",
+            );
         let start_streaming =
             Action::new(|t: Arc<PreviewThing>, ctx, _: NoInput| t.start_streaming(ctx))
                 .global_lock(false)
@@ -482,12 +518,15 @@ impl Thing for PreviewThing {
         ThingDefinition::new("Preview")
             .description(
                 "The live image: its MJPEG streams, its WebSocket, its frames as JPEG, the capture \
-                 buffer, and the stream turned off and on.",
+                 buffer, the stream turned off and on, and the node in the live view.",
             )
             .property("stream_active", stream_active)
             .property("stream_error", stream_error)
             .property("streams", streams)
             .property("captures", captures)
+            .property("live_node", live_node)
+            .property("live_nodes", live_nodes)
+            .property("live_node_error", live_node_error)
             .action("start_streaming", start_streaming)
             .action("stop_streaming", stop_streaming)
             .action("grab_jpeg", grab_jpeg)
