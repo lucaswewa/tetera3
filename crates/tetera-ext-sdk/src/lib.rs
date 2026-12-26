@@ -1,8 +1,9 @@
-//! What a Rust extension built as a library uses, L3 (P2.10, ADR-0029): [`export!`], which
-//! makes the library's one symbol from the extension's `register`, so that the same code
-//! runs built into the server or loaded from a DLL, and an extension's crate has no unsafe
-//! code of its own; and [`log`], the library's log, into the server's (P2.12). The unsafe
-//! code on both sides of the C boundary is `tetera-ext-abi`'s, whose macro this is.
+//! What a Rust extension built as a library uses, L3 (P2.10, ADR-0029, ADR-0037):
+//! [`export!`], which makes the library's one symbol from the extension's `register`, so that
+//! the same code runs built into the server or loaded from a DLL, and an extension's crate
+//! has no unsafe code of its own; and [`log`], the library's log, into the server's (P2.12).
+//! The unsafe code on both sides of the C boundary is `tetera-ext-abi`'s, whose macro this
+//! is.
 //!
 //! **An extension's library** is a crate under `extensions/<group>/ext-<name>`, built as a
 //! `cdylib`, that depends on `tetera-ext-api` and on this crate alone, and takes the
@@ -56,12 +57,14 @@
 //!   Its job's cancel reaches it at once, and every wait it asks the server for ends with it.
 //!   It writes its datasets through the server's store, as its job's. It can't stream the
 //!   camera, as the server's preview does: it takes the preview's latest frame, or snaps;
-//! - **panels and card types** (P2.12), as data, checked as the server checks its own.
+//! - **panels and card types** (P2.12), as data, checked as the server checks its own;
+//! - **devices** (P2.25): a camera, a stage or a light, each made by the server for its role
+//!   as a device built into it is, and called through the HAL's trait, as [below](#devices).
 //!
-//! A library that registers anything else, a device among them, is refused, naming it, as
-//! is one built for another ABI, or built to abort on a panic, and one whose workflow, panel
-//! or card type the server's own checks refuse, saying which and why. The server loads the
-//! library once, and never unloads it.
+//! A library that registers anything else, an objective turret among them, is refused,
+//! naming it, as is one built for another ABI, or built to abort on a panic, and one whose
+//! workflow, panel, card type or device the server's own checks refuse, saying which and
+//! why. The server loads the library once, and never unloads it.
 //!
 //! **A step's values** (P2.10b): its inputs are the host's, lent for its call alone, and it
 //! is given a copy of each; its outputs are buffers the host makes, at the sizes of what it
@@ -72,6 +75,115 @@
 //! **Building it:** `cargo build -p ext-<name>` puts `ext_<name>.dll` in `target\debug`. The
 //! gates build every member that is a `cdylib` before the tests, which load the fixtures'
 //! libraries (`extensions/fixtures/`).
+//!
+//! # Devices
+//!
+//! A third party's camera, stage or light (P2.25, ADR-0037) is written against
+//! `tetera-ext-api` as a provider built into the server is: a `DeviceProvider`, registered
+//! with `Registrar::device`, whose device is the HAL's `Camera`, `Stage` or `Illumination`.
+//! Its package's manifest names its kind in what the extension provides, and the server's
+//! configuration names the kind for its role, as it names a built-in's. The fixture
+//! `extensions/fixtures/ext-fixture-devices` is the worked example, its devices the HAL's
+//! fakes: a camera, a stage, a light, and a camera whose calls panic.
+//!
+//! ```ignore
+//! use std::sync::Arc;
+//! use tetera_ext_api::hal::fake::FakeCamera;
+//! use tetera_ext_api::prelude::*;
+//!
+//! pub fn register(r: &mut Registrar) -> Result<()> {
+//!     r.device(Arc::new(ExampleCamera::new()?))
+//! }
+//!
+//! tetera_ext_sdk::export!(
+//!     About::new("org.example.devices", "Devices", Version::new(0, 1, 0)),
+//!     register
+//! );
+//!
+//! struct ExampleCamera {
+//!     descriptor: DeviceDescriptor,
+//!     settings: Settings,
+//! }
+//!
+//! impl ExampleCamera {
+//!     fn new() -> Result<Self> {
+//!         // Its settings, a type of its own read from the configuration's values.
+//!         let settings = Settings::typed::<Rate>(1)?;
+//!         let descriptor = DeviceDescriptor::new(
+//!             "example-camera",
+//!             Role::Camera,
+//!             "Example camera",
+//!             settings.schema().clone(),
+//!         )
+//!         .blurb("The HAL's fake camera, from a third party's library.");
+//!         Ok(Self { descriptor, settings })
+//!     }
+//! }
+//!
+//! impl DeviceProvider for ExampleCamera {
+//!     fn descriptor(&self) -> &DeviceDescriptor {
+//!         &self.descriptor
+//!     }
+//!
+//!     fn settings(&self) -> &Settings {
+//!         &self.settings
+//!     }
+//!
+//!     fn create(&self, setup: &Setup) -> Result<Device> {
+//!         let rate: Rate = parse(setup.settings.clone())?;
+//!         // On the server's clock, lent across.
+//!         let camera = FakeCamera::new(setup.clock.clone(), rate.max_fps);
+//!         Ok(Device::Camera(Arc::new(camera)))
+//!     }
+//! }
+//! ```
+//!
+//! ```toml
+//! # Its package's manifest.toml
+//! [extension.provides]
+//! devices = ["example-camera"]
+//!
+//! [rust]
+//! library = "lib/ext_example_devices.dll"
+//!
+//! # The server's configuration
+//! [devices]
+//! camera = "example-camera"
+//! ```
+//!
+//! What crosses the boundary, and what the server makes of it:
+//!
+//! - **Its descriptor and its settings' schema** cross as data as the library registers,
+//!   and are checked as the server checks its own. Its settings are checked by their schema,
+//!   then by its own check, and migrated by its own migrations, each a call across. An
+//!   objective turret isn't taken from a library: its kind is refused, saying so.
+//! - **`create`** is given its settings, as data, and the server's clock, lent across: the
+//!   device's time and its waits are the server's, so its frames are stamped on the server's
+//!   time, and a test's `ManualClock` drives it as it drives a device built in. The devices
+//!   the server made before it aren't lent to it: its `setup.devices` is empty.
+//! - **Its calls** come from any of the server's threads, at once, each one call across, so
+//!   the device is `Send` and `Sync`, as the HAL's traits ask. A snap's or a wait's timeout
+//!   and its cancel cross with it: its `Cancel` is cancelled as the server's caller's is. It
+//!   keeps its timeout: the server waits for the call for its timeout and a grace of
+//!   [`GRACE`](tetera_ext_abi::GRACE) more, then gives up on it, cancels it and fails the
+//!   device, saying that it didn't keep its timeout.
+//! - **Its frames** are the server's. The device makes them as a device built in does, a
+//!   snap's or a stream's; the glue copies each into a buffer the server lends for it, from
+//!   a pool of [`POOL`](tetera_ext_abi::POOL) at the frame's layout, and gives it back at
+//!   once, so the device keeps none of the server's. When the server has none free, the
+//!   frame is dropped, and the device's events say so, as `Dropped`. A buffer kept past its
+//!   delivery, as only a library built without this crate could keep one, fails the device.
+//! - **Its events** are pushed across into the server's channel for them, as it gives them.
+//! - **A panic** in any of its calls is caught at the boundary, and is that call's error.
+//!   The device is failed from then on: each of its calls is refused, saying why; what can't
+//!   fail answers as it did last; and its status says why, as its `Error` event, which each
+//!   subscriber who comes after is told first. The server goes on, and the library's other
+//!   devices with it.
+//! - **Dropped,** as the server drops it, the device is closed: its stream is stopped, the
+//!   server's sink and buffers let go of, and the device dropped in the library. A call
+//!   still running keeps it until it returns.
+//! - **Its log,** through [`log`], is taken in its calls, on the thread the server calls on,
+//!   as a node's is: not from the device's own threads, as a stream's.
 
 pub use tetera_ext_abi::export;
 

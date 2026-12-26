@@ -181,6 +181,14 @@ static HOST: HostTable = HostTable {
     release: told_release,
     answer: told_answer,
     call: told_call,
+    stamp: crate::side::stamp,
+    begin: crate::side::begin,
+    wait: crate::side::wait,
+    wake: crate::side::wake,
+    event: crate::side::event,
+    frame: crate::side::frame,
+    deliver: crate::side::deliver,
+    ended: crate::side::ended,
 };
 
 /// A host of ABI 2, and one too short: the glue must call nothing of either.

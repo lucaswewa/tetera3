@@ -1,9 +1,11 @@
 //! The unit tests: ABI 1 pinned, and both sides of it in the process, the library's glue and
-//! the host's table and nodes, with an extension of the tests' own and tables made by hand.
+//! the host's table, nodes and devices, with extensions of the tests' own and tables made by
+//! hand.
 //! The fixtures' libraries are loaded in `tests/libraries.rs`.
 
 mod abi;
 mod crafted;
+mod devices;
 mod glue;
 mod host;
 mod json;

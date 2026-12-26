@@ -77,11 +77,18 @@ impl ProxyWorkflow {
     }
 }
 
-/// The host's step of the workflow `id`'s settings from version `from`, of `to`: the first
-/// asks the library to migrate them all the way, and marks them so, unless it is the last
-/// too; each after passes them on, and the last takes the mark away.
+/// The host's step of the settings of `id`, a workflow or a device's owner, `device.<kind>`
+/// (P2.25), from version `from`, of `to`: the first asks the library to migrate them all the
+/// way, and marks them so, unless it is the last too; each after passes them on, and the
+/// last takes the mark away.
 #[allow(unsafe_code)]
-fn step(shared: &Shared, id: &str, from: u32, to: u32, mut values: Values) -> Result<Values> {
+pub(crate) fn step(
+    shared: &Shared,
+    id: &str,
+    from: u32,
+    to: u32,
+    mut values: Values,
+) -> Result<Values> {
     let last = from + 1 == to;
     let mark = |mut values: Values| {
         if !last {
@@ -110,9 +117,10 @@ fn step(shared: &Shared, id: &str, from: u32, to: u32, mut values: Values) -> Re
     Ok(mark(values))
 }
 
-/// What came of the call to the library's `function`, for the workflow `id`, that ended in
-/// `status`: an error, unless it answered OK and the host refused nothing of it.
-fn ended(id: &str, function: &str, status: Status, call: &Call) -> Result<()> {
+/// What came of the call to the library's `function`, for `id`, a workflow or a device's
+/// owner, that ended in `status`: an error, unless it answered OK and the host refused
+/// nothing of it.
+pub(crate) fn ended(id: &str, function: &str, status: Status, call: &Call) -> Result<()> {
     match status {
         Status::OK if call.failures.is_empty() => Ok(()),
         Status::OK | Status::FAILED | Status::PANICKED => Err(call.why().into_error()),

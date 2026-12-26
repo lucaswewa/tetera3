@@ -17,6 +17,18 @@ fn abi_1s_functions_are_pinned() {
         let _: unsafe extern "C" fn(Ctx, Str) = t.fail;
         let _: unsafe extern "C" fn(Ctx, u32, Str) = t.log;
         let _: unsafe extern "C" fn(Ctx, *const Value) -> Status = t.release;
+        let _: unsafe extern "C" fn(Ctx, Str) -> Status = t.answer;
+        let _: unsafe extern "C" fn(Ctx, Str, *const Value, *mut Str, *mut Value) -> Status =
+            t.call;
+        // A device's, from P2.25: each takes the device's context.
+        let _: unsafe extern "C" fn(Ctx, *mut u64, *mut i64) -> Status = t.stamp;
+        let _: unsafe extern "C" fn(Ctx) -> u64 = t.begin;
+        let _: unsafe extern "C" fn(Ctx, u64, u64, *mut u64) -> Status = t.wait;
+        let _: unsafe extern "C" fn(Ctx, u64) = t.wake;
+        let _: unsafe extern "C" fn(Ctx, Str) -> Status = t.event;
+        let _: unsafe extern "C" fn(Ctx, u64, Str, *mut Value) -> Status = t.frame;
+        let _: unsafe extern "C" fn(Ctx, u64, *const Value, Str) -> Status = t.deliver;
+        let _: unsafe extern "C" fn(Ctx, u64) = t.ended;
         t.header
     };
     let extension = |t: &ExtensionTable| {
@@ -25,6 +37,16 @@ fn abi_1s_functions_are_pinned() {
             t.prepare;
         let _: unsafe extern "C" fn(Host, Ctx, *mut c_void, *const Value, usize) -> Status = t.run;
         let _: unsafe extern "C" fn(Host, Ctx, *mut c_void) = t.release;
+        let _: unsafe extern "C" fn(Host, Ctx, Str, Str) -> Status = t.check;
+        let _: unsafe extern "C" fn(Host, Ctx, Str, Str) -> Status = t.migrate;
+        let _: unsafe extern "C" fn(Host, Ctx, *mut u64) -> Status = t.start;
+        let _: unsafe extern "C" fn(Host, Ctx, u64, Str) -> Status = t.work;
+        let _: unsafe extern "C" fn(u64) -> Status = t.cancel;
+        // A device's, from P2.25.
+        let _: unsafe extern "C" fn(Host, Ctx, Str, Str, Ctx, *mut u64) -> Status = t.create;
+        let _: unsafe extern "C" fn(Host, Ctx, u64, u64, Str) -> Status = t.call;
+        let _: unsafe extern "C" fn(u64, u64) -> Status = t.abort;
+        let _: unsafe extern "C" fn(Host, Ctx, u64) = t.close;
         t.header
     };
     let _: fn(&HostTable) -> Header = host;
@@ -60,8 +82,9 @@ fn abi_1s_layouts_and_numbers_are_pinned() {
         ],
         [0, 4, 8, 12, 16, 24, 28, 32, 40, 48, 56]
     );
-    // `release` at its end from P2.10b; `answer` and `call` after it from P2.12.
-    assert_eq!((size_of::<HostTable>(), align_of::<HostTable>()), (64, 8));
+    // `release` at its end from P2.10b; `answer` and `call` after it from P2.12; a device's
+    // functions after them from P2.25.
+    assert_eq!((size_of::<HostTable>(), align_of::<HostTable>()), (128, 8));
     assert_eq!(
         [
             offset_of!(HostTable, header),
@@ -72,13 +95,23 @@ fn abi_1s_layouts_and_numbers_are_pinned() {
             offset_of!(HostTable, release),
             offset_of!(HostTable, answer),
             offset_of!(HostTable, call),
+            offset_of!(HostTable, stamp),
+            offset_of!(HostTable, begin),
+            offset_of!(HostTable, wait),
+            offset_of!(HostTable, wake),
+            offset_of!(HostTable, event),
+            offset_of!(HostTable, frame),
+            offset_of!(HostTable, deliver),
+            offset_of!(HostTable, ended),
         ],
-        [0, 8, 16, 24, 32, 40, 48, 56]
+        [
+            0, 8, 16, 24, 32, 40, 48, 56, 64, 72, 80, 88, 96, 104, 112, 120
+        ]
     );
-    // A workflow's functions after `release`, from P2.12.
+    // A workflow's functions after `release`, from P2.12; a device's after them, from P2.25.
     assert_eq!(
         (size_of::<ExtensionTable>(), align_of::<ExtensionTable>()),
-        (80, 8)
+        (112, 8)
     );
     assert_eq!(
         [
@@ -92,10 +125,15 @@ fn abi_1s_layouts_and_numbers_are_pinned() {
             offset_of!(ExtensionTable, start),
             offset_of!(ExtensionTable, work),
             offset_of!(ExtensionTable, cancel),
+            offset_of!(ExtensionTable, create),
+            offset_of!(ExtensionTable, call),
+            offset_of!(ExtensionTable, abort),
+            offset_of!(ExtensionTable, close),
         ],
-        [0, 8, 16, 24, 32, 40, 48, 56, 64, 72]
+        [0, 8, 16, 24, 32, 40, 48, 56, 64, 72, 80, 88, 96, 104]
     );
-    assert_eq!((HostTable::SIZE, ExtensionTable::SIZE), (64, 80));
+    assert_eq!((HostTable::SIZE, ExtensionTable::SIZE), (128, 112));
+    assert_eq!((crate::POOL, crate::GRACE.as_secs()), (4, 10));
     // The numbers each side agrees on.
     assert_eq!(
         [

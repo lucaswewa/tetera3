@@ -134,6 +134,7 @@ mod tests {
         for fixture in [
             "ext-fixture-abi2",
             "ext-fixture-bare",
+            "ext-fixture-devices",
             "ext-fixture-echo",
             "ext-fixture-leak",
             "ext-fixture-numbers",
