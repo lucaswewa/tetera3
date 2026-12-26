@@ -4,10 +4,12 @@
 //!   long as the library.
 //! - **The extension's table,** [`ExtensionTable`]: its header first, then `describe`,
 //!   `prepare`, `run` and `release`, for its nodes; then `check`, `migrate`, `start`, `work`
-//!   and `cancel`, for its workflows (P2.12).
+//!   and `cancel`, for its workflows (P2.12); then `create`, `call`, `abort` and `close`, for
+//!   its devices (P2.25).
 //! - **The host's table,** [`HostTable`], lent to every call with the call's context: its
 //!   header first, then `describe`, `output`, `fail`, `log` and `release`; then `answer` and
-//!   `call`, for a workflow's run (P2.12).
+//!   `call`, for a workflow's run (P2.12); then `stamp`, `begin`, `wait`, `wake`, `event`,
+//!   `frame`, `deliver` and `ended`, which take a device's context (P2.25).
 //! - **Values,** [`Value`]: a node's inputs and outputs, each in one layout, its [`Kind`]
 //!   saying which fields it uses. ABI 1 carries every value the pipeline has on the host:
 //!   raw mosaics, images, masks, scalars, tables and JPEG images (P2.10b); and bytes, for a
@@ -21,6 +23,14 @@
 //! at a time: a device's call, a frame, a dataset written or read, the lock, the clock, the
 //! settings kept, its progress and its log. The host may cancel it through `cancel`, from any
 //! thread, as `start` gives it a handle before `work` runs it.
+//!
+//! **A device** (P2.25, ADR-0037) is made by `create`, and kept by the library behind a handle
+//! the host holds. Each of its calls is one `call` of JSON, from any of the host's threads at
+//! once, numbered by the host so that `abort` can end it from any thread. With `create` the
+//! host lends a second context, the device's own, which the library gives to the host's
+//! device functions from any of its threads at once until `close` returns: the host's clock,
+//! its waits, the device's events, and buffers for its camera's frames, which the host lends
+//! and the library delivers.
 //!
 //! **Ownership:** the host owns every buffer. Inputs are lent for a call, read only, by their
 //! address and layout. Outputs are made by the host through `output`, at the sizes the
@@ -50,8 +60,9 @@ pub const SYMBOL: &[u8] = b"tetera_extension\0";
 /// What [`SYMBOL`] is: it gives the extension's table, or null if it can't.
 pub type Entry = unsafe extern "C" fn() -> *const ExtensionTable;
 
-/// The host's context for one call, opaque to the extension, given back to each of the
-/// host's functions.
+/// The host's context, opaque to the extension, given back to each of the host's functions:
+/// one call's, or, for the functions that take a device's, the device's own, which lives from
+/// the device's `create` until its `close` returns (P2.25).
 pub type Ctx = *mut c_void;
 
 /// What every table starts with, in every ABI: its version, then, in ABI 1, its size.
@@ -282,6 +293,42 @@ pub struct HostTable {
         reply: *mut Str,
         lent: *mut Value,
     ) -> Status,
+    /// Gives the time on the clock of the device whose context is `dev`, from one reading:
+    /// `mono` is set to its monotonic time, and `utc` to UTC, each in nanoseconds. This and
+    /// the functions after it take a device's context, from any of the library's threads at
+    /// once, until the device's `close` returns (P2.25).
+    pub stamp: unsafe extern "C" fn(dev: Ctx, mono: *mut u64, utc: *mut i64) -> Status,
+    /// Begins a wait on `dev`'s clock: its number, which `wait` and `wake` take; or 0, once
+    /// the device is closing (P2.25).
+    pub begin: unsafe extern "C" fn(dev: Ctx) -> u64,
+    /// Waits on `dev`'s clock until `deadline`, in nanoseconds of its monotonic time, unless
+    /// `wait`, a number `begin` gave, is woken: OK at the deadline, `woke` set to the time it
+    /// woke at; CANCELLED if it is woken, before or as it waits, or the device is closing.
+    /// Each number is waited on once (P2.25).
+    pub wait: unsafe extern "C" fn(dev: Ctx, wait: u64, deadline: u64, woke: *mut u64) -> Status,
+    /// Wakes `wait`, a number `begin` gave, from any thread: before it waits, as it does, or
+    /// after, when it does nothing (P2.25).
+    pub wake: unsafe extern "C" fn(dev: Ctx, wait: u64),
+    /// Takes one of `dev`'s device's events, `json`, into its proxy's channel, in the order
+    /// they come. CANCELLED once the device has failed: its proxy says why from then on, and
+    /// takes no more of its events (P2.25).
+    pub event: unsafe extern "C" fn(dev: Ctx, json: Str) -> Status,
+    /// Lends a buffer for one frame for `call`, a snap's call or the `start` call that began
+    /// a stream, laid out as `layout`, a frame's layout as JSON, says: `out` is set to its
+    /// bytes, of kind [`Kind::BYTES`], for the library to fill and give to `deliver`. FAILED
+    /// if no buffer is free: the frame is dropped, as a camera's is when it has none;
+    /// CANCELLED if the call or the stream has ended, or the device has failed or is closing
+    /// (P2.25).
+    pub frame: unsafe extern "C" fn(dev: Ctx, call: u64, layout: Str, out: *mut Value) -> Status,
+    /// Gives back the buffer at `value`'s `data`, which `frame` lent for `call`, once: as its
+    /// frame, `meta` its metadata as JSON, delivered to the stream's sink on the calling
+    /// thread, or kept for the snap's call to answer with; or unused, if `meta` is empty.
+    /// CANCELLED if the call or the stream has ended: the frame is dropped (P2.25).
+    pub deliver:
+        unsafe extern "C" fn(dev: Ctx, call: u64, value: *const Value, meta: Str) -> Status,
+    /// Says that the stream `call` began has ended, as the library has let go of its sink
+    /// (P2.25).
+    pub ended: unsafe extern "C" fn(dev: Ctx, call: u64),
 }
 
 /// The extension's functions. Each catches its own panics: none unwinds into the host.
@@ -341,6 +388,38 @@ pub struct ExtensionTable {
     /// it does, or after, when it does nothing. Its waits on the host end, and its checks say
     /// it is cancelled. It takes no host, and answers OK (P2.12).
     pub cancel: unsafe extern "C" fn(run: u64) -> Status,
+    /// Makes a device of the provider of `kind`, with its settings, `settings` as JSON,
+    /// checked: `device` is set to its handle, which the host gives to `call`, `abort` and
+    /// `close`. `dev` is the device's own context, which the library gives to the host's
+    /// device functions, from any of its threads, until `close` returns: the host's table,
+    /// `host`, is lent as long, for them; `ctx` is the call's alone (P2.25).
+    pub create: unsafe extern "C" fn(
+        host: *const HostTable,
+        ctx: Ctx,
+        kind: Str,
+        settings: Str,
+        dev: Ctx,
+        device: *mut u64,
+    ) -> Status,
+    /// Makes call `number` of device `device`, `request` as JSON, on the calling thread: OK,
+    /// its answer given through the host's `answer`; or FAILED or PANICKED, and why. Calls
+    /// come from any of the host's threads at once. `number` is the host's, never 0: `abort`
+    /// takes it, and the frames given for the call, as a snap's or a stream's (P2.25).
+    pub call: unsafe extern "C" fn(
+        host: *const HostTable,
+        ctx: Ctx,
+        device: u64,
+        number: u64,
+        request: Str,
+    ) -> Status,
+    /// Ends call `number` of device `device`, from any thread, at any time, as the host's call
+    /// is cancelled or abandoned: its waits end, and it ends as cancelled. Before the call
+    /// begins, while it runs, or after it has ended, when it does nothing. It takes no host,
+    /// and answers OK (P2.25).
+    pub abort: unsafe extern "C" fn(device: u64, number: u64) -> Status,
+    /// Drops device `device`, once, as the host drops it: its context isn't used once this
+    /// returns (P2.25).
+    pub close: unsafe extern "C" fn(host: *const HostTable, ctx: Ctx, device: u64),
 }
 
 /// A table's size, as its header says it.

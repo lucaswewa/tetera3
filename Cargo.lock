@@ -616,6 +616,14 @@ name = "ext-fixture-bare"
 version = "0.1.0"
 
 [[package]]
+name = "ext-fixture-devices"
+version = "0.1.0"
+dependencies = [
+ "tetera-ext-api",
+ "tetera-ext-sdk",
+]
+
+[[package]]
 name = "ext-fixture-echo"
 version = "0.1.0"
 dependencies = [
@@ -2535,8 +2543,13 @@ dependencies = [
 name = "tetera-ext-sdk"
 version = "0.1.0"
 dependencies = [
+ "serde_json",
+ "tetera-client",
  "tetera-ext-abi",
  "tetera-ext-api",
+ "tetera-ext-host",
+ "tetera-testkit",
+ "tokio",
 ]
 
 [[package]]

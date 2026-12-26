@@ -1,0 +1,16 @@
+# The fixture's package manifest (P2.25), as P2.13's kit packs it beside its library: a third
+# party's devices, by kind. The tests pack it so too, with the library the gates build.
+[extension]
+id = "org.example.devices"
+name = "Devices"
+publisher = "Example"
+version = "0.1.0"
+license = "MIT"
+description = "A camera, a stage and a light from a library, over the HAL's fakes, and a camera whose calls panic."
+extension_api = "^1.0.0-alpha.2"
+
+[extension.provides]
+devices = ["example-camera", "example-light", "example-panics", "example-stage"]
+
+[rust]
+library = "lib/ext_fixture_devices.dll"

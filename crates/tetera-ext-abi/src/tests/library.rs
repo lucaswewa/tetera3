@@ -8,7 +8,10 @@ use super::{CALC, Calc, about};
 use crate::abi::{ExtensionTable, Header, Status};
 use serde_json::json;
 use tetera_core::{Error, ErrorKind};
+use tetera_ext_api::devices::DeviceDescriptor;
 use tetera_ext_api::semver::Version;
+use tetera_ext_api::ui::SettingsSchema;
+use tetera_ext_api::workflow::Role;
 use tetera_ext_api::{About, Extension, Provides, Registrar};
 use tetera_node_api::{Backends, PortType};
 
@@ -139,7 +142,7 @@ fn a_table_that_isnt_abi_1s_is_refused_before_anything_else_of_it_is_read() {
     let short = crafted::from(crafted(), &raw const SHORT).unwrap_err();
     assert_eq!(
         refused(short),
-        "has a table of 32 bytes, and ABI 1's has 80: it is built against an older ABI 1, and \
+        "has a table of 32 bytes, and ABI 1's has 112: it is built against an older ABI 1, and \
          must be built again"
     );
     // One built before P2.12, whose table ends at `release`, is built again too.
@@ -148,10 +151,17 @@ fn a_table_that_isnt_abi_1s_is_refused_before_anything_else_of_it_is_read() {
         ..crafted::TABLE
     };
     let older = crafted::from(crafted(), &raw const P2_10B).unwrap_err();
-    assert!(refused(older).starts_with("has a table of 40 bytes, and ABI 1's has 80"));
+    assert!(refused(older).starts_with("has a table of 40 bytes, and ABI 1's has 112"));
+    // And one built before P2.25, whose table ends at `cancel`.
+    static P2_12: ExtensionTable = ExtensionTable {
+        header: Header { abi: 1, size: 80 },
+        ..crafted::TABLE
+    };
+    let older = crafted::from(crafted(), &raw const P2_12).unwrap_err();
+    assert!(refused(older).starts_with("has a table of 80 bytes, and ABI 1's has 112"));
     // A longer one is a later ABI 1's, whose functions this Tetera doesn't call.
     static LONGER: ExtensionTable = ExtensionTable {
-        header: Header { abi: 1, size: 88 },
+        header: Header { abi: 1, size: 120 },
         ..crafted::TABLE
     };
     describing(Describe::Gives(
@@ -237,18 +247,78 @@ fn a_library_that_says_it_is_another_extension_or_needs_another_api_is_refused()
     );
 }
 
+/// A device provider's descriptor of `kind`, for `role`, as ABI 1 has it: its settings a
+/// rate, by a schema the host checks.
+pub(super) fn device(kind: &str, role: Role) -> serde_json::Value {
+    let schema = json!({ "type": "object", "properties": { "rate": { "type": "number" } } });
+    let settings = SettingsSchema::new(1, schema, json!({ "rate": 1.0 })).unwrap();
+    let descriptor = DeviceDescriptor::new(kind, role, "A crafted device", settings);
+    serde_json::to_value(descriptor.blurb("A device made by hand.")).unwrap()
+}
+
+#[test]
+fn a_librarys_device_providers_are_checked_as_the_hosts_own_and_registered_as_proxies() {
+    let crafted = about("org.example.crafted");
+    let with = |devices: serde_json::Value| {
+        let mut json = description(&crafted, json!([]));
+        json["devices"] = devices;
+        described(json)
+    };
+    let kinds = ["crafted-camera", "crafted-stage", "crafted-light"];
+    let roles = [Role::Camera, Role::Stage, Role::Illumination];
+    let devices = (kinds.iter().zip(roles)).map(|(kind, role)| device(kind, role));
+    let library = with(json!(devices.collect::<Vec<_>>())).unwrap();
+    let described: Vec<&str> = library.devices().iter().map(|d| d.kind.as_str()).collect();
+    assert_eq!(described, kinds);
+    // Checked against the manifest's `provides` by kind, and registered as the host's own.
+    let mut provides = Provides::default();
+    assert!(
+        refused(library.check(&provides).unwrap_err())
+            .contains(r#"it registers devices ["crafted-camera", "crafted-light", "crafted-stage"], and its manifest provides []"#)
+    );
+    provides.devices = kinds.map(str::to_owned).to_vec();
+    library.check(&provides).unwrap();
+    let mut registrar = Registrar::new();
+    registrar.install(&library).unwrap();
+    let stage = registrar.devices().get("crafted-stage").unwrap();
+    assert_eq!(
+        (stage.item.descriptor().role, stage.by.as_str()),
+        (Role::Stage, "org.example.crafted")
+    );
+    assert_eq!(stage.item.settings().schema().defaults["rate"], 1.0);
+
+    // An objective turret, refused by name: ABI 1 takes none (ADR-0037).
+    assert_eq!(
+        refused(with(json!([device("crafted-turret", Role::Objective)])).unwrap_err()),
+        "describes device `crafted-turret`, an objective turret, which this Tetera doesn't take \
+         from a library: it takes a camera, a stage or a light"
+    );
+    // One that isn't a descriptor, one the host refuses, and settings it can't check.
+    let said = refused(with(json!([{ "kind": "crafted-x" }])).unwrap_err());
+    assert!(
+        said.starts_with("describes device `crafted-x`, which isn't one as this Tetera reads it: "),
+        "{said}"
+    );
+    let mut blank = device("crafted-blank", Role::Camera);
+    blank["blurb"] = json!(" ");
+    assert_eq!(
+        refused(with(json!([blank])).unwrap_err()),
+        "describes device `crafted-blank`, which the host refuses: blurb: it is empty: say what \
+         the device is"
+    );
+    let mut unchecked = device("crafted-unchecked", Role::Camera);
+    unchecked["settings"]["schema"] = json!({ "type": "object", "patternProperties": {} });
+    let said = refused(with(json!([unchecked])).unwrap_err());
+    assert!(
+        said.starts_with("describes device `crafted-unchecked`, which the host refuses: ")
+            && said.contains("the settings' schema can't be checked"),
+        "{said}"
+    );
+}
+
 #[test]
 fn a_library_that_registers_what_it_cant_carry_is_refused_naming_it_and_every_value_is_carried() {
     let crafted = about("org.example.crafted");
-    // A device, which a library registers from P2.25.
-    let mut more = description(&crafted, json!([]));
-    more["devices"] = json!([{ "id": "crafted-meter" }, { "id": "crafted-lamp", "channels": 2 }]);
-    assert_eq!(
-        refused(described(more).unwrap_err()),
-        "registers what this Tetera can't take from a library: the device `crafted-meter`, the \
-         device `crafted-lamp`"
-    );
-
     let refused_node = |node: serde_json::Value| {
         refused(described(description(&crafted, json!([node]))).unwrap_err())
     };

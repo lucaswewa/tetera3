@@ -20,6 +20,9 @@
 //! - **A workflow** (P2.12): `check` and `migrate` its settings, as its own `Settings` and
 //!   check do; `start` a run, for the handle `cancel` finds it by from any thread, and `work`
 //!   it, on what [`crate::remote`] lends it, each a proxy whose calls go to the host.
+//! - **A device** (P2.25, ADR-0037): `check` and `migrate` its provider's settings, as the
+//!   owner `device.<kind>`, which no workflow's ID is, as it has a dot; `create` it, `call`
+//!   it, `abort` a call of it from any thread, and `close` it, as the crate's `kept` keeps it.
 //! - **Logging** ([`log`]): the library's code logs through the host of the call its thread
 //!   is in, if any: a run's calls and its log records go through one lend of the host, one at
 //!   a time.
@@ -29,7 +32,7 @@
 
 use crate::abi::{self, Ctx, ExtensionTable, Header, HostTable, Status, Str, Value};
 use crate::json::{Description, Failure};
-use crate::{remote, values};
+use crate::{kept, remote, values};
 use std::any::Any;
 use std::cell::RefCell;
 use std::collections::BTreeMap;
@@ -45,11 +48,12 @@ use tetera_ext_api::{Extension, Registrar};
 use tetera_node_api::{Context, Step};
 
 /// What a library keeps: its extension, the registrar it was installed in, or why it
-/// wasn't, and its workflows' runs.
+/// wasn't, its workflows' runs, and its devices.
 pub struct State {
     extension: OnceLock<Box<dyn Extension>>,
     installed: OnceLock<Result<Registrar, Failure>>,
     runs: Mutex<Runs>,
+    devices: Mutex<kept::Table>,
 }
 
 /// A library's workflows' runs, from `start` to the end of `work`: each one's cancel, by its
@@ -69,12 +73,29 @@ impl State {
                 next: 1,
                 live: BTreeMap::new(),
             }),
+            devices: Mutex::new(kept::Table::new()),
         }
     }
 
     /// Its runs, whatever a panic left them as: each is a handle and a cancel.
     fn runs(&self) -> MutexGuard<'_, Runs> {
         self.runs.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Its devices, whatever a panic left them as: each kept by its handle.
+    pub(crate) fn devices(&self) -> MutexGuard<'_, kept::Table> {
+        self.devices.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// The registrar the extension was installed in, for `what`, a thing called on: refused
+    /// if the extension hasn't described itself yet, or its install failed.
+    pub(crate) fn registrar(&self, what: &str) -> Result<&Registrar, Failure> {
+        match self.installed.get() {
+            Some(Ok(registrar)) => Ok(registrar),
+            _ => Err(Failure::internal(format!(
+                "{what} was called on before the extension described itself"
+            ))),
+        }
     }
 }
 
@@ -107,6 +128,10 @@ pub const fn table_of<S: Slot>(abi: u32) -> ExtensionTable {
         start: start::<S>,
         work: work::<S>,
         cancel: cancel::<S>,
+        create: kept::create::<S>,
+        call: kept::call::<S>,
+        abort: kept::abort::<S>,
+        close: kept::close::<S>,
     }
 }
 
@@ -149,9 +174,14 @@ pub(crate) struct Host<'a> {
 }
 
 impl Host<'_> {
+    /// The host's table, lent for the call: for a device, until its `close` returns.
+    pub(crate) fn table(&self) -> *const HostTable {
+        std::ptr::from_ref(self.table)
+    }
+
     /// Gives the call's answer, as JSON.
     #[allow(unsafe_code)]
-    fn answer(&self, json: &str) -> Status {
+    pub(crate) fn answer(&self, json: &str) -> Status {
         // SAFETY: as for `describe`.
         unsafe { (self.table.answer)(self.ctx, Str::of(json)) }
     }
@@ -196,7 +226,7 @@ impl Host<'_> {
     }
 
     #[allow(unsafe_code)]
-    fn log(&self, level: u32, message: &str) {
+    pub(crate) fn log(&self, level: u32, message: &str) {
         // SAFETY: as for `describe`.
         unsafe { (self.table.log)(self.ctx, level, Str::of(message)) }
     }
@@ -210,7 +240,7 @@ impl Host<'_> {
 /// `table` must be null, or the host's table, which begins with its header, for the length
 /// of the call.
 #[allow(unsafe_code)]
-unsafe fn host<'a>(table: *const HostTable, ctx: Ctx) -> Option<Host<'a>> {
+pub(crate) unsafe fn host<'a>(table: *const HostTable, ctx: Ctx) -> Option<Host<'a>> {
     if table.is_null() {
         return None;
     }
@@ -318,7 +348,7 @@ pub fn log(level: u32, message: &str) -> bool {
 }
 
 /// Runs `call`, its panic caught and told to the host as the call's failure.
-fn guarded(host: &Host<'_>, call: impl FnOnce() -> Status) -> Status {
+pub(crate) fn guarded(host: &Host<'_>, call: impl FnOnce() -> Status) -> Status {
     match catch_unwind(AssertUnwindSafe(call)) {
         Ok(status) => status,
         Err(panic) => {
@@ -330,7 +360,7 @@ fn guarded(host: &Host<'_>, call: impl FnOnce() -> Status) -> Status {
 }
 
 /// Tells the host why the call failed.
-fn failed(host: &Host<'_>, failure: Failure) -> Status {
+pub(crate) fn failed(host: &Host<'_>, failure: Failure) -> Status {
     host.fail(&failure);
     Status::FAILED
 }
@@ -599,21 +629,30 @@ unsafe extern "C" fn check<S: Slot>(
 }
 
 /// Why a call to `function` isn't ABI 1's: a text that isn't UTF-8.
-fn not_abi_1(function: &str) -> String {
+pub(crate) fn not_abi_1(function: &str) -> String {
     format!("the call to `{function}` isn't ABI 1's: a text that isn't UTF-8")
 }
 
-/// Whether `values`, as JSON, pass the check of the workflow `id`'s settings, and its own.
+/// Whether `values`, as JSON, pass the check of the settings of `id`, a workflow, and its
+/// own; or of `device.<kind>`, the settings of the provider of `kind`.
 fn checked(state: &State, id: &str, values: &str) -> Result<(), Failure> {
-    let workflow = workflow(state, id)?;
     let values: Values = serde_json::from_str(values)
         .map_err(|e| Failure::invalid(format!("its settings aren't a JSON object: {e}")))?;
+    if let Some(kind) = id.strip_prefix(DEVICE) {
+        let provider = kept::provider(state, kind)?;
+        return (provider.settings().check(&values)).map_err(|e| Failure::of(&e));
+    }
+    let workflow = workflow(state, id)?;
     let settings = workflow.settings();
     let checked = settings
         .check(&values)
         .and_then(|()| workflow.check(&values));
     checked.map_err(|e| Failure::of(&e))
 }
+
+/// What begins the owner of a device provider's settings, `device.<kind>`: no workflow's ID
+/// has a dot.
+const DEVICE: &str = "device.";
 
 #[allow(unsafe_code)]
 unsafe extern "C" fn migrate<S: Slot>(
@@ -639,13 +678,16 @@ unsafe extern "C" fn migrate<S: Slot>(
     })
 }
 
-/// The values of `stored`, settings of the workflow `id` as a store keeps them, as JSON,
-/// migrated to its version by its own migrations.
+/// The values of `stored`, settings of `id`, a workflow or `device.<kind>`, as a store keeps
+/// them, as JSON, migrated to their version by their own migrations.
 fn migrated(state: &State, id: &str, stored: &str) -> Result<String, Failure> {
-    let workflow = workflow(state, id)?;
     let stored: Stored = serde_json::from_str(stored)
         .map_err(|e| Failure::internal(format!("the settings to migrate aren't ABI 1's: {e}")))?;
-    let upgraded = (workflow.settings().upgrade(stored)).map_err(|e| Failure::of(&e))?;
+    let upgraded = match id.strip_prefix(DEVICE) {
+        Some(kind) => kept::provider(state, kind)?.settings().upgrade(stored),
+        None => workflow(state, id)?.settings().upgrade(stored),
+    };
+    let upgraded = upgraded.map_err(|e| Failure::of(&e))?;
     serde_json::to_string(&upgraded.values)
         .map_err(|e| Failure::internal(format!("its settings migrated won't serialise: {e}")))
 }

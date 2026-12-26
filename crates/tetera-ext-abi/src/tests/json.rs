@@ -1,6 +1,7 @@
 //! What crosses as JSON: a failure keeps what a caller acts on, and a description says
 //! everything an extension registers.
 
+use super::devices::{DEVS, Devs};
 use super::{CALC, Calc, about};
 use crate::json::{Description, Failure};
 use serde_json::json;
@@ -71,7 +72,7 @@ fn failures_join_as_the_first_ones_kind_and_pointer_and_all_their_words() {
 }
 
 #[test]
-fn a_description_says_each_thing_whole_but_a_device_by_its_id() {
+fn a_description_says_each_thing_whole() {
     let mut registrar = Registrar::new();
     registrar.install(&Calc).unwrap();
     let described = Description::of(about(CALC), &registrar).unwrap();
@@ -96,22 +97,37 @@ fn a_description_says_each_thing_whole_but_a_device_by_its_id() {
     assert_eq!(add["version"], "1.0.0");
     assert_eq!(add["inputs"][1]["name"], "b");
     assert_eq!(add["backends"], "cpu");
-    assert!(described.others().is_empty());
+    assert!(described.devices.is_empty());
 
-    // A workflow, a panel and a card type whole, as the loader checks each; a device by its
-    // ID, and what more a later ABI says of it kept.
+    // Each device provider's descriptor whole, by its kind (P2.25).
+    let mut registrar = Registrar::new();
+    registrar.install(&Devs).unwrap();
+    let described = Description::of(about(DEVS), &registrar).unwrap();
+    let kinds: Vec<&str> = (described.devices.iter())
+        .map(|d| d["kind"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        kinds,
+        ["devs-camera", "devs-light", "devs-panics", "devs-stage"]
+    );
+    let camera = registrar.devices().get("devs-camera").unwrap();
+    assert_eq!(
+        described.devices[0],
+        serde_json::to_value(camera.item.descriptor()).unwrap()
+    );
+
+    // A workflow, a panel, a card type and a device whole, as the loader checks each.
     let read: Description = serde_json::from_value(json!({
         "about": about(CALC),
         "workflows": [{ "id": "calc.walk", "steps": 3 }],
         "card_types": [{ "name": "calc.card" }],
-        "devices": [{ "id": "calc-meter", "axes": 3 }],
+        "devices": [{ "kind": "calc-meter", "axes": 3 }],
     }))
     .unwrap();
     assert!(read.nodes.is_empty() && read.panels.is_empty());
     assert_eq!(read.workflows, [json!({ "id": "calc.walk", "steps": 3 })]);
     assert_eq!(read.card_types, [json!({ "name": "calc.card" })]);
-    assert_eq!(read.devices[0].more["axes"], 3);
-    assert_eq!(read.others(), ["the device `calc-meter`"]);
+    assert_eq!(read.devices, [json!({ "kind": "calc-meter", "axes": 3 })]);
     // A field it doesn't know refuses it: a later ABI's description isn't read in part.
     let later = json!({ "about": about(CALC), "frames": [] });
     let e = serde_json::from_value::<Description>(later).unwrap_err();

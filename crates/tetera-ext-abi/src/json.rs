@@ -2,8 +2,8 @@
 //!
 //! - **The description** says who the extension is and everything it registers: each node's
 //!   and each workflow's descriptor whole, each panel and each card type whole (P2.12), and
-//!   each device provider by its kind, so that the host can refuse what it can't take from a
-//!   library by name. A field it doesn't know refuses the description.
+//!   each device provider's descriptor whole (P2.25). A field it doesn't know refuses the
+//!   description.
 //! - **A failure** keeps what a caller acts on across the boundary: an error's kind, its
 //!   message, the context it passed through, and the pointer to the parameter it is about,
 //!   which a recipe's check places it by.
@@ -11,7 +11,7 @@
 use serde::{Deserialize, Serialize};
 use tetera_core::{Error, ErrorKind};
 use tetera_ext_api::About;
-use tetera_ext_api::registrar::{Registrar, What};
+use tetera_ext_api::registrar::Registrar;
 use tetera_node_api::node::{At, pointer_of};
 
 /// What an extension's library gives: who it is, and what it registered as it was installed
@@ -24,9 +24,9 @@ pub struct Description {
     /// Its nodes, each its descriptor as JSON.
     #[serde(default)]
     pub nodes: Vec<serde_json::Value>,
-    /// Its device providers, by kind.
+    /// Its device providers, each its descriptor as JSON (P2.25).
     #[serde(default)]
-    pub devices: Vec<Named>,
+    pub devices: Vec<serde_json::Value>,
     /// Its workflows, each its descriptor as JSON (P2.12).
     #[serde(default)]
     pub workflows: Vec<serde_json::Value>,
@@ -36,16 +36,6 @@ pub struct Description {
     /// Its card types, each as JSON (P2.12).
     #[serde(default)]
     pub card_types: Vec<serde_json::Value>,
-}
-
-/// A thing an extension registers, by its ID, and what more a later ABI says of it.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct Named {
-    /// Its ID.
-    pub id: String,
-    /// What more is said of it.
-    #[serde(flatten)]
-    pub more: serde_json::Map<String, serde_json::Value>,
 }
 
 impl Description {
@@ -75,23 +65,11 @@ impl Description {
                 .card_types
                 .push(serde_json::to_value(&card.item)?);
         }
-        for listed in registrar.list() {
-            if listed.what == What::Device {
-                description.devices.push(Named {
-                    id: listed.id,
-                    more: serde_json::Map::new(),
-                });
-            }
+        for (_, provider) in registrar.devices().iter() {
+            let descriptor = serde_json::to_value(provider.item.descriptor())?;
+            description.devices.push(descriptor);
         }
         Ok(description)
-    }
-
-    /// Everything it registers that this Tetera can't take from a library, each as an error
-    /// names it: each device provider, as `the device `sim-camera`` (P2.25 takes them).
-    pub fn others(&self) -> Vec<String> {
-        (self.devices.iter())
-            .map(|named| format!("the device `{}`", named.id))
-            .collect()
     }
 }
 

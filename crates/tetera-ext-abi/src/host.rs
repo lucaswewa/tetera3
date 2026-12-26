@@ -12,6 +12,9 @@
 //! - **`call`** answers a workflow's call during its run, through what answers them, a
 //!   [`Calls`]: the reply, and the bytes lent with it, are kept in the [`Call`] until the
 //!   library's next call (P2.12).
+//! - **A device's functions,** `stamp`, `begin`, `wait`, `wake`, `event`, `frame`, `deliver`
+//!   and `ended`, take the device's own context, not a call's: they are [`crate::side`]'s
+//!   (P2.25, ADR-0037).
 //!
 //! Each function catches its own panics, so that none unwinds into the library's code: a
 //! panic is the call's failure, and the server goes on.
@@ -20,6 +23,7 @@ use crate::abi::{self, Ctx, Header, HostTable, Kind, Status, Str, Value};
 use crate::calls::Reply;
 use crate::glue::message;
 use crate::json::Failure;
+use crate::side;
 use crate::values::{self, Output};
 use std::ffi::c_void;
 use std::fmt;
@@ -226,6 +230,14 @@ pub(crate) static HOST: HostTable = HostTable {
     release,
     answer,
     call,
+    stamp: side::stamp,
+    begin: side::begin,
+    wait: side::wait,
+    wake: side::wake,
+    event: side::event,
+    frame: side::frame,
+    deliver: side::deliver,
+    ended: side::ended,
 };
 
 /// Runs `body` on the call `ctx` is, as the host's function `function`, its panic caught and

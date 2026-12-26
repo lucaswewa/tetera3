@@ -1,18 +1,23 @@
 //! Tables made by hand, as no library made with `export!` would make them: a library that
-//! describes itself as this thread's test says, and whose steps, and workflow, break ABI 1's
-//! rules on purpose, for the host to catch.
+//! describes itself as this thread's test says, and whose steps, workflow and devices break
+//! ABI 1's rules on purpose, for the host to catch.
 //!
 //! Ported from Tetera's `tetera-ext/src/tests/raw.rs`, its tables of raw functions, and its
-//! workflows' (`tetera-ext/src/tests/workflows.rs`, P2.12).
+//! workflows' (`tetera-ext/src/tests/workflows.rs`, P2.12). Its devices are P2.25's own.
 
 use crate::abi::{self, Ctx, ExtensionTable, Header, HostTable, Kind, Status, Str, Value};
 use crate::json::Failure;
 use crate::library::{self, Library};
 use std::cell::{Cell, RefCell};
+use std::collections::{HashMap, HashSet};
 use std::ffi::c_void;
 use std::path::Path;
-use tetera_core::Result;
+use std::sync::{Condvar, Mutex, MutexGuard, OnceLock, PoisonError};
+use std::time::Duration;
+use tetera_core::{Error, FrameLayout, FrameMeta, PixelFormat, Result, SystemClock};
 use tetera_ext_api::About;
+use tetera_ext_api::hal::fake::FakeCamera;
+use tetera_ext_api::hal::{Camera, CameraEvent};
 
 /// How the crafted library answers `describe`, on this thread.
 #[derive(Clone)]
@@ -509,6 +514,324 @@ extern "C" fn cancel(run: u64) -> Status {
     Status::OK
 }
 
+/// What a crafted device does, by the kind it is made of: each a camera that breaks one of
+/// ABI 1's rules for devices, or keeps them in a way to test, its calls answered from any
+/// thread. Each answers its capabilities as the HAL's fake camera does.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Dev {
+    /// Its snap is lent a buffer, and keeps it: never gives it back.
+    KeepsBuffer,
+    /// Its snap delivers its buffer twice.
+    DeliversTwice,
+    /// Its snap delivers a buffer the host didn't lend it.
+    DeliversStranger,
+    /// Its snap asks for a frame laid out as no frame is.
+    BadLayout,
+    /// Its stream is lent a buffer, and lets go of its sink keeping it.
+    StreamKeeps,
+    /// Its snap waits for its abort, and ends cancelled, as ABI 1 has it.
+    WaitsForAbort,
+    /// Its snap ends only when the test lets it, whatever its timeout or its abort.
+    Hangs,
+    /// Its `config` answers a status ABI 1 hasn't.
+    Status,
+    /// Its `config` answers what isn't JSON.
+    NotJson,
+    /// Its `config` answers JSON that isn't a configuration.
+    NotConfig,
+    /// Its `configure` gives an event that isn't JSON, then `Started`, and answers.
+    Events,
+    /// Its `config` reads the host's clock, on the calling thread, and answers the fake's
+    /// default configuration.
+    Stamps,
+    /// Its stream runs until its `stop`, which lets go of its sink: not as it is closed, as
+    /// a device's own drop may not stop it.
+    Streams,
+}
+
+impl Dev {
+    /// Every one.
+    pub(super) const ALL: [Dev; 13] = [
+        Dev::KeepsBuffer,
+        Dev::DeliversTwice,
+        Dev::DeliversStranger,
+        Dev::BadLayout,
+        Dev::StreamKeeps,
+        Dev::WaitsForAbort,
+        Dev::Hangs,
+        Dev::Status,
+        Dev::NotJson,
+        Dev::NotConfig,
+        Dev::Events,
+        Dev::Stamps,
+        Dev::Streams,
+    ];
+
+    /// Its kind.
+    pub(super) fn kind(self) -> &'static str {
+        match self {
+            Dev::KeepsBuffer => "crafted-keeps",
+            Dev::DeliversTwice => "crafted-twice",
+            Dev::DeliversStranger => "crafted-stranger",
+            Dev::BadLayout => "crafted-layout",
+            Dev::StreamKeeps => "crafted-stream-keeps",
+            Dev::WaitsForAbort => "crafted-aborts",
+            Dev::Hangs => "crafted-hangs",
+            Dev::Status => "crafted-status",
+            Dev::NotJson => "crafted-not-json",
+            Dev::NotConfig => "crafted-not-config",
+            Dev::Events => "crafted-events",
+            Dev::Stamps => "crafted-stamps",
+            Dev::Streams => "crafted-streams",
+        }
+    }
+}
+
+/// What the crafted devices share across the host's threads: each one made, by its handle
+/// less one, with its context's address; the calls aborted, and those under way, each as
+/// its device's handle and its number; the streams running, by handle, each as the number
+/// of the call that started it; the handles closed, and those closed while they streamed;
+/// and whether a hung snap may end.
+#[derive(Default)]
+struct Devs {
+    made: Vec<(Dev, usize)>,
+    aborted: HashSet<(u64, u64)>,
+    under_way: HashSet<(u64, u64)>,
+    streams: HashMap<u64, u64>,
+    closed: Vec<u64>,
+    closed_streaming: Vec<u64>,
+    let_go: bool,
+}
+
+/// The crafted devices' state, and its changes.
+static DEVS: (Mutex<Option<Devs>>, Condvar) = (Mutex::new(None), Condvar::new());
+
+/// The crafted devices' state, whatever a panic left it as.
+fn devs() -> MutexGuard<'static, Option<Devs>> {
+    DEVS.0.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// What `f` gives of the crafted devices' state, changed and said so.
+fn changing<R>(f: impl FnOnce(&mut Devs) -> R) -> R {
+    let said = f(devs().get_or_insert_with(Devs::default));
+    DEVS.1.notify_all();
+    said
+}
+
+/// Waits, past `net` a failure, until `done` holds of the crafted devices' state.
+fn waiting_until(net: Duration, done: impl Fn(&Devs) -> bool) -> bool {
+    let devs = devs();
+    let (devs, _) = (DEVS.1)
+        .wait_timeout_while(devs, net, |d| !d.as_ref().is_some_and(&done))
+        .unwrap_or_else(PoisonError::into_inner);
+    devs.as_ref().is_some_and(done)
+}
+
+/// Whether call `number` of the crafted device `device` is under way, waited for past `net`.
+pub(super) fn under_way(device: u64, number: u64, net: Duration) -> bool {
+    waiting_until(net, |d| d.under_way.contains(&(device, number)))
+}
+
+/// Whether the crafted device `device` has been closed, waited for past `net`.
+pub(super) fn closed(device: u64, net: Duration) -> bool {
+    waiting_until(net, |d| d.closed.contains(&device))
+}
+
+/// Whether the crafted device `device` was closed while it streamed, its `stop` never called.
+pub(super) fn closed_streaming(device: u64) -> bool {
+    (devs().as_ref()).is_some_and(|d| d.closed_streaming.contains(&device))
+}
+
+/// Lets each hung snap end.
+pub(super) fn let_go() {
+    changing(|d| d.let_go = true);
+}
+
+/// The handle of the last crafted device made of `dev`, if one was.
+pub(super) fn handle_of(dev: Dev) -> Option<u64> {
+    let devs = devs();
+    let made = devs
+        .as_ref()?
+        .made
+        .iter()
+        .rposition(|(made, _)| *made == dev)?;
+    Some(made as u64 + 1)
+}
+
+/// The capabilities of the HAL's fake camera, and its default configuration, as JSON: each
+/// crafted device's.
+fn capabilities() -> &'static (String, String) {
+    static CAPABILITIES: OnceLock<(String, String)> = OnceLock::new();
+    CAPABILITIES.get_or_init(|| {
+        let caps = FakeCamera::new(std::sync::Arc::new(SystemClock::new()), 30.0).capabilities();
+        let config = serde_json::to_string(&caps.default_config()).unwrap();
+        (serde_json::to_string(&caps).unwrap(), config)
+    })
+}
+
+/// A buffer the host lends for call `number`'s frame, a 4 × 4 frame of bytes: what `frame`
+/// answered, and the buffer.
+///
+/// # Safety
+///
+/// `h` and `dev` must be the host's table and a crafted device's context, lent until its
+/// `close` returns.
+#[allow(unsafe_code)]
+unsafe fn lend(h: &HostTable, dev: Ctx, number: u64, layout: &str) -> (Status, Value) {
+    let mut out = Value::NONE;
+    // SAFETY: as the caller promises; the layout and the buffer's place outlive the call.
+    let status = unsafe { (h.frame)(dev, number, Str::of(layout), &raw mut out) };
+    (status, out)
+}
+
+/// A 4 × 4 frame of bytes' layout, as JSON.
+fn small_layout() -> String {
+    let layout = FrameLayout::new(PixelFormat::Mono8, 4, 4).unwrap();
+    serde_json::to_string(&layout).unwrap()
+}
+
+#[allow(unsafe_code)]
+unsafe extern "C" fn create(
+    h: *const HostTable,
+    ctx: Ctx,
+    kind: Str,
+    _: Str,
+    dev: Ctx,
+    device: *mut u64,
+) -> Status {
+    // SAFETY: the host lends the text for the call.
+    let kind = unsafe { kind.as_str() }.unwrap_or_default();
+    let Some(made) = Dev::ALL.into_iter().find(|d| d.kind() == kind) else {
+        let why = Failure::of(&Error::not_found(format!("no crafted device `{kind}`")));
+        // SAFETY: the host lends its table, its context and the text for the call.
+        unsafe { (host(h).fail)(ctx, Str::of(&why.to_json())) };
+        return Status::FAILED;
+    };
+    let handle = changing(|d| {
+        d.made.push((made, dev as usize));
+        d.made.len() as u64
+    });
+    // SAFETY: the host lends the handle's place for the call.
+    unsafe { device.write(handle) };
+    Status::OK
+}
+
+#[allow(unsafe_code)]
+unsafe extern "C" fn call_device(
+    h: *const HostTable,
+    ctx: Ctx,
+    device: u64,
+    number: u64,
+    request: Str,
+) -> Status {
+    let h = host(h);
+    let Some((made, dev)) = devs()
+        .as_ref()
+        .and_then(|d| d.made.get(device as usize - 1).copied())
+    else {
+        return Status::FAILED;
+    };
+    let dev = dev as Ctx;
+    // SAFETY: the host lends the text for the call.
+    let request = unsafe { request.as_str() }.unwrap_or_default();
+    let request: serde_json::Value = serde_json::from_str(request).unwrap();
+    let name = request["call"].as_str().unwrap_or_default().to_owned();
+    let meta = serde_json::to_string(&FrameMeta::default()).unwrap();
+    // SAFETY: the host lends its table and the call's context for the call, and the device's
+    // context until it is closed; each text and value outlives the call it is lent to.
+    unsafe {
+        let answer = |json: &str| (h.answer)(ctx, Str::of(json));
+        match (made, name.as_str()) {
+            (_, "camera.capabilities") => answer(&capabilities().0),
+            (Dev::KeepsBuffer, "camera.snap") => {
+                lend(h, dev, number, &small_layout());
+                answer("null")
+            }
+            (Dev::DeliversTwice, "camera.snap") => {
+                let (_, out) = lend(h, dev, number, &small_layout());
+                (h.deliver)(dev, number, &raw const out, Str::of(&meta));
+                (h.deliver)(dev, number, &raw const out, Str::of(&meta));
+                answer("null")
+            }
+            (Dev::DeliversStranger, "camera.snap") => {
+                let mut stranger = [0_u8; 16];
+                let not_lent = Value {
+                    kind: Kind::BYTES,
+                    data: stranger.as_mut_ptr(),
+                    len: stranger.len(),
+                    ..Value::NONE
+                };
+                (h.deliver)(dev, number, &raw const not_lent, Str::of(&meta));
+                answer("null")
+            }
+            (Dev::BadLayout, "camera.snap") => {
+                lend(h, dev, number, r#"{"format":"mono8","width":4}"#);
+                answer("null")
+            }
+            (Dev::StreamKeeps, "camera.start") => {
+                lend(h, dev, number, &small_layout());
+                (h.ended)(dev, number);
+                answer("null")
+            }
+            (Dev::WaitsForAbort | Dev::Hangs, "camera.snap") => {
+                let call = (device, number);
+                changing(|d| d.under_way.insert(call));
+                let aborts = made == Dev::WaitsForAbort;
+                let forever = Duration::from_secs(3600);
+                waiting_until(forever, |d| {
+                    (aborts && d.aborted.contains(&call)) || (!aborts && d.let_go)
+                });
+                if aborts {
+                    let why = Failure::of(&Error::cancelled("the crafted snap was aborted"));
+                    (h.fail)(ctx, Str::of(&why.to_json()));
+                    return Status::FAILED;
+                }
+                answer("null")
+            }
+            (Dev::Status, "camera.config") => Status(9),
+            (Dev::NotJson, "camera.config") => answer("not JSON"),
+            (Dev::NotConfig, "camera.config") => answer(r#""a configuration""#),
+            (Dev::Stamps, "camera.config") => {
+                let (mut mono, mut utc) = (0, 0);
+                (h.stamp)(dev, &raw mut mono, &raw mut utc);
+                answer(&capabilities().1)
+            }
+            (Dev::Streams, "camera.start") => {
+                changing(|d| d.streams.insert(device, number));
+                answer("null")
+            }
+            (Dev::Streams, "camera.stop") => {
+                if let Some(stream) = changing(|d| d.streams.remove(&device)) {
+                    (h.ended)(dev, stream);
+                }
+                answer("null")
+            }
+            (Dev::Events, "camera.configure") => {
+                (h.event)(dev, Str::of("not JSON"));
+                let started = serde_json::to_string(&CameraEvent::Started).unwrap();
+                (h.event)(dev, Str::of(&started));
+                answer("null")
+            }
+            _ => answer("null"),
+        }
+    }
+}
+
+extern "C" fn abort(device: u64, number: u64) -> Status {
+    changing(|d| d.aborted.insert((device, number)));
+    Status::OK
+}
+
+#[allow(unsafe_code)]
+unsafe extern "C" fn close(_: *const HostTable, _: Ctx, device: u64) {
+    changing(|d| {
+        if d.streams.remove(&device).is_some() {
+            d.closed_streaming.push(device);
+        }
+        d.closed.push(device);
+    });
+}
+
 /// The crafted library's table, ABI 1's.
 pub(super) static TABLE: ExtensionTable = ExtensionTable {
     header: Header {
@@ -524,6 +847,10 @@ pub(super) static TABLE: ExtensionTable = ExtensionTable {
     start,
     work,
     cancel,
+    create,
+    call: call_device,
+    abort,
+    close,
 };
 
 /// The crafted library, `about`, as loaded from a path it doesn't have, from `table`.

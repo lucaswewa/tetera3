@@ -12,10 +12,12 @@
 //!    table is read; then its size holds ABI 1's functions.
 //! 4. **Its description,** asked for through the host's table, is ABI 1's JSON: it says it is
 //!    its manifest's extension, at its manifest's version, built against an extension API
-//!    this Tetera offers; and it registers no device. Each node is a descriptor the pipeline
-//!    checks, its ports carrying values ABI 1 has, run on the CPU. Each workflow, each panel
-//!    and each card type passes the check the host's registrar gives its own, and a workflow's
-//!    settings have a schema the host can check (P2.12).
+//!    this Tetera offers. Each node is a descriptor the pipeline checks, its ports carrying
+//!    values ABI 1 has, run on the CPU. Each workflow, each panel and each card type passes
+//!    the check the host's registrar gives its own, and a workflow's settings have a schema
+//!    the host can check (P2.12). Each device provider passes the check the host gives its
+//!    own, [`devices::check`](tetera_ext_api::devices::check), for a camera, a stage or a
+//!    light: the objective turret waits for a phase that needs it (P2.25, ADR-0037).
 //!
 //! What it registers is checked against its manifest's `provides` by [`Library::check`],
 //! before the registrar installs it. What the manifest lends it, its `permissions`, is given
@@ -23,6 +25,7 @@
 //! the instrument (P2.12).
 
 use crate::abi::{self, ExtensionTable, Status};
+use crate::devices::ProxyProvider;
 use crate::host::{Call, HOST};
 use crate::json::Description;
 use crate::nodes::{ProxyNode, Shared};
@@ -34,14 +37,15 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use tetera_core::{Error, Result};
 use tetera_ext_api::data::CardType;
+use tetera_ext_api::devices::DeviceDescriptor;
 use tetera_ext_api::panels::PanelEntry;
-use tetera_ext_api::workflow::WorkflowDescriptor;
+use tetera_ext_api::workflow::{Role, WorkflowDescriptor};
 use tetera_ext_api::{About, Extension, Permission, Provides, Registrar, version};
 use tetera_node_api::{Backends, Descriptor, Encoding, PortType};
 
 /// An extension's library, loaded and checked: an extension the registrar installs, which
-/// registers the library's nodes and workflows, each a proxy that calls the library, and its
-/// panels and card types, which are data.
+/// registers the library's nodes, workflows and device providers, each a proxy that calls
+/// the library, and its panels and card types, which are data.
 #[derive(Debug)]
 pub struct Library {
     /// Who it is, as its package's manifest says.
@@ -58,6 +62,8 @@ pub struct Library {
     panels: Vec<PanelEntry>,
     /// Its card types, checked.
     card_types: Vec<CardType>,
+    /// Its device providers' descriptors, checked.
+    devices: Vec<DeviceDescriptor>,
     /// What its manifest lends it.
     permissions: Vec<Permission>,
 }
@@ -88,6 +94,11 @@ impl Library {
         &self.card_types
     }
 
+    /// The device providers it registers, by their descriptors.
+    pub fn devices(&self) -> &[DeviceDescriptor] {
+        &self.devices
+    }
+
     /// What its manifest lends it: none, until [`Library::permit`] gives it some.
     pub fn permissions(&self) -> &[Permission] {
         &self.permissions
@@ -103,17 +114,17 @@ impl Library {
     }
 
     /// Whether it registers what its manifest provides, `provides`: every node it names,
-    /// whatever the versions, every workflow and panel by its ID and every card type by its
-    /// name, and no other; and no device, as a library registers none yet.
+    /// whatever the versions, every workflow and panel by its ID, every card type by its
+    /// name and every device provider by its kind, and no other.
     /// [`ErrorKind::InvalidArgument`](tetera_core::ErrorKind) saying what differs.
     pub fn check(&self, provides: &Provides) -> Result<()> {
         let nodes: BTreeSet<&str> = self.nodes.iter().map(|d| d.id.as_ref()).collect();
         let workflows = self.workflows.iter().map(|w| w.id.as_str()).collect();
         let panels = self.panels.iter().map(|p| p.id.as_str()).collect();
         let card_types = self.card_types.iter().map(|c| c.name.as_str()).collect();
-        let none = BTreeSet::new();
+        let devices = self.devices.iter().map(|d| d.kind.as_str()).collect();
         let lists = [
-            ("devices", &none, &provides.devices),
+            ("devices", &devices, &provides.devices),
             ("nodes", &nodes, &provides.nodes),
             ("workflows", &workflows, &provides.workflows),
             ("panels", &panels, &provides.panels),
@@ -171,6 +182,10 @@ impl Extension for Library {
         for card in &self.card_types {
             r.card_type(card.clone())?;
         }
+        for descriptor in &self.devices {
+            let shared = self.shared.clone();
+            r.device(Arc::new(ProxyProvider::new(shared, descriptor.clone())))?;
+        }
         Ok(())
     }
 }
@@ -182,10 +197,11 @@ impl Extension for Library {
 /// Refused, as [`ErrorKind::InvalidArgument`](tetera_core::ErrorKind) naming the extension
 /// and the library, if it won't load, has no `tetera_extension`, is built for another ABI,
 /// or describes itself as something else, or as what this Tetera can't take from a library:
-/// a workflow, a panel or a card type the host's registrar would refuse among them, saying
-/// which, and why. A failure of its own as it describes itself, as its `register` failing or
-/// panicking, is of the kind it says, with its words. It is lent nothing, until
-/// [`Library::permit`] gives it what its manifest lends it.
+/// a workflow, a panel, a card type or a device provider the host's registrar would refuse
+/// among them, or an objective turret, saying which, and why. A failure of its own as it
+/// describes itself, as its `register` failing or panicking, is of the kind it says, with
+/// its words. It is lent nothing, until [`Library::permit`] gives it what its manifest lends
+/// it.
 #[allow(unsafe_code)]
 pub fn load(about: About, library: &Path) -> Result<Library> {
     let path = std::path::absolute(library)
@@ -286,13 +302,6 @@ pub(crate) unsafe fn from_table(
     }
     version::check(&said.extension_api)
         .map_err(|e| refuse(format!("is refused: {}", e.message())))?;
-    let others = description.others();
-    if !others.is_empty() {
-        return Err(refuse(format!(
-            "registers what this Tetera can't take from a library: {}",
-            others.join(", ")
-        )));
-    }
     let nodes = (description.nodes.into_iter())
         .map(|json| node(json).map_err(|why| refuse(format!("describes {why}"))))
         .collect::<Result<Vec<_>>>()?;
@@ -309,6 +318,9 @@ pub(crate) unsafe fn from_table(
     let card_types = (description.card_types.into_iter())
         .map(|json| card_type(json).map_err(|why| refuse(format!("describes {why}"))))
         .collect::<Result<Vec<_>>>()?;
+    let devices = (description.devices.into_iter())
+        .map(|json| device(&shared, json).map_err(|why| refuse(format!("describes {why}"))))
+        .collect::<Result<Vec<_>>>()?;
     Ok(Library {
         about,
         path: path.to_owned(),
@@ -317,6 +329,7 @@ pub(crate) unsafe fn from_table(
         workflows,
         panels,
         card_types,
+        devices,
         permissions: Vec::new(),
     })
 }
@@ -355,6 +368,25 @@ fn workflow(
     let (descriptor, named): (WorkflowDescriptor, _) = read(json, "workflow", "id")?;
     let proxy = ProxyWorkflow::new(shared.clone(), descriptor.clone(), false);
     tetera_ext_api::workflow::workflow::check(&proxy).map_err(|e| refusal_of(&named, &e))?;
+    Ok(descriptor)
+}
+
+/// The device provider `json` describes, of `shared`'s library, checked as the host checks
+/// its own, its settings by its schema: a camera, a stage or a light, as ABI 1 takes no other
+/// (ADR-0037). Or why not, to follow "describes".
+fn device(
+    shared: &Arc<Shared>,
+    json: serde_json::Value,
+) -> std::result::Result<DeviceDescriptor, String> {
+    let (descriptor, named): (DeviceDescriptor, _) = read(json, "device", "kind")?;
+    if descriptor.role == Role::Objective {
+        return Err(format!(
+            "{named}, an objective turret, which this Tetera doesn't take from a library: it \
+             takes a camera, a stage or a light"
+        ));
+    }
+    let proxy = ProxyProvider::new(shared.clone(), descriptor.clone());
+    tetera_ext_api::devices::check(&proxy).map_err(|e| refusal_of(&named, &e))?;
     Ok(descriptor)
 }
 
