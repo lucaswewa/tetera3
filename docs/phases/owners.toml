@@ -622,6 +622,9 @@ paths = [
     "web/e2e/features/sign-in/",
     "web/src/features/settings/upload.ts",
     "web/src/features/settings/upload.test.ts",
+    # P1.28's test service, which counted uploads through a stub of the global `fetch`: from
+    # the fake server's route now, as the upload goes through `call`.
+    "web/src/features/settings/testing.ts",
     # The sign-in, drawn in the rail's foot, in P1.11's shell.
     "web/src/app/AppRail.vue",
     # What the browser fetched itself, by a plain URL with no token: the Gallery's images and
