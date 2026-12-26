@@ -115,18 +115,19 @@ pub fn a_frame_there_already_comes_at_once(source: &Source, net: Duration) {
 /// not before its timeout has passed on the clock.
 pub fn a_wait_for_a_frame_that_never_comes_ends_at_its_timeout(source: &Source, net: Duration) {
     let (frames, clock) = (source.frames.clone(), source.clock.clone());
-    let started = clock.now();
+    // Timed in the thread that waits, from just before its wait: a thread that a busy machine
+    // is slow to start would otherwise lend its start to a wait that gave up at once.
     let rx = spawned(move || {
+        let started = clock.now();
         let ended = frames.latest(MonoTime::MAX, SHORT, &Cancel::new());
-        (ended.map(drop), clock.now())
+        (ended.map(drop), clock.now().saturating_since(started))
     });
     let what = "a wait for a frame that never comes ends at its timeout";
-    let (ended, at) = received(&rx, net, what);
+    let (ended, waited) = received(&rx, net, what);
     match ended {
         Err(e) if e.kind() == ErrorKind::Timeout => {}
         other => panic!("a wait for a frame that never comes ends in Timeout, not {other:?}"),
     }
-    let waited = at.saturating_since(started);
     assert!(
         waited >= SHORT,
         "a wait ends at its timeout on the clock, not before: {waited:?} of {SHORT:?}"
