@@ -8,10 +8,13 @@ repository.workspace = true
 license.workspace = true
 publish.workspace = true
 
-# `serial2`, the serial port, is P2.06's to add as it uses it, at the version the root names
-# (P2.00's notes).
+# `serial2` is pinned at 0.2.40 in the lock (P2.06's notes): 0.2.41 isn't two weeks old until
+# 08:10 UTC on 2026-12-30.
 [dependencies]
+serial2.workspace = true
+tetera-core.workspace = true
 tetera-ext-api.workspace = true
+tetera-hal.workspace = true
 
 [lints]
 workspace = true

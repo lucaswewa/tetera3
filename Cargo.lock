@@ -1989,6 +1989,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "serial2"
+version = "0.2.40"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "8e087a5520aa9f127dd61c694d679370e9eef3c3e44dd3888cff7bb5fd31f571"
+dependencies = [
+ "cfg-if",
+ "libc",
+ "windows-sys",
+]
+
+[[package]]
 name = "sha1"
 version = "0.10.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2538,7 +2549,10 @@ dependencies = [
 name = "tetera-grbl"
 version = "0.1.0"
 dependencies = [
+ "serial2",
+ "tetera-core",
  "tetera-ext-api",
+ "tetera-hal",
 ]
 
 [[package]]
