@@ -8,10 +8,12 @@
 //! time they are asked for: Windows says its version in `CurrentVersion`, and each display
 //! adapter its name, its driver and its memory in the display class. An adapter whose driver
 //! doesn't say its memory, such as a DisplayLink dock or the remote desktop's, is no GPU.
-//! The class is asked for its text by type and its memory by name, never for every value:
-//! some drivers keep large binary values there, which took `reg` half a minute to read on
-//! the laptop. And `reg` runs from the system folder: Windows leaves a killed server's
-//! children running, and one would keep the folder it ran in from being removed.
+//! Each value is asked for by its name, never a key's every value or its values of one type:
+//! some drivers keep large binary values there. Every value at once took half a minute on the
+//! laptop; and Windows' whole key, and the class's text values by their type, each took up to
+//! five seconds while its memory was short, where a value by its name took a fraction of one.
+//! And `reg` runs from the system folder: Windows leaves a killed server's children running,
+//! and one would keep the folder it ran in from being removed.
 
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -31,23 +33,24 @@ const CURRENT_VERSION: &str = r"HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersio
 const DISPLAY_ADAPTERS: &str =
     r"HKLM\SYSTEM\CurrentControlSet\Control\Class\{4d36e968-e325-11ce-bfc1-08002be10318}";
 
-/// What `reg query` is asked, to read the GPUs: the text values of the class and every key
-/// under it, by their type, then the two values that say an adapter's memory, by name. Each
-/// takes a fraction of a second, where every value at once took half a minute.
-const GPU_QUERIES: [&[&str]; 3] = [
-    &[DISPLAY_ADAPTERS, "/s", "/t", "REG_SZ"],
-    &[
-        DISPLAY_ADAPTERS,
-        "/s",
-        "/v",
-        "HardwareInformation.qwMemorySize",
-    ],
-    &[
-        DISPLAY_ADAPTERS,
-        "/s",
-        "/v",
-        "HardwareInformation.MemorySize",
-    ],
+/// The values of [`CURRENT_VERSION`] that say Windows' version, each asked for by its name.
+const WINDOWS_VALUES: [&str; 6] = [
+    "ProductName",
+    "CurrentBuildNumber",
+    "CurrentBuild",
+    "DisplayVersion",
+    "ReleaseId",
+    "UBR",
+];
+
+/// The values that say what a display adapter is, each asked for by its name in the class and
+/// every key under it: its name, its vendor and its driver, then the two that say its memory.
+const GPU_VALUES: [&str; 5] = [
+    "DriverDesc",
+    "ProviderName",
+    "DriverVersion",
+    "HardwareInformation.qwMemorySize",
+    "HardwareInformation.MemorySize",
 ];
 
 /// The first build of Windows 11, which still calls itself Windows 10 in `ProductName`.
@@ -98,7 +101,7 @@ impl Machine {
             .ok()
             .filter(|name| !name.is_empty())
             .unwrap_or_else(|| "unknown".to_owned());
-        let windows = reg_query(&[CURRENT_VERSION]).and_then(|out| windows_of(&out));
+        let windows = windows_by(reg_query);
         if windows.is_none() {
             tracing::warn!("Windows' version can't be read from the registry: it isn't shown");
         }
@@ -263,10 +266,21 @@ fn windows_of(out: &str) -> Option<Windows> {
     })
 }
 
-/// The GPUs, as `query` reads the registry: what each of [`GPU_QUERIES`] prints, where it
-/// finds anything, one after another, read as one.
-fn gpus_by(query: impl FnMut(&[&str]) -> Option<String>) -> Vec<Gpu> {
-    let printed: String = GPU_QUERIES.into_iter().filter_map(query).collect();
+/// Windows' version, as `query` reads the registry: what it prints of each of
+/// [`WINDOWS_VALUES`], where it finds it, one after another, read as one.
+fn windows_by(mut query: impl FnMut(&[&str]) -> Option<String>) -> Option<Windows> {
+    let printed: String = (WINDOWS_VALUES.into_iter())
+        .filter_map(|name| query(&[CURRENT_VERSION, "/v", name]))
+        .collect();
+    windows_of(&printed)
+}
+
+/// The GPUs, as `query` reads the registry: what it prints of each of [`GPU_VALUES`], in the
+/// class and every key under it, where it finds any, one after another, read as one.
+fn gpus_by(mut query: impl FnMut(&[&str]) -> Option<String>) -> Vec<Gpu> {
+    let printed: String = (GPU_VALUES.into_iter())
+        .filter_map(|name| query(&[DISPLAY_ADAPTERS, "/s", "/v", name]))
+        .collect();
     gpus_of(&printed)
 }
 
@@ -588,25 +602,28 @@ HKEY_LOCAL_MACHINE\\SYSTEM\\CurrentControlSet\\Control\\Class\\{4d36e968-e325-11
         assert!(gpus_of("").is_empty());
     }
 
-    /// What `reg query` prints with `args`, as [`GPU_QUERIES`] ask it, of a registry that
-    /// holds what `all` prints: the keys at and under the one asked for, each with its values
-    /// of the type or the name asked for, and no key without one. None, as `reg` fails, where
-    /// no key has one.
+    /// What `reg query` prints with `args`, of a registry that holds what `all` prints, as
+    /// the queries ask it: one value by its name, of the key asked for, or with `/s` of it and
+    /// every key under it, and no key without it. None, as `reg` fails, where no key has it.
+    /// Any other query, for a key's every value or its values of one type, panics.
     fn asked(all: &str, args: &[&str]) -> Option<String> {
-        let [key, "/s", how, what] = args else {
-            panic!("asked what the GPUs' queries don't: {args:?}");
+        let (key, under, what) = match args {
+            [key, "/v", what] => (key, false, what),
+            [key, "/s", "/v", what] => (key, true, what),
+            _ => panic!("asked for more than a value by its name: {args:?}"),
         };
-        let under = key.replacen(r"HKLM\", r"HKEY_LOCAL_MACHINE\", 1);
+        let key = key.replacen(r"HKLM\", r"HKEY_LOCAL_MACHINE\", 1);
         let (mut out, mut found) = (String::new(), 0);
         for (name, values) in keys_of(all) {
             let kept: Vec<_> = (values.iter())
-                .filter(|v| match *how {
-                    "/t" => v.kind == *what,
-                    "/v" => v.name.eq_ignore_ascii_case(what),
-                    _ => panic!("asked what the GPUs' queries don't: {args:?}"),
-                })
+                .filter(|v| v.name.eq_ignore_ascii_case(what))
                 .collect();
-            if !name.starts_with(&under) || kept.is_empty() {
+            let at = if under {
+                name.starts_with(&key)
+            } else {
+                name.eq_ignore_ascii_case(&key)
+            };
+            if !at || kept.is_empty() {
                 continue;
             }
             out.push_str(&format!("\r\n{name}\r\n"));
@@ -615,29 +632,59 @@ HKEY_LOCAL_MACHINE\\SYSTEM\\CurrentControlSet\\Control\\Class\\{4d36e968-e325-11
             }
             found += kept.len();
         }
-        out.push_str(&format!("\r\nEnd of search: {found} match(es) found.\r\n"));
+        if under {
+            out.push_str(&format!("\r\nEnd of search: {found} match(es) found.\r\n"));
+        }
         (found > 0).then_some(out)
     }
 
     #[test]
-    fn the_gpus_are_read_by_the_values_types_and_names_never_all_at_once() {
-        let gpus = gpus_by(|args| asked(ADAPTERS, args));
+    fn windows_is_read_by_its_values_names_never_its_whole_key() {
+        let mut queries = Vec::new();
+        let windows = windows_by(|args| {
+            queries.push(args.join(" "));
+            asked(CURRENT, args)
+        });
+        assert_eq!(windows, windows_of(CURRENT), "as the whole key says");
+        assert_eq!(queries.len(), WINDOWS_VALUES.len(), "{queries:#?}");
+        // A value an older Windows doesn't say, as `DisplayVersion` and `UBR`, finds nothing
+        // and fails, and the others still say what it is.
+        let older = CURRENT
+            .replace("DisplayVersion", "Other")
+            .replace("UBR", "Another");
+        let windows = windows_by(|args| asked(&older, args)).unwrap();
+        assert_eq!(
+            windows.release.as_deref(),
+            Some("2009"),
+            "as `ReleaseId` says"
+        );
+        assert_eq!(windows.build, "26300", "with no revision");
+    }
+
+    #[test]
+    fn the_gpus_are_read_by_their_values_names_never_by_type_or_all_at_once() {
+        let mut queries = Vec::new();
+        let gpus = gpus_by(|args| {
+            queries.push(args.join(" "));
+            asked(ADAPTERS, args)
+        });
         assert_eq!(gpus.len(), 2, "{gpus:#?}");
         assert_eq!(
             gpus,
             gpus_of(ADAPTERS),
             "as every value at once says, in order"
         );
-        for args in GPU_QUERIES {
-            assert!(
-                args.contains(&"/t") || args.contains(&"/v"),
-                "{args:?} reads every value"
-            );
-        }
+        assert_eq!(queries.len(), GPU_VALUES.len(), "{queries:#?}");
         // Where no driver says `qwMemorySize`, the query for it finds nothing and fails, and
         // the others still find each GPU, by `MemorySize`.
         let older = ADAPTERS.replace("HardwareInformation.qwMemorySize", "Other");
-        assert_eq!(asked(&older, GPU_QUERIES[1]), None);
+        let quad = [
+            DISPLAY_ADAPTERS,
+            "/s",
+            "/v",
+            "HardwareInformation.qwMemorySize",
+        ];
+        assert_eq!(asked(&older, &quad), None);
         let gpus = gpus_by(|args| asked(&older, args));
         assert_eq!(gpus.len(), 2, "{gpus:#?}");
         assert_eq!(gpus[1].memory_bytes, 0xfff0_0000, "as `MemorySize` says");
