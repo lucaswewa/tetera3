@@ -616,7 +616,14 @@ paths = ["crates/tetera-ext-api/", "docs/adr/0035-*"]
 
 [phases."P2.24"]
 title = "A node in the live view"
-paths = ["crates/tetera-api-media/", "docs/adr/0034-*"]
+paths = [
+    "crates/tetera-api-media/",
+    "docs/adr/0034-*",
+    # `PreviewRecipe::failed`, the preview's recipe maker told of each failed frame, in
+    # P1.15's crate, where the session's worker counts the failure, and its test.
+    "crates/tetera-acquire/src/preview.rs",
+    "crates/tetera-acquire/tests/acquisition.rs",
+]
 
 [phases."P2.25"]
 title = "Devices from libraries: a camera, a stage and a light across the ABI"
