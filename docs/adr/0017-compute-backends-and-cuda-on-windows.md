@@ -126,13 +126,15 @@
   - The first start on a machine compiles each kernel it uses.
   - With neither NVRTC nor the cache, nodes on the GPU fail. M2's installer has to ship NVRTC's two DLLs beside the service, if NVIDIA's licence lets it, or ask for the toolkit.
   - `--fmad=false` makes unfused code slower where the compiler would have fused it. A kernel that needs the speed writes `fmaf`.
-  - The server's tests now start CUDA on a machine that has it, as `detect` does.
+  - The tests compute on the CPU unless `TETERA_CUDA=1` asks for the GPU: the server's own (P1.00), the test kit's servers (P1.16), and, since P1.10's fix, the servers the app's end-to-end tests start. Only a run that asks for the GPU, or Checkpoint A's baseline and soak, makes a CUDA context at each start.
 - **Security:** the kernel cache is code the service runs on the GPU. The data root's permissions must keep `cache\kernels` writable by the service and administrators alone (M2's installer). Its digests guard against damage, not against someone who can write the folder.
 - **To watch:**
   - `cudarc`'s bindings are 13.3's: move to newer ones when `cudarc` has them.
   - CUDA 14 will rename NVRTC's DLL, and need new bindings and a new minimum.
   - PTX targets, for devices newer than NVRTC knows, are refused by a driver older than NVRTC.
   - Budgets are bookkeeping until the engine (P1.08) allocates on its users' behalf.
+  - NVIDIA's driver and NVRTC end the process, saying nothing, when memory runs short as they start: the driver under `cuDevicePrimaryCtxRetain`, in `detect`, and NVRTC under `nvrtcCompileProgram`, as it compiles kernels for an empty cache. They did so with driver 621.24 and CUDA 13.5 (P1.10's notes).
+  - Tetera can't catch either fault. The service on the instrument meets them only if it starts short of memory, and the Service Control Manager's restart after a failure recovers it (P2.15).
 
 ## Alternatives considered
 
