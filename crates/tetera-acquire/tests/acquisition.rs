@@ -1,21 +1,28 @@
 //! The acquisition on the fake camera, on a manual clock: preview sessions at their own
 //! sizes and rates, a client that stops reading, a new rate, the defaults, the stream turned
-//! off and on, the capture buffer, recipes that won't do, and a lossless reader that falls
-//! behind.
+//! off and on, the capture buffer, recipes that won't do, their makers told of the frames
+//! that fail with them, and a lossless reader that falls behind.
 
 mod common;
 
 use common::{Kept, Rig, SAFETY, engine, keep, ms, preview_recipe, recipe_of, says};
-use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::mpsc;
+use std::sync::{Arc, Mutex, Weak, mpsc};
 use std::time::Duration;
 use tetera_acquire::protocol::Shown;
-use tetera_acquire::{Acquisition, Captured, Link, Preview, PreviewParams, Session, Shape};
+use tetera_acquire::{
+    Acquisition, Captured, Link, Preview, PreviewParams, PreviewRecipe, Session, Shape,
+};
+use tetera_compute::Compute;
 use tetera_core::{Cancel, Clock, Error, ErrorKind, ManualClock, MonoTime, Rect, Result};
+use tetera_ext_api::{About, Registrar, extension};
 use tetera_hal::camera::{Camera, CameraEvent, DropReason};
 use tetera_hal::fake::camera::{CameraFault, FakeCamera};
-use tetera_node_api::{Channels, PortType, Recipe, SampleType};
+use tetera_node_api::{
+    Channels, Context, Descriptor, Encoded, Encoding, Node, PortSpec, PortType, Recipe, SampleType,
+    Step, Value, Version,
+};
+use tetera_pipeline::Engine;
 
 /// The fake camera's frames, 37 ms apart: a time no session's rate shares.
 const EXPOSURE: u64 = 37;
@@ -572,4 +579,226 @@ fn a_lossless_reader_that_falls_behind_makes_the_camera_drop_frames_and_say_so()
         "and the next frame says what was lost"
     );
     assert_eq!((lossless.most(), rig.acquisition.bus().published()), (4, 5));
+}
+
+/// What the test's nodes `test.encodes`, `test.fails` and `test.holds` do as they run.
+#[derive(Clone, Copy)]
+enum Does {
+    /// Gives a "JPEG".
+    Encodes,
+    /// Fails.
+    Fails,
+    /// Says it has begun, then holds its run until it is cancelled.
+    Holds,
+}
+
+/// One of the test's nodes, of the region's raw mosaic to a JPEG, and what it says as a run
+/// it holds begins.
+struct Doer {
+    descriptor: Descriptor,
+    does: Does,
+    begun: mpsc::Sender<()>,
+}
+
+impl Node for Doer {
+    fn descriptor(&self) -> &Descriptor {
+        &self.descriptor
+    }
+
+    fn prepare(&self, _: &serde_json::Value) -> Result<Box<dyn Step>> {
+        Ok(Box::new(Doing(self.does, self.begun.clone())))
+    }
+}
+
+struct Doing(Does, mpsc::Sender<()>);
+
+impl Step for Doing {
+    fn run(&mut self, ctx: &Context<'_>, _: &[&Value]) -> Result<Vec<Value>> {
+        match self.0 {
+            Does::Encodes => Ok(vec![Encoded::new(Encoding::Jpeg, b"made".to_vec()).into()]),
+            Does::Fails => Err(Error::internal("the test's node fails as it runs")),
+            Does::Holds => {
+                let _ = self.1.send(());
+                while !ctx.cancelled() {
+                    std::thread::yield_now();
+                }
+                Err(Error::cancelled("the test's node was cancelled"))
+            }
+        }
+    }
+}
+
+/// An engine of the test's nodes that do as they are told, on the CPU, and what says each
+/// time a run of `test.holds` begins.
+fn doers() -> (Arc<Engine>, mpsc::Receiver<()>) {
+    let (begun, begins) = mpsc::channel();
+    let jpeg = PortType::Encoded {
+        format: Encoding::Jpeg,
+    };
+    let nodes: Vec<Arc<dyn Node>> = [
+        ("test.encodes", Does::Encodes),
+        ("test.fails", Does::Fails),
+        ("test.holds", Does::Holds),
+    ]
+    .into_iter()
+    .map(|(id, does)| {
+        let descriptor = Descriptor::new(id, Version::new(1, 0, 0), "Does as it is told.")
+            .input(PortSpec::new(
+                "region",
+                PortType::Raw,
+                "The frame's region.",
+            ))
+            .output(PortSpec::new("jpeg", jpeg, "A JPEG, of sorts."))
+            .live();
+        let begun = begun.clone();
+        Arc::new(Doer {
+            descriptor,
+            does,
+            begun,
+        }) as Arc<dyn Node>
+    })
+    .collect();
+    let mut registrar = Registrar::new();
+    let about = About::new("test.doers", "The makers' tests", Version::new(1, 0, 0));
+    let install = move |r: &mut Registrar| nodes.iter().try_for_each(|n| r.node(n.clone()));
+    registrar
+        .install(&extension::from_fn(about, install))
+        .unwrap();
+    let compute = Arc::new(Compute::cpu_only().unwrap());
+    let engine = Engine::new(registrar.nodes().clone(), compute);
+    (Arc::new(engine), begins)
+}
+
+/// What a test's makers were told, each failure as it says.
+type Heard = Arc<Mutex<Vec<String>>>;
+
+/// A maker of the recipe of the one node `node`, or of none it can make, which keeps what it
+/// is told in `heard`; told, it sets its `then`, on the rig's acquisition, if there is one.
+struct Maker {
+    node: Option<&'static str>,
+    heard: Heard,
+    then: Option<(Weak<Rig>, &'static str)>,
+}
+
+impl Maker {
+    /// One of `node`, or of none.
+    fn of(node: Option<&'static str>, heard: &Heard) -> Maker {
+        Maker {
+            node,
+            heard: heard.clone(),
+            then: None,
+        }
+    }
+
+    /// The same, which, told, sets a maker of `then` on `rig`'s acquisition.
+    fn then(node: &'static str, heard: &Heard, rig: &Arc<Rig>, then: &'static str) -> Maker {
+        Maker {
+            then: Some((Arc::downgrade(rig), then)),
+            ..Maker::of(Some(node), heard)
+        }
+    }
+}
+
+impl PreviewRecipe for Maker {
+    fn recipe(&self, _: &Shape) -> Result<Recipe> {
+        let node = (self.node).ok_or_else(|| Error::invalid_argument("there is no such recipe"))?;
+        let json = serde_json::json!({
+            "name": "the maker's",
+            "inputs": { "region": PortType::Raw },
+            "nodes": [{
+                "id": "jpeg",
+                "node": node,
+                "parameters": {},
+                "inputs": { "region": "region" },
+            }],
+            "outputs": { "jpeg": "jpeg.jpeg" },
+        });
+        Recipe::from_json(&json.to_string())
+    }
+
+    fn failed(&self, error: &Error) {
+        self.heard.lock().unwrap().push(error.to_string());
+        if let Some((rig, then)) = &self.then
+            && let Some(rig) = rig.upgrade()
+        {
+            let next = Maker::of(Some(then), &self.heard);
+            rig.acquisition.set_preview_recipe(next);
+        }
+    }
+}
+
+#[test]
+fn a_recipes_maker_hears_of_each_frame_that_fails_with_its_recipe_and_may_set_another() {
+    let (engine, _) = doers();
+    let rig = Arc::new(Rig::bare(engine, 1_000.0, Some(EXPOSURE)));
+    let (kept, deliver) = keep(&rig.clock);
+    let session = rig
+        .acquisition
+        .preview(PreviewParams::default(), deliver)
+        .unwrap();
+    let heard = Heard::default();
+    let told = || heard.lock().unwrap().clone();
+    let why = || session.last_error().unwrap_or_default();
+
+    // No maker, none told.
+    rig.run_to(ms(EXPOSURE), &[&session]);
+    assert_eq!(session.stats().failed, 1);
+    assert!(why().contains("no preview recipe is set"), "{}", why());
+
+    // A recipe that can't be made: its maker hears of each frame, as the session says.
+    rig.acquisition.set_preview_recipe(Maker::of(None, &heard));
+    rig.run_to(ms(EXPOSURE * 4), &[&session]);
+    assert_eq!(session.stats().failed, 4);
+    assert_eq!(
+        told(),
+        vec![why(); 3],
+        "each frame, the shape's plan tried once"
+    );
+    assert!(why().contains("making the preview's recipe: there is no such recipe"));
+
+    // One that won't plan, of a node not registered; one that fails as it runs.
+    for (frame, node, said) in [
+        (5, "test.nothing", "test.nothing"),
+        (6, "test.fails", "the test's node fails as it runs"),
+    ] {
+        rig.acquisition
+            .set_preview_recipe(Maker::of(Some(node), &heard));
+        rig.run_to(ms(EXPOSURE * frame), &[&session]);
+        let told = told();
+        assert_eq!(told.last(), Some(&why()), "{node}");
+        assert!(why().contains(said), "{node}: {}", why());
+    }
+    assert_eq!((told().len(), session.stats().failed), (5, 6));
+
+    // One told sets another where it is told, and the previews come with it.
+    rig.acquisition
+        .set_preview_recipe(Maker::then("test.fails", &heard, &rig, "test.encodes"));
+    rig.run_to(ms(EXPOSURE * 7), &[&session]);
+    assert_eq!((told().len(), session.stats().failed), (6, 7));
+    assert!(kept.lock().unwrap().is_empty());
+    rig.run_to(ms(EXPOSURE * 8), &[&session]);
+    assert_eq!(kept.lock().unwrap().len(), 1);
+    assert_eq!(says(&kept.lock().unwrap()[0].1.jpeg), "made");
+    assert_eq!((told().len(), session.stats().failed), (6, 7));
+}
+
+#[test]
+fn a_recipes_maker_hears_nothing_of_a_run_its_sessions_stop_cancels() {
+    let (engine, begins) = doers();
+    let rig = Rig::bare(engine, 1_000.0, Some(EXPOSURE));
+    let heard = Heard::default();
+    rig.acquisition
+        .set_preview_recipe(Maker::of(Some("test.holds"), &heard));
+    let (_, deliver) = keep(&rig.clock);
+    let session = rig
+        .acquisition
+        .preview(PreviewParams::default(), deliver)
+        .unwrap();
+    rig.settle(&[&session], 0);
+    rig.clock.advance(Duration::from_millis(EXPOSURE));
+    begins
+        .recv_timeout(SAFETY)
+        .expect("the first frame's run begun");
+    session.stop();
+    assert!(heard.lock().unwrap().is_empty(), "{heard:?}");
 }

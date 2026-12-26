@@ -17,6 +17,11 @@
 //! - **Turning the stream off,** `stop_streaming`, and on again, `start_streaming`: the
 //!   streams open stay open while it is off, sent nothing. `stream_active` says whether it is
 //!   on, and `streams` what each stream open does.
+//! - **The node in the live view** (P2.24, ADR-0034): `live_node`, any registered node that
+//!   takes an image and gives one, an extension's among them, run on every preview after it
+//!   is resized and before the display transform; kept in the settings store; and taken out
+//!   if it fails, as `live_node_error` says. The Thing makes the preview's recipe, P1.14's
+//!   with the node in it, in place of the server's.
 //!
 //! A stream's first bytes go as it opens, so that a proxy that holds a response's headers
 //! until its first bytes, as Vite's does, passes them on at once. The capture buffer's
@@ -24,6 +29,7 @@
 //! `captures/{id}/thumbnail` (P1.23's notes).
 
 mod feed;
+mod live;
 mod preview;
 mod socket;
 
@@ -31,6 +37,7 @@ use tetera_acquire::Acquisition;
 use tetera_api_core::{Host, ThingSet, names};
 
 pub use feed::{BOUNDARY, LORES_SIZE, MJPEG_RATE, StreamName};
+pub use live::{LIVE_STEP, LiveNode, LiveNodeError, LiveNodeInfo};
 pub use preview::{CAPTURE_MARGIN, Capture, GRAB_TIMEOUT, StreamInfo};
 
 /// The Things this crate serves for `host`: [`names::PREVIEW`], over the acquisition among

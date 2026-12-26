@@ -8,7 +8,9 @@
 //! `tetera-imaging`'s `bin_factor` and `fit`, and the JPEG's quality. The session plans the
 //! recipe again whenever its shape changes, or the server sets another. Each stage is timed,
 //! and each node. A preview goes to the session's `deliver`, on its thread, so a client
-//! slow to take its previews holds up its own session alone.
+//! slow to take its previews holds up its own session alone. A frame that fails is counted,
+//! and its error kept; one that fails with the recipe is told to the recipe's maker,
+//! [`PreviewRecipe::failed`].
 //!
 //! On a CUDA device, each session reserves [`SESSION_VRAM`] of its memory, and its plans keep
 //! within it (ADR-0012, ADR-0017); with too little left unreserved, it makes its previews on
@@ -172,6 +174,16 @@ impl Shape {
 pub trait PreviewRecipe: Send + Sync {
     /// The recipe for previews of `shape`.
     fn recipe(&self, shape: &Shape) -> Result<Recipe>;
+
+    /// A frame failed with this maker's recipe, as `error` says: as the recipe was made or
+    /// planned for the frame's shape, or as it ran. Told on the session's thread, for each
+    /// frame that fails so, after the session has counted it, with none of the
+    /// acquisition's locks held, so it may set another recipe. Not told once the session is
+    /// stopping, when its run is cancelled. P2.24's maker takes the node in the live view out
+    /// (ADR-0034). By default, nothing.
+    fn failed(&self, error: &Error) {
+        let _ = error;
+    }
 }
 
 impl<F: Fn(&Shape) -> Result<Recipe> + Send + Sync> PreviewRecipe for F {
@@ -505,9 +517,35 @@ struct Planned {
     shape: Shape,
     /// The recipe's count, as [`Recipes`] keeps it.
     set: u64,
+    /// What made the recipe, which hears of a frame that fails as the plan runs.
+    maker: Arc<dyn PreviewRecipe>,
     plan: Plan,
     input: String,
     jpeg: String,
+}
+
+impl Planned {
+    /// `error`, as the plan ran: its maker's to hear.
+    fn failure(&self, error: Error) -> Failure {
+        Failure {
+            error,
+            maker: Some(self.maker.clone()),
+        }
+    }
+}
+
+/// A frame that failed: why, and the maker of the recipe it failed with, once it got as far
+/// as one.
+struct Failure {
+    error: Error,
+    maker: Option<Arc<dyn PreviewRecipe>>,
+}
+
+impl From<Error> for Failure {
+    /// A failure before the recipe, which no maker hears of.
+    fn from(error: Error) -> Failure {
+        Failure { error, maker: None }
+    }
 }
 
 /// The recipe's one input and its one JPEG, by name, the input of the type `given`.
@@ -580,9 +618,16 @@ impl Worker {
                     self.record(&preview);
                     (self.deliver)(preview);
                 }
-                Err(e) => {
+                Err(Failure { error, maker }) => {
                     lock(&self.shared.record).stats.failed += 1;
-                    *lock(&self.shared.error) = Some(e.to_string());
+                    *lock(&self.shared.error) = Some(error.to_string());
+                    // With no lock held, so that it may set another recipe; not once the
+                    // session is stopping, when its run is cancelled.
+                    if let Some(maker) = maker
+                        && !self.shared.stop.is_cancelled()
+                    {
+                        maker.failed(&error);
+                    }
                 }
             }
         }
@@ -609,7 +654,7 @@ impl Worker {
     }
 
     /// `frame`, taken at `started`, to a preview.
-    fn preview(&mut self, frame: Frame, started: MonoTime) -> Result<Preview> {
+    fn preview(&mut self, frame: Frame, started: MonoTime) -> Result<Preview, Failure> {
         let (params, link) = lock(&self.shared.params).clone();
         let layout = *frame.layout();
         let whole = Rect::new(0, 0, layout.width, layout.height);
@@ -626,16 +671,17 @@ impl Worker {
         let planned_at = self.clock.now();
         let planned = self.planned.as_mut().expect("planned above");
         let inputs = BTreeMap::from([(planned.input.clone(), value)]);
-        let ran = planned.plan.run_cancellable(inputs, &self.shared.stop)?;
+        let ran = (planned.plan.run_cancellable(inputs, &self.shared.stop))
+            .map_err(|e| planned.failure(e))?;
         let finished = self.clock.now();
         let mut outputs = ran.outputs;
         let jpeg = match outputs.remove(&planned.jpeg) {
             Some(Value::Encoded(jpeg)) => jpeg,
             other => {
-                return Err(Error::internal(format!(
+                return Err(planned.failure(Error::internal(format!(
                     "the preview's recipe gave {:?}, not a JPEG",
                     other.map(|v| v.port_type())
-                )));
+                ))));
             }
         };
         Ok(Preview {
@@ -661,29 +707,37 @@ impl Worker {
     }
 
     /// The plan for `shape`, its input of the type `given`: the one it has, if it was made
-    /// for the shape and the recipe now; else made again.
-    fn plan_for(&mut self, shape: &Shape, given: PortType) -> Result<()> {
-        let (set, recipe) = self.recipes.current();
+    /// for the shape and the recipe now; else made again. A failure is the maker's to hear,
+    /// when one is set.
+    fn plan_for(&mut self, shape: &Shape, given: PortType) -> Result<(), Failure> {
+        let (set, maker) = self.recipes.current();
         if (self.planned.as_ref()).is_some_and(|p| p.shape == *shape && p.set == set) {
             return Ok(());
         }
+        let failure = |error| Failure {
+            error,
+            maker: maker.clone(),
+        };
         if let Some((s, n, kind, why)) = &self.failed
             && s == shape
             && *n == set
         {
-            return Err(Error::new(*kind, why.clone()));
+            return Err(failure(Error::new(*kind, why.clone())));
         }
         // The old plan goes first, so its memory is free for the new one's.
         self.planned = None;
-        let made = recipe
+        let made = (maker.clone())
             .ok_or_else(|| {
                 Error::not_found("no preview recipe is set: the server sets P1.14's default")
             })
-            .and_then(|recipe| recipe.recipe(shape).context("making the preview's recipe"))
-            .and_then(|recipe| Ok(self.engine.plan(&recipe, self.options.clone())?))
-            .and_then(|plan| contract(&plan, given).map(|names| (plan, names)));
+            .and_then(|maker| {
+                let recipe = maker.recipe(shape).context("making the preview's recipe")?;
+                let plan = self.engine.plan(&recipe, self.options.clone())?;
+                let names = contract(&plan, given)?;
+                Ok((maker, plan, names))
+            });
         match made {
-            Ok((plan, (input, jpeg))) => {
+            Ok((maker, plan, (input, jpeg))) => {
                 let mut record = lock(&self.shared.record);
                 record.stats.planned += 1;
                 record.stats.on_gpu = (plan.placement().iter()).any(|(_, on)| *on == Where::Gpu);
@@ -692,6 +746,7 @@ impl Worker {
                 self.planned = Some(Planned {
                     shape: *shape,
                     set,
+                    maker,
                     plan,
                     input,
                     jpeg,
@@ -700,7 +755,7 @@ impl Worker {
             }
             Err(e) => {
                 self.failed = Some((*shape, set, e.kind(), e.to_string()));
-                Err(e)
+                Err(failure(e))
             }
         }
     }
