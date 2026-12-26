@@ -1,0 +1,22 @@
+# What the server needs to know of the extension before it runs its module (ADR-0028).
+[extension]
+id = "org.tetera.samples.spiral-scan"
+name = "Spiral scan"
+publisher = "Tetera"
+version = "0.1.0"
+license = "MIT"
+description = "Takes frames along a spiral from where the stage is, into a dataset."
+extension_api = "^1.0.0-alpha.2"
+# Its workflow drives the stage and the camera, which the server lends only if this names them.
+permissions = ["instrument"]
+
+# Everything its module declares, by ID: the server refuses a module that declares more, or
+# less.
+[extension.provides]
+workflows = ["samples_spiral_scan"]
+
+# Its module, which a worker of the server imports, in an environment that uv makes from the
+# package's pyproject.toml and uv.lock.
+[python]
+entry = "ext_spiral_scan"
+requires_python = ">=3.13"

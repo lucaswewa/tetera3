@@ -1,0 +1,33 @@
+# The extension's libraries, which the server installs from uv.lock, offline, from uv's cache;
+# and how its tests run, with the SDK from the workspace. The server brings `tetera_ext` itself
+# when it runs the extension (ADR-0030).
+[project]
+name = "py-spiral-scan"
+version = "0.1.0"
+description = "An extension of Tetera3, in Python."
+license = "MIT"
+requires-python = ">=3.13"
+# NumPy alone, as frames come as its arrays, at the version the SDK's lock holds; pytest for the
+# tests. Each package goes to the owner first (ADR-0030).
+dependencies = ["numpy>=2.5"]
+
+[dependency-groups]
+dev = ["pytest>=9.2"]
+
+[tool.uv]
+package = false
+# As the SDK's: each version at least two weeks old, to the hour, by PyPI's upload time.
+exclude-newer = "2026-12-11T00:00:00Z"
+# Windows alone, on the system's Python 3.13, which the server's workers run: uv neither fetches
+# a Python nor uses one of its own.
+environments = ["sys_platform == 'win32'"]
+python-preference = "only-system"
+python-downloads = "never"
+link-mode = "copy"
+
+[tool.pytest.ini_options]
+# The extension's module, and the SDK from the workspace's `python\tetera_ext`.
+pythonpath = [".", "../../../python/tetera_ext/src"]
+testpaths = ["tests"]
+addopts = ["-q", "--strict-markers"]
+filterwarnings = ["error"]

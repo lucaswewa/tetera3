@@ -664,6 +664,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "ext-hello"
+version = "0.1.0"
+dependencies = [
+ "tetera-ext-api",
+ "tetera-ext-sdk",
+]
+
+[[package]]
 name = "ext-invert"
 version = "0.1.0"
 dependencies = [
@@ -2629,6 +2637,17 @@ dependencies = [
 [[package]]
 name = "tetera-kit"
 version = "0.1.0"
+dependencies = [
+ "clap",
+ "serde_json",
+ "tetera-client",
+ "tetera-ext-api",
+ "tetera-ext-host",
+ "tetera-jpeg",
+ "tetera-testkit",
+ "tokio",
+ "toml",
+]
 
 [[package]]
 name = "tetera-node-api"
