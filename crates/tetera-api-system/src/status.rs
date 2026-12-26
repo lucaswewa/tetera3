@@ -1,8 +1,10 @@
-//! The `status` Thing: each device's health, from its events; the jobs running and waiting;
-//! who holds the instrument lock and who waits for it; and the instrument's health, the worst
-//! of its devices': Healthy, Degraded or Fault. Its `changed` event says each change. After
-//! Tetera's `status` Thing, which read the instrument each second; this one follows the
-//! devices' events instead, and the jobs' and the lock's.
+//! The `status` Thing: each device's health, from its events; the host's, read from Windows
+//! (P2.16, [`crate::health`]); the extensions', from this start's packages; the jobs running
+//! and waiting; who holds the instrument lock and who waits for it; and the instrument's
+//! health, the worst of them all: Healthy, Degraded or Fault. Its `changed` event says each
+//! change. After Tetera's `status` Thing, which read the instrument each second; this one
+//! follows the devices' events instead, and the jobs' and the lock's, and reads the host
+//! every 30 s.
 //!
 //! What makes a device less than healthy, and what ends it:
 //!
@@ -15,7 +17,19 @@
 //!
 //! A device whose events say none of these is Healthy. A device the configuration doesn't
 //! name isn't listed.
+//!
+//! **The host** is checked as [`crate::health`] says: the data root's disk, the memory, and
+//! the GPU when CUDA is the backend, each read every 30 s, the first time as the Thing
+//! starts. Until then none is listed. On a server whose `TETERA_HOST_HEALTH` is `0`, as the
+//! tests' servers are, none ever is, and `host_unread` says why. `changed` says a change of a
+//! check's level or reasons, not of a reading alone.
+//!
+//! **The extensions** are Degraded by each package this start refused or failed to load,
+//! naming it, its version and why; otherwise Healthy, with how many loaded. A host without
+//! P2.09's `Extensions` among its services says nothing of them.
 
+use crate::health::{self, Judged, Reader};
+use crate::programs::Programs;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use std::fmt;
@@ -23,7 +37,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 use teta_wot::prelude::{Event, EventSpec, FunctionalProperty, Thing, ThingCtx, ThingDefinition};
 use tetera_api_core::Host;
 use tetera_api_core::forward::Forwarder;
-use tetera_core::{Clock, UtcTime};
+use tetera_core::{Cancel, Clock, UtcTime};
 use tetera_ext_api::hal::{CameraEvent, IlluminationEvent, StageEvent, StageState, TurretEvent};
 use tetera_ext_api::workflow::{Device, Devices, Role};
 use tetera_job_api::{Job, JobEvent, JobId, JobQuery, JobService, JobState, LockEvent, LockStatus};
@@ -119,14 +133,121 @@ impl From<Job> for JobSummary {
     }
 }
 
+/// What one of the host's checks checks.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum HostCheck {
+    /// The data root's disk: its free space.
+    Disk,
+    /// The memory: physical memory free, and committed memory's room below its limit.
+    Memory,
+    /// The GPU, when CUDA is the backend: its temperature and its memory.
+    Gpu,
+}
+
+impl HostCheck {
+    /// Its name, as it serialises.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Disk => "disk",
+            Self::Memory => "memory",
+            Self::Gpu => "gpu",
+        }
+    }
+}
+
+impl fmt::Display for HostCheck {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.pad(self.name())
+    }
+}
+
+/// One of the host's checks, as it was last read.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct HostHealth {
+    /// What it checks: `disk`, `memory` or `gpu`.
+    pub check: HostCheck,
+    /// How it is.
+    pub level: Level,
+    /// Why it is less than healthy, the worst first; none if it is healthy.
+    pub reasons: Vec<String>,
+    /// What it last read, in words: `C:\ProgramData\Tetera: 151.3 GiB free of 451.9 GiB`.
+    pub reading: String,
+    /// Since when it has been as it is, in UTC.
+    pub since: UtcTime,
+}
+
+/// The extensions' health: this start's packages, as P2.09's `Extensions` loaded them.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct ExtensionsHealth {
+    /// How they are: Degraded if this start refused or failed to load any.
+    pub level: Level,
+    /// Each package refused or failed, by its ID, its version and why; none if it is
+    /// healthy.
+    pub reasons: Vec<String>,
+    /// How many packages loaded.
+    pub loaded: usize,
+}
+
+impl ExtensionsHealth {
+    /// The extensions' health, from this start's load plan, `plan`: Degraded by each package
+    /// it refused or failed to load; otherwise how many loaded.
+    pub fn of(plan: &tetera_ext_host::Plan) -> Self {
+        use tetera_ext_host::Outcome;
+        let reasons: Vec<String> = (plan.extensions.iter())
+            .filter_map(|planned| {
+                let version = planned.version();
+                let named = match version {
+                    "" => format!("`{}`", planned.id),
+                    version => format!("`{}` {version}", planned.id),
+                };
+                match &planned.outcome {
+                    Outcome::Failed(why) => Some(format!("{named} failed to load: {why}")),
+                    Outcome::Refused {
+                        by: Some(guard),
+                        why,
+                    } => Some(format!("{named} was refused by its {guard} guard: {why}")),
+                    Outcome::Refused { by: None, why } => {
+                        Some(format!("{named} was refused: {why}"))
+                    }
+                    Outcome::Load | Outcome::Disabled | Outcome::Removed => None,
+                }
+            })
+            .collect();
+        Self {
+            level: if reasons.is_empty() {
+                Level::Healthy
+            } else {
+                Level::Degraded
+            },
+            reasons,
+            loaded: plan.loading().count(),
+        }
+    }
+}
+
 /// The instrument's status.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct Status {
-    /// Its health: its worst device's, and healthy if it has none.
+    /// Its health: the worst of its devices', the host's checks' and the extensions';
+    /// healthy if it has none.
     pub level: Level,
     /// Each device's health, in the order a host makes them: stage, objective, illumination,
     /// camera.
     pub devices: Vec<DeviceHealth>,
+    /// Each of the host's checks, once it has been read, in order: the data root's disk, the
+    /// memory, and the GPU when CUDA is the backend. None until the host is first read, or
+    /// if it isn't.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub host: Vec<HostHealth>,
+    /// Why the host isn't read, if it isn't: on a test server, whose `TETERA_HOST_HEALTH` is
+    /// `0`. Its checks are none then, and the instrument's level is its devices' and its
+    /// extensions'.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub host_unread: Option<String>,
+    /// The extensions' health, if the host has P2.09's packages.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub extensions: Option<ExtensionsHealth>,
     /// The jobs running and waiting to run, in the order they were submitted.
     pub jobs: Vec<JobSummary>,
     /// Who holds the instrument lock, and who waits for it, in the order they will be
@@ -137,20 +258,36 @@ pub struct Status {
 }
 
 impl Status {
-    /// Whether it says the same as `other`, whenever each was read.
+    /// Whether it says the same as `other`, whenever each was read: the host's checks by
+    /// their levels and reasons, as their readings change with every look.
     fn says_as(&self, other: &Status) -> bool {
+        let judged = |h: &HostHealth| (h.check, h.level, h.reasons.clone());
         self.level == other.level
             && self.devices == other.devices
+            && self
+                .host
+                .iter()
+                .map(judged)
+                .eq(other.host.iter().map(judged))
+            && self.host_unread == other.host_unread
+            && self.extensions == other.extensions
             && self.jobs == other.jobs
             && self.lock == other.lock
     }
 
-    /// Each device's reasons, by role: what a log line says.
+    /// Each device's reasons, by role, then each of the host's checks', and the extensions':
+    /// what a log line says.
     fn reasons(&self) -> String {
-        let said: Vec<String> = (self.devices.iter())
+        let devices = (self.devices.iter())
             .filter(|d| d.level > Level::Healthy)
-            .map(|d| format!("{}: {}", d.role, d.reasons.join("; ")))
-            .collect();
+            .map(|d| format!("{}: {}", d.role, d.reasons.join("; ")));
+        let host = (self.host.iter())
+            .filter(|h| h.level > Level::Healthy)
+            .map(|h| format!("{}: {}", h.check, h.reasons.join("; ")));
+        let extensions = (self.extensions.iter())
+            .filter(|e| e.level > Level::Healthy)
+            .map(|e| format!("extensions: {}", e.reasons.join("; ")));
+        let said: Vec<String> = devices.chain(host).chain(extensions).collect();
         said.join(", ")
     }
 }
@@ -300,6 +437,39 @@ impl Tracker {
     }
 }
 
+/// What is known of one of the host's checks: its last judgement, and since when its level
+/// has been as it is.
+#[derive(Debug, Clone)]
+struct HostTracker {
+    check: HostCheck,
+    judged: Judged,
+    since: UtcTime,
+}
+
+impl HostTracker {
+    /// Takes `judged`, read at `at`: since then, if its level changed.
+    fn take(&mut self, judged: Judged, at: UtcTime) {
+        if judged.level != self.judged.level {
+            self.since = at;
+        }
+        self.judged = judged;
+    }
+
+    fn health(&self) -> HostHealth {
+        HostHealth {
+            check: self.check,
+            level: self.judged.level,
+            reasons: self.judged.reasons.clone(),
+            reading: self.judged.reading.clone(),
+            since: self.since,
+        }
+    }
+}
+
+/// Why the host isn't read, when it isn't.
+const UNREAD: &str = "`TETERA_HOST_HEALTH` is `0`, as on the servers the tests start: the data \
+                      root's disk, the memory and the GPU aren't checked";
+
 /// What the Thing was told, by whom.
 enum Told {
     Camera(CameraEvent),
@@ -308,6 +478,8 @@ enum Told {
     Objective(TurretEvent),
     Jobs(JobEvent),
     Lock,
+    /// The host, as each check read it.
+    Host(Vec<(HostCheck, Judged)>),
 }
 
 impl Told {
@@ -318,7 +490,7 @@ impl Told {
             Told::Stage(_) => Some(Role::Stage),
             Told::Illumination(_) => Some(Role::Illumination),
             Told::Objective(_) => Some(Role::Objective),
-            Told::Jobs(_) | Told::Lock => None,
+            Told::Jobs(_) | Told::Lock | Told::Host(_) => None,
         }
     }
 }
@@ -327,6 +499,8 @@ impl Told {
 struct Known {
     /// Each device's, in role order.
     trackers: Vec<Tracker>,
+    /// Each of the host's checks, once read, in the order they were first read.
+    host: Vec<HostTracker>,
     /// The status it last said, if it has said one.
     said: Option<Status>,
 }
@@ -337,8 +511,14 @@ pub(crate) struct StatusThing {
     devices: Devices,
     /// The jobs.
     jobs: Arc<dyn JobService>,
-    /// The clock that times each change.
+    /// The clock that times each change, and the host's readings.
     clock: Arc<dyn Clock>,
+    /// What reads the host, unless it isn't read.
+    reader: Option<Reader>,
+    /// Ends the host's readings.
+    reading: Cancel,
+    /// The extensions' health, if the host has the packages: this start's, so it stays.
+    extensions: Option<ExtensionsHealth>,
     /// What it knows.
     known: Mutex<Known>,
     /// Each change.
@@ -348,8 +528,9 @@ pub(crate) struct StatusThing {
 }
 
 impl StatusThing {
-    /// The Thing for `host`: each device the configuration names, made or not.
-    pub(crate) fn new(host: &Host) -> Self {
+    /// The Thing for `host`: each device the configuration names, made or not; the host,
+    /// read through `programs` if `reads_the_host`; and the packages among its services.
+    pub(crate) fn new(host: &Host, programs: Programs, reads_the_host: bool) -> Self {
         let clock = host.clock().clone();
         let at = clock.utc();
         let devices = host.devices().clone();
@@ -370,12 +551,20 @@ impl StatusThing {
                 Some(Tracker::new(role, kind, missing, at))
             })
             .collect();
+        let cuda = host.backend().name == "cuda";
+        let root = host.data_root().to_path_buf();
+        let reader = reads_the_host.then(|| Reader::new(programs, root, cuda));
+        let packages = host.services().get::<tetera_ext_host::Extensions>();
         Self {
             devices,
             jobs: host.jobs().clone(),
             clock,
+            reader,
+            reading: Cancel::new(),
+            extensions: packages.map(|packages| ExtensionsHealth::of(packages.plan())),
             known: Mutex::new(Known {
                 trackers,
+                host: Vec::new(),
                 said: None,
             }),
             changed: Event::new(),
@@ -393,7 +582,12 @@ impl StatusThing {
     /// The status, as `known` has it, the jobs and the lock as they are now.
     fn compose(&self, known: &Known) -> Status {
         let devices: Vec<DeviceHealth> = known.trackers.iter().map(Tracker::health).collect();
-        let level = devices.iter().map(|d| d.level).max().unwrap_or_default();
+        let host: Vec<HostHealth> = known.host.iter().map(HostTracker::health).collect();
+        let level = (devices.iter().map(|d| d.level))
+            .chain(host.iter().map(|h| h.level))
+            .chain(self.extensions.iter().map(|e| e.level))
+            .max()
+            .unwrap_or_default();
         let jobs = match self.jobs.list(&JobQuery::active()) {
             Ok(jobs) => jobs.into_iter().map(JobSummary::from).collect(),
             Err(e) => {
@@ -404,6 +598,9 @@ impl StatusThing {
         Status {
             level,
             devices,
+            host,
+            host_unread: self.reader.is_none().then(|| UNREAD.to_owned()),
+            extensions: self.extensions.clone(),
             jobs,
             lock: self.jobs.lock().status(),
             at: known
@@ -432,7 +629,20 @@ impl StatusThing {
                 Told::Stage(e) => tracker.stage(e),
                 Told::Illumination(e) => tracker.illumination(e),
                 Told::Objective(e) => tracker.objective(e),
-                Told::Jobs(_) | Told::Lock => {}
+                Told::Jobs(_) | Told::Lock | Told::Host(_) => {}
+            }
+        }
+        if let Told::Host(read) = told {
+            let at = self.clock.utc();
+            for (check, judged) in read {
+                match known.host.iter_mut().find(|h| h.check == check) {
+                    Some(tracker) => tracker.take(judged, at),
+                    None => known.host.push(HostTracker {
+                        check,
+                        judged,
+                        since: at,
+                    }),
+                }
             }
         }
         self.update(&mut known);
@@ -537,6 +747,49 @@ impl StatusThing {
             tracing::error!("the status won't follow the lock: {e}");
         }
         self.update(&mut self.known());
+        if self.reader.is_none() {
+            tracing::info!("the status doesn't read the host: {UNREAD}");
+        }
+        if let Some(reader) = self.reader.clone() {
+            let thing: Weak<StatusThing> = Arc::downgrade(self);
+            let (clock, cancel) = (self.clock.clone(), self.reading.clone());
+            let tell = move |read| match thing.upgrade() {
+                Some(status) => {
+                    status.told(Told::Host(read));
+                    true
+                }
+                None => false,
+            };
+            let started = std::thread::Builder::new()
+                .name("status host".into())
+                .spawn(move || read_the_host(&reader, &*clock, &cancel, tell));
+            if let Err(e) = started {
+                tracing::error!("the status won't read the host: {e}");
+            }
+        }
+    }
+}
+
+/// Reads the host through `reader`, and gives `tell` each reading, while it takes them: now,
+/// then [`health::EVERY`] after each time it woke, on `clock`, until `cancel` is cancelled.
+/// A reading due before the last was told is taken at once: a test that moves its clock as
+/// a reading is taken is read again, whichever thread runs first. After the PC sleeps, the
+/// system's clock wakes the reader once, at the time it woke, and the next is 30 s on.
+fn read_the_host(
+    reader: &Reader,
+    clock: &dyn Clock,
+    cancel: &Cancel,
+    mut tell: impl FnMut(Vec<(HostCheck, Judged)>) -> bool,
+) {
+    let mut woke = clock.now();
+    loop {
+        if !tell(reader.read()) {
+            return;
+        }
+        match clock.wait_until(woke.saturating_add(health::EVERY), cancel) {
+            Ok(at) => woke = at,
+            Err(_) => return,
+        }
     }
 }
 
@@ -560,9 +813,11 @@ impl Thing for StatusThing {
             .read_only()
             .doc(
                 "The instrument's status.\n\nIts health, Healthy, Degraded or Fault, the worst of \
-             its devices'; each device's, with why; the jobs running and waiting to run; who \
-             holds the instrument lock, and who waits for it; and when it last changed. \
-             `changed` says each change.",
+             its devices', the host's and the extensions'; each device's, with why; the host's \
+             checks, the data root's disk, the memory and the GPU, each with what it read and \
+             why; the extensions', with each package this start refused or failed to load; \
+             the jobs running and waiting to run; who holds the instrument lock, and who waits \
+             for it; and when it last changed. `changed` says each change.",
             );
         let level = FunctionalProperty::<StatusThing, Level>::blocking_getter(|t| {
             Ok(t.status().level)
@@ -570,17 +825,19 @@ impl Thing for StatusThing {
         .read_only()
         .doc(
             "The instrument's health.\n\n`healthy`, `degraded` or `fault`: the worst of its \
-             devices'.",
+             devices', the host's and the extensions'.",
         );
         let changed = EventSpec::new(|t: &StatusThing| &t.changed).doc(
-            "The status changed.\n\nThe status as it is now: a device's health, the jobs \
-             running or waiting, or who holds the lock or waits for it. Not a job's progress, \
-             which its invocation's log says.",
+            "The status changed.\n\nThe status as it is now: a device's health, a level or a \
+             reason of the host's, the jobs running or waiting, or who holds the lock or waits \
+             for it. Not a job's progress, which its invocation's log says, nor a reading of \
+             the host's alone, which the status says whenever it is read.",
         );
         ThingDefinition::new("Status")
             .description(
-                "The instrument's health, from its devices' events: Healthy, Degraded or Fault, \
-                 with why; the jobs running; and who holds the instrument lock.",
+                "The instrument's health, from its devices' events, the host's readings and the \
+                 extensions loaded: Healthy, Degraded or Fault, with why; the jobs running; and \
+                 who holds the instrument lock.",
             )
             .property("status", status)
             .property("level", level)
@@ -593,6 +850,9 @@ impl Thing for StatusThing {
     }
 
     async fn stop(self: Arc<Self>, _ctx: ThingCtx) {
+        // The host's reader ends at its next look, and isn't waited for: a reading may take
+        // seconds, and it holds the Thing only while it tells it.
+        self.reading.cancel();
         for follower in &self.followers {
             follower.stop().await;
         }
@@ -617,6 +877,98 @@ mod tests {
         tracker.settle(at(secs));
         let health = tracker.health();
         (health.level, health.reasons, health.since)
+    }
+
+    #[test]
+    fn a_status_whose_host_isnt_read_says_why_and_has_no_checks() {
+        use crate::programs::{FakePrograms, Programs};
+        use tetera_ext_api::Registrar;
+        use tetera_ext_api::workflow::Instrument;
+        use tetera_ext_api::workflow::fake::FakeInstrument;
+        use tetera_job_api::FakeJobService;
+        let fakes = FakeInstrument::new();
+        let clock: Arc<dyn Clock> = Arc::new(fakes.clock.clone());
+        let registrar = Registrar::new();
+        let workflows = Arc::new(registrar.workflows().clone());
+        let instrument = Instrument::new(
+            fakes.store.clone(),
+            fakes.settings.clone(),
+            workflows,
+            fakes.log.clone(),
+        );
+        let jobs = Arc::new(FakeJobService::new(clock.clone()));
+        let host = Host::builder(Arc::new(registrar), instrument, jobs, clock).build();
+        let programs = Programs::new(Arc::new(FakePrograms::healthy()));
+        let unread = StatusThing::new(&host, programs.clone(), false).status();
+        assert!(unread.host.is_empty(), "{unread:?}");
+        assert_eq!(unread.host_unread.as_deref(), Some(UNREAD));
+        assert!(
+            UNREAD.starts_with("`TETERA_HOST_HEALTH` is `0`"),
+            "it says why"
+        );
+        assert_eq!(unread.level, Level::Healthy, "an unread host is no fault");
+        let read = StatusThing::new(&host, programs, true).status();
+        assert_eq!(
+            read.host_unread, None,
+            "a host read says none, until its first reading too"
+        );
+    }
+
+    #[test]
+    fn the_host_is_read_at_once_then_30_s_after_each_time_the_reader_woke() {
+        // Broken on purpose: a reader that waited 30 s from the end of each reading missed
+        // the clock moved as it read, and failed this.
+        use crate::programs::{FakePrograms, Programs};
+        use std::sync::mpsc;
+        use std::time::Duration;
+        use tetera_core::ManualClock;
+        let clock = ManualClock::new(at(1_000));
+        let start = clock.now();
+        let fake = Arc::new(FakePrograms::healthy());
+        let root = std::path::PathBuf::from(r"C:\ProgramData\Tetera");
+        let reader = Reader::new(Programs::new(fake), root, false);
+        // Each reading is said, with when it was taken, and held until the test lets it go.
+        let (said, readings) = mpsc::channel::<Duration>();
+        let (go, gone) = mpsc::channel::<()>();
+        let cancel = Cancel::new();
+        let reading = std::thread::spawn({
+            let (clock, cancel) = (clock.clone(), cancel.clone());
+            move || {
+                let tell = |read: Vec<(HostCheck, Judged)>| {
+                    assert_eq!(read.len(), 2, "the disk and the memory: {read:?}");
+                    said.send(clock.now().saturating_since(start)).unwrap();
+                    gone.recv().is_ok()
+                };
+                read_the_host(&reader, &clock, &cancel, tell);
+            }
+        });
+        let net = Duration::from_secs(10);
+        let next = || readings.recv_timeout(net).expect("a reading");
+        let (s, ms) = (Duration::from_secs, Duration::from_millis);
+        // Lets the reading go, and waits until the reader waits for the next.
+        let let_go = || {
+            go.send(()).unwrap();
+            assert!(clock.wait_for_waiters(1, net), "the reader waits");
+        };
+        assert_eq!(next(), s(0), "read at once");
+        let_go();
+        clock.advance(s(30) - ms(1));
+        assert!(readings.try_recv().is_err(), "not before 30 s");
+        clock.advance(ms(1));
+        assert_eq!(next(), s(30), "then 30 s on");
+        // The clock moves as the reading is taken: the next was due 30 s after the reader
+        // woke, so it is taken at once.
+        clock.advance(s(30));
+        go.send(()).unwrap();
+        assert_eq!(next(), s(60), "at once");
+        let_go();
+        clock.advance(s(30) - ms(1));
+        assert!(readings.try_recv().is_err());
+        clock.advance(ms(1));
+        assert_eq!(next(), s(90));
+        cancel.cancel();
+        drop(go);
+        reading.join().unwrap();
     }
 
     #[test]

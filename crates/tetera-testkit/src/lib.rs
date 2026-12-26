@@ -10,6 +10,10 @@
 //!   kept, and what the server said last is printed.
 //! - **The CPU,** with `TETERA_FORCE_CPU=1`, unless `TETERA_CUDA` is on in the test's
 //!   environment, as the gates' GPU tests ask for.
+//! - **The host unread, and power a dry run,** in every run: `TETERA_HOST_HEALTH=0`, so that
+//!   the status doesn't read the machine's disk, memory and GPU, and no test's verdict depends
+//!   on how loaded it is; and `[power] dry_run = true`, so that no test can restart a service
+//!   or power the machine off (P2.16).
 //! - **Its binary** is the one the workspace's build made, beside the test's own in the
 //!   target folder, unless `TETERA_SERVER` names another ([`binary`]). Tests never call
 //!   cargo, so it must be built first: `cargo test --workspace` builds it, as it does every

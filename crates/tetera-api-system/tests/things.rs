@@ -1,9 +1,11 @@
 //! The system Things, served in process by teta-wot's server on a port the system picks,
-//! under the API's prefix, over the HAL's fakes on a manual clock: the status as the devices,
-//! the jobs and the lock change; the log, in pages, filtered, as it is kept, and its files;
-//! the settings, across a restart; and the host. P1.16's test kit isn't written yet, so
-//! this serves them as `tetera-api-core`'s and `tetera-api-devices`' tests do (P1.18's
-//! notes). The extensions' test went with their Thing to `tetera-api-ext`, at M2's kickoff.
+//! under the API's prefix, over the HAL's fakes on a manual clock and a fake of Windows'
+//! programs: the status as the devices, the jobs, the lock, the host's readings and the
+//! packages say; the log, in pages, filtered, as it is kept, and its files; the settings,
+//! across a restart; the host; and the power actions, which run nothing but the fake.
+//! P1.16's test kit isn't written yet, so this serves them as `tetera-api-core`'s and
+//! `tetera-api-devices`' tests do (P1.18's notes). The extensions' test went with their
+//! Thing to `tetera-api-ext`, at M2's kickoff.
 
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -16,9 +18,12 @@ use std::time::Duration;
 use teta_wot::Invocation;
 use teta_wot::prelude::{Action, Runtime, Thing, ThingDefinition, ThingServer};
 use tetera_api_core::{API_PREFIX, Backend, Host, Slot};
-use tetera_api_system::{Gpu, Listening, Logs, Machine, Windows};
+use tetera_api_system::health::EVERY;
+use tetera_api_system::{
+    FakePrograms, Gpu, Listening, Logs, Machine, PowerSettings, Programs, Windows,
+};
 use tetera_ext_api::Registrar;
-use tetera_ext_api::core::{Cancel, Clock, Result};
+use tetera_ext_api::core::{Cancel, Clock, Result, UtcTime};
 use tetera_ext_api::extension::{self, About};
 use tetera_ext_api::hal::Stage;
 use tetera_ext_api::hal::fake::{CameraFault, StageFault};
@@ -30,6 +35,7 @@ use tetera_ext_api::semver::Version;
 use tetera_ext_api::ui::{Panel, ReadOnly, SettingsStore};
 use tetera_ext_api::workflow::fake::FakeInstrument;
 use tetera_ext_api::workflow::{Device, Devices, Instrument, Role};
+use tetera_ext_host::Extensions;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::oneshot;
@@ -144,12 +150,21 @@ struct Given {
     fakes: Option<FakeInstrument>,
     /// The server doesn't say where it listens.
     port_unsaid: bool,
+    /// Windows' programs, faked: a healthy host's readings, in a console, unless given.
+    programs: Option<Arc<FakePrograms>>,
+    /// The compute backend: CUDA on the laptop's GPU, unless given.
+    backend: Option<Backend>,
+    /// The packages this start loaded: none among the host's services, unless given.
+    packages: Option<Arc<Extensions>>,
+    /// The configuration's `[power]`: none among the host's services, unless given.
+    power: Option<PowerSettings>,
 }
 
 /// The fakes, the host's job service, and the system Things, with `echo`, served on a port
 /// the system picked.
 struct Bench {
     fakes: FakeInstrument,
+    programs: Arc<FakePrograms>,
     jobs: Arc<FakeJobService>,
     runtime: Arc<Runtime>,
     at: SocketAddr,
@@ -193,21 +208,34 @@ impl Bench {
         let instrument =
             Instrument::new(fakes.store.clone(), settings, workflows, fakes.log.clone())
                 .with_devices(devices);
+        let programs = given
+            .programs
+            .unwrap_or_else(|| Arc::new(FakePrograms::healthy()));
+        let backend = given.backend.unwrap_or_else(|| {
+            Backend::new("cuda", "CUDA on the NVIDIA GeForce RTX 3070 Ti Laptop GPU")
+        });
         let mut host = Host::builder(Arc::new(registrar), instrument, jobs.clone(), clock)
             .data_root(r"C:\ProgramData\Tetera")
-            .backend(Backend::new(
-                "cuda",
-                "CUDA on the NVIDIA GeForce RTX 3070 Ti Laptop GPU",
-            ))
+            .backend(backend)
             .service(Arc::new(logs.clone()))
             .service(Arc::new(machine()))
-            .service(listening.clone());
+            .service(listening.clone())
+            .service(Arc::new(Programs::new(programs.clone())));
+        if let Some(packages) = given.packages {
+            host = host.service(packages);
+        }
+        if let Some(power) = given.power {
+            host = host.service(Arc::new(power));
+        }
         for slot in slots {
             host = host.slot(slot);
         }
         let host = host.build();
         let set = tetera_api_system::things(&host);
-        assert_eq!(set.names(), ["system", "status", "settings", "logs"]);
+        assert_eq!(
+            set.names(),
+            ["system", "status", "settings", "logs", "power"]
+        );
         assert!(
             set.has_routes(),
             "the log's files are downloaded beside the Things"
@@ -232,6 +260,7 @@ impl Bench {
         assert_eq!(request(at, "GET", &api("/things/"), "").await.0, 200);
         Self {
             fakes,
+            programs,
             jobs,
             runtime,
             at,
@@ -265,6 +294,16 @@ impl Bench {
         }
         let id = invocation.id();
         self.get(&format!("/action_invocations/{id}")).await
+    }
+
+    /// The status, once `ok` is true of it: now, or as `changed`, opened before, says it
+    /// next. A change after `changed` was opened is in one or the other.
+    async fn status_until(&self, changed: &mut Sse, ok: impl Fn(&Value) -> bool) -> Value {
+        let now = self.get("/status/status").await;
+        if ok(&now) {
+            return now;
+        }
+        changed.until(ok).await
     }
 
     /// The page of the log `query` asks for.
@@ -864,5 +903,551 @@ async fn the_port_is_null_until_the_server_says_where_it_listens() {
     })
     .await;
     assert_eq!(bench.get("/system/port").await, Value::Null);
+    bench.stop().await;
+}
+
+/// The request the power Thing makes of `input`.
+async fn ask(bench: &Bench, input: Value) -> Value {
+    completed(&bench.run("/power/request", input).await).clone()
+}
+
+/// What the power Thing does with the request `token`: its outcome.
+async fn confirm(bench: &Bench, token: &Value) -> Value {
+    completed(&bench.run("/power/confirm", json!({ "token": token })).await).clone()
+}
+
+/// Why the action at `path` refused `input`: its problem's detail.
+async fn refusal(bench: &Bench, path: &str, input: Value) -> String {
+    let record = bench.run(path, input).await;
+    failed(&record)["detail"]
+        .as_str()
+        .unwrap_or_default()
+        .to_owned()
+}
+
+/// A healthy host whose `sc` says this process is the service `Tetera`, which may restart
+/// itself. Its programs are a fake's: nothing here powers anything off.
+fn as_the_service() -> Arc<FakePrograms> {
+    let programs = Arc::new(FakePrograms::healthy());
+    programs.service(Some(std::process::id()));
+    programs
+}
+
+/// Whether nothing that acts ran: no `shutdown`, and nothing started.
+fn nothing_acted(programs: &FakePrograms) -> bool {
+    programs.with("shutdown.exe").is_empty() && programs.started().is_empty()
+}
+
+#[tokio::test]
+async fn each_power_action_runs_its_command_after_its_confirmation_alone_and_once() {
+    let programs = as_the_service();
+    let bench = Bench::with(Given {
+        programs: Some(programs.clone()),
+        ..Given::default()
+    })
+    .await;
+    let actions = bench.get("/power/actions").await;
+    assert_eq!(actions["dry_run"], false, "{actions}");
+    assert_eq!(actions["confirm_within_s"], 30.0);
+    let listed = actions["actions"].as_array().unwrap();
+    let names: Vec<&str> = (listed.iter())
+        .map(|a| a["action"].as_str().unwrap())
+        .collect();
+    assert_eq!(names, ["restart_service", "reboot", "shutdown"]);
+    assert!(
+        listed.iter().all(|a| a["unavailable"].is_null()),
+        "each can be asked for of the service: {actions}"
+    );
+
+    let runs = [
+        (
+            "reboot",
+            r#"\shutdown.exe /r /t 5 /d p:0:0 /c "Tetera: the PC restarts""#,
+        ),
+        (
+            "shutdown",
+            r#"\shutdown.exe /s /t 5 /d p:0:0 /c "Tetera: the PC shuts down""#,
+        ),
+        (
+            "restart_service",
+            r#"\powershell.exe -NoLogo -NoProfile -NonInteractive -Command "Restart-Service -Name Tetera -Force""#,
+        ),
+    ];
+    for (action, line) in runs {
+        let request = ask(&bench, json!({ "action": action })).await;
+        assert_eq!(request["action"], action, "{request}");
+        assert_eq!(request["dry_run"], false);
+        let said = request["commands"][0].as_str().unwrap();
+        assert!(said.ends_with(line), "{said}");
+        let token = request["token"].clone();
+        assert_eq!(
+            token.as_str().unwrap().len(),
+            32,
+            "128 bits, in hex: {token}"
+        );
+        assert!(
+            programs.with(line).is_empty(),
+            "{action} doesn't run on its request"
+        );
+        let outcome = confirm(&bench, &token).await;
+        assert_eq!(outcome["action"], action, "{outcome}");
+        assert_eq!(outcome["commands"], request["commands"]);
+        assert_eq!(programs.with(line).len(), 1, "{action} ran once");
+        if action == "restart_service" {
+            // Started and left running, as the service's stop ends this process.
+            let said = outcome["output"][0].as_str().unwrap_or_default();
+            assert!(said.starts_with("started as process 4000"), "{outcome}");
+        } else {
+            assert_eq!(outcome["output"], json!([""]), "what it printed: {outcome}");
+        }
+        let again = refusal(&bench, "/power/confirm", json!({ "token": token })).await;
+        assert!(
+            again.starts_with("not_found: "),
+            "a token is given back once: {again}"
+        );
+        assert_eq!(programs.with(line).len(), 1, "and runs once");
+    }
+    assert_eq!(programs.started().len(), 1, "{:?}", programs.started());
+
+    let (status, said) = request(
+        bench.at,
+        "POST",
+        &api("/power/request"),
+        &json!({ "action": "explode" }).to_string(),
+    )
+    .await;
+    assert_ne!(status, 201, "an action that isn't one: {said}");
+    let made_up = json!({ "token": "0123456789abcdef0123456789abcdef" });
+    let unknown = refusal(&bench, "/power/confirm", made_up).await;
+    assert!(unknown.starts_with("not_found: "), "{unknown}");
+    bench.stop().await;
+}
+
+#[tokio::test]
+async fn a_request_not_confirmed_within_30_s_is_refused() {
+    let programs = as_the_service();
+    let bench = Bench::with(Given {
+        programs: Some(programs.clone()),
+        ..Given::default()
+    })
+    .await;
+    let request = ask(&bench, json!({ "action": "reboot" })).await;
+    let made: UtcTime = serde_json::from_value(request["expires"].clone()).unwrap();
+    assert_eq!(
+        made,
+        bench
+            .fakes
+            .clock
+            .utc()
+            .saturating_add(Duration::from_secs(30)),
+        "it expires 30 s after it was made"
+    );
+    bench.fakes.clock.advance(Duration::from_secs(30));
+    let stale = refusal(
+        &bench,
+        "/power/confirm",
+        json!({ "token": request["token"] }),
+    )
+    .await;
+    assert!(
+        stale.starts_with("not_found: ") && stale.contains("expired 30 s after it was made"),
+        "{stale}"
+    );
+    assert!(nothing_acted(&programs), "{:?}", programs.ran());
+    bench.stop().await;
+}
+
+#[tokio::test]
+async fn a_dry_run_says_what_it_would_run_and_runs_nothing_by_request_or_by_the_server() {
+    let programs = as_the_service();
+    let bench = Bench::with(Given {
+        programs: Some(programs.clone()),
+        ..Given::default()
+    })
+    .await;
+    for action in ["restart_service", "reboot", "shutdown"] {
+        let request = ask(&bench, json!({ "action": action, "dry_run": true })).await;
+        assert_eq!(request["dry_run"], true, "{request}");
+        let outcome = confirm(&bench, &request["token"]).await;
+        assert_eq!(outcome["dry_run"], true, "{outcome}");
+        assert_eq!(
+            outcome["commands"], request["commands"],
+            "it says what it would have run"
+        );
+        assert_eq!(outcome["output"], json!([]), "and ran nothing");
+    }
+    assert!(nothing_acted(&programs), "{:?}", programs.ran());
+    bench.stop().await;
+
+    // A server whose `[power] dry_run` makes every request one.
+    let programs = as_the_service();
+    let bench = Bench::with(Given {
+        programs: Some(programs.clone()),
+        power: Some(PowerSettings {
+            dry_run: true,
+            ..PowerSettings::default()
+        }),
+        ..Given::default()
+    })
+    .await;
+    assert_eq!(bench.get("/power/actions").await["dry_run"], true);
+    for action in ["restart_service", "shutdown"] {
+        let request = ask(&bench, json!({ "action": action })).await;
+        assert_eq!(request["dry_run"], true, "the server's dry run: {request}");
+        assert_eq!(confirm(&bench, &request["token"]).await["dry_run"], true);
+    }
+    assert!(nothing_acted(&programs), "{:?}", programs.ran());
+    bench.stop().await;
+}
+
+#[tokio::test]
+async fn in_a_console_restarting_the_service_is_unavailable_and_says_why() {
+    // The healthy host's `sc` says the service isn't installed: this server is a console's.
+    let bench = Bench::start().await;
+    let actions = bench.get("/power/actions").await;
+    let restart = &actions["actions"][0];
+    assert_eq!(restart["action"], "restart_service", "{actions}");
+    let why = restart["unavailable"]
+        .as_str()
+        .expect("why it is unavailable");
+    assert_eq!(
+        why,
+        "the server runs in a console, not as the service `Tetera`, which isn't installed: \
+         restart it where it runs"
+    );
+    assert!(actions["actions"][1]["unavailable"].is_null(), "{actions}");
+    let asks = [
+        json!({ "action": "restart_service" }),
+        json!({ "action": "restart_service", "dry_run": true, "force": true }),
+    ];
+    for input in asks {
+        let refused = refusal(&bench, "/power/request", input).await;
+        assert_eq!(
+            refused,
+            format!("invalid_argument: restart_service is unavailable: {why}")
+        );
+    }
+    let reboot = ask(&bench, json!({ "action": "reboot", "dry_run": true })).await;
+    assert_eq!(
+        reboot["dry_run"], true,
+        "the PC's actions are a console's too"
+    );
+    assert!(nothing_acted(&bench.programs));
+    bench.stop().await;
+}
+
+#[tokio::test]
+async fn a_hardware_job_refuses_a_power_action_naming_it_unless_it_is_forced() {
+    let programs = as_the_service();
+    let bench = Bench::with(Given {
+        programs: Some(programs.clone()),
+        ..Given::default()
+    })
+    .await;
+    let job = |title: &str, lock: LockUse| {
+        let (go, wait) = std::sync::mpsc::channel::<()>();
+        let spec = JobSpec::new("test.scan", title, "test", lock);
+        let work = Box::new(move |_: &JobContext| {
+            let _ = wait.recv();
+            Ok(JobResult::default())
+        });
+        (bench.jobs.submit(spec, work).unwrap(), go)
+    };
+    // A job that doesn't take the instrument refuses nothing.
+    let (_, quiet) = job("Counting the cells", LockUse::OptOut);
+    let before = ask(&bench, json!({ "action": "shutdown" })).await;
+
+    // A hardware job, queued or running, refuses a request, and a confirmation made after
+    // it started, which takes its token all the same.
+    let (scan, go) = job("Scanning the slide", LockUse::Exclusive);
+    let named = format!("job {}", scan.id);
+    let refused = refusal(
+        &bench,
+        "/power/confirm",
+        json!({ "token": before["token"] }),
+    )
+    .await;
+    assert!(
+        refused
+            .starts_with("busy: shutdown is refused while a hardware job is queued or running: "),
+        "{refused}"
+    );
+    assert!(
+        refused.contains("Scanning the slide") && refused.contains(&named),
+        "it names the job: {refused}"
+    );
+    assert!(!refused.contains("Counting the cells"), "{refused}");
+    let taken = refusal(
+        &bench,
+        "/power/confirm",
+        json!({ "token": before["token"] }),
+    )
+    .await;
+    assert!(taken.starts_with("not_found: "), "{taken}");
+    for input in [
+        json!({ "action": "reboot" }),
+        json!({ "action": "reboot", "dry_run": true }),
+    ] {
+        let refused = refusal(&bench, "/power/request", input).await;
+        assert!(refused.starts_with("busy: reboot is refused"), "{refused}");
+        assert!(refused.contains(&named), "{refused}");
+    }
+    assert!(nothing_acted(&programs), "{:?}", programs.ran());
+
+    // Forced, it runs, the job running or not.
+    let forced = ask(&bench, json!({ "action": "reboot", "force": true })).await;
+    confirm(&bench, &forced["token"]).await;
+    assert_eq!(programs.with("shutdown.exe /r").len(), 1, "forced, it ran");
+    assert!(
+        programs.with("shutdown.exe /s").is_empty(),
+        "refused, it didn't"
+    );
+    go.send(()).unwrap();
+    quiet.send(()).unwrap();
+    bench.stop().await;
+}
+
+/// The host's check `name`, as `status` says it.
+#[track_caller]
+fn check<'a>(status: &'a Value, name: &str) -> &'a Value {
+    let host = status["host"].as_array().expect("the host's checks");
+    host.iter().find(|h| h["check"] == name).expect(name)
+}
+
+/// The names of the host's checks `status` says, in order.
+fn checks(status: &Value) -> Vec<&str> {
+    (status["host"].as_array().into_iter().flatten())
+        .filter_map(|h| h["check"].as_str())
+        .collect()
+}
+
+/// Sets a reading of the fake's.
+type Reading = fn(&FakePrograms);
+
+#[tokio::test]
+async fn each_of_the_hosts_thresholds_crossed_by_a_reading_changes_the_level() {
+    let bench = Bench::start().await;
+    let mut changed = Sse::open(bench.at, "/status/changed").await;
+    let status = (bench.status_until(&mut changed, |s| checks(s).len() == 3)).await;
+    assert_eq!(checks(&status), ["disk", "memory", "gpu"], "{status}");
+    assert_eq!(status["level"], "healthy");
+    let disk = check(&status, "disk");
+    assert_eq!(
+        disk["reading"],
+        r"C:\ProgramData\Tetera: 300.0 GiB free of 500.0 GiB"
+    );
+    assert_eq!(
+        disk["reasons"],
+        json!([]),
+        "a healthy check says no reasons"
+    );
+    assert_eq!(
+        check(&status, "gpu")["reading"],
+        "NVIDIA GeForce RTX 3070 Ti Laptop GPU: 45 °C, 1024 of 8192 MiB in use"
+    );
+    assert!(
+        status.get("extensions").is_none(),
+        "a host without the packages says nothing of them: {status}"
+    );
+    assert!(status.get("host_unread").is_none(), "{status}");
+    // Each check's level, and since when, as last said.
+    let mut was: Vec<(String, Value, Value)> = (status["host"].as_array().unwrap().iter())
+        .map(|h| {
+            (
+                h["check"].as_str().unwrap().to_owned(),
+                h["level"].clone(),
+                h["since"].clone(),
+            )
+        })
+        .collect();
+
+    // Each threshold, crossed one way and back, by what the host's programs say next; and a
+    // reason that changes as its level doesn't, which is said too.
+    let steps: [(&str, Reading, &str, &str); 12] = [
+        (
+            "disk",
+            |f| f.disk(8 << 30, 500 << 30),
+            "degraded",
+            "8.0 GiB free of 500.0 GiB, low",
+        ),
+        (
+            "disk",
+            |f| f.disk(6 << 30, 500 << 30),
+            "degraded",
+            "6.0 GiB free of 500.0 GiB, low",
+        ),
+        (
+            "disk",
+            |f| f.disk(512 << 20, 500 << 30),
+            "fault",
+            ", nearly full",
+        ),
+        ("disk", |f| f.disk(300 << 30, 500 << 30), "healthy", ""),
+        (
+            "memory",
+            |f| f.memory(1 << 30, 16 << 30, 20 << 30, 40 << 30),
+            "degraded",
+            "memory low: 1.0 GiB of 16.0 GiB free",
+        ),
+        (
+            "memory",
+            |f| f.memory(256 << 20, 16 << 30, 20 << 30, 40 << 30),
+            "fault",
+            "memory nearly gone: 0.2 GiB of 16.0 GiB free",
+        ),
+        (
+            "memory",
+            |f| f.memory(8 << 30, 16 << 30, 2 << 30, 40 << 30),
+            "degraded",
+            "committed memory near its limit: 2.0 GiB of the 40.0 GiB commit limit left",
+        ),
+        (
+            "memory",
+            |f| f.memory(8 << 30, 16 << 30, 20 << 30, 40 << 30),
+            "healthy",
+            "",
+        ),
+        (
+            "gpu",
+            |f| f.gpu(86.0, 1_024.0, 8_192.0),
+            "degraded",
+            "86 °C, warm",
+        ),
+        (
+            "gpu",
+            |f| f.gpu(96.0, 1_024.0, 8_192.0),
+            "fault",
+            "96 °C, hot",
+        ),
+        (
+            "gpu",
+            |f| f.gpu(45.0, 8_000.0, 8_192.0),
+            "degraded",
+            "memory nearly full: 8000 of 8192 MiB in use",
+        ),
+        ("gpu", |f| f.gpu(45.0, 1_024.0, 8_192.0), "healthy", ""),
+    ];
+    for (name, set, level, why) in steps {
+        set(&bench.programs);
+        bench.fakes.clock.advance(EVERY);
+        let said = |s: &Value| {
+            let reasons = check(s, name)["reasons"].to_string();
+            check(s, name)["level"] == level && (why.is_empty() || reasons.contains(why))
+        };
+        let status = (changed.until(|s| checks(s).len() == 3 && said(s))).await;
+        assert_eq!(
+            status["level"], level,
+            "the instrument's level is its worst: {status}"
+        );
+        let said = check(&status, name);
+        let reasons: Vec<&str> = (said["reasons"].as_array().unwrap().iter())
+            .map(|r| r.as_str().unwrap())
+            .collect();
+        match why {
+            "" => assert!(reasons.is_empty(), "{said}"),
+            why => assert!(reasons[0].contains(why), "{name}, {level}: {said}"),
+        }
+        let (_, last, since) = was.iter_mut().find(|(n, _, _)| n == name).unwrap();
+        if *last != level {
+            let changed_at = serde_json::to_value(bench.fakes.clock.utc()).unwrap();
+            (*last, *since) = (json!(level), changed_at);
+        }
+        assert_eq!(said["since"], *since, "since its level changed: {said}");
+    }
+    bench.stop().await;
+}
+
+#[tokio::test]
+async fn without_cuda_the_gpu_isnt_read() {
+    let bench = Bench::with(Given {
+        backend: Some(Backend::new("cpu", "no CUDA device")),
+        ..Given::default()
+    })
+    .await;
+    let mut changed = Sse::open(bench.at, "/status/changed").await;
+    let status = (bench.status_until(&mut changed, |s| !checks(s).is_empty())).await;
+    assert_eq!(checks(&status), ["disk", "memory"], "{status}");
+    assert!(
+        bench.programs.with("nvidia-smi").is_empty(),
+        "{:?}",
+        bench.programs.ran()
+    );
+    bench.stop().await;
+}
+
+#[tokio::test]
+async fn a_package_refused_or_failed_at_the_start_makes_the_extensions_degraded_saying_why() {
+    let scratch = Scratch::new();
+    let root = scratch.path().join("extensions");
+    let package = |id: &str, manifest: Option<&str>| {
+        let version = root.join(id).join("1.2.3");
+        std::fs::create_dir_all(&version).unwrap();
+        let state = json!({ "version": "1.2.3", "sha256": "0".repeat(64), "enabled": true, "remove": false });
+        std::fs::write(root.join(id).join("state.json"), state.to_string()).unwrap();
+        if let Some(manifest) = manifest {
+            std::fs::write(version.join("manifest.toml"), manifest).unwrap();
+        }
+    };
+    let sound = format!(
+        "[extension]\nid = \"org.example.invert\"\nname = \"Invert\"\npublisher = \"Example\"\n\
+         version = \"1.2.3\"\nlicense = \"MIT\"\ndescription = \"Inverts an image's samples.\"\n\
+         extension_api = \"={}\"\n\n[extension.provides]\nnodes = [\"example.invert\"]\n\n\
+         [rust]\nlibrary = \"lib/invert.dll\"\n",
+        tetera_ext_api::version::version()
+    );
+    package("org.example.invert", Some(&sound));
+    let library = root.join(r"org.example.invert\1.2.3\lib");
+    std::fs::create_dir_all(&library).unwrap();
+    std::fs::write(library.join("invert.dll"), b"a library, by its name").unwrap();
+    package("org.example.broken", Some("this isn't TOML ["));
+    package("org.example.gone", None);
+    let packages = Arc::new(Extensions::open(&root).unwrap());
+    let loading: Vec<&str> = (packages.plan().loading()).map(|p| p.id.as_str()).collect();
+    assert_eq!(loading, ["org.example.invert"], "{:?}", packages.plan());
+
+    let bench = Bench::with(Given {
+        packages: Some(packages),
+        ..Given::default()
+    })
+    .await;
+    let status = bench.get("/status/status").await;
+    let extensions = &status["extensions"];
+    assert_eq!(extensions["level"], "degraded", "{status}");
+    assert_eq!(extensions["loaded"], 1);
+    let reasons: Vec<&str> = (extensions["reasons"].as_array().unwrap().iter())
+        .map(|r| r.as_str().unwrap())
+        .collect();
+    assert_eq!(reasons.len(), 2, "{reasons:?}");
+    assert!(
+        reasons[0].starts_with(
+            "`org.example.broken` 1.2.3 was refused by its manifest guard: the manifest isn't TOML"
+        ),
+        "{}",
+        reasons[0]
+    );
+    assert!(
+        reasons[1].starts_with("`org.example.gone` 1.2.3 failed to load: its files are missing: "),
+        "{}",
+        reasons[1]
+    );
+    assert_eq!(status["level"], "degraded");
+    assert_eq!(bench.get("/status/level").await, "degraded");
+    bench.stop().await;
+
+    // A start whose packages all loaded is healthy, and says how many.
+    std::fs::remove_dir_all(root.join("org.example.broken")).unwrap();
+    std::fs::remove_dir_all(root.join("org.example.gone")).unwrap();
+    let packages = Arc::new(Extensions::open(&root).unwrap());
+    let bench = Bench::with(Given {
+        packages: Some(packages),
+        ..Given::default()
+    })
+    .await;
+    let status = bench.get("/status/status").await;
+    assert_eq!(
+        status["extensions"],
+        json!({ "level": "healthy", "reasons": [], "loaded": 1 }),
+        "{status}"
+    );
     bench.stop().await;
 }

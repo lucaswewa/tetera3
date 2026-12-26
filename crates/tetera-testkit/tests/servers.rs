@@ -71,6 +71,20 @@ fn a_server_takes_the_cpu_unless_cuda_is_asked_for() {
     assert!(chose.contains("TETERA_FORCE_CPU asks"), "{chose}");
 }
 
+#[tokio::test]
+async fn a_server_leaves_the_host_unread_and_makes_every_power_action_a_dry_run() {
+    let server = Server::builder().start_async().await.unwrap();
+    let client = server.client();
+    let status = client.thing("status").await.unwrap();
+    let said: Value = status.read("status").await.unwrap();
+    assert!(said.get("host").is_none(), "no reading of the host: {said}");
+    let unread = said["host_unread"].as_str().unwrap_or_default();
+    assert!(unread.contains("TETERA_HOST_HEALTH"), "it says why: {said}");
+    let power = client.thing("power").await.unwrap();
+    let actions: Value = power.read("actions").await.unwrap();
+    assert_eq!(actions["dry_run"], true, "{actions}");
+}
+
 #[test]
 fn a_configuration_the_server_refuses_ends_the_start_with_what_it_said() {
     let refused = Server::builder()
@@ -126,6 +140,11 @@ fn the_kit_gives_the_server_its_command_line_and_environment() {
     let mut server = fake().start().unwrap();
     let config = format!("fake: config={}", server.config_file().display());
     server.wait_said(&config, NET).unwrap();
+    let written = std::fs::read_to_string(server.config_file()).unwrap();
+    assert!(
+        written.contains("\n[power]\ndry_run = true\n"),
+        "every power action a dry run: {written}"
+    );
     let cpu = server.wait_said("fake: TETERA_FORCE_CPU=", NET).unwrap();
     assert_eq!(
         cpu,
@@ -134,6 +153,11 @@ fn the_kit_gives_the_server_its_command_line_and_environment() {
         } else {
             "fake: TETERA_FORCE_CPU=1"
         }
+    );
+    assert_eq!(
+        server.wait_said("fake: TETERA_HOST_HEALTH=", NET).unwrap(),
+        "fake: TETERA_HOST_HEALTH=0",
+        "the host unread, in every run"
     );
     assert_eq!(
         server.wait_said("fake: RUST_LOG=", NET).unwrap(),
@@ -152,12 +176,17 @@ fn the_kit_gives_the_server_its_command_line_and_environment() {
     // What the test sets is over what the kit does.
     let server = fake()
         .env("TETERA_FORCE_CPU", "0")
+        .env("TETERA_HOST_HEALTH", "1")
         .env("RUST_LOG", "debug")
         .start()
         .unwrap();
     assert_eq!(
         server.wait_said("fake: TETERA_FORCE_CPU=", NET).unwrap(),
         "fake: TETERA_FORCE_CPU=0"
+    );
+    assert_eq!(
+        server.wait_said("fake: TETERA_HOST_HEALTH=", NET).unwrap(),
+        "fake: TETERA_HOST_HEALTH=1"
     );
     assert_eq!(
         server.wait_said("fake: RUST_LOG=", NET).unwrap(),

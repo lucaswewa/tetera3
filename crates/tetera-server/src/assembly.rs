@@ -609,10 +609,10 @@ mod tests {
                     }
                 }
             }
-            // On the simulator, every one but the devices it has none of, and power (P2.16).
+            // On the simulator, every one but the devices it has none of.
             let expected: Vec<_> = (names::GIVEN.iter())
                 .map(|g| g.name)
-                .filter(|n| ![names::ILLUMINATION, names::OBJECTIVE, names::POWER].contains(n))
+                .filter(|n| ![names::ILLUMINATION, names::OBJECTIVE].contains(n))
                 .collect();
             assert_eq!(served, expected);
         });

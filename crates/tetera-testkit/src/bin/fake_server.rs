@@ -1,6 +1,7 @@
 //! A stand-in for `tetera-server`, for the test kit's own tests of how a start fails. It
 //! takes the server's command line, `--config <file> --port <port>`, and says on standard
-//! error what it was given: its configuration, `TETERA_FORCE_CPU` and `RUST_LOG`. Then, as
+//! error what it was given: its configuration, `TETERA_FORCE_CPU`, `TETERA_HOST_HEALTH` and
+//! `RUST_LOG`. Then, as
 //! its own options say:
 //!
 //! - `--exit <code>`: exits with `code`, before it listens;
@@ -22,6 +23,10 @@ fn main() {
     let variable = |name: &str| std::env::var(name).unwrap_or_default();
     eprintln!("fake: config={}", value("--config").unwrap_or_default());
     eprintln!("fake: TETERA_FORCE_CPU={}", variable("TETERA_FORCE_CPU"));
+    eprintln!(
+        "fake: TETERA_HOST_HEALTH={}",
+        variable("TETERA_HOST_HEALTH")
+    );
     eprintln!("fake: RUST_LOG={}", variable("RUST_LOG"));
     if let Some(code) = value("--exit") {
         eprintln!("fake: exiting {code}");

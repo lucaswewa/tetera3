@@ -2387,6 +2387,7 @@ name = "tetera-api-system"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "getrandom 0.4.4",
  "schemars",
  "serde",
  "serde_json",
@@ -2394,6 +2395,7 @@ dependencies = [
  "tetera-api-core",
  "tetera-core",
  "tetera-ext-api",
+ "tetera-ext-host",
  "tetera-job-api",
  "tetera-ui-api",
  "tokio",

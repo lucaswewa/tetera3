@@ -1,6 +1,6 @@
 [package]
 name = "tetera-api-system"
-description = "The system Things: system, status, settings, logs and extensions (P1.18)."
+description = "The system Things: system, status, settings, logs and power (P1.18, P2.16)."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -11,6 +11,8 @@ publish.workspace = true
 [dependencies]
 # What a Thing's `start` gives back.
 anyhow.workspace = true
+# The power actions' tokens (P2.16).
+getrandom.workspace = true
 schemars.workspace = true
 serde.workspace = true
 serde_json.workspace = true
@@ -18,6 +20,8 @@ teta-wot.workspace = true
 tetera-api-core.workspace = true
 tetera-core.workspace = true
 tetera-ext-api.workspace = true
+# The packages this start loaded, for the extensions' health (P2.16).
+tetera-ext-host.workspace = true
 tetera-job-api.workspace = true
 tetera-ui-api.workspace = true
 tokio.workspace = true
