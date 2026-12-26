@@ -1,21 +1,24 @@
 //! Loading at a start: each package through its loader, into the registrar, and what came of
-//! each, whatever its loader does.
+//! each, whatever its loader does; and the host's loader of libraries, lending a library what
+//! its manifest lends it (P2.12).
 
 use super::Scratch;
 use super::installed::{ID, install, names, outcome, package, python_package, root};
-use crate::loading::Loader;
+use crate::loading::{Loader, Loaders};
 use crate::{Extensions, Guard, Outcome, Settings, Writer, load};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
-use tetera_ext_api::core::{Cancel, Clock, Error, ErrorKind, ManualClock, Result, SystemClock};
+use tetera_ext_api::core::{Cancel, Clock, Error, ErrorKind, ManualClock, Result, SystemClock, Um};
 use tetera_ext_api::data::{MemoryStore, Store};
+use tetera_ext_api::hal::camera::Camera;
 use tetera_ext_api::hal::fake::{FakeStage, Pace};
+use tetera_ext_api::hal::stage::Stage;
 use tetera_ext_api::job::fake::FakeJobService;
 use tetera_ext_api::job::{Job, JobService, JobState};
 use tetera_ext_api::semver::Version;
 use tetera_ext_api::ui::MemorySettings;
-use tetera_ext_api::workflow::fake::MemoryLog;
+use tetera_ext_api::workflow::fake::{FakeInstrument, MemoryLog, WAIT};
 use tetera_ext_api::workflow::{Device, Devices, Instrument, Request, run};
 use tetera_ext_api::{About, Extension, Permission, Provides, Registrar, extension};
 use tetera_ext_python::Python;
@@ -596,4 +599,87 @@ fn a_module_is_given_the_permissions_its_manifest_names_and_no_other() {
             "the instrument isn't lent: the manifest doesn't name the `instrument` permission"
         )
     );
+}
+
+/// How many folders above the running test's are looked in for a fixture's library.
+const ABOVE: usize = 5;
+
+/// The workflows fixture's library, `ext-fixture-workflows` (P2.12), as the gates build it
+/// before the tests: in the running binary's folder or one of the few above it, as
+/// `tests::libraries` finds the numbers fixture's. Its test fails, naming the command that
+/// builds it, if it isn't built.
+fn workflows_library() -> PathBuf {
+    let file = format!(
+        "{}ext_fixture_workflows{}",
+        std::env::consts::DLL_PREFIX,
+        std::env::consts::DLL_SUFFIX
+    );
+    let running = std::env::current_exe().expect("a test knows its own path");
+    (running.ancestors().skip(1).take(ABOVE + 1))
+        .map(|folder| folder.join(&file))
+        .find(|path| path.is_file())
+        .unwrap_or_else(|| {
+            panic!(
+                "ext-fixture-workflows's library isn't built: build it with `cargo build -p \
+                 ext-fixture-workflows`, as `cargo xtask gate quick` does before the tests"
+            )
+        })
+}
+
+/// An instrument of fakes with the workflows fixture's `walk`, its library loaded by the
+/// host's own loader of libraries, lent `permissions`, as its manifest would lend them.
+fn walk_lent(permissions: &[Permission]) -> FakeInstrument {
+    let scratch = Scratch::new();
+    let clock: Arc<dyn Clock> = Arc::new(ManualClock::default());
+    let settings = tetera_ext_python::Settings::default();
+    let python = Python::new(&settings, &scratch.0.join("python"), clock);
+    let loaders = Loaders { python: &python };
+    let about = About::new("org.example.workflows", "Workflows", Version::new(0, 1, 0));
+    let provides = Provides {
+        workflows: vec!["dwell".into(), "walk".into()],
+        panels: vec!["workflows.walk".into()],
+        card_types: vec!["workflows.walks".into()],
+        ..Provides::default()
+    };
+    let library = workflows_library();
+    let extension = (loaders.library(about, &provides, permissions, &library)).unwrap();
+    let mut registrar = Registrar::new();
+    registrar.install(extension.as_ref()).unwrap();
+    let bench = FakeInstrument::new();
+    bench.add(registrar.workflows().get("walk").unwrap().item.clone());
+    bench
+}
+
+#[test]
+fn the_hosts_loader_lends_a_library_the_instrument_its_manifest_lends_it() {
+    let bench = walk_lent(&[Permission::Instrument]);
+    let job = bench.submit(bench.request("walk")).unwrap();
+    for _ in 0..2 {
+        let exposing = bench.clock.wait_for_waiters(1, WAIT);
+        assert!(exposing, "the snap exposes: {:?}", bench.jobs.get(job.id));
+        bench.clock.advance(bench.camera.config().exposure);
+    }
+    let ended = bench.wait(job.id);
+    assert_eq!(ended.state, JobState::Succeeded, "{:?}", ended.error);
+    assert_eq!(bench.stage.reading().unwrap().position.x, Um(20.0));
+}
+
+#[test]
+fn the_hosts_loader_lends_a_library_nothing_its_manifest_doesnt_lend_it() {
+    for permissions in [&[][..], &[Permission::Gpu]] {
+        let bench = walk_lent(permissions);
+        let ended = bench.run(bench.request("walk")).unwrap();
+        assert_eq!(ended.state, JobState::Failed, "lent {permissions:?}");
+        let error = ended.error.unwrap();
+        assert_eq!(error.kind, ErrorKind::InvalidArgument);
+        assert_eq!(
+            error.message,
+            "the instrument isn't lent: the manifest doesn't name the `instrument` permission"
+        );
+        assert_eq!(
+            bench.stage.reading().unwrap().position.x,
+            Um(0.0),
+            "it never moved"
+        );
+    }
 }
