@@ -1,21 +1,42 @@
 //! The kit's `tetera-testkit-seed` (P1.27): a seed's datasets written into a data root, as
 //! the server's store reads them back, at the seed's times; a seed it can't use refused,
-//! with nothing written; and a server started on a seeded data root showing them.
+//! with nothing written; and a server started on a seeded data root showing them. Its
+//! packages (P2.17): made with P2.09's writer, the same files the same bytes, and installed as
+//! an upload is; one it can't make or install refused, with nothing written; and a server
+//! started with a package installed loading it.
 //!
-//! The last test runs the workspace's server, which must have been built: `cargo test
-//! --workspace` builds it, as the gates run it.
+//! The servers' tests run the workspace's server, which must have been built: `cargo test
+//! --workspace` builds it, as the gates run it. The packages hold the numbers fixture's
+//! library, which the gates build before the tests, as `cargo build -p ext-fixture-numbers`
+//! does: the bin finds it beside itself, and says so if it isn't there.
 
 use serde_json::{Value, json};
+use std::env::consts::{DLL_PREFIX, DLL_SUFFIX};
+use std::io::Cursor;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 use std::sync::Arc;
 use std::time::Duration;
 use tetera_core::{ManualClock, StagePos, Um, UtcTime};
 use tetera_data_api::{ArtifactKind, DatasetKind, DatasetState, Query, Store};
+use tetera_ext_host::{Extensions, Outcome, Package, State, Writer};
 use tetera_testkit::{DataRoot, Server};
 
 /// The seeding bin, which the kit's own build makes.
 const SEED: &str = env!("CARGO_BIN_EXE_tetera-testkit-seed");
+
+/// The numbers fixture's extension (P2.10), as the seeds here package it.
+const NUMBERS: &str = "org.example.numbers";
+
+/// The nodes its library registers, as its manifest must provide them.
+const NODES: [&str; 6] = [
+    "numbers.add",
+    "numbers.fail",
+    "numbers.panic",
+    "numbers.scale",
+    "numbers.sum",
+    "numbers.tally",
+];
 
 /// A folder of the test's own, `name`, empty, in the temporary folder.
 fn folder(name: &str) -> PathBuf {
@@ -281,16 +302,16 @@ fn refuses_a_seed_it_cant_use_and_writes_nothing() {
     assert!(String::from_utf8_lossy(&usage.stderr).contains("<data root> <seed.json>"));
 }
 
-#[tokio::test(flavor = "multi_thread")]
-async fn a_server_started_on_a_seeded_data_root_shows_its_datasets() {
-    let seeds = folder("server");
+/// A server named `name`, started on a data root the bin seeded with `seed`, and the folder
+/// the seed is in.
+async fn seeded(name: &str, seed: &Value) -> (Server, PathBuf) {
+    let seeds = folder(name);
     let file = seeds.join("seed.json");
-    std::fs::write(&file, four().to_string()).unwrap();
-    let seeding = file.clone();
+    std::fs::write(&file, seed.to_string()).unwrap();
     let server = Server::builder()
-        .named("seeded")
+        .named(name)
         .seed(move |root| {
-            let output = Command::new(SEED).arg(root.path()).arg(&seeding).output()?;
+            let output = Command::new(SEED).arg(root.path()).arg(&file).output()?;
             match output.status.success() {
                 true => Ok(()),
                 false => Err(String::from_utf8_lossy(&output.stderr).into_owned().into()),
@@ -299,6 +320,12 @@ async fn a_server_started_on_a_seeded_data_root_shows_its_datasets() {
         .start_async()
         .await
         .unwrap();
+    (server, seeds)
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_server_started_on_a_seeded_data_root_shows_its_datasets() {
+    let (server, seeds) = seeded("seeded", &four()).await;
     let gallery = server.client().thing("gallery").await.unwrap();
     let listed: Value = gallery
         .run(
@@ -317,6 +344,241 @@ async fn a_server_started_on_a_seeded_data_root_shows_its_datasets() {
         "{listed}"
     );
     assert_eq!(listed["total"], 4);
+    drop(server);
+    std::fs::remove_dir_all(&seeds).ok();
+}
+
+/// The numbers fixture's library's name in its package.
+fn library() -> String {
+    format!("lib/{DLL_PREFIX}ext_fixture_numbers{DLL_SUFFIX}")
+}
+
+/// The numbers fixture's manifest, as P2.14's tests package it.
+fn manifest() -> String {
+    format!(
+        r#"[extension]
+id = "{NUMBERS}"
+name = "Numbers"
+publisher = "Example"
+version = "0.1.0"
+license = "MIT OR Apache-2.0"
+description = "Nodes on numbers and tables, run across ABI 1."
+extension_api = "^1.0.0-alpha.2"
+
+[extension.provides]
+nodes = {NODES:?}
+
+[rust]
+library = "{}"
+"#,
+        library()
+    )
+}
+
+/// The numbers fixture's package, as a seed gives it: its manifest and its library, written to
+/// `to` if given, and installed if `install`.
+fn numbers(to: Option<&Path>, install: bool) -> Value {
+    let mut package = json!({"files": [
+        {"name": "manifest.toml", "text": manifest()},
+        {"name": library(), "library": "ext-fixture-numbers"},
+    ]});
+    if let Some(to) = to {
+        package["to"] = json!(to);
+    }
+    if install {
+        package["install"] = json!(true);
+    }
+    package
+}
+
+#[test]
+fn makes_each_package_with_the_writer_and_installs_it_as_an_upload_is() {
+    let root = folder("packages");
+    let (made, bare) = (root.join("numbers.tetx"), root.join("bare.tetx"));
+    let packages = json!({"packages": [
+        numbers(Some(&made), true),
+        {"files": [{"name": "readme.txt", "text": "no manifest"}], "to": bare},
+    ]});
+    let output = seed(&root, &packages);
+    let said = String::from_utf8_lossy(&output.stdout);
+    assert!(
+        output.status.success(),
+        "{said}{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+
+    // The same files make the same bytes: the writer's, its library the one built beside it.
+    let built =
+        Path::new(SEED).with_file_name(format!("{DLL_PREFIX}ext_fixture_numbers{DLL_SUFFIX}"));
+    let mut writer = Writer::new();
+    (writer.file("manifest.toml", manifest().as_bytes()))
+        .unwrap()
+        .file(&library(), &std::fs::read(built).unwrap())
+        .unwrap();
+    let written = std::fs::read(&made).unwrap();
+    assert!(written == writer.finish().unwrap(), "the writer's bytes");
+    let sha = Package::read(Cursor::new(&written)).unwrap().sha256_hex();
+
+    // Installed for the next start, as an upload is: enabled, and loaded by it.
+    let extensions = Extensions::open(&root.join("extensions")).unwrap();
+    let planned = extensions.plan().get(NUMBERS).expect("installed");
+    let state = State {
+        version: "0.1.0".into(),
+        sha256: sha.clone(),
+        enabled: true,
+        remove: false,
+    };
+    assert_eq!(
+        (planned.state.as_ref(), &planned.outcome),
+        (Some(&state), &Outcome::Load)
+    );
+    drop(extensions);
+
+    // One only written is the test's to give a server, which refuses this one.
+    let refusal = Package::read(Cursor::new(std::fs::read(&bare).unwrap())).unwrap_err();
+    assert_eq!(refusal.guard.name(), "manifest", "{refusal}");
+
+    // A line for each place a package went.
+    let lines: Vec<&str> = said.lines().collect();
+    assert_eq!(lines.len(), 3, "{said}");
+    let size = written.len();
+    assert_eq!(
+        lines[0],
+        format!(
+            "tetera-testkit-seed: wrote package 0, {size} bytes, to {}",
+            made.display()
+        )
+    );
+    assert_eq!(
+        lines[1],
+        format!("tetera-testkit-seed: installed {NUMBERS} 0.1.0, {sha}")
+    );
+    assert!(
+        lines[2].starts_with("tetera-testkit-seed: wrote package 1, "),
+        "{said}"
+    );
+
+    // The same package again changes nothing, and says so.
+    let again = seed(&root, &json!({"packages": [numbers(None, true)]}));
+    assert!(again.status.success(), "{again:?}");
+    assert_eq!(
+        String::from_utf8_lossy(&again.stdout).trim_end(),
+        format!("tetera-testkit-seed: installed {NUMBERS} 0.1.0, {sha}, as it was already")
+    );
+    std::fs::remove_dir_all(&root).ok();
+}
+
+#[test]
+fn refuses_a_package_it_cant_make_and_writes_nothing() {
+    // Each after a dataset and a package it could make: neither is written.
+    let refused = |name: &str, package: &dyn Fn(&Path) -> Value, why: &str| {
+        let root = folder(name);
+        let first = root.join("first.tetx");
+        let seed_json = json!({
+            "datasets": [{"at": "2026-12-22T10:00:00Z",
+                          "spec": {"name": "A", "kind": "capture",
+                                   "shape": {"format": {"kind": "mono8"},
+                                             "width": 8, "height": 8}}}],
+            "packages": [
+                {"files": [{"name": "readme.txt", "text": "first"}], "to": first},
+                package(&root),
+            ],
+        });
+        let output = seed(&root, &seed_json);
+        let said = String::from_utf8_lossy(&output.stderr);
+        assert_eq!(output.status.code(), Some(1), "{name}: {said}");
+        assert!(said.contains(why), "{name}: {said}");
+        assert!(
+            !DataRoot::new(&root).datasets().exists(),
+            "{name}: no dataset written"
+        );
+        assert!(!first.exists(), "{name}: no package written");
+        assert!(
+            !root.join("extensions").exists(),
+            "{name}: nothing installed"
+        );
+        std::fs::remove_dir_all(&root).ok();
+    };
+    let to = |root: &Path| root.join("refused.tetx");
+    refused(
+        "nowhere",
+        &|_| json!({"files": [{"name": "readme.txt", "text": "a"}]}),
+        "package 1: it goes nowhere",
+    );
+    refused(
+        "empty",
+        &|root| json!({"files": [], "to": to(root)}),
+        "package 1: it has no files",
+    );
+    let one_of = "is given by `text` or by `library`: one of them";
+    refused(
+        "both",
+        &|root| {
+            json!({"files": [{"name": "a.txt", "text": "a", "library": "ext-fixture-numbers"}],
+                   "to": to(root)})
+        },
+        one_of,
+    );
+    refused(
+        "neither",
+        &|root| json!({"files": [{"name": "a.txt"}], "to": to(root)}),
+        one_of,
+    );
+    refused(
+        "unbuilt",
+        &|root| {
+            json!({"files": [{"name": "lib/a.dll", "library": "ext-fixture-unbuilt"}],
+                   "to": to(root)})
+        },
+        "ext-fixture-unbuilt's library isn't built",
+    );
+    refused(
+        "unbuilt-command",
+        &|root| {
+            json!({"files": [{"name": "lib/a.dll", "library": "ext-fixture-unbuilt"}],
+                   "to": to(root)})
+        },
+        "build it with `cargo build -p ext-fixture-unbuilt",
+    );
+    refused(
+        "unnamed",
+        &|root| json!({"files": [{"name": "lib/a.dll", "library": "../a"}], "to": to(root)}),
+        "isn't a crate's name",
+    );
+    refused(
+        "escaping",
+        &|root| json!({"files": [{"name": "../a.txt", "text": "a"}], "to": to(root)}),
+        "package 1: \"../a.txt\": ",
+    );
+    refused(
+        "uninstallable",
+        &|_| json!({"files": [{"name": "readme.txt", "text": "a"}], "install": true}),
+        "package 1: it can't be installed: its manifest guard refuses it",
+    );
+    refused(
+        "unknown",
+        &|root| json!({"files": [{"name": "a.txt", "text": "a"}], "to": to(root), "colour": 1}),
+        "colour",
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_server_started_with_a_package_installed_loads_it() {
+    let seed_json = json!({"packages": [numbers(None, true)]});
+    let (server, seeds) = seeded("seeded-package", &seed_json).await;
+    let extensions = server.client().thing("extensions").await.unwrap();
+    let plan: Value = extensions.read("plan").await.unwrap();
+    assert_eq!(
+        plan,
+        json!([{"id": NUMBERS, "version": "0.1.0", "does": "load", "guard": null, "why": null}])
+    );
+    let registered: Value = extensions.read("registered").await.unwrap();
+    let mut nodes: Vec<&str> = (registered.as_array().unwrap().iter())
+        .filter(|r| r["what"] == "node" && r["by"] == NUMBERS)
+        .map(|r| r["id"].as_str().unwrap())
+        .collect();
+    nodes.dedup();
+    assert_eq!(nodes, NODES, "{registered}");
     drop(server);
     std::fs::remove_dir_all(&seeds).ok();
 }
