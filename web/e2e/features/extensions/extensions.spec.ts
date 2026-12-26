@@ -81,6 +81,21 @@ async function unrestartable(service: Service): Promise<string> {
   return why
 }
 
+/**
+ * The restart offered as power offers it where the server runs as the service: every test's
+ * service runs in a console, where it isn't, and its power makes every action a dry run.
+ */
+async function offerTheRestart(page: Page) {
+  await page.route(`**${API_PREFIX}/power/actions`, async (route) => {
+    const answer = await route.fetch()
+    const actions = (await answer.json()) as PowerActions
+    for (const one of actions.actions) {
+      if (one.action === 'restart_service') one.unavailable = null
+    }
+    await route.fulfill({ response: answer, json: actions })
+  })
+}
+
 /** The service stopped, and started again where it runs, as a person would. */
 async function restartedWhereItRuns(service: Service) {
   await service.stop()
@@ -315,6 +330,26 @@ test('the live view’s node is chosen, refused where the preview says, and clea
   expect(await read(service, 'preview', 'live_node')).toBeNull()
 })
 
+test('the restart offered links to the Power tab, which offers it too', async ({
+  page,
+  service,
+}) => {
+  await offerTheRestart(page)
+  await installed(service, numbers())
+  await open(page, service)
+  const listed = row(page, NUMBERS)
+  await expect(start(listed, 'now')).toHaveText('Loaded', FIRST_LOAD)
+  await button(listed, 'Disable Numbers').click()
+  const elsewhere = restartPart(page).locator('.elsewhere')
+  await expect(elsewhere).toHaveText(
+    'Or restart it from the Power tab, which can force it past a hardware job.',
+  )
+  await elsewhere.getByRole('link', { name: 'Power tab', exact: true }).click()
+  await expect(page).toHaveURL(/#\/power$/)
+  await expect(page.locator('main').getByRole('heading', { level: 1, name: 'Power' })).toBeVisible()
+  await expect(button(page.locator('main'), 'Restart the service…')).toBeEnabled()
+})
+
 for (const theme of ['light', 'dark'] as const) {
   test.describe(`in the ${theme} theme`, () => {
     test('the section looks as its baseline, and axe finds nothing', async ({ page, service }) => {
@@ -338,16 +373,7 @@ for (const theme of ['light', 'dark'] as const) {
       page,
       service,
     }) => {
-      // Offered as power offers it where the server runs as the service: every test's service
-      // runs in a console, where it isn't, and its power makes every action a dry run.
-      await page.route(`**${API_PREFIX}/power/actions`, async (route) => {
-        const answer = await route.fetch()
-        const actions = (await answer.json()) as PowerActions
-        for (const one of actions.actions) {
-          if (one.action === 'restart_service') one.unavailable = null
-        }
-        await route.fulfill({ response: answer, json: actions })
-      })
+      await offerTheRestart(page)
       await installed(service, numbers())
       await open(page, service, theme)
       const listed = row(page, NUMBERS)
@@ -364,6 +390,8 @@ for (const theme of ['light', 'dark'] as const) {
       await button(asked, 'Cancel').click()
       await expect(asked).toBeHidden()
       expect(await read(service, 'extensions', 'pending')).toMatchObject([{ id: NUMBERS }])
+      // The notice, with the restart offered and the Power tab linked.
+      await axe(page)
     })
   })
 }

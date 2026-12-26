@@ -7,8 +7,11 @@
 // asks first, in a dialog that says what it does and the commands it runs, and whether power's
 // dry run is on; confirmed, it is requested and confirmed. Then the section says the restart is
 // under way, until the connection is back; or, for a dry run, that nothing was restarted. A
-// refusal, as while a hardware job runs, is said in the dialog, in power's words.
+// refusal, as while a hardware job runs, is said in the dialog, in power's words. Beside the
+// offer, a link goes to P2.18's Power tab, at the shell's route, which can also force a restart
+// past a hardware job: this restart never does.
 import { computed, ref, watch } from 'vue'
+import { RouterLink } from 'vue-router'
 import { messageOf, useConnectionStore, useProperty, useThing } from '../../api'
 import Button from '../../ui/Button.vue'
 import Dialog from '../../ui/Dialog.vue'
@@ -113,6 +116,10 @@ async function restart(): Promise<void> {
       </p>
       <div v-else-if="offer !== undefined && offer.can" class="offer">
         <Button label="Restart the service…" :disabled="restarting" @click="ask" />
+        <p class="elsewhere">
+          Or restart it from the <RouterLink :to="{ name: 'power' }">Power tab</RouterLink>, which
+          can force it past a hardware job.
+        </p>
       </div>
     </Notice>
     <div class="said-live" aria-live="polite">
@@ -166,6 +173,14 @@ async function restart(): Promise<void> {
 
 .offer {
   margin-block-start: var(--space-2);
+}
+
+.elsewhere {
+  margin: var(--space-2) 0 0;
+}
+
+.elsewhere a {
+  color: var(--accent-text);
 }
 
 .commands {
