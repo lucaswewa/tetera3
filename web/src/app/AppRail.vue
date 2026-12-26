@@ -3,10 +3,13 @@
 // Tetera drew it. A link for each tab, its icon over its label: the working tabs at the top, the
 // instrument's own at the bottom, and the tab shown filled with the accent. Shift+↓ and Shift+↑
 // go to the next tab and the one before, round from the last to the first. At the foot, the
-// theme's switch, then the status indicator's place, which P1.21 fills. In a short window the
-// tabs scroll, and the foot stays.
+// sign-in's (P2.22), which shows only while the browser is signed in to a microscope that asks for
+// its token, as a button that signs out, and draws nothing on loopback; the theme's switch; then
+// the status indicator's place, which P1.21 fills. In a short window the tabs scroll, and the foot
+// stays.
 import { computed, type Component } from 'vue'
 import { RouterLink, useRouter } from 'vue-router'
+import { SignIn } from '../features/sign-in'
 import { useShortcut } from './shortcuts'
 import TabIcon from './TabIcon.vue'
 import { TABS, type TabId } from './tabs'
@@ -66,6 +69,7 @@ const groups = computed(() =>
       </ul>
     </div>
     <div class="foot">
+      <SignIn />
       <ThemeSwitch />
       <div class="status" data-place="status">
         <component :is="status" v-if="status !== undefined" />
@@ -78,10 +82,12 @@ const groups = computed(() =>
 /*
  * A tab is 4rem tall, as OpenFlexure's are about, and shorter in a shorter window, down to 3rem,
  * so that every tab is seen without scrolling down to a window about 41rem tall: what isn't a
- * tab takes 11rem of the window's height, the padding, the gaps and the foot.
+ * tab takes 11rem of the window's height, the padding, the gaps and the foot; and a control's
+ * more while the foot holds the sign-out's button.
  */
 .rail {
-  --tab: clamp(3rem, (100vh - 11rem) / var(--tabs), 4rem);
+  --foot: 11rem;
+  --tab: clamp(3rem, (100vh - var(--foot)) / var(--tabs), 4rem);
 
   display: flex;
   flex-direction: column;
@@ -155,6 +161,10 @@ const groups = computed(() =>
   flex: none;
   justify-items: center;
   padding-block-start: var(--space-2);
+}
+
+.rail:has([data-sign-out]) {
+  --foot: calc(11rem + var(--control));
 }
 
 /* As wide as the rail and as tall as a tab: what P1.21 draws here fits it. */

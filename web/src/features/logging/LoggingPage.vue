@@ -6,9 +6,10 @@
 // fields. The least level hides the records below it, Info until another is chosen, and the log is
 // read again for it. The first page follows the log as it grows; a later page holds still, with
 // the count of records since and a way back to the newest. The server's log files are each to
-// download.
+// download: on a microscope that asks for its token, fetched with it (P2.22, ADR-0033), and one
+// that fails says so.
 import { computed, nextTick, reactive, ref, useId, useTemplateRef, watch } from 'vue'
-import { useConnectionStore } from '../../api'
+import { messageOf, useConnectionStore, useDownloads } from '../../api'
 import Button from '../../ui/Button.vue'
 import Field from '../../ui/Field.vue'
 import Icon from '../../ui/Icon.vue'
@@ -158,6 +159,7 @@ const fieldsOf = (entry: Entry) => Object.entries(entry.fields ?? {})
 
 /** A file's link, from the API's origin, and what it is. */
 const hrefOf = (file: LogFile) => new URL(file.href, connection.client.root).href
+const files = useDownloads(connection.client)
 const fileLabel = (file: LogFile) =>
   file.run === 'this' ? 'This run’s log' : 'The run before’s log'
 const fileSaid = (file: LogFile) => {
@@ -197,12 +199,20 @@ const fileSaid = (file: LogFile) => {
         <h2 :id="`${titleId}-files`" class="heading">Log files</h2>
         <ul class="file-list">
           <li v-for="file in log.files.value" :key="file.name" :data-run="file.run">
-            <a class="button outlined" :href="hrefOf(file)" :download="file.name">
+            <a
+              class="button outlined"
+              :href="hrefOf(file)"
+              :download="file.name"
+              @click="files.save($event, hrefOf(file), file.name)"
+            >
               <DrawnIcon :drawing="LOG_ICONS.download" />{{ fileLabel(file) }}
             </a>
             <span class="file-said">{{ fileSaid(file) }}</span>
           </li>
         </ul>
+        <p v-if="files.failure.value !== undefined" class="failed" role="alert">
+          The log file couldn’t be downloaded: {{ messageOf(files.failure.value) }}
+        </p>
       </section>
       <p v-else-if="log.files.value !== undefined" class="empty" data-no-files>
         The server keeps no log file: it logs to this list alone.
@@ -379,6 +389,12 @@ a.button {
 
 .empty {
   margin: 0;
+}
+
+/* A log file that couldn't be downloaded, fetched with the token. */
+.failed {
+  margin: 0;
+  color: var(--danger);
 }
 
 .held {

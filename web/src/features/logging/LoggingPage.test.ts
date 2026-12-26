@@ -23,7 +23,10 @@ beforeEach(() => {
 afterEach(() => {
   for (const m of mounted.splice(0)) m.unmount()
   vi.useRealTimers()
+  vi.restoreAllMocks()
   document.body.innerHTML = ''
+  // A test given the token kept it in the page's storage, as the browser does.
+  localStorage.clear()
 })
 
 function open(service: SystemThings): Mounted {
@@ -490,5 +493,44 @@ describe('the Logging tab', () => {
       ),
     )
     expect(m.all('.files a')).toHaveLength(0)
+  })
+})
+
+describe('on a microscope that asks for its token', () => {
+  const SECRET = 's3cret'
+  const FILE = '/api/v1/logs/files/tetera-server.log'
+
+  it('downloads a log file with the token, named as its link names it', async () => {
+    const service = new SystemThings()
+    service.server.askForToken(SECRET)
+    service.client.token.give(SECRET)
+    service.server.routes.set(`GET ${FILE}`, () => new Response('the log'))
+    logged(service)
+    const saved: { href: string; download: string }[] = []
+    vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function (
+      this: HTMLAnchorElement,
+    ) {
+      saved.push({ href: this.href, download: this.download })
+    })
+    const m = open(service)
+    const link = await until(() => m.find<HTMLAnchorElement>('.files a'))
+    const click = new MouseEvent('click', { bubbles: true, cancelable: true })
+    link.dispatchEvent(click)
+    expect(click.defaultPrevented).toBe(true)
+    await until(() => expect(saved.map((s) => s.download)).toEqual(['tetera-server.log']))
+    expect(saved[0]?.href).toMatch(/^blob:/)
+    const asked = service.server.requests(`GET ${FILE}`)
+    expect(asked.map((r) => r.headers.get('Authorization'))).toEqual([`Bearer ${SECRET}`])
+    expect(m.all('.files [role="alert"]')).toHaveLength(0)
+
+    service.server.routes.set(`GET ${FILE}`, () =>
+      Response.json({ detail: 'the log can’t be read' }, { status: 500 }),
+    )
+    link.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }))
+    await until(() =>
+      expect(m.find('.files [role="alert"]').textContent).toContain(
+        'The log file couldn’t be downloaded: the log can’t be read',
+      ),
+    )
   })
 })
