@@ -187,6 +187,35 @@ interface Shared {
   closing: ReturnType<typeof setTimeout> | undefined
 }
 
+/**
+ * The name `header`, a `Content-Disposition`, gives a file: RFC 6266's `filename*`, in UTF-8, or
+ * its `filename`. Undefined if it gives none.
+ */
+export function filenameOf(header: string | null | undefined): string | undefined {
+  if (header === null || header === undefined) return undefined
+  const extended = /\bfilename\*\s*=\s*[^']*'[^']*'([^;]+)/i.exec(header)?.[1]
+  if (extended !== undefined) {
+    try {
+      return decodeURIComponent(extended.trim())
+    } catch {
+      // Not percent-encoded as it should be: the plain name, if there is one.
+    }
+  }
+  const plain = /\bfilename\s*=\s*("(?:[^"\\]|\\.)*"|[^;]*)/i.exec(header)?.[1]?.trim()
+  if (plain === undefined || plain === '') return undefined
+  return plain.startsWith('"') ? plain.slice(1, -1).replace(/\\(.)/g, '$1') : plain
+}
+
+/** The last part of `url`'s path, decoded if it can be, as the browser names a file by it. */
+function lastPart(url: URL): string {
+  const last = url.pathname.split('/').at(-1) ?? ''
+  try {
+    return decodeURIComponent(last)
+  } catch {
+    return last
+  }
+}
+
 /** The client of one service. */
 export class Client {
   /** The API's root, such as `http://127.0.0.1:5000/api/v1/`. */
@@ -274,9 +303,17 @@ export class Client {
     })
   }
 
-  /** Downloads `url`, such as a capture's archive, as a blob. */
-  async download(url: URL, options: RequestOptions = {}): Promise<Blob> {
-    return this.call(url, { ...options, accept: '*/*' }, (response) => response.blob())
+  /**
+   * Downloads `url`, such as a capture's archive, as a file held whole in the browser: named as
+   * the service names it in its `Content-Disposition`, or by the URL's last part, as the browser
+   * names what it downloads itself.
+   */
+  async download(url: URL, options: RequestOptions = {}): Promise<File> {
+    return this.call(url, { ...options, accept: '*/*' }, async (response) => {
+      const blob = await response.blob()
+      const name = filenameOf(response.headers.get('Content-Disposition')) ?? lastPart(url)
+      return new File([blob], name, { type: blob.type })
+    })
   }
 
   /**
