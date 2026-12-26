@@ -3,6 +3,7 @@
 - **Status:** Accepted
 - **Date:** 2026-12-22
 - **Phase:** P1.15
+- **Amended:** 2026-12-26, by P0.01, after P2.24. A session tells the recipe's maker of each frame that fails with its recipe, `PreviewRecipe::failed`, in decision 11; and the `preview` Thing sets the maker, in decision 10 ([ADR-0034](0034-a-node-in-the-live-view.md), decisions 4 and 9)
 
 ## Context
 
@@ -44,13 +45,13 @@
    - the preview's size, `fit(region, viewport, link's scale)`;
    - how far its mosaic bins first, `bin_factor(region, size)`;
    - the JPEG's quality, the client's, capped by the link's.
-10. **The server gives the recipe as a maker:** `PreviewRecipe::recipe(&Shape) -> Result<Recipe>`, through `Acquisition::set_preview_recipe`. It sets P1.14's default. Any `Fn(&Shape) -> Result<Recipe>` is one. The recipe:
+10. **The server gives the recipe as a maker:** `PreviewRecipe::recipe(&Shape) -> Result<Recipe>`, through `Acquisition::set_preview_recipe`. It sets P1.14's default. Since P2.24, the `preview` Thing sets its own maker in place of the server's, at its start and whenever the live view's node changes (ADR-0034). Any `Fn(&Shape) -> Result<Recipe>` is one. The recipe:
     - takes one input, of any name: the region, a raw mosaic for a Bayer format, and an image for the others;
     - gives one JPEG, `{"kind": "encoded", "format": "jpeg"}`, the preview. Any other output goes with the preview, as `others`;
     - runs live: it is planned in `Mode::Live`, so only live nodes are taken.
 
     A recipe that breaks this contract fails each frame, saying how.
-11. **A session plans its recipe once for each shape and each recipe the server sets.** It plans again when either changes, dropping the old plan first so its memory is free for the new one. A shape whose recipe won't plan isn't tried again until the shape or the recipe changes. Each frame fails with the same error until then, and the failures are counted.
+11. **A session plans its recipe once for each shape and each recipe the server sets.** It plans again when either changes, dropping the old plan first so its memory is free for the new one. A shape whose recipe won't plan isn't tried again until the shape or the recipe changes. Each frame fails with the same error until then, and the failures are counted. Since P2.24, a frame that fails with its recipe, as the recipe is made, planned or run, is also told to the maker whose recipe it was: `PreviewRecipe::failed`, which does nothing unless the maker overrides it. The session calls it on its own thread once it has counted the failure, with none of its locks held, so that the maker may set another recipe there. It doesn't call it once the session is stopping (ADR-0034, decisions 9 and 10).
 12. **A session runs its plan on its own thread, not through the pipeline's `Live`.** It converts only the frames it shows. It owns its plan, so it can plan again. It hands each preview to its client's `deliver` on that thread, so a client slow to take previews holds up its own session alone.
 13. **Each stage is timed on the clock:**
     - the region's copy;
