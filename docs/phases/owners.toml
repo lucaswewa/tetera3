@@ -545,7 +545,21 @@ paths = [
 
 [phases."P2.16"]
 title = "Power and the host's health on Windows"
-paths = ["crates/tetera-api-system/", "docs/adr/0032-*"]
+paths = [
+    "crates/tetera-api-system/",
+    "docs/adr/0032-*",
+    # `names::POWER` in the server's test of the Things served, P1.00's, once power is.
+    "crates/tetera-server/src/assembly.rs",
+    # Every test server with the host unread, `TETERA_HOST_HEALTH=0`, and power as a dry run,
+    # `[power] dry_run = true`: in P1.16's kit, where it sets `TETERA_FORCE_CPU`, and its test,
+    "crates/tetera-testkit/src/server.rs",
+    "crates/tetera-testkit/src/lib.rs",
+    "crates/tetera-testkit/src/bin/fake_server.rs",
+    "crates/tetera-testkit/tests/servers.rs",
+    # and in the servers the app's end-to-end tests start, beside P2.22's token.
+    "web/e2e/api/service.ts",
+    "web/e2e/api/backend.spec.ts",
+]
 
 # Settings' sections, and the seeding binary of the kit, are this phase's in M2: no other M2
 # phase touches them.
@@ -607,6 +621,17 @@ paths = [
     "web/src/features/sign-in/",
     "web/e2e/features/sign-in/",
     "web/src/features/settings/upload.ts",
+    "web/src/features/settings/upload.test.ts",
+    # The sign-in, drawn in the rail's foot, in P1.11's shell.
+    "web/src/app/AppRail.vue",
+    # What the browser fetched itself, by a plain URL with no token: the Gallery's images and
+    # downloads (P1.27), the capture's download (P1.26) and the logs' (P1.21).
+    "web/src/features/gallery/GalleryCard.vue",
+    "web/src/features/gallery/ImageViewer.vue",
+    "web/src/features/gallery/ImageViewer.test.ts",
+    "web/src/features/control/CaptureControl.vue",
+    "web/src/features/logging/LoggingPage.vue",
+    "web/src/features/logging/LoggingPage.test.ts",
 ]
 
 # A contract phase (plan §7.5): it runs alone, and may touch every caller its changes reach.
