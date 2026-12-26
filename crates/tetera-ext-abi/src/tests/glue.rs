@@ -31,6 +31,17 @@ struct Told {
     refuse: bool,
     /// Make each buffer a pixel wider than asked.
     wider: bool,
+    /// The answer it was given.
+    answered: Option<String>,
+    /// The calls a workflow made of it, in order.
+    asked: Vec<String>,
+    /// How it replies to each: its status and JSON, and the bytes it lends; a failure if
+    /// none.
+    replying: Option<(Status, String, Option<Vec<u8>>, Kind)>,
+    /// The reply it gave last, and the bytes lent with it, kept until the next.
+    replied: (String, Vec<u8>),
+    /// The library's `cancel`, and the run to cancel with it, as it is asked for progress.
+    cancels: Option<(unsafe extern "C" fn(u64) -> Status, u64)>,
 }
 
 impl Told {
@@ -105,6 +116,58 @@ unsafe extern "C" fn told_log(ctx: Ctx, level: u32, message: Str) {
     told.logged.push((level, message.unwrap_or("?").to_owned()));
 }
 
+#[allow(unsafe_code)]
+unsafe extern "C" fn told_answer(ctx: Ctx, json: Str) -> Status {
+    // SAFETY: as for `told_describe`.
+    let (told, json) = unsafe { (&mut *ctx.cast::<Told>(), json.as_str()) };
+    told.answered = json.map(str::to_owned);
+    Status::OK
+}
+
+#[allow(unsafe_code)]
+unsafe extern "C" fn told_call(
+    ctx: Ctx,
+    request: Str,
+    _: *const Value,
+    reply: *mut Str,
+    lent: *mut Value,
+) -> Status {
+    // SAFETY: as for `told_describe`; the glue lends both places for the call.
+    let (told, request) = unsafe { (&mut *ctx.cast::<Told>(), request.as_str()) };
+    told.asked.push(request.unwrap_or("?").to_owned());
+    if let Some((cancel, run)) = told.cancels
+        && request.is_some_and(|request| request.contains(r#""call":"progress""#))
+    {
+        // As the host cancels a run while it answers one of its calls: on another thread.
+        // SAFETY: the library's `cancel` may be called from any thread, at any time.
+        assert_eq!(unsafe { cancel(run) }, Status::OK);
+    }
+    let failure = Failure::internal("the test host answers nothing");
+    let failed = format!(r#"{{"failure":{}}}"#, failure.to_json());
+    let (status, mut json, bytes, kind) =
+        (told.replying.clone()).unwrap_or((Status::FAILED, failed, None, Kind::BYTES));
+    // The clock's time is a number: always its start.
+    if status == Status::OK && request.is_some_and(|r| r.contains(r#""call":"clock.now""#)) {
+        json = r#"{"answer":0}"#.into();
+    }
+    told.replied = (json, bytes.clone().unwrap_or_default());
+    let value = match bytes {
+        None => Value::NONE,
+        Some(_) => Value {
+            kind,
+            data: told.replied.1.as_mut_ptr(),
+            len: told.replied.1.len(),
+            ..Value::NONE
+        },
+    };
+    // SAFETY: as above; what they point at is the test host's until the next call.
+    unsafe {
+        reply.write(Str::of(&told.replied.0));
+        lent.write(value);
+    }
+    status
+}
+
 /// The test host, ABI 1's.
 static HOST: HostTable = HostTable {
     header: Header {
@@ -116,6 +179,8 @@ static HOST: HostTable = HostTable {
     fail: told_fail,
     log: told_log,
     release: told_release,
+    answer: told_answer,
+    call: told_call,
 };
 
 /// A host of ABI 2, and one too short: the glue must call nothing of either.
@@ -649,4 +714,297 @@ fn a_step_that_keeps_an_input_past_its_call_fails_the_call() {
     let (status, said) = run(table, step, &[scalar(2.0)], Told::default());
     assert_eq!(status, Status::OK, "{:?}", said.failed);
     release(table, step);
+}
+
+/// The workflows' test extension's table, in a slot of its own at each use.
+macro_rules! walks {
+    () => {
+        of(crate::__table!(|| -> Box<dyn Extension> {
+            Box::new(super::workflows::Walks)
+        }))
+    };
+}
+
+/// The table's `start`: its status, what the host was told, and the run it gave.
+#[allow(unsafe_code)]
+fn start(table: &ExtensionTable) -> (Status, Told, u64) {
+    let mut run = 0;
+    // SAFETY: as for `describe`; the run's place outlives the call.
+    let (status, said) = told(|ctx| unsafe { (table.start)(&HOST, ctx, &raw mut run) });
+    (status, said, run)
+}
+
+/// The table's `work` of `run`, as `start` says, the test host as `said` is.
+#[allow(unsafe_code)]
+fn work(table: &ExtensionTable, run: u64, start: &str, said: Told) -> (Status, Told) {
+    // SAFETY: as for `describe`; the start outlives the call.
+    told_as(said, |ctx| unsafe {
+        (table.work)(&HOST, ctx, run, Str::of(start))
+    })
+}
+
+/// The start of a run of the test extension's workflow `id`, lent no devices, as ABI 1's
+/// JSON.
+fn start_of(id: &str) -> String {
+    use tetera_ext_api::job::{Claim, WorkId};
+    let job = tetera_core::Id::new();
+    let start = crate::calls::Start {
+        workflow: id.into(),
+        settings: tetera_ext_api::ui::Values::new(),
+        job,
+        claim: Claim::new(WorkId::Job { id: job }, id, id, "test"),
+        project: tetera_core::Id::new(),
+        devices: Vec::new(),
+        cancelled: false,
+    };
+    serde_json::to_string(&start).unwrap()
+}
+
+/// A test host that answers each call with nothing, as `{"answer":null}`, and `more`.
+fn answering(more: &str) -> Told {
+    let reply = format!(r#"{{"answer":null{more}}}"#);
+    Told {
+        replying: Some((Status::OK, reply, None, Kind::BYTES)),
+        ..Told::default()
+    }
+}
+
+/// The test extension's table, described, and a run of it started.
+fn started() -> (&'static ExtensionTable, u64) {
+    let walks = walks!();
+    let (status, said) = describe(walks, &HOST);
+    assert_eq!(status, Status::OK, "{:?}", said.failed);
+    let (status, said, run) = start(walks);
+    assert_eq!(status, Status::OK, "{:?}", said.failed);
+    (walks, run)
+}
+
+#[test]
+fn a_workflows_run_is_started_and_worked_once_through_the_glue() {
+    let (walks, run) = started();
+    let (status, said) = work(walks, run, &start_of("fails"), answering(""));
+    assert_eq!(status, Status::FAILED);
+    assert!(
+        said.asked[0].contains(r#""call":"settings.load""#),
+        "{:?}",
+        said.asked
+    );
+    let failure = &said.failed[0];
+    assert_eq!(failure.kind, ErrorKind::Busy);
+    assert_eq!(failure.message, "the stage is busy");
+    assert_eq!(failure.context, ["walking"]);
+    // Once.
+    let (status, said) = work(walks, run, &start_of("fails"), answering(""));
+    assert_eq!(status, Status::FAILED);
+    assert_eq!(
+        said.failed[0].message,
+        format!("there is no run {run}: `start` didn't begin it, or it has run")
+    );
+    // A cancel of a run that has run is no one's.
+    // SAFETY: the glue's `cancel` may be called at any time.
+    #[allow(unsafe_code)]
+    let cancelled = unsafe { (walks.cancel)(run) };
+    assert_eq!(cancelled, Status::OK);
+    // Each run is a new one.
+    let (_, _, next) = start(walks);
+    assert_ne!(next, run);
+}
+
+#[test]
+fn a_run_the_glue_cant_begin_is_refused_saying_why() {
+    // Before the extension described itself.
+    let walks = walks!();
+    let (status, said, run) = start(walks);
+    assert_eq!(status, Status::OK, "{:?}", said.failed);
+    let (status, said) = work(walks, run, &start_of("fails"), answering(""));
+    assert_eq!(status, Status::FAILED);
+    assert_eq!(
+        said.failed[0].message,
+        "`work` was called before the extension described itself"
+    );
+    // With no place for the run.
+    // SAFETY: as for `describe`; the glue is to refuse the null place.
+    #[allow(unsafe_code)]
+    let (status, said) = told(|ctx| unsafe { (walks.start)(&HOST, ctx, std::ptr::null_mut()) });
+    assert_eq!(status, Status::FAILED);
+    assert_eq!(
+        said.failed[0].message,
+        "the call to `start` isn't ABI 1's: no place for the run"
+    );
+    // With a start that isn't ABI 1's.
+    let (walks, run) = started();
+    let (status, said) = work(walks, run, "{}", answering(""));
+    assert_eq!(status, Status::FAILED);
+    let message = &said.failed[0].message;
+    assert!(
+        message.starts_with("the run's start isn't ABI 1's: "),
+        "{message}"
+    );
+}
+
+#[test]
+fn a_host_that_answers_a_runs_calls_other_than_abi_1_says_fails_the_run_saying_so() {
+    let failed = |id: &str, said: Told| {
+        let (walks, run) = started();
+        let (status, said) = work(walks, run, &start_of(id), said);
+        assert_eq!(status, Status::FAILED, "{:?}", said.failed);
+        said.failed[0].message.clone()
+    };
+    let nonsense = Told {
+        replying: Some((Status::OK, "nonsense".into(), None, Kind::BYTES)),
+        ..Told::default()
+    };
+    let said = failed("fails", nonsense);
+    assert!(said.contains("the host's reply isn't ABI 1's: "), "{said}");
+    let seven = Told {
+        replying: Some((Status(7), r#"{"answer":null}"#.into(), None, Kind::BYTES)),
+        ..Told::default()
+    };
+    let said = failed("fails", seven);
+    assert!(
+        said.contains("the host answered a call with 7, which ABI 1 has no status for"),
+        "{said}"
+    );
+    let mute = Told {
+        replying: Some((
+            Status::FAILED,
+            r#"{"answer":null}"#.into(),
+            None,
+            Kind::BYTES,
+        )),
+        ..Told::default()
+    };
+    let said = failed("fails", mute);
+    assert!(
+        said.contains("the host's call failed, and said nothing of why"),
+        "{said}"
+    );
+    let scalar = Told {
+        replying: Some((
+            Status::OK,
+            r#"{"answer":null}"#.into(),
+            Some(vec![0; 8]),
+            Kind::SCALAR,
+        )),
+        ..Told::default()
+    };
+    let said = failed("fails", scalar);
+    assert!(
+        said.contains("the host lent a value of kind 5 with a reply, not bytes"),
+        "{said}"
+    );
+    // An answer that isn't what was asked for, to a call that can't fail as the API has it:
+    // the run panics, saying so.
+    let said = failed("sleeps", answering(""));
+    assert!(
+        said.starts_with("`sleeps` panicked: the host's answer isn't ABI 1's: "),
+        "{said}"
+    );
+}
+
+#[test]
+fn a_reply_that_says_the_job_is_cancelled_cancels_the_run() {
+    let (walks, run) = started();
+    let (status, said) = work(
+        walks,
+        run,
+        &start_of("fibs"),
+        answering(r#","cancelled":true"#),
+    );
+    assert_eq!(status, Status::CANCELLED, "{:?}", said.failed);
+    assert_eq!(said.failed[0].kind, ErrorKind::Cancelled);
+    assert_eq!(said.failed[0].message, "it says so");
+    assert!(said.answered.is_none());
+}
+
+#[test]
+fn the_glues_cancel_reaches_a_run_from_within_a_call_of_the_hosts() {
+    // `waits` is told by its waker, which calls the host: given on a thread of its own, the
+    // cancel waits for nothing of the run's, so the host's call it is given in returns.
+    let (walks, run) = started();
+    let said = Told {
+        cancels: Some((walks.cancel, run)),
+        ..answering("")
+    };
+    // On a thread of its own, with a net: a cancel that waited on the run's call would
+    // never return.
+    struct Sent(Told);
+    // SAFETY: the test host's record is the thread's alone until it is sent back; its
+    // buffers are none, as a workflow's run makes no outputs.
+    #[allow(unsafe_code)]
+    unsafe impl Send for Sent {}
+    let (done, worked) = std::sync::mpsc::channel();
+    let (start, said) = (start_of("waits"), Sent(said));
+    std::thread::spawn(move || {
+        let said = said;
+        let (status, said) = work(walks, run, &start, said.0);
+        let _ = done.send((status, Sent(said)));
+    });
+    let net = tetera_ext_api::workflow::fake::WAIT;
+    let (status, Sent(said)) = (worked.recv_timeout(net))
+        .expect("the run returns: its cancel waited for nothing of the run's");
+    assert_eq!(status, Status::CANCELLED, "{:?}", said.failed);
+    assert_eq!(said.failed[0].kind, ErrorKind::Cancelled);
+    let asked: Vec<&str> = said.asked.iter().map(String::as_str).collect();
+    assert!(
+        asked.iter().any(|call| call.contains("clock.now")),
+        "{asked:?}"
+    );
+}
+
+#[test]
+fn a_librarys_log_goes_to_the_host_of_the_call_its_thread_is_in() {
+    assert!(
+        !glue::log(abi::level::INFO, "in no call"),
+        "no host to take it"
+    );
+    let (walks, run) = started();
+    let (status, said) = work(walks, run, &start_of("logs"), answering(""));
+    assert_eq!(status, Status::OK, "{:?}", said.failed);
+    assert_eq!(
+        said.logged,
+        [(abi::level::INFO, "logged on its thread".to_owned())]
+    );
+    let result: serde_json::Value = serde_json::from_str(&said.answered.unwrap()).unwrap();
+    assert_eq!(
+        result["output"],
+        serde_json::json!({ "here": true, "there": false })
+    );
+}
+
+#[test]
+fn a_workflows_settings_are_checked_and_migrated_by_its_own_through_the_glue() {
+    #[allow(unsafe_code)]
+    fn check(table: &ExtensionTable, id: &str, values: &str) -> (Status, Told) {
+        // SAFETY: as for `describe`; the texts outlive the call.
+        told(|ctx| unsafe { (table.check)(&HOST, ctx, Str::of(id), Str::of(values)) })
+    }
+    #[allow(unsafe_code)]
+    fn migrate(table: &ExtensionTable, id: &str, stored: &str) -> (Status, Told) {
+        // SAFETY: as for `describe`; the texts outlive the call.
+        told(|ctx| unsafe { (table.migrate)(&HOST, ctx, Str::of(id), Str::of(stored)) })
+    }
+    let (walks, _) = started();
+    assert_eq!(check(walks, "walk", r#"{"steps":3}"#).0, Status::OK);
+    let (status, said) = check(walks, "walk", r#"{"steps":0}"#);
+    assert_eq!(status, Status::FAILED);
+    assert_eq!(said.failed, [Failure::invalid("steps: it is 0")]);
+    let (status, said) = check(walks, "walk", r#"{"steps":"two"}"#);
+    assert_eq!(status, Status::FAILED);
+    assert_eq!(
+        said.failed[0].kind,
+        ErrorKind::InvalidArgument,
+        "its typed check"
+    );
+    let (status, said) = check(walks, "nowhere", "{}");
+    assert_eq!(status, Status::FAILED);
+    assert_eq!(said.failed[0].kind, ErrorKind::NotFound);
+    assert_eq!(said.failed[0].message, "it has no workflow `nowhere`");
+
+    let (status, said) = migrate(walks, "versioned", r#"{"version":1,"values":{"rate":2.5}}"#);
+    assert_eq!(status, Status::OK, "{:?}", said.failed);
+    assert_eq!(said.answered.as_deref(), Some(r#"{"speed":2.5}"#));
+    let (status, said) = migrate(walks, "versioned", r#"{"version":7,"values":{}}"#);
+    assert_eq!(status, Status::FAILED, "a version newer than its own");
+    assert!(said.answered.is_none());
 }

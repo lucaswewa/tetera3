@@ -1,8 +1,9 @@
 //! What crosses ABI 1 as JSON: an extension's [`Description`], and a [`Failure`].
 //!
 //! - **The description** says who the extension is and everything it registers: each node's
-//!   descriptor whole, and every other thing by its ID, so that the host can refuse what it
-//!   can't take from a library by name. A field it doesn't know refuses the description.
+//!   and each workflow's descriptor whole, each panel and each card type whole (P2.12), and
+//!   each device provider by its kind, so that the host can refuse what it can't take from a
+//!   library by name. A field it doesn't know refuses the description.
 //! - **A failure** keeps what a caller acts on across the boundary: an error's kind, its
 //!   message, the context it passed through, and the pointer to the parameter it is about,
 //!   which a recipe's check places it by.
@@ -26,15 +27,15 @@ pub struct Description {
     /// Its device providers, by kind.
     #[serde(default)]
     pub devices: Vec<Named>,
-    /// Its workflows.
+    /// Its workflows, each its descriptor as JSON (P2.12).
     #[serde(default)]
-    pub workflows: Vec<Named>,
-    /// Its panels.
+    pub workflows: Vec<serde_json::Value>,
+    /// Its panels, each as JSON (P2.12).
     #[serde(default)]
-    pub panels: Vec<Named>,
-    /// Its card types, by name.
+    pub panels: Vec<serde_json::Value>,
+    /// Its card types, each as JSON (P2.12).
     #[serde(default)]
-    pub card_types: Vec<Named>,
+    pub card_types: Vec<serde_json::Value>,
 }
 
 /// A thing an extension registers, by its ID, and what more a later ABI says of it.
@@ -62,34 +63,35 @@ impl Description {
             let descriptor = serde_json::to_value(node.item.descriptor())?;
             description.nodes.push(descriptor);
         }
+        for (_, workflow) in registrar.workflows().iter() {
+            let descriptor = serde_json::to_value(workflow.item.descriptor())?;
+            description.workflows.push(descriptor);
+        }
+        for (_, panel) in registrar.panels().iter() {
+            description.panels.push(serde_json::to_value(&panel.item)?);
+        }
+        for (_, card) in registrar.card_types().iter() {
+            description
+                .card_types
+                .push(serde_json::to_value(&card.item)?);
+        }
         for listed in registrar.list() {
-            let named = Named {
-                id: listed.id,
-                more: serde_json::Map::new(),
-            };
-            match listed.what {
-                What::Node => {}
-                What::Device => description.devices.push(named),
-                What::Workflow => description.workflows.push(named),
-                What::Panel => description.panels.push(named),
-                What::CardType => description.card_types.push(named),
+            if listed.what == What::Device {
+                description.devices.push(Named {
+                    id: listed.id,
+                    more: serde_json::Map::new(),
+                });
             }
         }
         Ok(description)
     }
 
-    /// Everything it registers that isn't a node, each as an error names it: `the workflow
-    /// `scan``.
+    /// Everything it registers that this Tetera can't take from a library, each as an error
+    /// names it: each device provider, as `the device `sim-camera`` (P2.25 takes them).
     pub fn others(&self) -> Vec<String> {
-        [
-            ("device", &self.devices),
-            ("workflow", &self.workflows),
-            ("panel", &self.panels),
-            ("card type", &self.card_types),
-        ]
-        .into_iter()
-        .flat_map(|(what, named)| named.iter().map(move |n| format!("the {what} `{}`", n.id)))
-        .collect()
+        (self.devices.iter())
+            .map(|named| format!("the device `{}`", named.id))
+            .collect()
     }
 }
 

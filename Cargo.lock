@@ -648,6 +648,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "ext-fixture-workflows"
+version = "0.1.0"
+dependencies = [
+ "tetera-ext-api",
+ "tetera-ext-sdk",
+]
+
+[[package]]
 name = "ext-invert"
 version = "0.1.0"
 dependencies = [
@@ -2444,11 +2452,14 @@ dependencies = [
  "libloading",
  "serde",
  "serde_json",
+ "teta-wot",
+ "tetera-api-core",
  "tetera-compute",
  "tetera-core",
  "tetera-ext-api",
  "tetera-node-api",
  "tetera-pipeline",
+ "tokio",
  "tracing",
 ]
 

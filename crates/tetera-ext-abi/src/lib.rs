@@ -11,11 +11,15 @@
 //!   [`Extension`](tetera_ext_api::Extension) the registrar installs. Its nodes are proxies
 //!   in the host's registry, beside the stock nodes, their steps run across the boundary on
 //!   every value the pipeline has on the host: frames, images, masks, numbers, tables and
-//!   JPEG images (P2.10b). **A library is never unloaded.**
+//!   JPEG images (P2.10b). Its workflows are proxies too, run as jobs as the server's own
+//!   are, on an instrument whose calls the host answers, the devices lent only with the
+//!   manifest's `instrument` permission; its panels and card types are checked as the
+//!   host's own (P2.12). **A library is never unloaded.**
 //! - **The library's side:** [`export!`], which an extension's crate uses through
 //!   `tetera_ext_sdk::export!`. It makes the library's one symbol from the extension's
 //!   `register`, as the server installs one built into it, so that the same code is an
-//!   extension in the server or in a DLL.
+//!   extension in the server or in a DLL. A workflow's run is the workflow API's own, in the
+//!   library, on proxies of the host's devices and services.
 //!
 //! An extension's library, as `tetera-ext-sdk`'s documentation has it whole:
 //!
@@ -40,8 +44,9 @@
 //!
 //! # fn main() -> Result<()> {
 //! let about = About::new("org.example.numbers", "Numbers", Version::new(0, 1, 0));
-//! let library = tetera_ext_abi::load(about, "lib/ext_numbers.dll".as_ref())?;
+//! let mut library = tetera_ext_abi::load(about, "lib/ext_numbers.dll".as_ref())?;
 //! library.check(&Default::default())?; // the manifest's `provides`
+//! library.permit(&[]); // and its `permissions`
 //! let mut registrar = Registrar::new();
 //! registrar.install(&library)?;
 //! # Ok(())
@@ -49,13 +54,16 @@
 //! ```
 
 pub mod abi;
+mod calls;
 #[doc(hidden)]
 pub mod glue;
 mod host;
 pub mod json;
 mod library;
 mod nodes;
+mod remote;
 mod values;
+mod workflows;
 
 pub use host::{MAX_OUTPUT, MAX_OUTPUTS};
 pub use library::{Library, load};

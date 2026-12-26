@@ -10,6 +10,7 @@ mod json;
 mod library;
 mod nodes;
 mod values;
+mod workflows;
 
 use std::cell::Cell;
 use std::sync::Arc;

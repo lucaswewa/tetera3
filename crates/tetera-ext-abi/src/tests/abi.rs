@@ -60,8 +60,8 @@ fn abi_1s_layouts_and_numbers_are_pinned() {
         ],
         [0, 4, 8, 12, 16, 24, 28, 32, 40, 48, 56]
     );
-    // `release` at its end from P2.10b.
-    assert_eq!((size_of::<HostTable>(), align_of::<HostTable>()), (48, 8));
+    // `release` at its end from P2.10b; `answer` and `call` after it from P2.12.
+    assert_eq!((size_of::<HostTable>(), align_of::<HostTable>()), (64, 8));
     assert_eq!(
         [
             offset_of!(HostTable, header),
@@ -70,12 +70,15 @@ fn abi_1s_layouts_and_numbers_are_pinned() {
             offset_of!(HostTable, fail),
             offset_of!(HostTable, log),
             offset_of!(HostTable, release),
+            offset_of!(HostTable, answer),
+            offset_of!(HostTable, call),
         ],
-        [0, 8, 16, 24, 32, 40]
+        [0, 8, 16, 24, 32, 40, 48, 56]
     );
+    // A workflow's functions after `release`, from P2.12.
     assert_eq!(
         (size_of::<ExtensionTable>(), align_of::<ExtensionTable>()),
-        (40, 8)
+        (80, 8)
     );
     assert_eq!(
         [
@@ -84,14 +87,24 @@ fn abi_1s_layouts_and_numbers_are_pinned() {
             offset_of!(ExtensionTable, prepare),
             offset_of!(ExtensionTable, run),
             offset_of!(ExtensionTable, release),
+            offset_of!(ExtensionTable, check),
+            offset_of!(ExtensionTable, migrate),
+            offset_of!(ExtensionTable, start),
+            offset_of!(ExtensionTable, work),
+            offset_of!(ExtensionTable, cancel),
         ],
-        [0, 8, 16, 24, 32]
+        [0, 8, 16, 24, 32, 40, 48, 56, 64, 72]
     );
-    assert_eq!((HostTable::SIZE, ExtensionTable::SIZE), (48, 40));
+    assert_eq!((HostTable::SIZE, ExtensionTable::SIZE), (64, 80));
     // The numbers each side agrees on.
     assert_eq!(
-        [Status::OK.0, Status::FAILED.0, Status::PANICKED.0],
-        [0, 1, 2]
+        [
+            Status::OK.0,
+            Status::FAILED.0,
+            Status::PANICKED.0,
+            Status::CANCELLED.0
+        ],
+        [0, 1, 2, 3]
     );
     // 1 to 4 as Tetera numbered them; those ABI 1 adds after its last.
     assert_eq!(
@@ -106,9 +119,10 @@ fn abi_1s_layouts_and_numbers_are_pinned() {
             Kind::RAW_U8,
             Kind::MASK,
             Kind::JPEG,
+            Kind::BYTES,
         ]
         .map(|kind| kind.0),
-        [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]
+        [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
     );
     assert_eq!(
         [

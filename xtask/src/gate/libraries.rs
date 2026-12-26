@@ -138,6 +138,7 @@ mod tests {
             "ext-fixture-leak",
             "ext-fixture-numbers",
             "ext-fixture-panics",
+            "ext-fixture-workflows",
         ] {
             assert!(names.iter().any(|n| n == fixture), "{fixture}: {names:?}");
         }
