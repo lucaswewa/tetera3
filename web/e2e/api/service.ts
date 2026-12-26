@@ -5,7 +5,9 @@
 // It stops with its test; a test that shows the client coming back stops it and starts it
 // again. Only the processes it started are stopped. It computes on the CPU, as the server's own
 // tests do, unless the test run asks for the GPU with TETERA_CUDA=1, or is Checkpoint A's
-// baseline or soak, which measure the machine as it is.
+// baseline or soak, which measure the machine as it is. In every run it leaves the host unread,
+// TETERA_HOST_HEALTH=0, and makes every power action a dry run, `[power] dry_run = true`
+// (P2.16): no test's verdict depends on how loaded the machine is, and none can power it off.
 import { test as base, type BrowserContext } from '@playwright/test'
 import { spawn, type ChildProcess } from 'node:child_process'
 import { existsSync } from 'node:fs'
@@ -87,10 +89,14 @@ export function measuring(): boolean {
  * a CUDA context and compiles the simulator's kernels into its data root's empty cache, through
  * NVIDIA's driver and NVRTC, which end the process when memory runs short as they work: the
  * driver with an access violation, saying nothing, and NVRTC with "LLVM ERROR: out of memory"
- * (P1.10's notes).
+ * (P1.10's notes). And in every run TETERA_HOST_HEALTH=0, which leaves the host unread: the
+ * status would otherwise judge the machine's disk and memory, and be Degraded while other work
+ * fills it (P2.16). The status's own tests read the host through fakes.
  */
 export function serverEnvironment(): NodeJS.ProcessEnv {
-  return gpuAsked() || measuring() ? process.env : { ...process.env, TETERA_FORCE_CPU: '1' }
+  const environment =
+    gpuAsked() || measuring() ? process.env : { ...process.env, TETERA_FORCE_CPU: '1' }
+  return { ...environment, TETERA_HOST_HEALTH: '0' }
 }
 
 /** A service of a test's own. */
@@ -152,6 +158,9 @@ export class Service {
         '[web]',
         // No app: the dev server serves it.
         `root = '${join(folder, 'no-app')}'`,
+        // No test restarts the service or powers the PC off (P2.16).
+        '[power]',
+        'dry_run = true',
         '',
       ].join('\n'),
     )

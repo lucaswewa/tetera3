@@ -20,6 +20,11 @@ use tetera_core::{Clock, Error, MonoTime, Result, SystemClock};
 /// a debug build on a busy machine is slow.
 pub const START_NET: Duration = Duration::from_secs(120);
 
+/// What every test server's configuration ends with: each power action a dry run, so that no
+/// test can restart a service or power the machine off (P2.16).
+const POWER: &str =
+    "\n# No test restarts the service or powers the PC off (P2.16).\n[power]\ndry_run = true\n";
+
 /// What a seed may fail with: anything `?` takes.
 type SeedError = Box<dyn std::error::Error + Send + Sync>;
 
@@ -39,7 +44,8 @@ struct Launch {
 }
 
 /// How to start a server: none of the devices, unless asked for; the log at `info`, in the
-/// data root's `logs` too; no app; the workspace's own binary.
+/// data root's `logs` too; no app; the host unread, and every power action a dry run; the
+/// workspace's own binary.
 pub struct Builder {
     launch: Launch,
     configuration: Configuration,
@@ -198,7 +204,7 @@ impl Builder {
                 seeded
                     .map_err(|e| Error::internal(format!("a seed of the data root failed: {e}")))?;
             }
-            let toml = configuration.to_toml();
+            let toml = configuration.to_toml() + POWER;
             std::fs::write(&config_file, toml)
                 .map_err(|e| root::failed("written", &config_file, &e))
         })();
@@ -397,6 +403,9 @@ impl Running {
         if forces_cpu(std::env::var("TETERA_CUDA").ok().as_deref()) {
             command.env("TETERA_FORCE_CPU", "1");
         }
+        // The host unread, in every run, the GPU's too: no test's verdict may depend on how
+        // loaded the machine is, and the status's own tests read it through fakes (P2.16).
+        command.env("TETERA_HOST_HEALTH", "0");
         for (name, value) in &launch.env {
             match value {
                 Some(value) => command.env(name, value),

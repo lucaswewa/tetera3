@@ -1,7 +1,8 @@
 //! The system Things: `system`, the host, its version and its hardware; `status`, each
-//! device's health, the jobs running and who holds the lock; `settings`, kept per owner;
-//! and `logs`, the server's log, in pages. The `extensions` Thing, P1.18's here in M1, is
-//! `tetera-api-ext`'s from M2's kickoff; P2.16 adds `power` ([`PowerSettings`]).
+//! device's health, the host's and the extensions', the jobs running and who holds the lock;
+//! `settings`, kept per owner; `logs`, the server's log, in pages; and `power`, restarting
+//! the service and rebooting or shutting down the PC (P2.16, ADR-0032). The `extensions`
+//! Thing, P1.18's here in M1, is `tetera-api-ext`'s from M2's kickoff.
 //!
 //! The server calls three entry points (ADR-0015):
 //!
@@ -14,12 +15,20 @@
 //! - [`things`], the Things, and the route the log's files are downloaded from,
 //!   `logs/files/{name}`.
 //!
+//! Windows is asked what Rust can't read without unsafe code through its own programs: `reg`,
+//! by the `system` Thing; and `fsutil`, PowerShell, `nvidia-smi` and `sc`, through
+//! [`Programs`], which the power actions act through too, with `shutdown` and PowerShell. A
+//! test gives the host a [`FakePrograms`] in their place, which records each command and runs
+//! none.
+//!
 //! Each Thing's module says what it serves, and where it came from: Tetera's `tetera-api`
 //! and `tetera-log`, and microscope's `system` Thing and log endpoints.
 
+pub mod health;
 mod layer;
 mod logs;
 mod power;
+mod programs;
 pub mod ring;
 mod settings;
 mod status;
@@ -28,9 +37,17 @@ mod system;
 
 pub use layer::{FOLLOW_BUFFER, Logs};
 pub use logs::{FILES, LogFile, Run, previous};
-pub use power::PowerSettings;
+pub use power::{
+    ActionInfo, Actions, Ask, CONFIRM_WITHIN, Confirm, Outcome, PENDING_AT_MOST, Power,
+    PowerAction, PowerSettings, Request, SERVICE,
+};
+pub use programs::{
+    Command, FakePrograms, Printed, Programs, Runner, WindowsPrograms, system_folder,
+};
 pub use settings::{APP, Changed, Set, Whose, Write, is_apps};
-pub use status::{DeviceHealth, JobSummary, Level, Status};
+pub use status::{
+    DeviceHealth, ExtensionsHealth, HostCheck, HostHealth, JobSummary, Level, Status,
+};
 pub use store::FileSettings;
 pub use system::{ComputeBackend, Gpu, Listening, Machine, Windows};
 
@@ -47,19 +64,27 @@ pub fn settings(folder: &Path) -> Result<Arc<dyn SettingsStore>> {
     Ok(Arc::new(FileSettings::open(folder)?))
 }
 
-/// The Things this crate serves for `host`: `system`, `status`, `settings` and `logs`,
-/// and the route the log's files are downloaded from.
+/// The Things this crate serves for `host`: `system`, `status`, `settings`, `logs` and
+/// `power`, and the route the log's files are downloaded from.
 ///
 /// The `logs` Thing serves the [`Logs`] among the host's services, and an empty log if
 /// there is none; the `system` Thing shows the [`Machine`] among them, if there is one, and
-/// reads this one's from Windows if not.
+/// reads this one's from Windows if not. The `status` and `power` Things run the
+/// [`Programs`] among them, a test's, and Windows' own if there are none; `power` takes the
+/// [`PowerSettings`] among them, or their defaults, acting after 5 s. The `status` Thing
+/// reads the host unless [`health::HOST_HEALTH`] is `0`, and says the extensions if P2.09's
+/// `Extensions` is among them.
 pub fn things(host: &Host) -> ThingSet {
     let logs = (host.services().get::<Logs>()).map_or_else(Logs::default, |logs| (*logs).clone());
+    let programs =
+        (host.services().get::<Programs>()).map_or_else(Programs::windows, |p| (*p).clone());
+    let status = status::StatusThing::new(host, programs.clone(), health::reads_the_host());
     ThingSet::new()
         .thing(names::SYSTEM, system::SystemThing::new(host))
-        .thing(names::STATUS, status::StatusThing::new(host))
+        .thing(names::STATUS, status)
         .thing(names::SETTINGS, settings::SettingsThing::new(host))
         .thing(names::LOGS, logs::LogsThing::new(logs.clone()))
+        .thing(names::POWER, power::PowerThing::new(host, programs))
         .routes(logs::routes(logs))
 }
 
