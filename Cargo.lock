@@ -2791,6 +2791,7 @@ dependencies = [
  "tetera-client",
  "tetera-core",
  "tetera-data-api",
+ "tetera-ext-host",
  "tetera-store",
  "tokio",
 ]

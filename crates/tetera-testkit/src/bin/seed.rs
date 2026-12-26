@@ -1,5 +1,6 @@
 //! `tetera-testkit-seed`: datasets written into a data root before its server starts, for the
-//! tests that need a gallery to show, such as the Gallery tab's end-to-end tests (P1.27).
+//! tests that need a gallery to show, such as the Gallery tab's end-to-end tests (P1.27); and
+//! packages made, to be uploaded or installed there, for the tests of the extensions (P2.17).
 //!
 //! ```text
 //! tetera-testkit-seed <data root> <seed.json>
@@ -7,14 +8,16 @@
 //!
 //! It writes the seed's datasets with the store the server keeps them in, `tetera_store`, in
 //! the data root's datasets folder, where the server opens it ([`DataRoot::datasets`]). Run it
-//! while no server has the data root open: a store's folder is opened by one store at a time.
+//! while no server has the data root open: a store's folder is opened by one store at a time,
+//! and the packages' folder is a start's to change.
 //!
 //! The store's clock is a manual one, set to each dataset's time as it is begun and ended, so
 //! the cards' times are the seed's, whenever it runs. The datasets are written in the seed's
 //! order, so the last is the newest, as the Gallery lists them, and their times never go
 //! back. The whole seed is read and checked before anything is written.
 //!
-//! A seed is `{"datasets": [...]}`, and each dataset:
+//! A seed is `{"datasets": [...], "packages": [...]}`, either list left out if it is empty, and
+//! each dataset:
 //!
 //! - `at`: when it was begun, in RFC 3339, such as `2026-12-22T10:05:00Z`;
 //! - `spec`: what it holds, as `tetera_data_api::DatasetSpec` reads it: at least its `name`
@@ -36,12 +39,28 @@
 //! - `incomplete`: why it was stopped, if it was: it is abandoned once its frames are
 //!   written, and kept incomplete.
 //!
-//! It says on standard output each dataset it wrote, by its ID, kind and name, and exits 0;
-//! or says on standard error why it couldn't, and exits 1, or 2 for a command line it can't
-//! use.
+//! Each package is made with P2.09's writer, `tetera_ext_host::Writer`, so that the same files
+//! make the same bytes, and:
+//!
+//! - `files`: its files, in order, each `{"name": ..., "text": ...}`, its name in the package
+//!   and its bytes as text, such as `manifest.toml`'s; or `{"name": ..., "library": ...}`, the
+//!   library a fixture's crate builds, by the crate's name, such as `ext-fixture-numbers`,
+//!   found beside this binary, where cargo builds both;
+//! - `to`: a file it is written to, as a person would choose it to upload;
+//! - `install`: whether it is installed in the data root's packages, for the server's next
+//!   start, as `tetera_ext_host::Extensions` installs an upload: false unless told.
+//!
+//! A package is written, installed, or both. One to be installed is read and checked first, as
+//! an upload is, under every guard; one only written is the test's to give the server, which
+//! may refuse it.
+//!
+//! It says on standard output each dataset it wrote, by its ID, kind and name, and each
+//! package, by where it was written or what was installed, and exits 0; or says on standard
+//! error why it couldn't, and exits 1, or 2 for a command line it can't use.
 
 use serde::Deserialize;
-use std::path::Path;
+use std::io::Cursor;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 use tetera_core::frame::{BayerPattern, Channel, FrameMut, FramePool, HostAllocator};
@@ -51,6 +70,7 @@ use tetera_data_api::{
     ArtifactKind, Dataset, DatasetKind, DatasetSpec, FrameRecord, FrameShape, NewArtifact, Place,
     Store,
 };
+use tetera_ext_host::{Extensions, Package, Writer};
 use tetera_testkit::DataRoot;
 
 /// The project a dataset is in unless the seed names one.
@@ -62,11 +82,44 @@ const THUMBNAIL: (u32, u32) = (160, 120);
 /// How many cells each picture has.
 const CELLS: u64 = 7;
 
-/// A seed: the datasets to write, the oldest first.
+/// A seed: the datasets to write, the oldest first, and the packages to make.
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Seed {
+    #[serde(default)]
     datasets: Vec<Seeded>,
+    #[serde(default)]
+    packages: Vec<Packaged>,
+}
+
+/// A package to make, and where it goes: written to a file, installed, or both.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Packaged {
+    files: Vec<PackagedFile>,
+    #[serde(default)]
+    to: Option<PathBuf>,
+    #[serde(default)]
+    install: bool,
+}
+
+/// A file of a package: its name in it, and its bytes, as text or a fixture's library.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PackagedFile {
+    name: String,
+    #[serde(default)]
+    text: Option<String>,
+    #[serde(default)]
+    library: Option<String>,
+}
+
+/// A package made: its bytes, and for one to be installed, its extension and version as its
+/// manifest says, once it has been read as an upload is.
+struct Made<'a> {
+    packaged: &'a Packaged,
+    bytes: Vec<u8>,
+    checked: Option<(String, String)>,
 }
 
 /// A dataset to write.
@@ -133,13 +186,21 @@ fn main() {
     }
 }
 
-/// The seed at `seed` written into the data root `root`.
+/// The seed at `seed` written into the data root `root`: its datasets, then its packages, once
+/// all of both are checked.
 fn run(root: &Path, seed: &Path) -> Result<(), String> {
     let text = std::fs::read_to_string(seed)
         .map_err(|e| format!("the seed {} can't be read: {e}", seed.display()))?;
     let seed: Seed = serde_json::from_str(&text)
         .map_err(|e| format!("the seed {} isn't one: {e}", seed.display()))?;
     let planned = plan(&seed)?;
+    let made = pack(&seed.packages)?;
+    write_datasets(root, &planned)?;
+    put(root, &made)
+}
+
+/// The datasets `planned` written into the data root `root`, in order.
+fn write_datasets(root: &Path, planned: &[Planned<'_>]) -> Result<(), String> {
     let Some(first) = planned.first() else {
         return Ok(());
     };
@@ -160,6 +221,144 @@ fn run(root: &Path, seed: &Path) -> Result<(), String> {
         let kind = dataset.seeded.spec.kind.name();
         println!("tetera-testkit-seed: wrote {id} {kind} {name:?}");
         written.push(id);
+    }
+    Ok(())
+}
+
+/// Each package of `packages` made, and one to be installed read and checked as an upload is,
+/// before anything is written.
+fn pack(packages: &[Packaged]) -> Result<Vec<Made<'_>>, String> {
+    let mut made = Vec::with_capacity(packages.len());
+    for (n, packaged) in packages.iter().enumerate() {
+        let bad = |why: String| format!("package {n}: {why}");
+        if packaged.to.is_none() && !packaged.install {
+            return Err(bad(
+                "it goes nowhere: give `to`, the file it is written to, or `install`, or both"
+                    .into(),
+            ));
+        }
+        if packaged.files.is_empty() {
+            return Err(bad("it has no files".into()));
+        }
+        let mut writer = Writer::new();
+        for file in &packaged.files {
+            let bytes = match (&file.text, &file.library) {
+                (Some(text), None) => text.clone().into_bytes(),
+                (None, Some(name)) => {
+                    let path = library(name).map_err(&bad)?;
+                    std::fs::read(&path).map_err(|e| {
+                        bad(format!(
+                            "{name}'s library {} can't be read: {e}",
+                            path.display()
+                        ))
+                    })?
+                }
+                _ => {
+                    return Err(bad(format!(
+                        "its file {:?} is given by `text` or by `library`: one of them",
+                        file.name
+                    )));
+                }
+            };
+            (writer.file(&file.name, &bytes)).map_err(|e| bad(format!("{:?}: {e}", file.name)))?;
+        }
+        let bytes = writer.finish().map_err(|e| bad(e.to_string()))?;
+        let checked = match packaged.install {
+            true => {
+                let package = Package::read(Cursor::new(&bytes)).map_err(|refusal| {
+                    bad(format!(
+                        "it can't be installed: its {} guard refuses it: {refusal}",
+                        refusal.guard.name()
+                    ))
+                })?;
+                let manifest = package.manifest();
+                Some((manifest.id().to_owned(), manifest.version().to_string()))
+            }
+            false => None,
+        };
+        made.push(Made {
+            packaged,
+            bytes,
+            checked,
+        });
+    }
+    Ok(made)
+}
+
+/// The library fixture `name`'s crate builds, such as `ext_fixture_numbers.dll` for
+/// `ext-fixture-numbers`, in this binary's folder, where cargo builds both. Its error names the
+/// command that builds it.
+fn library(name: &str) -> Result<PathBuf, String> {
+    let named = |c: char| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-' || c == '_';
+    if name.is_empty() || !name.chars().all(named) {
+        return Err(format!(
+            "{name:?} isn't a crate's name: a library is named by the crate that builds it, as \
+             `ext-fixture-numbers`"
+        ));
+    }
+    let file = format!(
+        "{}{}{}",
+        std::env::consts::DLL_PREFIX,
+        name.replace('-', "_"),
+        std::env::consts::DLL_SUFFIX
+    );
+    let me = std::env::current_exe().map_err(|e| format!("this binary can't find itself: {e}"))?;
+    let folder = me.parent().unwrap_or(Path::new("."));
+    let path = folder.join(&file);
+    if path.is_file() {
+        return Ok(path);
+    }
+    let release = if folder.ends_with("release") {
+        " --release"
+    } else {
+        ""
+    };
+    Err(format!(
+        "{name}'s library isn't built, at {}: build it with `cargo build -p {name}{release}`, as \
+         the gates do before the tests",
+        path.display()
+    ))
+}
+
+/// The packages `made` written where each goes, in order: to its file, into the data root
+/// `root`'s packages, or both. The packages' folder is opened once, as a start opens it.
+fn put(root: &Path, made: &[Made<'_>]) -> Result<(), String> {
+    // As tetera-server's configuration names it, from `Folders::in_root`: the kit doesn't
+    // depend on the server, and its test of a server started with a package installed fails if
+    // the two part.
+    let folder = root.join("extensions");
+    let mut extensions: Option<Extensions> = None;
+    for (n, one) in made.iter().enumerate() {
+        if let Some(to) = &one.packaged.to {
+            std::fs::write(to, &one.bytes)
+                .map_err(|e| format!("package {n} can't be written to {}: {e}", to.display()))?;
+            let size = one.bytes.len();
+            println!(
+                "tetera-testkit-seed: wrote package {n}, {size} bytes, to {}",
+                to.display()
+            );
+        }
+        let Some((id, version)) = &one.checked else {
+            continue;
+        };
+        let opened = match extensions.take() {
+            Some(opened) => opened,
+            None => Extensions::open(&folder).map_err(|e| {
+                format!("the packages in {} can't be opened: {e}", folder.display())
+            })?,
+        };
+        let installed = (opened.install(Cursor::new(&one.bytes)))
+            .map_err(|e| format!("package {n}, {id} {version}, can't be installed: {e}"))?;
+        let again = if installed.changed {
+            ""
+        } else {
+            ", as it was already"
+        };
+        println!(
+            "tetera-testkit-seed: installed {} {}, {}{again}",
+            installed.id, installed.version, installed.sha256
+        );
+        extensions = Some(opened);
     }
     Ok(())
 }
