@@ -105,6 +105,16 @@ export function filenameOf(header: string | null | undefined): string | undefine
   return plain.startsWith('"') ? plain.slice(1, -1).replace(/\\(.)/g, '$1') : plain
 }
 
+/** The last part of `href`'s path, decoded if it can be, as the browser names a file by it. */
+function lastPart(href: string): string {
+  const last = new URL(href).pathname.split('/').at(-1) ?? ''
+  try {
+    return decodeURIComponent(last)
+  } catch {
+    return last
+  }
+}
+
 /** How long a saved download's object URL is kept, ms: the browser has started the save by then. */
 export const SAVE_KEPT = 60_000
 
@@ -127,10 +137,9 @@ export async function saveFile(
       named: filenameOf(response.headers.get('Content-Disposition')),
     }),
   )
-  const last = decodeURIComponent(new URL(href).pathname.split('/').at(-1) ?? '')
   const link = document.createElement('a')
   link.href = URL.createObjectURL(blob)
-  link.download = name ?? named ?? last
+  link.download = name ?? named ?? lastPart(href)
   link.hidden = true
   document.body.append(link)
   link.click()

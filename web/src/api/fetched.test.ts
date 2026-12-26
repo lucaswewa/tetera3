@@ -264,10 +264,19 @@ describe('a download', () => {
   it('is named as the link names it, or by its URL’s last part', async () => {
     objectUrls()
     const clicked = saved()
-    const { client } = service({ kept: SECRET })
+    const { client, server } = service({ kept: SECRET })
+    server.routes.set('GET /api/v1/files/caf%C3%A9.txt', () => new Response('decoded'))
+    server.routes.set('GET /api/v1/files/100%.txt', () => new Response('as it is'))
     await saveFile(client, PICTURE, { name: 'kept.jpg' })
     await saveFile(client, OTHER)
-    expect(clicked.map((c) => c.download)).toEqual(['kept.jpg', 'thumbnail'])
+    await saveFile(client, '/api/v1/files/caf%C3%A9.txt')
+    await saveFile(client, '/api/v1/files/100%.txt')
+    expect(clicked.map((c) => c.download)).toEqual([
+      'kept.jpg',
+      'thumbnail',
+      'café.txt',
+      '100%.txt',
+    ])
   })
 
   it('is the browser’s own on loopback: the link is let be', () => {
