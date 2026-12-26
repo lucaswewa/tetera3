@@ -4,8 +4,9 @@
 //! - **The node `samples.hello`** multiplies each sample of an image by a gain. It is quick, so it
 //!   may run on every frame of the live view.
 //! - **The workflow `samples_hello`** takes frames along x from where the stage is, a step
-//!   apart, into a dataset, and goes back. Its Thing is `/api/v1/samples_hello`; the app shows
-//!   its settings in its panel, each with its unit.
+//!   apart, into a dataset, and goes back: the preview's newest at each step while the
+//!   camera streams for the live view, or else one snapped. Its Thing is
+//!   `/api/v1/samples_hello`; the app shows its settings in its panel, each with its unit.
 //!
 //! Made by `tetera-kit new rust org.tetera.samples.hello`.
 

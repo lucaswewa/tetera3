@@ -3,7 +3,7 @@
 An extension of Tetera3, in Rust, as a library that the server loads: the extension `{id}`.
 
 - **The node `{node}`** multiplies each sample of an image by a gain. It is quick, so it may run in the live view.
-- **The workflow `{workflow}`** takes frames along x from where the stage is, a step apart, into a dataset, and goes back. Its settings are `frames` and `step_um`, with their units in its panel.
+- **The workflow `{workflow}`** takes frames along x from where the stage is, a step apart, into a dataset, and goes back: the preview's newest at each step while the camera streams for the live view, or else one snapped. Its settings are `frames` and `step_um`, the step's unit in its panel. Its manifest names the `instrument` permission, which lends it the stage and the camera.
 
 | File | What it is |
 |---|---|

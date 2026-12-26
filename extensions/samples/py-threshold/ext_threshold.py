@@ -1,7 +1,8 @@
-"""`samples.threshold`: an image's samples above a level are kept, and the rest are 0. The level is a
-fraction of the image's brightest sample, so the node takes any image: a camera's 12 bits in
-16-bit samples, as the simulator's live view has them, as much as 8 bits. It is quick, so it may
-run in the live view, on every frame."""
+"""`samples.threshold`: an image's samples above a level are kept, and the rest are 0.
+
+The level is a fraction of the image's brightest sample, so the node takes any image: a camera's
+12 bits in 16-bit samples, as the simulator's live view has them, as much as 8 bits. It is quick,
+so it may run in the live view, on every frame."""
 
 from typing import Annotated
 

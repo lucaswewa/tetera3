@@ -220,7 +220,17 @@ Stop the server with **Ctrl+C**, in its window, and start it again, as above. `p
 Invoke-RestMethod http://127.0.0.1:5001/api/v1/extensions/plan
 ```
 
-**Its nodes** are then the live view's to choose, if they are live, in the app's View tab, or by `preview`'s `live_node`. **Its workflows** are Things, which the app shows with their panels, and runs:
+**Its nodes** are then the live view's to choose, if they are live: in the app's View tab, or by `preview`'s `live_node`, which takes the node and its parameters, and is reset to take it out again. `live_nodes` lists the nodes it can run:
+
+```powershell
+(Invoke-RestMethod http://127.0.0.1:5001/api/v1/preview/live_nodes).node
+Invoke-RestMethod -Method Put http://127.0.0.1:5001/api/v1/preview/live_node -ContentType application/json -Body '{"node":"example.mine","parameters":{"gain":0.5}}'
+Invoke-RestMethod -Method Post http://127.0.0.1:5001/api/v1/preview/live_node/reset
+```
+
+A browser shows the live image at <http://127.0.0.1:5001/api/v1/preview/lores_mjpeg_stream>, without the app.
+
+**Its workflows** are Things, which the app shows with their panels, and runs:
 
 ```powershell
 Invoke-RestMethod -Method Post http://127.0.0.1:5001/api/v1/example_mine/run -ContentType application/json -Body '{"settings":{"frames":3}}'
@@ -233,7 +243,7 @@ The answer is the run's invocation, `pending`. `/api/v1/action_invocations/<its 
 ### Change it
 
 1. Change its code, and its tests.
-2. Give it a new version, such as `0.1.1`, in its manifest, and in Rust in `src/lib.rs`'s `VERSION` too. The server refuses a package with the ID and version of one installed from other bytes.
+2. Give it a new version, such as `0.1.1`, in its manifest, and in Rust in `src/lib.rs`'s `VERSION` too. The server refuses a package with the ID and version of one installed from other bytes. A Rust crate's own version, in its `Cargo.toml`, is the workspace's, and stays as it is.
 3. Test it, pack it, install it and restart the server, as above. The new version replaces the old one at the start.
 
 ### If it doesn't work
