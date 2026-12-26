@@ -27,6 +27,11 @@ tetera-pipeline.workspace = true
 # linked so, as each exports the one symbol. The root has no entry for the fixtures: for the
 # next kickoff to move.
 ext-fixture-echo = { path = "../../extensions/fixtures/ext-fixture-echo" }
+# A fixture's workflow served as a Thing, run and cancelled from it, as the server serves
+# its own (P2.12): the host's Things, on teta-wot's runtime.
+tetera-api-core.workspace = true
+teta-wot.workspace = true
+tokio.workspace = true
 
 # Allowed unsafe code (CLAUDE.md, xtask/layers.toml): its own lints, the workspace's with
 # `unsafe_code` denied rather than forbidden, so that each block allows it where it must,

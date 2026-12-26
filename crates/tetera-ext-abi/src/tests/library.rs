@@ -139,12 +139,19 @@ fn a_table_that_isnt_abi_1s_is_refused_before_anything_else_of_it_is_read() {
     let short = crafted::from(crafted(), &raw const SHORT).unwrap_err();
     assert_eq!(
         refused(short),
-        "has a table of 32 bytes, and ABI 1's has 40: it is built against an older ABI 1, and \
+        "has a table of 32 bytes, and ABI 1's has 80: it is built against an older ABI 1, and \
          must be built again"
     );
+    // One built before P2.12, whose table ends at `release`, is built again too.
+    static P2_10B: ExtensionTable = ExtensionTable {
+        header: Header { abi: 1, size: 40 },
+        ..crafted::TABLE
+    };
+    let older = crafted::from(crafted(), &raw const P2_10B).unwrap_err();
+    assert!(refused(older).starts_with("has a table of 40 bytes, and ABI 1's has 80"));
     // A longer one is a later ABI 1's, whose functions this Tetera doesn't call.
     static LONGER: ExtensionTable = ExtensionTable {
-        header: Header { abi: 1, size: 48 },
+        header: Header { abi: 1, size: 88 },
         ..crafted::TABLE
     };
     describing(Describe::Gives(
@@ -233,13 +240,13 @@ fn a_library_that_says_it_is_another_extension_or_needs_another_api_is_refused()
 #[test]
 fn a_library_that_registers_what_it_cant_carry_is_refused_naming_it_and_every_value_is_carried() {
     let crafted = about("org.example.crafted");
+    // A device, which a library registers from P2.25.
     let mut more = description(&crafted, json!([]));
-    more["workflows"] = json!([{ "id": "crafted.walk" }]);
-    more["panels"] = json!([{ "id": "crafted.panel" }]);
+    more["devices"] = json!([{ "id": "crafted-meter" }, { "id": "crafted-lamp", "channels": 2 }]);
     assert_eq!(
         refused(described(more).unwrap_err()),
-        "registers what this Tetera can't take from a library: the workflow `crafted.walk`, the \
-         panel `crafted.panel`"
+        "registers what this Tetera can't take from a library: the device `crafted-meter`, the \
+         device `crafted-lamp`"
     );
 
     let refused_node = |node: serde_json::Value| {

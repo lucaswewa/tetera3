@@ -52,15 +52,17 @@ impl Loader for Loaders<'_> {
         &self,
         about: About,
         provides: &Provides,
-        // P2.12 gives them to the library, by `Library::permit`, beside its check.
-        _permissions: &[Permission],
+        permissions: &[Permission],
         library: &Path,
     ) -> Result<Box<dyn Extension>> {
-        let library = tetera_ext_abi::load(about, library)?;
+        let mut library = tetera_ext_abi::load(about, library)?;
         // What it registers, against what its manifest provides, before the registrar
         // installs it (ADR-0029, rule 9): a library that describes other than its manifest
         // provides is refused, saying what differs.
         library.check(provides)?;
+        // And what its manifest lends it, which its workflows' runs are lent (rule 12): the
+        // instrument only with the `instrument` permission.
+        library.permit(permissions);
         Ok(Box::new(library))
     }
 

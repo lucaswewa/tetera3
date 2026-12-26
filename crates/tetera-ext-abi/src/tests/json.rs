@@ -2,7 +2,7 @@
 //! everything an extension registers.
 
 use super::{CALC, Calc, about};
-use crate::json::{Description, Failure, Named};
+use crate::json::{Description, Failure};
 use serde_json::json;
 use tetera_core::{Error, ErrorKind};
 use tetera_ext_api::Registrar;
@@ -71,7 +71,7 @@ fn failures_join_as_the_first_ones_kind_and_pointer_and_all_their_words() {
 }
 
 #[test]
-fn a_description_says_each_node_whole_and_every_other_thing_by_its_id() {
+fn a_description_says_each_thing_whole_but_a_device_by_its_id() {
     let mut registrar = Registrar::new();
     registrar.install(&Calc).unwrap();
     let described = Description::of(about(CALC), &registrar).unwrap();
@@ -98,31 +98,20 @@ fn a_description_says_each_node_whole_and_every_other_thing_by_its_id() {
     assert_eq!(add["backends"], "cpu");
     assert!(described.others().is_empty());
 
-    // Every other thing, by its ID, and what more a later ABI says of it kept.
+    // A workflow, a panel and a card type whole, as the loader checks each; a device by its
+    // ID, and what more a later ABI says of it kept.
     let read: Description = serde_json::from_value(json!({
         "about": about(CALC),
         "workflows": [{ "id": "calc.walk", "steps": 3 }],
-        "card_types": [{ "id": "calc.card" }],
-        "devices": [{ "id": "calc-meter" }],
+        "card_types": [{ "name": "calc.card" }],
+        "devices": [{ "id": "calc-meter", "axes": 3 }],
     }))
     .unwrap();
     assert!(read.nodes.is_empty() && read.panels.is_empty());
-    assert_eq!(read.workflows[0].more["steps"], 3);
-    assert_eq!(
-        read.card_types,
-        [Named {
-            id: "calc.card".into(),
-            more: serde_json::Map::new()
-        }]
-    );
-    assert_eq!(
-        read.others(),
-        [
-            "the device `calc-meter`",
-            "the workflow `calc.walk`",
-            "the card type `calc.card`"
-        ]
-    );
+    assert_eq!(read.workflows, [json!({ "id": "calc.walk", "steps": 3 })]);
+    assert_eq!(read.card_types, [json!({ "name": "calc.card" })]);
+    assert_eq!(read.devices[0].more["axes"], 3);
+    assert_eq!(read.others(), ["the device `calc-meter`"]);
     // A field it doesn't know refuses it: a later ABI's description isn't read in part.
     let later = json!({ "about": about(CALC), "frames": [] });
     let e = serde_json::from_value::<Description>(later).unwrap_err();

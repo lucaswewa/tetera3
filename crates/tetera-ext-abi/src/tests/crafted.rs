@@ -1,10 +1,12 @@
 //! Tables made by hand, as no library made with `export!` would make them: a library that
-//! describes itself as this thread's test says, and whose steps break ABI 1's rules on
-//! purpose, for the host to catch.
+//! describes itself as this thread's test says, and whose steps, and workflow, break ABI 1's
+//! rules on purpose, for the host to catch.
 //!
-//! Ported from Tetera's `tetera-ext/src/tests/raw.rs`, its tables of raw functions.
+//! Ported from Tetera's `tetera-ext/src/tests/raw.rs`, its tables of raw functions, and its
+//! workflows' (`tetera-ext/src/tests/workflows.rs`, P2.12).
 
 use crate::abi::{self, Ctx, ExtensionTable, Header, HostTable, Kind, Status, Str, Value};
+use crate::json::Failure;
 use crate::library::{self, Library};
 use std::cell::{Cell, RefCell};
 use std::ffi::c_void;
@@ -56,8 +58,52 @@ pub(super) enum Run {
     Notes,
 }
 
+/// What the crafted library's workflow does, on this thread.
+#[derive(Debug, Clone, PartialEq)]
+pub(super) enum Work {
+    /// Answers as ABI 1 has it: `check` OK, `migrate` its settings as they were, `start` run
+    /// 7, and `work` a result, a summary of "Crafted".
+    Keeps,
+    /// `check` answers this status.
+    Checks(Status),
+    /// `check` makes a call of the host's: outside a run.
+    ChecksByCalling,
+    /// `migrate` answers this JSON.
+    Migrates(&'static str),
+    /// `migrate` answers OK, and gives nothing.
+    MigratesNothing,
+    /// `start` fails, saying so.
+    StartFails,
+    /// `work` answers this status, and gives nothing.
+    Answers(Status),
+    /// `work` gives this result, and answers OK.
+    Gives(&'static str),
+    /// `work` gives a result twice, and answers OK.
+    GivesTwice,
+    /// `work` makes a call with no place for the reply, and answers OK with a result.
+    CallsWithNoPlace,
+    /// `work` makes each call, of these bytes, noting each reply, and answers OK with a result.
+    Calls(Vec<Vec<u8>>),
+    /// `work` makes a call of the clock's, giving a value of this kind, of 4 bytes at this
+    /// address, and answers OK with a result.
+    CallsGiving(Kind, usize),
+}
+
+/// A result, as ABI 1 has it.
+pub(super) const RESULT: &str = r#"{"summary":"Crafted"}"#;
+
 thread_local! {
     static DESCRIBE: RefCell<Describe> = const { RefCell::new(Describe::Nothing) };
+    static WORK: RefCell<Work> = const { RefCell::new(Work::Keeps) };
+    /// The replies to the crafted workflow's calls on this thread: their status, their JSON
+    /// and the bytes lent with each.
+    static REPLIES: RefCell<Vec<Reply>> = const { RefCell::new(Vec::new()) };
+    /// The runs the host cancelled on this thread.
+    static CANCELLED: RefCell<Vec<u64>> = const { RefCell::new(Vec::new()) };
+    /// How the host started the last run on this thread, as ABI 1's JSON.
+    static STARTED: RefCell<Option<String>> = const { RefCell::new(None) };
+    /// The calls to `migrate` on this thread.
+    static MIGRATIONS: Cell<usize> = const { Cell::new(0) };
     /// Where a step that notes it was lent its input 0, on this thread.
     static LENT: Cell<usize> = const { Cell::new(0) };
     /// The crafted steps released on this thread, as each is released on the thread that
@@ -68,6 +114,39 @@ thread_local! {
 /// Sets how the crafted library describes itself on this thread.
 pub(super) fn describing(how: Describe) {
     DESCRIBE.set(how);
+}
+
+/// Sets what the crafted library's workflow does on this thread.
+pub(super) fn working(how: Work) {
+    WORK.set(how);
+}
+
+/// A reply to one of the crafted workflow's calls: its status, its JSON, and the bytes lent
+/// with it.
+pub(super) type Reply = (Status, String, Option<Vec<u8>>);
+
+/// The replies to the crafted workflow's calls on this thread so far, taken.
+pub(super) fn replies() -> Vec<Reply> {
+    REPLIES.take()
+}
+
+/// The calls to the crafted library's `migrate` on this thread so far.
+pub(super) fn migrations() -> usize {
+    MIGRATIONS.get()
+}
+
+/// How the host started the last run on this thread, as ABI 1's JSON.
+pub(super) fn started() -> Option<serde_json::Value> {
+    STARTED.with_borrow(|started| {
+        started
+            .as_deref()
+            .map(|json| serde_json::from_str(json).unwrap())
+    })
+}
+
+/// The runs the host cancelled on this thread so far.
+pub(super) fn cancelled() -> Vec<u64> {
+    CANCELLED.with_borrow(Clone::clone)
 }
 
 /// The crafted steps released on this thread so far.
@@ -305,6 +384,131 @@ unsafe extern "C" fn release(_: *const HostTable, _: Ctx, step: *mut c_void) {
     }
 }
 
+/// Makes the call `request`, giving `given`: its reply's status, JSON and bytes, noted.
+///
+/// # Safety
+///
+/// `h` and `ctx` must be the host's, lent for a call of the crafted library's.
+#[allow(unsafe_code)]
+unsafe fn call(h: &HostTable, ctx: Ctx, request: &[u8], given: Option<&Value>) {
+    let (mut reply, mut lent) = (Str::EMPTY, Value::NONE);
+    let request = Str {
+        ptr: request.as_ptr(),
+        len: request.len(),
+    };
+    let given = given.map_or(std::ptr::null(), std::ptr::from_ref);
+    // SAFETY: as the caller promises; the request, what it gives and the places outlive it.
+    let status = unsafe { (h.call)(ctx, request, given, &raw mut reply, &raw mut lent) };
+    // SAFETY: the reply, and what is lent with it, are the host's until its next call.
+    let (reply, bytes) = unsafe {
+        let reply = reply.as_str().unwrap_or("?").to_owned();
+        let bytes = (lent.kind == Kind::BYTES).then(|| {
+            if lent.len == 0 {
+                Vec::new()
+            } else {
+                std::slice::from_raw_parts(lent.data.cast_const(), lent.len).to_vec()
+            }
+        });
+        (reply, bytes)
+    };
+    REPLIES.with_borrow_mut(|replies| replies.push((status, reply, bytes)));
+}
+
+#[allow(unsafe_code)]
+unsafe extern "C" fn check(h: *const HostTable, ctx: Ctx, _: Str, _: Str) -> Status {
+    match WORK.with_borrow(Work::clone) {
+        Work::Checks(status) => status,
+        Work::ChecksByCalling => {
+            // SAFETY: the host lends its table and context for the call.
+            unsafe { call(host(h), ctx, br#"{"call":"clock.now"}"#, None) };
+            Status::OK
+        }
+        _ => Status::OK,
+    }
+}
+
+#[allow(unsafe_code)]
+unsafe extern "C" fn migrate(h: *const HostTable, ctx: Ctx, _: Str, stored: Str) -> Status {
+    MIGRATIONS.set(MIGRATIONS.get() + 1);
+    let h = host(h);
+    // SAFETY: the host lends its context and the text for the call.
+    unsafe {
+        match WORK.with_borrow(Work::clone) {
+            Work::Migrates(json) => (h.answer)(ctx, Str::of(json)),
+            Work::MigratesNothing => Status::OK,
+            _ => {
+                let stored: serde_json::Value =
+                    serde_json::from_str(stored.as_str().unwrap_or("?")).unwrap();
+                (h.answer)(ctx, Str::of(&stored["values"].to_string()))
+            }
+        }
+    }
+}
+
+#[allow(unsafe_code)]
+unsafe extern "C" fn start(h: *const HostTable, ctx: Ctx, run: *mut u64) -> Status {
+    if WORK.with_borrow(Work::clone) == Work::StartFails {
+        let why = Failure::of(&tetera_core::Error::busy(
+            "the crafted workflow won't start",
+        ));
+        // SAFETY: the host lends its context and the text for the call.
+        unsafe { (host(h).fail)(ctx, Str::of(&why.to_json())) };
+        return Status::FAILED;
+    }
+    // SAFETY: the host lends the run's place for the call.
+    unsafe { run.write(7) };
+    Status::OK
+}
+
+#[allow(unsafe_code)]
+unsafe extern "C" fn work(h: *const HostTable, ctx: Ctx, _: u64, request: Str) -> Status {
+    let h = host(h);
+    // SAFETY: the host lends the text for the call.
+    let request = unsafe { request.as_str() }.map(str::to_owned);
+    STARTED.set(request);
+    // SAFETY: the host lends its table, its context and each text for the call.
+    unsafe {
+        match WORK.with_borrow(Work::clone) {
+            Work::Answers(status) => status,
+            Work::Gives(json) => (h.answer)(ctx, Str::of(json)),
+            Work::GivesTwice => {
+                (h.answer)(ctx, Str::of(RESULT));
+                (h.answer)(ctx, Str::of(RESULT))
+            }
+            Work::CallsWithNoPlace => {
+                let request = Str::of(r#"{"call":"clock.now"}"#);
+                let mut lent = Value::NONE;
+                let ptr = std::ptr::null_mut();
+                let status = (h.call)(ctx, request, std::ptr::null(), ptr, &raw mut lent);
+                REPLIES.with_borrow_mut(|replies| replies.push((status, String::new(), None)));
+                (h.answer)(ctx, Str::of(RESULT))
+            }
+            Work::Calls(requests) => {
+                for request in requests {
+                    call(h, ctx, &request, None);
+                }
+                (h.answer)(ctx, Str::of(RESULT))
+            }
+            Work::CallsGiving(kind, data) => {
+                let given = Value {
+                    kind,
+                    data: data as *mut u8,
+                    len: 4,
+                    ..Value::NONE
+                };
+                call(h, ctx, br#"{"call":"clock.now"}"#, Some(&given));
+                (h.answer)(ctx, Str::of(RESULT))
+            }
+            _ => (h.answer)(ctx, Str::of(RESULT)),
+        }
+    }
+}
+
+extern "C" fn cancel(run: u64) -> Status {
+    CANCELLED.with_borrow_mut(|cancelled| cancelled.push(run));
+    Status::OK
+}
+
 /// The crafted library's table, ABI 1's.
 pub(super) static TABLE: ExtensionTable = ExtensionTable {
     header: Header {
@@ -315,6 +519,11 @@ pub(super) static TABLE: ExtensionTable = ExtensionTable {
     prepare,
     run,
     release,
+    check,
+    migrate,
+    start,
+    work,
+    cancel,
 };
 
 /// The crafted library, `about`, as loaded from a path it doesn't have, from `table`.

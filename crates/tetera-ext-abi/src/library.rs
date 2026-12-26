@@ -12,26 +12,36 @@
 //!    table is read; then its size holds ABI 1's functions.
 //! 4. **Its description,** asked for through the host's table, is ABI 1's JSON: it says it is
 //!    its manifest's extension, at its manifest's version, built against an extension API
-//!    this Tetera offers; and it registers nodes alone, each a descriptor the pipeline checks,
-//!    its ports carrying values ABI 1 has, run on the CPU.
+//!    this Tetera offers; and it registers no device. Each node is a descriptor the pipeline
+//!    checks, its ports carrying values ABI 1 has, run on the CPU. Each workflow, each panel
+//!    and each card type passes the check the host's registrar gives its own, and a workflow's
+//!    settings have a schema the host can check (P2.12).
 //!
 //! What it registers is checked against its manifest's `provides` by [`Library::check`],
-//! before the registrar installs it.
+//! before the registrar installs it. What the manifest lends it, its `permissions`, is given
+//! by [`Library::permit`], beside the check: a workflow of a library lent nothing is refused
+//! the instrument (P2.12).
 
 use crate::abi::{self, ExtensionTable, Status};
 use crate::host::{Call, HOST};
 use crate::json::Description;
 use crate::nodes::{ProxyNode, Shared};
+use crate::workflows::ProxyWorkflow;
+use serde::de::DeserializeOwned;
 use std::collections::BTreeSet;
 use std::fmt;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use tetera_core::{Error, Result};
-use tetera_ext_api::{About, Extension, Provides, Registrar, version};
+use tetera_ext_api::data::CardType;
+use tetera_ext_api::panels::PanelEntry;
+use tetera_ext_api::workflow::WorkflowDescriptor;
+use tetera_ext_api::{About, Extension, Permission, Provides, Registrar, version};
 use tetera_node_api::{Backends, Descriptor, Encoding, PortType};
 
 /// An extension's library, loaded and checked: an extension the registrar installs, which
-/// registers the library's nodes, each a proxy that calls the library.
+/// registers the library's nodes and workflows, each a proxy that calls the library, and its
+/// panels and card types, which are data.
 #[derive(Debug)]
 pub struct Library {
     /// Who it is, as its package's manifest says.
@@ -42,6 +52,14 @@ pub struct Library {
     shared: Arc<Shared>,
     /// Its nodes' descriptors, checked.
     nodes: Vec<Descriptor>,
+    /// Its workflows' descriptors, checked.
+    workflows: Vec<WorkflowDescriptor>,
+    /// Its panels, checked.
+    panels: Vec<PanelEntry>,
+    /// Its card types, checked.
+    card_types: Vec<CardType>,
+    /// What its manifest lends it.
+    permissions: Vec<Permission>,
 }
 
 impl Library {
@@ -55,18 +73,51 @@ impl Library {
         &self.nodes
     }
 
+    /// The workflows it registers, by their descriptors.
+    pub fn workflows(&self) -> &[WorkflowDescriptor] {
+        &self.workflows
+    }
+
+    /// The panels it registers.
+    pub fn panels(&self) -> &[PanelEntry] {
+        &self.panels
+    }
+
+    /// The card types it registers.
+    pub fn card_types(&self) -> &[CardType] {
+        &self.card_types
+    }
+
+    /// What its manifest lends it: none, until [`Library::permit`] gives it some.
+    pub fn permissions(&self) -> &[Permission] {
+        &self.permissions
+    }
+
+    /// Lends it what `permissions`, its manifest's, name, in place of what it was lent, as
+    /// the host loads it, before the registrar installs it: the workflows it registers then
+    /// have what it is lent. They use the instrument, the stage, the camera, the light and
+    /// the objective, only if it is lent [`Permission::Instrument`]: without it, each such
+    /// call of a run is refused, saying so.
+    pub fn permit(&mut self, permissions: &[Permission]) {
+        self.permissions = permissions.to_vec();
+    }
+
     /// Whether it registers what its manifest provides, `provides`: every node it names,
-    /// whatever the versions, and no other; and nothing else, as a library registers nodes
-    /// alone. [`ErrorKind::InvalidArgument`](tetera_core::ErrorKind) saying what differs.
+    /// whatever the versions, every workflow and panel by its ID and every card type by its
+    /// name, and no other; and no device, as a library registers none yet.
+    /// [`ErrorKind::InvalidArgument`](tetera_core::ErrorKind) saying what differs.
     pub fn check(&self, provides: &Provides) -> Result<()> {
-        let registered: BTreeSet<&str> = self.nodes.iter().map(|d| d.id.as_ref()).collect();
+        let nodes: BTreeSet<&str> = self.nodes.iter().map(|d| d.id.as_ref()).collect();
+        let workflows = self.workflows.iter().map(|w| w.id.as_str()).collect();
+        let panels = self.panels.iter().map(|p| p.id.as_str()).collect();
+        let card_types = self.card_types.iter().map(|c| c.name.as_str()).collect();
         let none = BTreeSet::new();
         let lists = [
             ("devices", &none, &provides.devices),
-            ("nodes", &registered, &provides.nodes),
-            ("workflows", &none, &provides.workflows),
-            ("panels", &none, &provides.panels),
-            ("card types", &none, &provides.card_types),
+            ("nodes", &nodes, &provides.nodes),
+            ("workflows", &workflows, &provides.workflows),
+            ("panels", &panels, &provides.panels),
+            ("card types", &card_types, &provides.card_types),
         ];
         let mut problems = Vec::new();
         for (what, registered, provided) in lists {
@@ -105,6 +156,21 @@ impl Extension for Library {
                 descriptor: descriptor.clone(),
             }))?;
         }
+        let instrument = self.permissions.contains(&Permission::Instrument);
+        for descriptor in &self.workflows {
+            let shared = self.shared.clone();
+            r.workflow(Arc::new(ProxyWorkflow::new(
+                shared,
+                descriptor.clone(),
+                instrument,
+            )))?;
+        }
+        for panel in &self.panels {
+            r.panel(panel.clone())?;
+        }
+        for card in &self.card_types {
+            r.card_type(card.clone())?;
+        }
         Ok(())
     }
 }
@@ -115,9 +181,11 @@ impl Extension for Library {
 ///
 /// Refused, as [`ErrorKind::InvalidArgument`](tetera_core::ErrorKind) naming the extension
 /// and the library, if it won't load, has no `tetera_extension`, is built for another ABI,
-/// or describes itself as something else, or as what this Tetera can't take from a library.
-/// A failure of its own as it describes itself, as its `register` failing or panicking, is
-/// of the kind it says, with its words.
+/// or describes itself as something else, or as what this Tetera can't take from a library:
+/// a workflow, a panel or a card type the host's registrar would refuse among them, saying
+/// which, and why. A failure of its own as it describes itself, as its `register` failing or
+/// panicking, is of the kind it says, with its words. It is lent nothing, until
+/// [`Library::permit`] gives it what its manifest lends it.
 #[allow(unsafe_code)]
 pub fn load(about: About, library: &Path) -> Result<Library> {
     let path = std::path::absolute(library)
@@ -232,12 +300,78 @@ pub(crate) unsafe fn from_table(
         id: about.id.clone(),
         table,
     });
+    let workflows = (description.workflows.into_iter())
+        .map(|json| workflow(&shared, json).map_err(|why| refuse(format!("describes {why}"))))
+        .collect::<Result<Vec<_>>>()?;
+    let panels = (description.panels.into_iter())
+        .map(|json| panel(json).map_err(|why| refuse(format!("describes {why}"))))
+        .collect::<Result<Vec<_>>>()?;
+    let card_types = (description.card_types.into_iter())
+        .map(|json| card_type(json).map_err(|why| refuse(format!("describes {why}"))))
+        .collect::<Result<Vec<_>>>()?;
     Ok(Library {
         about,
         path: path.to_owned(),
         shared,
         nodes,
+        workflows,
+        panels,
+        card_types,
+        permissions: Vec::new(),
     })
+}
+
+/// What `json` is, as a `T`, named `what` as it is found by `key`: or why it isn't, to follow
+/// "describes".
+fn read<T: DeserializeOwned>(
+    json: serde_json::Value,
+    what: &str,
+    key: &str,
+) -> std::result::Result<(T, String), String> {
+    let named = (json.get(key).and_then(|id| id.as_str()))
+        .map_or_else(|| format!("a {what}"), |id| format!("{what} `{id}`"));
+    let read = serde_json::from_value(json)
+        .map_err(|e| format!("{named}, which isn't one as this Tetera reads it: {e}"))?;
+    Ok((read, named))
+}
+
+/// `message`, the error of the host's check of `named`, without the name it begins with,
+/// as the refusal names it already.
+fn refusal_of(named: &str, error: &Error) -> String {
+    let message = error.message();
+    let said = (message.strip_prefix(named))
+        .and_then(|rest| rest.strip_prefix(": "))
+        .unwrap_or(message);
+    format!("{named}, which the host refuses: {said}")
+}
+
+/// The workflow `json` describes, of `shared`'s library, checked as the host's registrar
+/// checks one: its descriptor, its panel and its settings, whose schema the host must
+/// check, as they are untyped here. Or why not, to follow "describes".
+fn workflow(
+    shared: &Arc<Shared>,
+    json: serde_json::Value,
+) -> std::result::Result<WorkflowDescriptor, String> {
+    let (descriptor, named): (WorkflowDescriptor, _) = read(json, "workflow", "id")?;
+    let proxy = ProxyWorkflow::new(shared.clone(), descriptor.clone(), false);
+    tetera_ext_api::workflow::workflow::check(&proxy).map_err(|e| refusal_of(&named, &e))?;
+    Ok(descriptor)
+}
+
+/// The panel `json` is, checked as the host's registrar checks one: or why not, to follow
+/// "describes".
+fn panel(json: serde_json::Value) -> std::result::Result<PanelEntry, String> {
+    let (panel, named): (PanelEntry, _) = read(json, "panel", "id")?;
+    panel.check().map_err(|e| refusal_of(&named, &e))?;
+    Ok(panel)
+}
+
+/// The card type `json` is, checked as the host's registrar checks one: or why not, to
+/// follow "describes".
+fn card_type(json: serde_json::Value) -> std::result::Result<CardType, String> {
+    let (card, named): (CardType, _) = read(json, "card type", "name")?;
+    card.check().map_err(|e| refusal_of(&named, &e))?;
+    Ok(card)
 }
 
 /// The description `table` gives through the host's table.

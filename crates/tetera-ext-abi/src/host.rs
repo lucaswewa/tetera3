@@ -7,16 +7,24 @@
 //! - **`release`** takes back each input the host lent and each output it made with a
 //!   buffer, once each: what the library hasn't given back when its call returns, it kept
 //!   past its call ([`Call::kept`]).
+//! - **`answer`** takes the answer of a call that gives one: a workflow's settings migrated,
+//!   or its run's result (P2.12).
+//! - **`call`** answers a workflow's call during its run, through what answers them, a
+//!   [`Calls`]: the reply, and the bytes lent with it, are kept in the [`Call`] until the
+//!   library's next call (P2.12).
 //!
 //! Each function catches its own panics, so that none unwinds into the library's code: a
 //! panic is the call's failure, and the server goes on.
 
-use crate::abi::{self, Ctx, Header, HostTable, Status, Str, Value};
+use crate::abi::{self, Ctx, Header, HostTable, Kind, Status, Str, Value};
+use crate::calls::Reply;
 use crate::glue::message;
 use crate::json::Failure;
 use crate::values::{self, Output};
+use std::ffi::c_void;
 use std::fmt;
 use std::panic::{AssertUnwindSafe, catch_unwind};
+use tetera_ext_api::core::Frame;
 
 /// The most outputs a step's run makes.
 pub const MAX_OUTPUTS: usize = 64;
@@ -50,6 +58,63 @@ struct Loan {
     released: bool,
 }
 
+/// Bytes the host lends with a reply to a workflow's call, kept until the library's next
+/// call.
+#[derive(Default)]
+pub(crate) enum Bytes {
+    /// None.
+    #[default]
+    None,
+    /// A frame's samples, where the frame keeps them.
+    Frame(Frame),
+    /// Bytes of their own.
+    Owned(Vec<u8>),
+}
+
+impl Bytes {
+    /// The bytes, if there are any.
+    pub fn as_slice(&self) -> Option<&[u8]> {
+        match self {
+            Self::None => None,
+            Self::Frame(frame) => Some(frame.data()),
+            Self::Owned(bytes) => Some(bytes),
+        }
+    }
+
+    /// As ABI 1 lends them: of kind [`Kind::BYTES`], or [`Value::NONE`].
+    fn lent(&self) -> Value {
+        match self.as_slice() {
+            None => Value::NONE,
+            Some(bytes) => Value {
+                kind: Kind::BYTES,
+                data: bytes.as_ptr().cast_mut(),
+                len: bytes.len(),
+                ..Value::NONE
+            },
+        }
+    }
+}
+
+impl fmt::Debug for Bytes {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self.as_slice() {
+            None => f.write_str("None"),
+            Some(bytes) => write!(f, "{} bytes", bytes.len()),
+        }
+    }
+}
+
+/// What answers a workflow's calls while its run lasts: the host's run, or a test's.
+pub(crate) trait Calls {
+    /// The reply to `request`, given the bytes `given`: its status, OK or FAILED; the reply,
+    /// as JSON; and the bytes it lends.
+    fn call(&mut self, request: &str, given: Option<&[u8]>) -> (Status, Reply, Bytes);
+}
+
+/// What a [`Call`] points at while a run lasts: a thin pointer to it, for its context. It is
+/// `Send`, as the run's calls may come from any of its threads, one at a time.
+pub(crate) struct Dispatch<'a>(pub &'a mut (dyn Calls + Send));
+
 /// What one call to a library told the host: its context, lent to the host's functions.
 #[derive(Debug, Default)]
 pub(crate) struct Call {
@@ -65,6 +130,15 @@ pub(crate) struct Call {
     pub outputs: Vec<Option<Output>>,
     /// The buffers lent, in the order lent.
     loans: Vec<Loan>,
+    /// What answers a workflow's calls, while its run lasts: a [`Dispatch`], which outlives
+    /// the call to `work`.
+    pub calls: Option<*mut c_void>,
+    /// The call's answer, given through `answer`.
+    pub answered: Option<String>,
+    /// The reply to the last of a workflow's calls, as JSON, and the bytes lent with it,
+    /// kept until the next.
+    reply: String,
+    lent: Bytes,
     /// What the library logged, at its level.
     #[cfg(test)]
     pub logged: Vec<(u32, String)>,
@@ -150,6 +224,8 @@ pub(crate) static HOST: HostTable = HostTable {
     fail,
     log,
     release,
+    answer,
+    call,
 };
 
 /// Runs `body` on the call `ctx` is, as the host's function `function`, its panic caught and
@@ -157,8 +233,9 @@ pub(crate) static HOST: HostTable = HostTable {
 #[allow(unsafe_code)]
 fn guarded(ctx: Ctx, function: &'static str, body: impl FnOnce(&mut Call) -> Status) -> Status {
     // SAFETY: the host lends `ctx` as a `Call` it keeps alive for the length of the call, and
-    // the library calls the host's functions one at a time, on the thread the host called it
-    // on, so nothing else holds the call.
+    // the library calls the host's functions one at a time: on the thread the host called it
+    // on, or a run's `call` on any of its threads while the host waits in `work`, which
+    // touches the call only once `work` returns. So nothing else holds the call.
     let Some(call) = (unsafe { ctx.cast::<Call>().as_mut() }) else {
         return Status::FAILED;
     };
@@ -294,4 +371,105 @@ unsafe extern "C" fn log(ctx: Ctx, level: u32, message: Str) {
         call.logged.push((level, message.to_owned()));
         Status::OK
     });
+}
+
+#[allow(unsafe_code)]
+unsafe extern "C" fn answer(ctx: Ctx, json: Str) -> Status {
+    guarded(ctx, "answer", |call| {
+        // SAFETY: the library lends the text for the call.
+        let Some(json) = (unsafe { json.as_str() }) else {
+            call.failures
+                .push(Failure::internal("its answer isn't UTF-8"));
+            return Status::FAILED;
+        };
+        if call.answered.is_some() {
+            call.failures.push(Failure::internal("it answered twice"));
+            return Status::FAILED;
+        }
+        call.answered = Some(json.to_owned());
+        Status::OK
+    })
+}
+
+#[allow(unsafe_code)]
+unsafe extern "C" fn call(
+    ctx: Ctx,
+    request: Str,
+    given: *const Value,
+    reply: *mut Str,
+    lent: *mut Value,
+) -> Status {
+    guarded(ctx, "call", |call| {
+        if reply.is_null() || lent.is_null() {
+            (call.failures).push(Failure::internal("call: no place for its reply"));
+            return Status::FAILED;
+        }
+        // SAFETY: the library lends both places for the call, checked non-null: each holds
+        // something it may read, should what follows panic.
+        unsafe {
+            reply.write(Str::EMPTY);
+            lent.write(Value::NONE);
+        }
+        // SAFETY: the library lends the request, and what it gives, for the call.
+        let (status, said, bytes) = unsafe { answered(call, request, given) };
+        call.reply = said.to_json();
+        call.lent = bytes;
+        // SAFETY: as above; what they point at stays in the call until the next.
+        unsafe {
+            reply.write(Str::of(&call.reply));
+            lent.write(call.lent.lent());
+        }
+        status
+    })
+}
+
+/// The reply to the call `request` makes, given `given`, through what answers the run's
+/// calls: refused if there is none, as no run lasts, or if the call isn't ABI 1's.
+///
+/// # Safety
+///
+/// `request` must be text lent for the call, and `given` null or a value lent for it.
+#[allow(unsafe_code)]
+unsafe fn answered(call: &mut Call, request: Str, given: *const Value) -> (Status, Reply, Bytes) {
+    let refused = |why: String| {
+        (
+            Status::FAILED,
+            Reply::failed(Failure::internal(why), false),
+            Bytes::None,
+        )
+    };
+    let Some(calls) = call.calls else {
+        let why = "a workflow's call made outside its run";
+        call.failures
+            .push(Failure::internal(format!("call: {why}")));
+        return refused(why.into());
+    };
+    // SAFETY: the library lends the text for the call.
+    let Some(request) = (unsafe { request.as_str() }) else {
+        return refused("a call that isn't ABI 1's: a request that isn't UTF-8".into());
+    };
+    // SAFETY: the library lends what it gives for the call; null gives nothing.
+    let given = match unsafe { given.as_ref() } {
+        None => None,
+        Some(value) if value.kind != Kind::BYTES => {
+            return refused(format!(
+                "a call that isn't ABI 1's: it gives a value of kind {}, not bytes",
+                value.kind.0
+            ));
+        }
+        Some(value) if value.len == 0 => Some(&[][..]),
+        Some(value) if value.data.is_null() => {
+            return refused("a call that isn't ABI 1's: it gives bytes at no address".into());
+        }
+        Some(value) => {
+            let (data, len) = (value.data.cast_const(), value.len);
+            // SAFETY: the library lends `len` bytes at `data`, not null, for the call,
+            // unchanged.
+            Some(unsafe { std::slice::from_raw_parts(data, len) })
+        }
+    };
+    // SAFETY: what answers the run's calls is a `Dispatch` that outlives the call to `work`
+    // this call is made in, and the library makes its calls one at a time.
+    let dispatch = unsafe { &mut *calls.cast::<Dispatch<'_>>() };
+    dispatch.0.call(request, given)
 }

@@ -3,15 +3,24 @@
 //! - **One symbol,** [`SYMBOL`], an [`Entry`]: it gives the extension's table, which lives as
 //!   long as the library.
 //! - **The extension's table,** [`ExtensionTable`]: its header first, then `describe`,
-//!   `prepare`, `run` and `release`.
+//!   `prepare`, `run` and `release`, for its nodes; then `check`, `migrate`, `start`, `work`
+//!   and `cancel`, for its workflows (P2.12).
 //! - **The host's table,** [`HostTable`], lent to every call with the call's context: its
-//!   header first, then `describe`, `output`, `fail`, `log` and `release`.
+//!   header first, then `describe`, `output`, `fail`, `log` and `release`; then `answer` and
+//!   `call`, for a workflow's run (P2.12).
 //! - **Values,** [`Value`]: a node's inputs and outputs, each in one layout, its [`Kind`]
 //!   saying which fields it uses. ABI 1 carries every value the pipeline has on the host:
-//!   raw mosaics, images, masks, scalars, tables and JPEG images (P2.10b).
-//! - **Statuses,** [`Status`]: OK, FAILED and PANICKED.
+//!   raw mosaics, images, masks, scalars, tables and JPEG images (P2.10b); and bytes, for a
+//!   workflow's calls (P2.12).
+//! - **Statuses,** [`Status`]: OK, FAILED, PANICKED and CANCELLED.
 //! - **What crosses as text** is JSON: the extension's description, each node's parameters,
-//!   a table, and a failure ([`crate::json`]).
+//!   a table, a failure ([`crate::json`]), and a workflow's settings, calls and result.
+//!
+//! **A workflow's run** (P2.12) is one call to `work`, on a thread of the host's job, which
+//! returns when the run ends. The run asks the host for what it does through `call`, one call
+//! at a time: a device's call, a frame, a dataset written or read, the lock, the clock, the
+//! settings kept, its progress and its log. The host may cancel it through `cancel`, from any
+//! thread, as `start` gives it a handle before `work` runs it.
 //!
 //! **Ownership:** the host owns every buffer. Inputs are lent for a call, read only, by their
 //! address and layout. Outputs are made by the host through `output`, at the sizes the
@@ -67,6 +76,9 @@ impl Status {
     pub const FAILED: Status = Status(1);
     /// It panicked: the panic was caught, and its message given through the host's `fail`.
     pub const PANICKED: Status = Status(2);
+    /// A workflow's run ended as its job was cancelled: what the cancel said given through
+    /// the host's `fail` (P2.12).
+    pub const CANCELLED: Status = Status(3);
 }
 
 /// Text borrowed for a call: UTF-8, not nul-terminated.
@@ -142,6 +154,9 @@ impl Kind {
     pub const MASK: Kind = Kind(8);
     /// A JPEG image: its `len` bytes at `data`.
     pub const JPEG: Kind = Kind(9);
+    /// Bytes, its `len` at `data`, which a workflow's call says what they are: a frame's
+    /// samples, as its layout packs them, or an artifact's bytes (P2.12).
+    pub const BYTES: Kind = Kind(10);
 }
 
 /// A raw mosaic's first 2 × 2 tile, its `bayer`, read across its first row then its second,
@@ -164,7 +179,7 @@ pub mod bayer {
 ///   a raw mosaic's `bayer` and `bits`. Its rows are `stride` bytes apart, whole samples and
 ///   at least a row's, and its `len` bytes at `data`, aligned for its samples, hold every
 ///   row.
-/// - **A JPEG image:** its `len` bytes at `data`.
+/// - **A JPEG image,** and **bytes:** its `len` bytes at `data`.
 /// - **A scalar:** `scalar`. **A table:** `text`.
 ///
 /// An output's spec, which the library gives the host's `output`, says the sizes it asks for:
@@ -249,6 +264,24 @@ pub struct HostTable {
     /// with a buffer. Each is given back once, before the call it is lent to returns: one kept
     /// past its call fails the call, and its step runs no more (P2.10b).
     pub release: unsafe extern "C" fn(ctx: Ctx, value: *const Value) -> Status,
+    /// Takes the call's answer, as JSON, once: a workflow's settings migrated, during
+    /// `migrate`, or its run's result, during `work` (P2.12).
+    pub answer: unsafe extern "C" fn(ctx: Ctx, json: Str) -> Status,
+    /// Makes one of a workflow's calls of the host, during its run's `work`: `request`, the
+    /// call, as JSON; `given`, unless it is null, the bytes it gives, of kind
+    /// [`Kind::BYTES`], lent for the call and read only. `reply` is set to the reply, as
+    /// JSON: on OK, the answer; on FAILED, why. `lent` is set to the bytes the reply lends,
+    /// of kind [`Kind::BYTES`], read only, or to [`Value::NONE`]. Both stay the host's,
+    /// unchanged, until the library's next `call` or the end of `work`: the library copies
+    /// what it keeps. Calls come one at a time, from any of the library's threads, while
+    /// `work` runs (P2.12).
+    pub call: unsafe extern "C" fn(
+        ctx: Ctx,
+        request: Str,
+        given: *const Value,
+        reply: *mut Str,
+        lent: *mut Value,
+    ) -> Status,
 }
 
 /// The extension's functions. Each catches its own panics: none unwinds into the host.
@@ -280,6 +313,34 @@ pub struct ExtensionTable {
     ) -> Status,
     /// Drops `step`, once.
     pub release: unsafe extern "C" fn(host: *const HostTable, ctx: Ctx, step: *mut c_void),
+    /// Checks `values`, as JSON, settings of the workflow `workflow`, by their own check and
+    /// the workflow's: OK, or FAILED and why (P2.12).
+    pub check: unsafe extern "C" fn(
+        host: *const HostTable,
+        ctx: Ctx,
+        workflow: Str,
+        values: Str,
+    ) -> Status,
+    /// Migrates `stored`, settings of the workflow `workflow` as a store keeps them, as JSON,
+    /// to the workflow's version: their values given through the host's `answer` (P2.12).
+    pub migrate: unsafe extern "C" fn(
+        host: *const HostTable,
+        ctx: Ctx,
+        workflow: Str,
+        stored: Str,
+    ) -> Status,
+    /// Begins a workflow's run: `run` is set to its handle, which the host gives to `work`
+    /// once, and to `cancel` (P2.12).
+    pub start: unsafe extern "C" fn(host: *const HostTable, ctx: Ctx, run: *mut u64) -> Status,
+    /// Runs `run` as `request`, as JSON, says, on the calling thread, until it ends: OK, its
+    /// result given through the host's `answer`; CANCELLED, or FAILED, and why. Its calls of
+    /// the host go through `call`. The run ends with it (P2.12).
+    pub work:
+        unsafe extern "C" fn(host: *const HostTable, ctx: Ctx, run: u64, request: Str) -> Status,
+    /// Cancels `run`, from any thread, as its job is cancelled: before `work` runs it, while
+    /// it does, or after, when it does nothing. Its waits on the host end, and its checks say
+    /// it is cancelled. It takes no host, and answers OK (P2.12).
+    pub cancel: unsafe extern "C" fn(run: u64) -> Status,
 }
 
 /// A table's size, as its header says it.
