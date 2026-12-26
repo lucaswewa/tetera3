@@ -504,7 +504,11 @@ describe('on a microscope that asks for its token', () => {
     const service = new SystemThings()
     service.server.askForToken(SECRET)
     service.client.token.give(SECRET)
-    service.server.routes.set(`GET ${FILE}`, () => new Response('the log'))
+    let release = () => {}
+    service.server.routes.set(
+      `GET ${FILE}`,
+      () => new Promise<Response>((resolve) => (release = () => resolve(new Response('the log')))),
+    )
     logged(service)
     const saved: { href: string; download: string }[] = []
     vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function (
@@ -517,7 +521,11 @@ describe('on a microscope that asks for its token', () => {
     const click = new MouseEvent('click', { bubbles: true, cancelable: true })
     link.dispatchEvent(click)
     expect(click.defaultPrevented).toBe(true)
+    // Held whole in the browser until it is saved: it says so meanwhile.
+    await until(() => expect(m.find('.files [role="status"]').textContent).toBe('Downloading…'))
+    release()
     await until(() => expect(saved.map((s) => s.download)).toEqual(['tetera-server.log']))
+    expect(m.all('.files [role="status"]')).toHaveLength(0)
     expect(saved[0]?.href).toMatch(/^blob:/)
     const asked = service.server.requests(`GET ${FILE}`)
     expect(asked.map((r) => r.headers.get('Authorization'))).toEqual([`Bearer ${SECRET}`])

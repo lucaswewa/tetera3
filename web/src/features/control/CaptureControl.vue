@@ -3,7 +3,8 @@
 // set (P1.24), the live image flashing as it is pressed. Every capture is kept in the Gallery, so
 // once it is taken the tab says so, with its first download; what failed is said instead. A
 // microscope that can't capture says so. On one that asks for its token, the download is fetched
-// with it (P2.22, ADR-0033), and one that fails is said as a failure.
+// with it (P2.22, ADR-0033), saying meanwhile that it downloads, and one that fails is said as a
+// failure.
 import { computed, ref, shallowRef, watch } from 'vue'
 import { ApiError, messageOf, useConnectionStore, useDownloads, useThing } from '../../api'
 import { flashLiveImages } from '../live-image'
@@ -86,6 +87,7 @@ async function describe(dataset: string): Promise<Captured> {
           @click="files.save($event, captured.download.href)"
           >{{ captured.download.label }}</a
         >
+        <span v-if="files.saving.value" class="saving" role="status">Downloading…</span>
       </p>
     </Notice>
     <Notice
@@ -120,5 +122,11 @@ async function describe(dataset: string): Promise<Captured> {
 
 .download {
   margin-block-start: var(--space-1);
+}
+
+/* The download fetched with the token, held whole in the browser until it is saved. */
+.saving {
+  margin-inline-start: var(--space-2);
+  color: var(--text-muted);
 }
 </style>

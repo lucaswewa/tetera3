@@ -6,8 +6,8 @@
 // fields. The least level hides the records below it, Info until another is chosen, and the log is
 // read again for it. The first page follows the log as it grows; a later page holds still, with
 // the count of records since and a way back to the newest. The server's log files are each to
-// download: on a microscope that asks for its token, fetched with it (P2.22, ADR-0033), and one
-// that fails says so.
+// download: on a microscope that asks for its token, fetched with it (P2.22, ADR-0033), saying
+// that it downloads, or that it failed.
 import { computed, nextTick, reactive, ref, useId, useTemplateRef, watch } from 'vue'
 import { messageOf, useConnectionStore, useDownloads } from '../../api'
 import Button from '../../ui/Button.vue'
@@ -210,7 +210,8 @@ const fileSaid = (file: LogFile) => {
             <span class="file-said">{{ fileSaid(file) }}</span>
           </li>
         </ul>
-        <p v-if="files.failure.value !== undefined" class="failed" role="alert">
+        <p v-if="files.saving.value" class="saving" role="status">Downloading…</p>
+        <p v-else-if="files.failure.value !== undefined" class="failed" role="alert">
           The log file couldn’t be downloaded: {{ messageOf(files.failure.value) }}
         </p>
       </section>
@@ -391,9 +392,17 @@ a.button {
   margin: 0;
 }
 
-/* A log file that couldn't be downloaded, fetched with the token. */
+/* A log file fetched with the token: under way, or failed. */
+.saving,
 .failed {
   margin: 0;
+}
+
+.saving {
+  color: var(--text-muted);
+}
+
+.failed {
   color: var(--danger);
 }
 

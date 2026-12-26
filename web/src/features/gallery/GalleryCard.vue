@@ -6,7 +6,7 @@
 // thumbnails only, the card is its box, its thumbnail, its name and when it was begun. The page
 // asks before what can't be undone: the card only says what was pressed. On a microscope that asks
 // for its token, the thumbnail and the downloads are fetched with it (P2.22, ADR-0033), and a
-// download that fails says so.
+// download says that it downloads, held whole in the browser until it is saved, or that it failed.
 import { computed, ref, useId, watch } from 'vue'
 import { messageOf, useDownloads, useImageSource } from '../../api'
 import Button from '../../ui/Button.vue'
@@ -163,7 +163,8 @@ function view() {
           @click="emit('remove')"
         />
       </div>
-      <p v-if="files.failure.value !== undefined" class="failed" role="alert">
+      <p v-if="files.saving.value" class="saving" role="status">Downloading…</p>
+      <p v-else-if="files.failure.value !== undefined" class="failed" role="alert">
         The download failed: {{ messageOf(files.failure.value) }}
       </p>
     </template>
@@ -371,10 +372,18 @@ a.button {
   aspect-ratio: 1;
 }
 
-/* A download that failed, fetched with the token. */
+/* A download fetched with the token: under way, or failed. */
+.saving,
 .failed {
   margin: 0;
-  color: var(--danger);
   font-size: var(--font-size-small);
+}
+
+.saving {
+  color: var(--text-muted);
+}
+
+.failed {
+  color: var(--danger);
 }
 </style>
