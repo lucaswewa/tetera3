@@ -2,7 +2,8 @@
  * One error for every way a call to the service fails (ADR-0022): no answer, the time limit,
  * the caller's abort, or an answer that isn't a success, in each of teta-wot's shapes:
  *
- * - `{"detail": "…"}`, for what isn't there, or can't be done now;
+ * - `{"detail": "…"}`, for what isn't there, or can't be done now; and a 401's, `Not
+ *   authenticated`, when the service asks for its token (ADR-0033);
  * - a 422's list, `{"detail": [{"loc": ["body", "x"], "msg": "…", "type": "…"}]}`, from the
  *   server's checks of a value or an input;
  * - problem details, `{"type", "title", "status", "detail", "instance"}`: a property's fault,
@@ -24,6 +25,8 @@ export type ApiErrorKind =
   | 'aborted'
   /** A 422: the value or the input refused, with the fields named. */
   | 'invalid'
+  /** A 401: the service asks for its token, or refused the one given (ADR-0033). */
+  | 'unauthenticated'
   /** Another answer of 4xx: not there, not allowed, or not now. */
   | 'refused'
   /** The instrument's lock is taken: a 409, or an action that ended for it. */
@@ -173,11 +176,13 @@ export function answered(status: number, body: unknown): ApiError {
   const kind: ApiErrorKind =
     status === 422
       ? 'invalid'
-      : status === 409 && reason === 'busy'
-        ? 'busy'
-        : status < 500
-          ? 'refused'
-          : 'server'
+      : status === 401
+        ? 'unauthenticated'
+        : status === 409 && reason === 'busy'
+          ? 'busy'
+          : status < 500
+            ? 'refused'
+            : 'server'
   return new ApiError(kind, message, { status, reason, fields, body })
 }
 

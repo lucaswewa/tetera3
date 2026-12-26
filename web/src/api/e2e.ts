@@ -1,6 +1,6 @@
 /**
  * What the end-to-end tests run in the browser (web/e2e/api, ADR-0022): the client as a page
- * has it, and the MJPEG reader with the browser's own JPEG decoder. A test loads it from the
+ * has it, its token among it, and the MJPEG reader with the browser's own JPEG decoder. A test loads it from the
  * dev server; nothing the app imports imports it, so it isn't in the build.
  */
 import { Client } from './client'
@@ -12,6 +12,14 @@ export function connect(): Connection {
   const connection = new Connection(new Client())
   connection.start()
   return connection
+}
+
+/**
+ * A client of the service, through the page's origin, as the app has one: its token, if the
+ * service asks for one, kept in the page's local storage (ADR-0033).
+ */
+export function pageClient(): Client {
+  return new Client()
 }
 
 /**

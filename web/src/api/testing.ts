@@ -3,11 +3,15 @@
  * that answers from routes, server-sent event and MJPEG streams that a test writes to, ends or
  * breaks, WebSockets that a test opens and closes, and Thing Descriptions written by teta-wot's
  * own rules. The end-to-end tests hold its descriptions and answers to the service's.
+ *
+ * Given a token, it asks every request for it but the descriptions' and the list of Things', as a
+ * service on the lab's network does (ADR-0033), and refuses one without it with teta-wot's 401.
  */
 import { vi } from 'vitest'
-import type { Opener, SocketLike } from './client'
+import type { Bytes, Opener, SocketLike } from './client'
 import type { InvocationRecord, InvocationStatus } from './invocation'
-import type { DataSchema, Form, Link, ThingDescription } from './td'
+import type { DataSchema, Form, Link, SecurityScheme, ThingDescription } from './td'
+import type { TokenStorage } from './token'
 
 /** The fake service's origin. */
 export const ORIGIN = 'http://tetera.test'
@@ -23,7 +27,10 @@ export interface Received {
   readonly url: URL
   readonly method: string
   readonly headers: Headers
+  /** Its body, if it was text: JSON's. */
   readonly body: string | undefined
+  /** Its body, if it was bytes: as they were sent. */
+  readonly bytes?: Bytes | undefined
   readonly signal: AbortSignal | undefined
 }
 
@@ -78,6 +85,33 @@ export function never(): Promise<Response> {
   return new Promise<Response>(() => undefined)
 }
 
+/** The challenge of teta-wot's 401, when its security is a bearer token. */
+export const CHALLENGE = 'Bearer realm="teta-wot"'
+
+/** teta-wot's 401 for a call without the token, or with a wrong one. */
+export function notAuthenticated(): Response {
+  return new Response(JSON.stringify({ detail: 'Not authenticated' }), {
+    status: 401,
+    headers: { 'Content-Type': 'application/json', 'WWW-Authenticate': CHALLENGE },
+  })
+}
+
+/** What anyone may read of a service that asks for its token: its descriptions, as teta-wot's. */
+const PUBLIC = [`${PREFIX}/thing_descriptions/`, `${PREFIX}/things/`]
+
+/** A storage of a test's own, as the page's local storage is: what it keeps, by key. */
+export function memoryStorage(kept: Record<string, string> = {}): TokenStorage & {
+  readonly kept: Map<string, string>
+} {
+  const map = new Map(Object.entries(kept))
+  return {
+    kept: map,
+    getItem: (key) => map.get(key) ?? null,
+    setItem: (key, value) => void map.set(key, value),
+    removeItem: (key) => void map.delete(key),
+  }
+}
+
 /** A stream whose body a test writes, ends or breaks. */
 interface Breakable {
   fail(reason?: unknown): void
@@ -89,6 +123,11 @@ export class FakeServer {
   readonly received: Received[] = []
   /** The routes, by `METHOD /path`. */
   readonly routes = new Map<string, Route>()
+  /**
+   * The token every request gives but the descriptions' and the list of Things', as a service on
+   * the lab's network asks: none by default, as on loopback.
+   */
+  token: string | undefined
   readonly #streams = new Set<Breakable>()
   #down = false
 
@@ -98,16 +137,22 @@ export class FakeServer {
 
   /** The `fetch` that asks it. */
   readonly fetch: typeof globalThis.fetch = async (input, init = {}) => {
+    const sent = init.body ?? undefined
     const request: Received = {
       url: new URL(String(input instanceof Request ? input.url : input)),
       method: init.method ?? 'GET',
       headers: new Headers(init.headers),
-      body: typeof init.body === 'string' ? init.body : undefined,
+      body: typeof sent === 'string' ? sent : undefined,
+      bytes:
+        sent instanceof Blob || sent instanceof ArrayBuffer || ArrayBuffer.isView(sent)
+          ? sent
+          : undefined,
       signal: init.signal ?? undefined,
     }
     this.received.push(request)
     request.signal?.throwIfAborted()
     if (this.#down) throw new TypeError('Failed to fetch')
+    if (!this.takes(request)) return notAuthenticated()
     const route = this.routes.get(`${request.method} ${request.url.pathname}`)
     if (route === undefined) return json({ detail: 'Not Found' }, 404)
     // As the page's fetch does, it gives up when its signal aborts, answered or not.
@@ -115,6 +160,16 @@ export class FakeServer {
       typeof route === 'function' ? await abortable(route(request), request.signal) : json(route)
     request.signal?.throwIfAborted()
     return answer
+  }
+
+  /**
+   * Whether it takes `request`: always without a token, and with one, a request for what anyone
+   * may read, or one that gives the token, as teta-wot reads `Authorization`.
+   */
+  takes(request: Pick<Received, 'url' | 'headers'>): boolean {
+    if (this.token === undefined || PUBLIC.includes(request.url.pathname)) return true
+    const [scheme, given] = (request.headers.get('Authorization') ?? '').trim().split(/\s+/, 2)
+    return scheme?.toLowerCase() === 'bearer' && given === this.token
   }
 
   /** Whether it is down: then no request has an answer. */
@@ -381,14 +436,42 @@ export interface FakeThing {
   readonly binary?: Readonly<Record<string, DataSchema | undefined>>
 }
 
+/** The security a description says every interaction needs, as teta-wot writes it: a token's. */
+export const BEARER: { security: string; securityDefinitions: Record<string, SecurityScheme> } = {
+  security: 'bearer_sc',
+  securityDefinitions: {
+    bearer_sc: {
+      scheme: 'bearer',
+      description: 'A bearer token (RFC 6750)',
+      in: 'header',
+      name: 'Authorization',
+      format: 'opaque',
+    },
+  },
+}
+
+/** The security a description says every interaction needs, as teta-wot writes it: none. */
+export const NO_SECURITY: {
+  security: string
+  securityDefinitions: Record<string, SecurityScheme>
+} = {
+  security: 'no_security',
+  securityDefinitions: { no_security: { scheme: 'nosec', description: 'No security' } },
+}
+
 /**
  * Thing `name`'s description, as teta-wot's HTTP binding writes it in its default profile: its
- * forms' paths under `prefix`, its WebSocket's URL and its `base` from `origin`.
+ * forms' paths under `prefix`, its WebSocket's URL and its `base` from `origin`; and with
+ * `security`, what every interaction needs: `token`, the service's token, or `none`.
  */
 export function describeThing(
   name: string,
   thing: FakeThing,
-  { origin = ORIGIN, prefix = PREFIX }: { origin?: string; prefix?: string } = {},
+  {
+    origin = ORIGIN,
+    prefix = PREFIX,
+    security,
+  }: { origin?: string; prefix?: string; security?: 'token' | 'none' } = {},
 ): ThingDescription {
   const path = `${prefix}/${name}/`
   const websocket = `${origin.replace(/^http/, 'ws')}${path}ws`
@@ -495,6 +578,7 @@ export function describeThing(
   return {
     title: thing.title ?? name,
     base: `${origin}/`,
+    ...(security === 'token' ? BEARER : security === 'none' ? NO_SECURITY : {}),
     ...(Object.keys(properties).length > 0 ? { properties } : {}),
     ...(Object.keys(actions).length > 0 ? { actions } : {}),
     ...(Object.keys(events).length > 0 ? { events } : {}),
