@@ -2,12 +2,13 @@
  * The Settings tab's sections (P1.28), after microscope's `web/src/views/SettingsPage.vue`: listed
  * in the tab's pane in two groups, this browser's preferences and the microscope's settings, each
  * at `#/settings/<id>`. Without a section in the address, or with one it doesn't know, the tab
- * shows Display. Simulation is listed only while the service serves the `simulation` Thing. Pure,
- * so it is tested without a page.
+ * shows Display. Simulation is listed only while the service serves the `simulation` Thing, and
+ * Extensions (P2.17) while it serves `extensions`. Pure, so it is tested without a page.
  */
 
 /** A section's id: the last part of its address, `#/settings/display`. */
-export type SectionId = 'display' | 'stage-control' | 'stage' | 'camera' | 'simulation' | 'system'
+export type SectionId =
+  'display' | 'stage-control' | 'stage' | 'camera' | 'simulation' | 'extensions' | 'system'
 
 /** Whose a section's settings are: this browser's own, or the microscope's, for every client. */
 export type Keeper = 'browser' | 'microscope'
@@ -50,6 +51,7 @@ export const GROUPS: readonly Group[] = [
       { id: 'stage', title: 'Stage', keeper: 'microscope' },
       { id: 'camera', title: 'Camera', keeper: 'microscope' },
       { id: 'simulation', title: 'Simulation', keeper: 'microscope', needs: 'simulation' },
+      { id: 'extensions', title: 'Extensions', keeper: 'microscope', needs: 'extensions' },
       { id: 'system', title: 'System', keeper: 'microscope' },
     ],
   },

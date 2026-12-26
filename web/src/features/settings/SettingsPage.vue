@@ -2,11 +2,13 @@
 // The Settings tab (P1.28), after microscope's `web/src/views/SettingsPage.vue`: its sections listed
 // in a pane, this browser's preferences first, then the microscope's settings, and the one chosen
 // beside them. The section is in the address, `#/settings/camera`; without one, or with one it
-// doesn't know, it is Display. Simulation is listed only while the service serves it. Under each
-// section's heading, a line says whose its settings are: this browser's, or the microscope's.
+// doesn't know, it is Display. Simulation and Extensions (P2.17) are listed only while the service
+// serves them. Under each section's heading, a line says whose its settings are: this browser's,
+// or the microscope's.
 import { computed, type Component } from 'vue'
 import { RouterLink, useRoute } from 'vue-router'
 import { useConnectionStore } from '../../api'
+import { ExtensionsSettings } from '../extensions'
 import CameraSettings from './CameraSettings.vue'
 import DisplaySettings from './DisplaySettings.vue'
 import SimulationSettings from './SimulationSettings.vue'
@@ -22,6 +24,7 @@ const PARTS: Readonly<Record<SectionId, Component>> = {
   stage: StageSettings,
   camera: CameraSettings,
   simulation: SimulationSettings,
+  extensions: ExtensionsSettings,
   system: SystemSettings,
 }
 
