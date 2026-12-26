@@ -6,7 +6,7 @@
 use serde_json::{Value, json};
 use std::io::{Cursor, Read};
 use std::net::SocketAddr;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
@@ -47,12 +47,22 @@ struct Scratch(PathBuf);
 
 impl Scratch {
     fn new() -> Self {
+        Self::under(&std::env::temp_dir())
+    }
+
+    /// A new folder under `parent`, never one already there. Windows gives a process's ID
+    /// again, and a folder that a run with this one's ID left behind would bring its datasets.
+    fn under(parent: &Path) -> Self {
         static NEXT: AtomicU64 = AtomicU64::new(0);
-        let n = NEXT.fetch_add(1, Ordering::Relaxed);
-        let name = format!("tetera-api-data-{}-{n}", std::process::id());
-        let dir = std::env::temp_dir().join(name);
-        std::fs::create_dir_all(&dir).unwrap();
-        Self(dir)
+        loop {
+            let n = NEXT.fetch_add(1, Ordering::Relaxed);
+            let dir = parent.join(format!("tetera-api-data-{}-{n}", std::process::id()));
+            match std::fs::create_dir(&dir) {
+                Ok(()) => return Self(dir),
+                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
+                Err(e) => panic!("{}: {e}", dir.display()),
+            }
+        }
     }
 }
 
@@ -89,8 +99,8 @@ struct Bench {
     at: SocketAddr,
     stop: Option<oneshot::Sender<()>>,
     serving: Option<JoinHandle<Result<(), teta_wot::server::ServeError>>>,
-    /// Dropped last, once nothing holds the store.
-    _scratch: Scratch,
+    /// Dropped last, once nothing holds the store, unless a test takes it from `stop`.
+    scratch: Option<Scratch>,
 }
 
 /// The card type of the workflow `spiral`'s scans.
@@ -180,7 +190,7 @@ impl Bench {
             at,
             stop: Some(stop),
             serving: Some(serving),
-            _scratch: scratch,
+            scratch: Some(scratch),
         }
     }
 
@@ -300,8 +310,10 @@ impl Bench {
         Arc::clone(ThingRef::thing(&gallery))
     }
 
-    /// Stops serving, which stops the Things, and waits for it.
-    async fn stop(mut self) {
+    /// Stops serving, which stops the Things, and waits for it. Its folder is the caller's, and
+    /// goes as it drops: a test that still holds what has the store, and so its files open,
+    /// keeps the folder until that has gone.
+    async fn stop(mut self) -> Scratch {
         if let Some(stop) = self.stop.take() {
             stop.send(()).unwrap();
         }
@@ -311,6 +323,7 @@ impl Bench {
                 .expect("it stopped");
             served.unwrap().unwrap();
         }
+        self.scratch.take().expect("its folder")
     }
 }
 
@@ -798,6 +811,26 @@ async fn each_change_is_told_whoever_made_it_until_the_gallery_stops() {
     let deleted = request(bench.at, "DELETE", &api(&format!("/captures/{made}")), "").await;
     assert_eq!(deleted.status, 204);
     changes.until(of("deleted")).await;
-    bench.stop().await;
+    let scratch = bench.stop().await;
     assert!(!gallery.following());
+    // The gallery has the store, and the store its files open, until the gallery goes: only
+    // then can the folder go.
+    drop(gallery);
+    drop(scratch);
+}
+
+#[test]
+fn a_tests_folder_is_new_though_a_run_with_the_same_process_id_left_its_own() {
+    let parent = Scratch::new();
+    // Folders by the names this run takes, each with what a run before it left there.
+    for n in 0..64 {
+        let left = parent
+            .0
+            .join(format!("tetera-api-data-{}-{n}", std::process::id()));
+        std::fs::create_dir(&left).unwrap();
+        std::fs::write(left.join("left.txt"), "a dataset of an earlier run").unwrap();
+    }
+    let scratch = Scratch::under(&parent.0);
+    let within = std::fs::read_dir(&scratch.0).unwrap().count();
+    assert_eq!(within, 0, "{} was already there", scratch.0.display());
 }
