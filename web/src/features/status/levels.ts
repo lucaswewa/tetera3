@@ -3,6 +3,10 @@
 // it is and never weighed again here; Unknown when there is none to show. Each level has an icon
 // and a word, never its colour alone, and a change from one known level to another is said once.
 // Pure, so it is tested without a page.
+//
+// P2.16 added the host's checks, the data root's disk, the memory and the GPU, and the extensions'
+// health, which the service rolls into the instrument's level (P2.18): why it is at its level
+// names them as it names the devices.
 import type { ValueOf } from '../../api'
 import { ICONS, type Drawing } from '../../ui/icons'
 import { STATUS_ICONS } from './icons'
@@ -19,7 +23,16 @@ export type JobSummary = Status['jobs'][number]
 /** Who holds the instrument's lock, and who waits for it. */
 export type LockStatus = Status['lock']
 
-/** A level the service says: the instrument's, or a device's. */
+/** One of the host's checks, within it: the data root's disk, the memory, or the GPU. */
+export type HostCheck = NonNullable<Status['host']>[number]
+
+/** What a check of the host is of. */
+export type Check = HostCheck['check']
+
+/** The extensions' health, within it. */
+export type ExtensionsHealth = NonNullable<Status['extensions']>
+
+/** A level the service says: the instrument's, a device's, a check's or the extensions'. */
 export type Level = Status['level']
 
 /** A level as the app shows it: the service's, or Unknown without one. */
@@ -53,38 +66,72 @@ export const ROLES: Readonly<Record<Role, string>> = {
   camera: 'Camera',
 }
 
+/** Each check's name, for people. */
+export const CHECKS: Readonly<Record<Check, string>> = {
+  disk: 'Disk',
+  memory: 'Memory',
+  gpu: 'GPU',
+}
+
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value)
 
 const isLevel = (value: unknown): value is Level =>
   typeof value === 'string' && (LEVELS as readonly string[]).includes(value)
 
+const reasoned = (one: Record<string, unknown>) =>
+  isLevel(one.level) &&
+  Array.isArray(one.reasons) &&
+  one.reasons.every((reason) => typeof reason === 'string')
+
 /**
  * `value` read as a status, as far as the app shows it: its level, each device's level and
- * reasons, its jobs and its lock; undefined for anything not of that shape.
+ * reasons; the host's checks, each with its reading, or why the host isn't read; the extensions'
+ * health; its jobs and its lock. Undefined for anything not of that shape.
  */
 export function readStatus(value: unknown): Status | undefined {
   if (!isRecord(value) || !isLevel(value.level) || typeof value.at !== 'string') return undefined
-  const { devices, jobs, lock } = value
+  const { devices, jobs, lock, host, host_unread: unread, extensions } = value
   if (!Array.isArray(devices) || !Array.isArray(jobs) || !isRecord(lock)) return undefined
   const deviceShaped = (one: unknown) =>
-    isRecord(one) &&
-    typeof one.role === 'string' &&
-    isLevel(one.level) &&
-    Array.isArray(one.reasons) &&
-    one.reasons.every((reason) => typeof reason === 'string')
+    isRecord(one) && typeof one.role === 'string' && reasoned(one)
   if (!devices.every(deviceShaped)) return undefined
+  const checkShaped = (one: unknown) =>
+    isRecord(one) &&
+    typeof one.check === 'string' &&
+    typeof one.reading === 'string' &&
+    reasoned(one)
+  if (host !== undefined && !(Array.isArray(host) && host.every(checkShaped))) return undefined
+  if (unread != null && typeof unread !== 'string') return undefined
+  if (
+    extensions != null &&
+    !(isRecord(extensions) && typeof extensions.loaded === 'number' && reasoned(extensions))
+  ) {
+    return undefined
+  }
   const jobShaped = (one: unknown) => isRecord(one) && typeof one.title === 'string'
   if (!jobs.every(jobShaped)) return undefined
   if (lock.waiting !== undefined && !Array.isArray(lock.waiting)) return undefined
   return value as Status
 }
 
-/** Why the instrument is at its level: each device at it, with its reasons. */
+/**
+ * Why the instrument is at its level: each device at it, each of the host's checks, and the
+ * extensions, with their reasons.
+ */
 export function why(status: Status): string {
-  return status.devices
-    .filter((one) => one.level === status.level && one.reasons.length > 0)
-    .map((one) => `${ROLES[one.role] ?? one.role}: ${one.reasons.join('; ')}`)
+  const at = (one: { level: Level; reasons: readonly string[] }) =>
+    one.level === status.level && one.reasons.length > 0
+  return [
+    ...status.devices.filter(at).map((one) => [ROLES[one.role] ?? one.role, one.reasons] as const),
+    ...(status.host ?? [])
+      .filter(at)
+      .map((one) => [CHECKS[one.check] ?? one.check, one.reasons] as const),
+    ...(status.extensions != null && at(status.extensions)
+      ? [['Extensions', status.extensions.reasons] as const]
+      : []),
+  ]
+    .map(([name, reasons]) => `${name}: ${reasons.join('; ')}`)
     .join('. ')
 }
 

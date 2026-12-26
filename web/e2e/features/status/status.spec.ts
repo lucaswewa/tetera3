@@ -3,8 +3,10 @@
 // (e2e/api/service.ts). Healthy when the devices are made; Degraded, and why, when the camera
 // isn't; Unknown once the service stops, and Healthy again once it is back. Its details open on a
 // click and say each device, the jobs and the lock, as the service says them, and give the focus
-// back as they close. Then its look at each level, and its details' look, in both themes, from a
-// status held still by the test, with axe finding nothing on the page or in the dialog.
+// back as they close; and why the microscope's computer isn't checked, as a test's server leaves
+// it unread, and the extensions (P2.18). Then its look at each level, and its details' look, in
+// both themes, from a status held still by the test, its computer's disk, memory and GPU checked,
+// with axe finding nothing on the page or in the dialog.
 import AxeBuilder from '@axe-core/playwright'
 import type { Page } from '@playwright/test'
 import { API_PREFIX, expect, test, type Service } from '../../api/service.js'
@@ -50,6 +52,9 @@ const device = (page: Page, role: string) => details(page).locator(`[data-role="
 async function statusOf(service: Service): Promise<{
   level: string
   devices: { role: string; kind?: string | null; level: string; reasons: string[] }[]
+  host?: { check: string; level: string; reasons: string[]; reading: string }[]
+  host_unread?: string | null
+  extensions?: { level: string; reasons: string[]; loaded: number } | null
 }> {
   const answer = await fetch(`${service.url}${API_PREFIX}/status/status`)
   expect(answer.ok).toBe(true)
@@ -136,6 +141,36 @@ test.describe('with a camera no extension provides', () => {
   })
 })
 
+test('the details say why the computer isn’t checked, and the extensions, as the service does', async ({
+  page,
+  service,
+}) => {
+  await open(page)
+  const said = await statusOf(service)
+  // Every test's server leaves the host unread (e2e/api/service.ts), and says why.
+  expect(said.host ?? []).toEqual([])
+  expect(said.host_unread).toContain('TETERA_HOST_HEALTH')
+  await indicator(page).click()
+  const host = details(page).locator('[data-host]')
+  await expect(host.getByRole('heading', { name: 'The microscope’s computer' })).toBeVisible()
+  const unread = said.host_unread ?? ''
+  await expect(host.locator('[data-host-unread]')).toHaveText(
+    `${unread.charAt(0).toUpperCase()}${unread.slice(1)}${/[.!?]$/.test(unread) ? '' : '.'}`,
+  )
+  await expect(host.locator('[data-check]')).toHaveCount(0)
+  const extensions = details(page).locator('[data-extensions]')
+  if (said.extensions == null) {
+    await expect(extensions).toHaveCount(0)
+  } else {
+    const loaded = said.extensions.loaded
+    await expect(extensions.locator('strong')).toHaveText(
+      loaded === 1 ? '1 package loaded' : `${loaded} packages loaded`,
+    )
+    await expect(extensions.locator('.level')).toHaveText(WORDS[said.extensions.level] ?? '')
+    await expect(extensions.locator('.reasons li')).toHaveText(said.extensions.reasons)
+  }
+})
+
 test('with no device, the indicator is Healthy, and its details say none is named', async ({
   page,
   service,
@@ -147,6 +182,37 @@ test('with no device, the indicator is Healthy, and its details say none is name
   await indicator(page).click()
   await expect(details(page).getByText('The configuration names no device.')).toBeVisible()
 })
+
+/**
+ * The microscope's computer, checked as P2.16 checks it, held still: at `level`, its GPU warm, as
+ * no test's server checks it.
+ */
+function host(level: 'healthy' | 'degraded' | 'fault') {
+  const warm = level === 'degraded'
+  return [
+    {
+      check: 'disk',
+      level: 'healthy',
+      reasons: [],
+      reading: 'C:\\ProgramData\\Tetera: 151.3 GiB free of 451.9 GiB',
+      since: '2026-12-23T09:00:00Z',
+    },
+    {
+      check: 'memory',
+      level: 'healthy',
+      reasons: [],
+      reading: '9.8 GiB of 15.7 GiB free; 12.4 GiB of the 24.7 GiB commit limit left',
+      since: '2026-12-23T09:00:00Z',
+    },
+    {
+      check: 'gpu',
+      level: warm ? 'degraded' : 'healthy',
+      reasons: warm ? ['86 °C, warm'] : [],
+      reading: `NVIDIA GeForce RTX 3070 Ti Laptop GPU: ${warm ? 86 : 54} °C, 1210 of 8192 MiB in use`,
+      since: warm ? '2026-12-23T09:41:00Z' : '2026-12-23T09:00:00Z',
+    },
+  ]
+}
 
 /** A status of every part, held still: a degraded camera, a job running and one waiting. */
 function still(level: 'healthy' | 'degraded' | 'fault') {
@@ -174,6 +240,9 @@ function still(level: 'healthy' | 'degraded' | 'fault') {
         since: '2026-12-23T09:41:12Z',
       },
     ],
+    host: host(level),
+    host_unread: null,
+    extensions: { level: 'healthy', reasons: [], loaded: 6 },
     jobs: [
       {
         id: '0193f3a2-0001-7000-8000-000000000001',
@@ -259,7 +328,21 @@ for (const theme of ['light', 'dark'] as const) {
       await expect(indicator(page)).toHaveAccessibleName('Status: Degraded')
       await indicator(page).click()
       await expect(details(page).locator('[data-lock="held"]')).toBeVisible()
+      // The computer's checks as the status says them, its GPU warm.
+      const gpu = details(page).locator('[data-check="gpu"]')
+      await expect(gpu).toHaveAttribute('data-level', 'degraded')
+      await expect(gpu.locator('.reading')).toHaveText(
+        'NVIDIA GeForce RTX 3070 Ti Laptop GPU: 86 °C, 1210 of 8192 MiB in use',
+      )
+      await expect(gpu.locator('.reasons li')).toHaveText(['86 °C, warm'])
+      await expect(details(page).locator('[data-check]')).toHaveCount(3)
+      await expect(details(page).locator('[data-extensions] strong')).toHaveText(
+        '6 packages loaded',
+      )
       await expect(details(page)).toHaveScreenshot(`details-${theme}.png`)
+      // Taller than the window, the details scroll: their end, the jobs and the lock.
+      await details(page).evaluate((scrolled) => scrolled.scrollTo(0, scrolled.scrollHeight))
+      await expect(details(page)).toHaveScreenshot(`details-end-${theme}.png`)
       await axe(page, '[role="dialog"]')
     })
   })

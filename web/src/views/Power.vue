@@ -1,12 +1,10 @@
 <script setup lang="ts">
-// The Power tab's view: a placeholder until P2.18 replaces it (P1.11).
-import TabPlaceholder from '../app/TabPlaceholder.vue'
+// The Power tab's view (P2.18): the feature's page, which fills the tab, with its title.
+import { PowerPage } from '../features/power'
 
 defineOptions({ name: 'PowerTab' })
 </script>
 
 <template>
-  <TabPlaceholder title="Power"
-    >Restarting the service, and shutting the computer down.</TabPlaceholder
-  >
+  <PowerPage />
 </template>
