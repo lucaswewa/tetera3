@@ -9,16 +9,28 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
+# pylon's C library, loaded at run time by its full path (P0.05's loader).
+libloading.workspace = true
+schemars.workspace = true
+serde.workspace = true
 tetera-ext-api.workspace = true
+tetera-genicam.workspace = true
+
+[dev-dependencies]
+# The server started through the kit, on pylon's emulator (P1.16, P2.04's gated tests).
+tetera-testkit.workspace = true
+tokio.workspace = true
 
 # Allowed unsafe code (CLAUDE.md, xtask/layers.toml): its own lints, the workspace's with
 # `unsafe_code` denied rather than forbidden, so that each block allows it where it must,
 # with a `// SAFETY:` comment.
 [lints.rust]
 unsafe_code = "deny"
+unsafe_op_in_unsafe_fn = "deny"
 missing_docs = "warn"
 
 [lints.clippy]
 all = { level = "warn", priority = -1 }
 undocumented_unsafe_blocks = "warn"
+multiple_unsafe_ops_per_block = "warn"
 dbg_macro = "warn"
