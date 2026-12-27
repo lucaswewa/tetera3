@@ -3,6 +3,7 @@
 - **Status:** Accepted
 - **Date:** 2026-12-25
 - **Phase:** P2.03
+- **Amended:** 2026-12-27, by P0.01, after P2.04 and P2.05 (#128 and #129): what each driver decided over its SDK, under *pylon's driver* and *Vimba X's driver*; and `ResultingFrameRateAbs`, which only a real Basler camera can check.
 
 ## Context
 
@@ -115,6 +116,37 @@ P0.14 left three things for M2's drivers (ADR-0008): packed formats unpacked and
 - **its automatic settings:** never settling;
 - **the SDK's news:** a loss said late, of the camera's first opening.
 
+### pylon's driver (P2.04)
+
+`tetera-pylon`, on pylon's C API, `PylonC_v10.dll`:
+
+- **Loaded once in the process,** and kept: pylon is initialised and terminated in pairs, one SDK starting at a time (`one_at_a_time`).
+- **Values:** numbers and booleans go through GenApi's typed calls, and enumerations and strings by text, so that pylon's own formats of numbers never reach the core.
+- **A string's longest** is its register's length, where the string is a register (`GenApiRegisterGetLength`). One that isn't, as the emulator's `DeviceUserID` and `ImageFilename` aren't, has none, so the core makes it read-only.
+- **A camera is held once in the process by the SDK,** as well as by the core's registry. pylon opens a camera a second time without a word, and closing the second breaks the first's grab, so `PylonSdk` refuses a second open with `Busy` too.
+- **`Lost`** is pylon's removal callback, found by its device's handle. It is unregistered as the device closes, before the camera's place is given up. A fault never holds a camera open, so the core finds it again at the keeper's first look.
+- **A software trigger waits until the camera waits for one** (`AcquisitionStatus` at `FrameTriggerWait`), as pylon's own instant camera waits (`WaitForFrameTriggerReady`). A camera drops a trigger it isn't waiting for, as the emulator drops one that comes as its stream starts. It waits on the device's clock, up to 5 s beyond the exposure, and then it's a `Timeout`.
+- **Timestamps:** a USB3 Vision camera's ticks are nanoseconds, by its device class. A GigE camera's rate is its `GevTimestampTickFrequency`, which the core reads. The emulator stamps 0, so its frames are stamped as they arrive.
+- **The provider `pylon`** has two settings: `serial`, the first camera when empty; and `device_class`, any class when empty. A configuration and a test can keep to the emulator's cameras, `BaslerCamEmu`, and never open a real one.
+- **The emulator:** pylon reads `PYLON_CAMEMU` as it starts. `FirePnPCallback` calls the removal callback, and the camera stays in pylon's list. A failed buffer comes as a grab result that isn't `Grabbed`, empty, and the block IDs count on.
+
+### Vimba X's driver (P2.05)
+
+`tetera-vimba`, on Vimba X's C API, `VmbC.dll`:
+
+- **One session a process:**
+  - **Startup:** `VmbStartup` runs once, with `VmbC.xml`'s transport layers or with a transport layer's file or folder in their place. The session is shared while anything holds it.
+  - **Refused starts:** a start with other transport layers is `Busy`.
+  - **Shutdown:** `VmbShutdown` runs with the last holder's drop, and a start waits for it to have returned.
+- **The provider `vimba`** has two settings: `serial`, which also takes Vimba X's ID for a camera; and `transport_layers`, the file or folder to start Vimba X with. With it a server starts Vimba X with the simulator's transport layer alone, and `VmbC.xml` is never edited.
+- **A camera lost** is VmbC's camera discovery event, `Missing` or `Unreachable`, on VmbC's own handle. There is one callback a session, registered with the first camera opened and unregistered with the last, as VmbC keys a callback by its handle, its event and its function. A camera found again is left to the core, which opens it again by itself.
+- **`InUse` is `Busy`,** for a second open in the process through another `Vimba`. The core's registry refuses one through the core before VmbC is asked. Another process may open a camera this one holds: `SynchronizeOpenState` didn't keep two apart (allied-vision.md).
+- **`tick_hz` is nanoseconds,** unless the camera has `GevTimestampTickFrequency`, which the core reads.
+- **The grab owns its frames:** they are freed only once VmbC has revoked them. Where VmbC refuses to end the capture or to revoke them, they are left to it, never freed. A frame that can't be queued again fails the grab, once.
+- **A text's longest** is `VmbFeatureStringMaxlengthQuery`'s.
+- **A camera's maker is empty** in its listing, as VmbC's camera info doesn't name it.
+- **The simulator** has no gain, binning, automatic settings or faults, and can't lose a camera. Those paths are tested on a fake of VmbC's calls over the core's fake cameras.
+
 ## Consequences
 
 - **P2.04 and P2.05 write their SDK's calls and nothing more:** the two traits over their C API, loading through `Search`, and their tests behind their variables.
@@ -123,7 +155,7 @@ P0.14 left three things for M2's drivers (ADR-0008): packed formats unpacked and
 - **Each frame is copied once,** out of the SDK's buffer, while it is unpacked or swapped. A zero-copy path, the sink lent the SDK's buffer, would hold the SDK's buffers for as long as a sink keeps a frame.
 - **A camera gone is never given up.** It is looked for every 5 s, until it is back or the camera drops.
 - **A camera that goes while it isn't streaming,** and whose SDK says nothing, is found only by its next stream's silence. A call that fails meanwhile answers `Hardware`, and isn't taken as the camera gone.
-- **`ResultingFrameRateAbs` is trusted** where `ResultingFrameRate` isn't there, though pylon's emulator's reads 100 whatever is set. A real camera's says its rate; P2.04 checks one.
+- **`ResultingFrameRateAbs` is trusted** where `ResultingFrameRate` isn't there, though pylon's emulator's reads 100 whatever is set. A real camera's should say its rate. P2.04 had only the emulator, so a phase with a real Basler camera checks one (P2.04's notes).
 
 ## Alternatives considered
 

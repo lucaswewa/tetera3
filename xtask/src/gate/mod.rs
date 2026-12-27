@@ -348,8 +348,9 @@ fn test_scope(files: &[String], exists: impl Fn(&str) -> bool) -> Scope {
             if exists(&format!("extensions/{group}/{folder}")) {
                 packages.insert(folder.to_string());
             }
-        } else if file.starts_with("configs/") {
-            // The server's tests read the configurations.
+        } else if file.starts_with("configs/") || file.starts_with("packaging/") {
+            // The server's tests read the configurations, and run the service's packaging
+            // as dry runs (P2.15).
             if exists("crates/tetera-server") {
                 packages.insert("tetera-server".to_string());
             }
@@ -567,6 +568,16 @@ mod tests {
     #[test]
     fn a_changed_configuration_tests_the_server() {
         let changed = files(&["configs/simulated.toml"]);
+        assert_eq!(
+            test_scope(&changed, |_| true),
+            Scope::Packages(strings(&["tetera-server"]))
+        );
+        assert_eq!(test_scope(&changed, |_| false), Scope::Nothing);
+    }
+
+    #[test]
+    fn the_changed_packaging_tests_the_server() {
+        let changed = files(&["packaging/install.ps1", "packaging/tetera.toml"]);
         assert_eq!(
             test_scope(&changed, |_| true),
             Scope::Packages(strings(&["tetera-server"]))
