@@ -2843,7 +2843,18 @@ dependencies = [
 name = "tetera-vimba"
 version = "0.1.0"
 dependencies = [
+ "libloading",
+ "schemars",
+ "serde",
+ "serde_json",
+ "tetera-client",
+ "tetera-core",
  "tetera-ext-api",
+ "tetera-genicam",
+ "tetera-hal",
+ "tetera-testkit",
+ "tokio",
+ "toml",
 ]
 
 [[package]]
