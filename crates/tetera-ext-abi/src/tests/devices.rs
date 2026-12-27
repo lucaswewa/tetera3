@@ -469,6 +469,35 @@ fn crafted(dev: Dev, grace: Duration) -> (Arc<dyn Camera>, u64) {
     (camera, crafted::handle_of(dev).unwrap())
 }
 
+#[test]
+fn a_device_of_a_role_abi_1_takes_none_of_is_refused_before_the_library_is_asked_anything() {
+    let shared = Arc::new(Shared {
+        id: "org.example.crafted".into(),
+        table: &crafted::TABLE,
+    });
+    // A turret past the loader, which refuses one as it reads a library's description. The
+    // crafted library makes no device of its kind, so a library asked for one says so.
+    let settings = Settings::typed::<Rate>(1).unwrap().schema().clone();
+    let descriptor = DeviceDescriptor::new(
+        "crafted-turret",
+        Role::Objective,
+        "A crafted turret",
+        settings,
+    )
+    .blurb("A turret made by hand.");
+    let provider = ProxyProvider::new(shared, descriptor);
+    let made = Devices::new();
+    let setup = Setup::new(Arc::new(ManualClock::default()), Values::new(), &made);
+    let Err(e) = provider.create(&setup) else {
+        panic!("a turret was made from a library");
+    };
+    assert_eq!(
+        e.message(),
+        "device `crafted-turret` fills the objective role, which ABI 1 takes no device of: it \
+         takes a camera, a stage or a light"
+    );
+}
+
 /// That `result` failed the crafted camera `camera`, whose events are `events`, saying
 /// `why`: in its error, in an event, and in each call's refusal from then on.
 fn fails<T: std::fmt::Debug>(

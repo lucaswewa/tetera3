@@ -711,6 +711,7 @@ mod tests {
             JobEvent::Output { .. } => "output",
             JobEvent::Cancelling { .. } => "cancelling",
             JobEvent::Ended { .. } => "ended",
+            _ => "another event",
         };
         let all = events.try_iter().filter(|e| e.id() == id);
         all.map(|e| name(&e)).collect()

@@ -243,6 +243,8 @@ impl CameraThing {
                 tracing::warn!("the camera failed: {}: {message}", kind.name());
             }
             CameraEvent::Started | CameraEvent::Dropped { .. } | CameraEvent::Stopped => {}
+            // An event a later 1.x adds: the Thing shows nothing of it.
+            _ => {}
         }
     }
 

@@ -17,10 +17,43 @@ use tetera_job_api::JobId;
 use tetera_ui_api::SettingsStore;
 
 /// A part of the instrument a device fills, by the HAL trait it implements.
+///
+/// A 1.x may add a role, for a new kind of device, with its [`Device`] (ADR-0035). So a
+/// match outside this crate has an arm for one it doesn't know:
+///
+/// ```
+/// use tetera_workflow_api::Role;
+///
+/// fn said(role: Role) -> &'static str {
+///     match role {
+///         Role::Stage => "the stage",
+///         Role::Objective => "the objective turret",
+///         Role::Illumination => "the illumination",
+///         Role::Camera => "the camera",
+///         _ => "another part",
+///     }
+/// }
+/// assert_eq!(said(Role::Camera), "the camera");
+/// ```
+///
+/// Without that arm, the match doesn't build:
+///
+/// ```compile_fail,E0004
+/// # use tetera_workflow_api::Role;
+/// # fn said(role: Role) -> &'static str {
+/// match role {
+///     Role::Stage => "the stage",
+///     Role::Objective => "the objective turret",
+///     Role::Illumination => "the illumination",
+///     Role::Camera => "the camera",
+/// }
+/// # }
+/// ```
 #[derive(
     Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, JsonSchema,
 )]
 #[serde(rename_all = "snake_case")]
+#[non_exhaustive]
 pub enum Role {
     /// The stage, a [`Stage`].
     Stage,
@@ -35,7 +68,8 @@ pub enum Role {
 impl Role {
     /// Every role, in the order a host makes their devices: the camera last, so that a
     /// simulated camera can read the stage, the objective and the light it images through.
-    pub const ORDER: [Role; 4] = [
+    /// A slice, so that a 1.x can add a role to it (ADR-0035).
+    pub const ORDER: &'static [Role] = &[
         Role::Stage,
         Role::Objective,
         Role::Illumination,
@@ -60,7 +94,39 @@ impl fmt::Display for Role {
 }
 
 /// A device of one role, as its provider made it.
+///
+/// A 1.x may add a kind, with its [`Role`] (ADR-0035). So a match outside this crate has an
+/// arm for one it doesn't know:
+///
+/// ```
+/// use tetera_workflow_api::Device;
+///
+/// fn said(device: &Device) -> &'static str {
+///     match device {
+///         Device::Stage(_) => "a stage",
+///         Device::Objective(_) => "an objective turret",
+///         Device::Illumination(_) => "an illumination",
+///         Device::Camera(_) => "a camera",
+///         _ => "another device",
+///     }
+/// }
+/// ```
+///
+/// Without that arm, the match doesn't build:
+///
+/// ```compile_fail,E0004
+/// # use tetera_workflow_api::Device;
+/// # fn said(device: &Device) -> &'static str {
+/// match device {
+///     Device::Stage(_) => "a stage",
+///     Device::Objective(_) => "an objective turret",
+///     Device::Illumination(_) => "an illumination",
+///     Device::Camera(_) => "a camera",
+/// }
+/// # }
+/// ```
 #[derive(Clone)]
+#[non_exhaustive]
 pub enum Device {
     /// A stage.
     Stage(Arc<dyn Stage>),
@@ -129,7 +195,7 @@ impl Devices {
             self.illumination.is_some(),
             self.camera.is_some(),
         ];
-        (Role::ORDER.into_iter().zip(has))
+        (Role::ORDER.iter().copied().zip(has))
             .filter_map(|(role, has)| has.then_some(role))
             .collect()
     }

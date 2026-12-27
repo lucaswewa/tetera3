@@ -200,8 +200,37 @@ pub struct WhiteBalanceRange {
 }
 
 /// What starts each frame.
+///
+/// A 1.x may add a trigger, as a camera's hardware line (ADR-0035). So a match outside
+/// this crate has an arm for one it doesn't know:
+///
+/// ```
+/// use tetera_hal::Trigger;
+///
+/// fn said(trigger: Trigger) -> &'static str {
+///     match trigger {
+///         Trigger::FreeRun => "its own pace",
+///         Trigger::Software => "a call to trigger",
+///         _ => "another trigger",
+///     }
+/// }
+/// assert_eq!(said(Trigger::Software), "a call to trigger");
+/// ```
+///
+/// Without that arm, the match doesn't build:
+///
+/// ```compile_fail,E0004
+/// # use tetera_hal::Trigger;
+/// # fn said(trigger: Trigger) -> &'static str {
+/// match trigger {
+///     Trigger::FreeRun => "its own pace",
+///     Trigger::Software => "a call to trigger",
+/// }
+/// # }
+/// ```
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
+#[non_exhaustive]
 pub enum Trigger {
     /// The camera's own pace: frame after frame.
     FreeRun,
@@ -680,8 +709,41 @@ fn duration_ms(ms: f64) -> Option<Duration> {
 }
 
 /// Why a camera dropped frames.
+///
+/// A 1.x may add a reason (ADR-0035). So a match outside this crate has an arm for one it
+/// doesn't know:
+///
+/// ```
+/// use tetera_hal::DropReason;
+///
+/// fn said(reason: DropReason) -> &'static str {
+///     match reason {
+///         DropReason::NoBuffer => "no buffer was free",
+///         DropReason::Missed => "the camera never gave them",
+///         DropReason::Broken => "they came broken",
+///         DropReason::Malformed => "they came otherwise than it was set",
+///         _ => "another reason",
+///     }
+/// }
+/// assert_eq!(said(DropReason::Missed), "the camera never gave them");
+/// ```
+///
+/// Without that arm, the match doesn't build:
+///
+/// ```compile_fail,E0004
+/// # use tetera_hal::DropReason;
+/// # fn said(reason: DropReason) -> &'static str {
+/// match reason {
+///     DropReason::NoBuffer => "no buffer was free",
+///     DropReason::Missed => "the camera never gave them",
+///     DropReason::Broken => "they came broken",
+///     DropReason::Malformed => "they came otherwise than it was set",
+/// }
+/// # }
+/// ```
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
+#[non_exhaustive]
 pub enum DropReason {
     /// No buffer of the pool was free: the sink keeps its frames longer than they come.
     NoBuffer,
@@ -694,8 +756,52 @@ pub enum DropReason {
 }
 
 /// What a camera reports as it goes.
+///
+/// A 1.x may add an event (ADR-0035). So a match outside this crate has an arm for one it
+/// doesn't know:
+///
+/// ```
+/// use tetera_hal::CameraEvent;
+///
+/// fn said(event: &CameraEvent) -> &'static str {
+///     match event {
+///         CameraEvent::Configured { .. } => "configured",
+///         CameraEvent::Settled { .. } => "settled",
+///         CameraEvent::FeatureSet { .. } => "a feature set",
+///         CameraEvent::Started => "started",
+///         CameraEvent::Dropped { .. } => "frames dropped",
+///         CameraEvent::Stopped => "stopped",
+///         CameraEvent::Disconnected { .. } => "disconnected",
+///         CameraEvent::Reconnected { .. } => "reconnected",
+///         CameraEvent::Error { .. } => "failed",
+///         _ => "another event",
+///     }
+/// }
+/// assert_eq!(said(&CameraEvent::Started), "started");
+/// ```
+///
+/// Without that arm, the match doesn't build:
+///
+/// ```compile_fail,E0004
+/// # use tetera_hal::CameraEvent;
+/// # fn said(event: &CameraEvent) -> &'static str {
+/// match event {
+///     // Each named as above, and no arm for the rest.
+/// #   CameraEvent::Configured { .. } => "configured",
+/// #   CameraEvent::Settled { .. } => "settled",
+/// #   CameraEvent::FeatureSet { .. } => "a feature set",
+/// #   CameraEvent::Started => "started",
+/// #   CameraEvent::Dropped { .. } => "frames dropped",
+/// #   CameraEvent::Stopped => "stopped",
+/// #   CameraEvent::Disconnected { .. } => "disconnected",
+/// #   CameraEvent::Reconnected { .. } => "reconnected",
+/// #   CameraEvent::Error { .. } => "failed",
+/// }
+/// # }
+/// ```
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "event", rename_all = "snake_case")]
+#[non_exhaustive]
 pub enum CameraEvent {
     /// Set to a new configuration, as it applied it.
     Configured {

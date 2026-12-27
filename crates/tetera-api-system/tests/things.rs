@@ -202,8 +202,8 @@ impl Bench {
         let workflows = Arc::new(registrar.workflows().clone());
         let listening = Arc::new(Listening::new());
         let (devices, slots) = given.devices.unwrap_or_else(|| {
-            let slots = Role::ORDER.map(|role| Slot::made(role, format!("fake-{role}")));
-            (fakes.devices(), slots.to_vec())
+            let slot = |&role: &Role| Slot::made(role, format!("fake-{role}"));
+            (fakes.devices(), Role::ORDER.iter().map(slot).collect())
         });
         let instrument =
             Instrument::new(fakes.store.clone(), settings, workflows, fakes.log.clone())

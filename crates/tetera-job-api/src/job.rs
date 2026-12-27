@@ -442,8 +442,45 @@ impl Job {
 /// A change to a job, as its service tells every subscriber. A job's events come in the
 /// order of its life: `Queued`; `Started`, unless it ended before it ran; any `Progress`,
 /// `Output` and `Cancelling`; and `Ended`, last. Tagged by `event`.
+///
+/// A 1.x may add an event (ADR-0035). So a match outside this crate has an arm for one it
+/// doesn't know:
+///
+/// ```
+/// use tetera_job_api::JobEvent;
+///
+/// fn said(event: &JobEvent) -> &'static str {
+///     match event {
+///         JobEvent::Queued { .. } => "queued",
+///         JobEvent::Started { .. } => "started",
+///         JobEvent::Progress { .. } => "progress",
+///         JobEvent::Output { .. } => "an output",
+///         JobEvent::Cancelling { .. } => "cancelling",
+///         JobEvent::Ended { .. } => "ended",
+///         _ => "another event",
+///     }
+/// }
+/// ```
+///
+/// Without that arm, the match doesn't build:
+///
+/// ```compile_fail,E0004
+/// # use tetera_job_api::JobEvent;
+/// # fn said(event: &JobEvent) -> &'static str {
+/// match event {
+///     // Each named as above, and no arm for the rest.
+/// #   JobEvent::Queued { .. } => "queued",
+/// #   JobEvent::Started { .. } => "started",
+/// #   JobEvent::Progress { .. } => "progress",
+/// #   JobEvent::Output { .. } => "an output",
+/// #   JobEvent::Cancelling { .. } => "cancelling",
+/// #   JobEvent::Ended { .. } => "ended",
+/// }
+/// # }
+/// ```
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "event", rename_all = "snake_case")]
+#[non_exhaustive]
 pub enum JobEvent {
     /// It was submitted: the job as it was queued.
     Queued {

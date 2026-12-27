@@ -628,6 +628,7 @@ fn tell(event: &JobEvent, said: &mut String) {
         JobEvent::Cancelling { id, reason, .. } => {
             tracing::info!("job {id} is stopping: {reason}");
         }
+        other => tracing::info!("job {}: {other:?}", other.id()),
     }
 }
 

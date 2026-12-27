@@ -110,6 +110,7 @@ fn main() -> Result<()> {
                     job.state.name()
                 )
             }
+            other => format!("event      {other:?}"),
         };
         println!("{line}");
     }

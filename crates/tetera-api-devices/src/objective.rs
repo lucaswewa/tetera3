@@ -121,6 +121,8 @@ impl ObjectiveThing {
             TurretEvent::Error { kind, message } => {
                 tracing::warn!("the turret failed: {}: {message}", kind.name());
             }
+            // An event a later 1.x adds: what the turret is now is read afresh.
+            _ => self.refresh(),
         }
     }
 

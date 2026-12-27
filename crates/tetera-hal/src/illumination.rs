@@ -143,8 +143,38 @@ impl IlluminationCapabilities {
 }
 
 /// What a light tells its subscribers.
+///
+/// A 1.x may add an event (ADR-0035). So a match outside this crate has an arm for one it
+/// doesn't know:
+///
+/// ```
+/// use tetera_hal::IlluminationEvent;
+///
+/// fn said(event: &IlluminationEvent) -> &'static str {
+///     match event {
+///         IlluminationEvent::Changed { .. } => "a channel set",
+///         IlluminationEvent::Flash { .. } => "a flash",
+///         IlluminationEvent::Error { .. } => "failed",
+///         _ => "another event",
+///     }
+/// }
+/// ```
+///
+/// Without that arm, the match doesn't build:
+///
+/// ```compile_fail,E0004
+/// # use tetera_hal::IlluminationEvent;
+/// # fn said(event: &IlluminationEvent) -> &'static str {
+/// match event {
+///     IlluminationEvent::Changed { .. } => "a channel set",
+///     IlluminationEvent::Flash { .. } => "a flash",
+///     IlluminationEvent::Error { .. } => "failed",
+/// }
+/// # }
+/// ```
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "event", rename_all = "snake_case")]
+#[non_exhaustive]
 pub enum IlluminationEvent {
     /// A channel was set, or a flash ended and set it back.
     Changed {
