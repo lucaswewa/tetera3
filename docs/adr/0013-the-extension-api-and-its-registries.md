@@ -5,6 +5,7 @@
 - **Phase:** P0.13
 - **Amended:** 2026-12-22, by P0.01, for P0.14. The `devices` registry also calls `Settings::check_schema`, as a workflow's check does (ADR-0014): settings given as a JSON Schema alone that can't be checked are refused as their owner registers (ADR-0011).
 - **Amended:** 2026-12-22, by P0.01, for the extension API's `1.0.0-alpha.2`. The version moves by an alpha for each change to the contracts since P0.14's freeze, and `version`'s documentation lists them.
+- **Amended:** 2026-12-27, by P0.01, after P2.23. The API is `1.0.0`, frozen for every 1.x, and an extension built against it asks for `^1.0` (decisions 1 and 3). Ranges are still read as Cargo reads them, and one rule of ours follows: while the API is a release, a range that names a prerelease is refused, naming both versions, as semver takes 1.0.0 into an alpha's range (decision 2). No registered card type may have a standard type's name (decision 4), and a factory's `Setup` is made by `Setup::new` (decision 5). `Manifest` and `Provides` are `#[non_exhaustive]`, and the package's code tables are documented beside the API's `Manifest` (decisions 6 and 7) ([ADR-0035](0035-the-extension-api-1-0.md), decision 13).
 
 ## Context
 

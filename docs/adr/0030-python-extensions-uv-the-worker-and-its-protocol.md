@@ -3,6 +3,7 @@
 - **Status:** Accepted
 - **Date:** 2026-12-24; P2.11b's half, rules 26 to 35, 2026-12-25; P2.12b's workflows, panels and card types, rules 36 to 46, 2026-12-25
 - **Phase:** P2.11, the Python package: the worker's half and the authors' API. P2.11b adds the host's half, and P2.12b workflows and panels.
+- **Amended:** 2026-12-27, by P0.01, after P2.23. The protocol stays the host's own on both ends, apart from ABI 1's calls, which froze with the extension API's 1.0 (rules 16 and 29). A module's card types are checked with `cards::check`, so none has a standard type's name (rule 36) ([ADR-0035](0035-the-extension-api-1-0.md), decisions 4, 11 and 13).
 
 ## Context
 

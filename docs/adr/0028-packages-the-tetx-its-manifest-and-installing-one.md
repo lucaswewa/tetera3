@@ -3,6 +3,7 @@
 - **Status:** Accepted
 - **Date:** 2026-12-24
 - **Phase:** P2.09
+- **Amended:** 2026-12-27, by P0.01, after P2.23. The host's reader checks a manifest's range with the API's `version::check_for`, as rule 4 says, where it had matched the range itself. So an alpha's range is refused there too, naming both versions ([ADR-0035](0035-the-extension-api-1-0.md), decisions 2 and 13).
 
 ## Context
 
