@@ -9,16 +9,31 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
+libloading.workspace = true
+schemars.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tetera-core.workspace = true
 tetera-ext-api.workspace = true
+tetera-genicam.workspace = true
+tetera-hal.workspace = true
+
+[dev-dependencies]
+tetera-client.workspace = true
+tetera-testkit.workspace = true
+tokio.workspace = true
+toml.workspace = true
 
 # Allowed unsafe code (CLAUDE.md, xtask/layers.toml): its own lints, the workspace's with
 # `unsafe_code` denied rather than forbidden, so that each block allows it where it must,
-# with a `// SAFETY:` comment.
+# with a `// SAFETY:` comment, and each block does one unsafe thing, as P0.05's spike had it.
 [lints.rust]
 unsafe_code = "deny"
+unsafe_op_in_unsafe_fn = "deny"
 missing_docs = "warn"
 
 [lints.clippy]
 all = { level = "warn", priority = -1 }
 undocumented_unsafe_blocks = "warn"
+multiple_unsafe_ops_per_block = "warn"
 dbg_macro = "warn"
