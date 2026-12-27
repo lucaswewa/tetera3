@@ -226,23 +226,30 @@ impl Workflow for ProxyWorkflow {
     }
 }
 
-/// The devices of the run `ctx` is, each by its role, with what it can do.
+/// The devices of the run `ctx` is, each by its role, with what it can do. A device of a
+/// kind ABI 1 has no role for, which a later 1.x may add, isn't lent, and the log says so: a
+/// library is given nothing its API lacks (ADR-0035, decision 3).
 fn lent(ctx: &Context) -> Vec<Lent> {
     let devices = ctx.devices();
-    let lent = (devices.roles().into_iter()).filter_map(|role| devices.get(role));
-    lent.map(|device| match device {
-        Device::Stage(stage) => Lent::Stage {
+    let lent = (devices.roles().into_iter())
+        .filter_map(|role| devices.get(role).map(|device| (role, device)));
+    lent.filter_map(|(role, device)| match device {
+        Device::Stage(stage) => Some(Lent::Stage {
             capabilities: stage.capabilities(),
-        },
-        Device::Objective(turret) => Lent::Objective {
+        }),
+        Device::Objective(turret) => Some(Lent::Objective {
             capabilities: turret.capabilities(),
-        },
-        Device::Illumination(light) => Lent::Illumination {
+        }),
+        Device::Illumination(light) => Some(Lent::Illumination {
             capabilities: light.capabilities(),
-        },
-        Device::Camera(camera) => Lent::Camera {
+        }),
+        Device::Camera(camera) => Some(Lent::Camera {
             capabilities: camera.capabilities(),
-        },
+        }),
+        _ => {
+            tracing::info!("the run's {role} isn't lent to its library: ABI 1 has no role for it");
+            None
+        }
     })
     .collect()
 }

@@ -4,6 +4,7 @@
 - **Date:** 2026-12-27
 - **Phase:** P2.23
 - **Amends:** ADR-0013, ADR-0028, ADR-0029, ADR-0030 and ADR-0037, as decision 13 says.
+- **Amended:** 2026-12-27, by P2.23, as the owner chose after its merge. The contracts' lists that a new device, driver or kind of workflow adds to are `#[non_exhaustive]` too, and `Role::ORDER` and `Category::ALL` are slices (decision 6).
 
 ## Context
 
@@ -44,7 +45,14 @@
      - **`About`:** what more an extension says of itself is its manifest's, which a 1.x may grow.
      - **`Registered`:** a pair, the thing and who registered it. What more a 1.x tells of a thing is the thing's own, or `Listed`'s.
      - **`PanelEntry` and `CardType`:** as they were. The entry is `#[non_exhaustive]` already, and the card type is `tetera-data-api`'s.
-   - **The other contracts keep their own choices,** as ADR-0005, ADR-0009 and ADR-0010 made them: `ErrorKind`, `PortType`, `Value` and `ArtifactKind` may grow in a 1.x. Their exhaustive enums can't gain a variant in one: `PixelFormat`, the HAL's events, `DatasetKind`, a workflow's `Category` and the others. A 1.x that needs one adds a type beside it, or 2.0 changes it.
+   - **The contracts' lists that a new device, driver or kind of workflow adds to are `#[non_exhaustive]` too,** as the owner chose after the merge:
+     - `tetera-core`'s `PixelFormat`;
+     - the HAL's `Trigger` and `DropReason`, and its events: `CameraEvent`, `StageEvent`, `IlluminationEvent` and `TurretEvent`;
+     - the workflow API's `Role`, `Device` and `Category`, with `Role::ORDER` and `Category::ALL` as slices, `&'static [_]`: an array's type carries its length, so a 1.x that added a role or a category would have changed it;
+     - the job API's `JobEvent` and `LockEvent`.
+
+     A match on one outside its crate takes a wildcard arm. Where the value matters, as in a converter or a mapping, the arm refuses it, naming it; where it doesn't, as in a log line or a status, it takes the generic case. Each enum's docs show the arm, with a doctest that the match doesn't build without it, and their crates' Frozen paragraphs name them.
+   - **The other contracts keep their own choices,** as ADR-0005, ADR-0009 and ADR-0010 made them: `ErrorKind`, `PortType`, `Value` and `ArtifactKind` may grow in a 1.x, and `DatasetKind` doesn't, as each kind takes its own places. Their other exhaustive enums, as `StageState`, can't gain a variant in one: a 1.x that needs one adds a type beside it, or 2.0 changes it. P2.23's notes name those that a new device, driver, panel, card or value would add to.
 7. **The manifest's code tables are documented with the API's `Manifest`** (P2.09). The `manifest` module's documentation gives them, `[rust]`'s `library` and `[python]`'s `entry` and `requires_python`, with an example. They are read by the host (ADR-0028), as the API's `Manifest` is the `[extension]` table alone.
 
 ### ABI 1, frozen
@@ -104,20 +112,26 @@
   - extension authors build against a fixed API, and a library built for 1.0 loads in every 1.x;
   - an extension built for an alpha, or for a later 1.x, is refused as it is read, naming both versions, before anything else of it is;
   - no extension can take a standard card type's place, in any door;
-  - a 1.x can add to a run's replies, a frame's metadata, a manifest, a factory's setup, a panel's places and ABI 1's tables without breaking a 1.0 extension.
+  - a 1.x can add to a run's replies, a frame's metadata, a manifest, a factory's setup, a panel's places and ABI 1's tables without breaking a 1.0 extension;
+  - a 1.x can add a pixel format, a trigger, a reason for dropped frames, a device's event, a role with its kind of device, a workflow's category, and a job's or the lock's event too (decision 6).
 - **Costs:**
   - every extension built for an alpha is changed and built again: its range, `^1.0`; `Setup::new` for a literal; `Provides` from `Default`; a wildcard arm in a match of a non-exhaustive enum; and a new name for a card type with a standard type's;
-  - the other contracts' exhaustive enums, as `PixelFormat` and the HAL's events, can't gain a variant before 2.0;
+  - a match on one of decision 6's open lists, outside its crate, takes a wildcard arm that no test reaches until a 1.x adds a variant: the doctests pin only that the arm is needed, and what each arm does is read, not run;
+  - `Role::ORDER` and `Category::ALL` give a role or a category by reference, as a slice does;
+  - the other contracts' exhaustive enums, as `DatasetKind` and `StageState`, can't gain a variant before 2.0;
   - frames are still copied across ABI 1, as ADR-0029 and ADR-0037 say, until a 1.x lends them.
 - **To watch:**
   - **The rule for a 1.x's host** (decision 3) is one the phase that makes a 1.x keeps. No test of 1.0's can check what a later host sends. A host that sends a 1.0 library a call or a variant it lacks fails that call, as the library refuses it.
+  - **A phase that adds a variant to one of decision 6's open lists** finds every match on it outside its crate by searching, as the compiler no longer lists them. Each takes the new variant in its wildcard arm, refused or taken as the generic case, until it is given an arm of its own.
   - **The assertions on the tables' sizes** keep the freeze. A phase that adds a function changes them, and the references with them, deliberately (decision 8).
 
 ## Alternatives considered
 
 - **Taking an alpha's range, as semver does.** An alpha's extension would load into 1.0, and fail where 1.0 changed its API, at a call, far from the cause.
 - **A range of our own, read otherwise than Cargo's.** Authors know Cargo's rules (ADR-0013). One added refusal, after Cargo's reading, keeps them.
-- **Every public struct and enum of every contract `#[non_exhaustive]`.** It would let a 1.x grow anything, at a wildcard arm in every match outside its crate, and a builder for every struct an extension makes. The earlier ADRs chose type by type, and ADR-0010 kept dataset kinds exhaustive on purpose. This phase made `#[non_exhaustive]` what M2 found growing in the extension API's own types.
+- **Every public struct and enum of every contract `#[non_exhaustive]`.** It would let a 1.x grow anything, at a wildcard arm in every match outside its crate, and a builder for every struct an extension makes. The earlier ADRs chose type by type, and ADR-0010 kept dataset kinds exhaustive on purpose. This phase made `#[non_exhaustive]` what M2 found growing in the extension API's own types, and, as the owner chose after the merge, the contracts' lists that a new device, driver or kind of workflow adds to.
+- **Keeping the contracts' lists exhaustive, as the merge first had them.** A 1.x that needed a pixel format, a trigger or an event would add a type beside its enum, or wait for 2.0, so the HAL's and the jobs' events would stay as they are through 1.x. A wildcard arm in each match outside their crates costs less.
+- **Keeping `Role::ORDER` and `Category::ALL` as arrays.** A 1.x that added a role would change `ORDER`'s type, and break a caller that destructures it or maps it into an array, or else leave the new role out of every role.
 - **A dot in every registered card type's name.** It would keep every future standard name free. But dataset kinds don't grow in a 1.x, so the six names are enough, and a refusal of a name without a dot would refuse more than any clash needs.
 - **Lending frames without copies before the freeze.** It is an addition, so it can come in a 1.x, and by its size it is a phase of its own (decision 10).
 - **Reading JSON leniently both ways.** A 1.0 host would ignore what a later library meant by a field. The range says it first instead.

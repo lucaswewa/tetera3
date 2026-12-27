@@ -125,6 +125,8 @@ impl Devices {
             Role::Objective => self.objective.as_deref(),
             Role::Illumination => self.illumination.as_deref(),
             Role::Camera => self.camera.as_deref(),
+            // A role a later 1.x adds, which this table has no key for: left empty.
+            _ => None,
         }
     }
 

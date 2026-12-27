@@ -623,6 +623,11 @@ impl Map {
                     )?;
                     set(dev, "TriggerMode", FeatureValue::Enumeration("On".into()))?;
                 }
+                other => {
+                    return Err(Error::invalid_argument(format!(
+                        "the trigger {other:?}, which a GenICam camera isn't set to here"
+                    )));
+                }
             }
         }
         let exposed = relaid

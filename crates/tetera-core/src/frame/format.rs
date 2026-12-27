@@ -78,8 +78,46 @@ impl BayerPattern {
 }
 
 /// How a frame's pixels are stored. Words of 16 bits are little-endian.
+///
+/// A 1.x may add a format, for a camera that gives one (ADR-0035). So a match outside this
+/// crate has an arm for a format it doesn't know, which refuses it where the format
+/// matters, naming it:
+///
+/// ```
+/// use tetera_core::{Error, PixelFormat, Result};
+///
+/// fn channels(format: PixelFormat) -> Result<u8> {
+///     match format {
+///         PixelFormat::Bayer8 { .. } | PixelFormat::Bayer16 { .. } => Ok(1),
+///         PixelFormat::Mono8 | PixelFormat::Mono16 { .. } => Ok(1),
+///         PixelFormat::Rgb8 | PixelFormat::Rgb16 => Ok(3),
+///         PixelFormat::Rgba8 => Ok(4),
+///         PixelFormat::PlanarF32 { planes } => Ok(planes),
+///         other => Err(Error::invalid_argument(format!("{other:?} isn't read here"))),
+///     }
+/// }
+/// assert_eq!(channels(PixelFormat::Rgba8)?, 4);
+/// # Ok::<(), tetera_core::Error>(())
+/// ```
+///
+/// Without that arm, the match doesn't build:
+///
+/// ```compile_fail,E0004
+/// # use tetera_core::{Error, PixelFormat, Result};
+/// # fn channels(format: PixelFormat) -> Result<u8> {
+/// match format {
+///     // Each named as above, and no arm for the rest.
+/// #   PixelFormat::Bayer8 { .. } | PixelFormat::Bayer16 { .. } => Ok(1),
+/// #   PixelFormat::Mono8 | PixelFormat::Mono16 { .. } => Ok(1),
+/// #   PixelFormat::Rgb8 | PixelFormat::Rgb16 => Ok(3),
+/// #   PixelFormat::Rgba8 => Ok(4),
+/// #   PixelFormat::PlanarF32 { planes } => Ok(planes),
+/// }
+/// # }
+/// ```
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "kind", rename_all = "snake_case")]
+#[non_exhaustive]
 pub enum PixelFormat {
     /// A Bayer mosaic, one byte a site.
     Bayer8 {

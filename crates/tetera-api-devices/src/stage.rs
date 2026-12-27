@@ -374,6 +374,9 @@ impl StageThing {
             StageEvent::Error { kind, message } => {
                 tracing::warn!("the stage failed: {}: {message}", kind.name());
             }
+            // An event a later 1.x adds: the Thing shows nothing of it, and doesn't read a
+            // stage that may be gone.
+            _ => {}
         }
     }
 

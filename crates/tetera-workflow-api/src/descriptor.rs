@@ -12,10 +12,43 @@ use tetera_ui_api::{AffordanceKind, OwnerId, Panel, SettingsSchema};
 pub const MAX_ID: usize = 48;
 
 /// What a workflow is for, as the app groups them.
+///
+/// A 1.x may add a category, for a new kind of workflow (ADR-0035). So a match outside this
+/// crate has an arm for one it doesn't know:
+///
+/// ```
+/// use tetera_workflow_api::Category;
+///
+/// fn said(category: Category) -> &'static str {
+///     match category {
+///         Category::Capture => "capture",
+///         Category::Scan => "scan",
+///         Category::Calibration => "calibration",
+///         Category::Focus => "focus",
+///         _ => "another kind",
+///     }
+/// }
+/// assert_eq!(said(Category::Focus), "focus");
+/// ```
+///
+/// Without that arm, the match doesn't build:
+///
+/// ```compile_fail,E0004
+/// # use tetera_workflow_api::Category;
+/// # fn said(category: Category) -> &'static str {
+/// match category {
+///     Category::Capture => "capture",
+///     Category::Scan => "scan",
+///     Category::Calibration => "calibration",
+///     Category::Focus => "focus",
+/// }
+/// # }
+/// ```
 #[derive(
     Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, JsonSchema,
 )]
 #[serde(rename_all = "snake_case")]
+#[non_exhaustive]
 pub enum Category {
     /// Takes frames where the stage is: a capture, a burst.
     Capture,
@@ -28,8 +61,9 @@ pub enum Category {
 }
 
 impl Category {
-    /// Every category, in the order the app shows them.
-    pub const ALL: [Category; 4] = [
+    /// Every category, in the order the app shows them: a slice, so that a 1.x can add one
+    /// (ADR-0035).
+    pub const ALL: &'static [Category] = &[
         Category::Capture,
         Category::Scan,
         Category::Calibration,

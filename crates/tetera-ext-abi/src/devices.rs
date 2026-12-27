@@ -35,7 +35,7 @@ use tetera_ext_api::hal::{
     StageCapabilities, StageEvent, StageReading, Velocity,
 };
 use tetera_ext_api::ui::Settings;
-use tetera_ext_api::workflow::{Device, Role};
+use tetera_ext_api::workflow::Device;
 
 /// How long past its timeout the host waits for a library's snap, or a device's wait, on
 /// the system's clock, before it abandons the call and fails the device.
@@ -103,6 +103,21 @@ impl DeviceProvider for ProxyProvider {
     #[allow(unsafe_code)]
     fn create(&self, setup: &Setup) -> Result<Device> {
         let (kind, table) = (&self.descriptor.kind, self.shared.table);
+        // A device's events are its role's, and its proxy follows its events: so a role ABI 1
+        // takes no device of, which the loader refuses already, is refused here too, before
+        // the library is asked anything, and no role's device is made as another's.
+        let role = self.descriptor.role;
+        let events = Emitter::of(role).ok_or_else(|| {
+            Error::internal(format!(
+                "device `{kind}` fills the {role} role, which ABI 1 takes no device of: it \
+                 takes a camera, a stage or a light"
+            ))
+        })?;
+        let proxy: fn(Arc<Linked>) -> Result<Device> = match &events {
+            Emitter::Camera(_) => |l| Ok(Device::Camera(Arc::new(LibraryCamera::new(l)?))),
+            Emitter::Stage(_) => |l| Ok(Device::Stage(Arc::new(LibraryStage::new(l)?))),
+            Emitter::Light(_) => |l| Ok(Device::Illumination(Arc::new(LibraryLight::new(l)?))),
+        };
         let owner = owner(kind);
         let values = serde_json::to_string(&setup.settings)
             .map_err(|e| Error::internal(format!("`{kind}`'s settings won't serialise: {e}")))?;
@@ -112,12 +127,6 @@ impl DeviceProvider for ProxyProvider {
         let status =
             unsafe { (table.check)(&HOST, checked.ctx(), Str::of(&owner), Str::of(&values)) };
         ended(&owner, "check", status, &checked)?;
-        let role = self.descriptor.role;
-        let events = Emitter::of(role).ok_or_else(|| {
-            Error::internal(format!(
-                "device `{kind}` is a {role}, which ABI 1 takes none of"
-            ))
-        })?;
         let what = format!("the device `{kind}` of extension `{}`", self.shared.id);
         let side = Arc::new(Side::new(what, setup.clock.clone(), events));
         let (mut made, mut handle) = (Call::to(&self.shared.id), 0);
@@ -147,11 +156,7 @@ impl DeviceProvider for ProxyProvider {
             }
             return Err(e);
         }
-        match role {
-            Role::Camera => Ok(Device::Camera(Arc::new(LibraryCamera::new(linked)?))),
-            Role::Stage => Ok(Device::Stage(Arc::new(LibraryStage::new(linked)?))),
-            _ => Ok(Device::Illumination(Arc::new(LibraryLight::new(linked)?))),
-        }
+        proxy(linked)
     }
 }
 

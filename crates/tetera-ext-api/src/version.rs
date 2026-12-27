@@ -27,8 +27,13 @@
 //!   manifest takes has a standard type's name ([`cards::check`](crate::cards::check)); a
 //!   device's [`Setup`](crate::devices::Setup) is made by its `new`, so that a 1.x can lend
 //!   it more; what a 1.x may add to is `#[non_exhaustive]`: a panel's place, a permission,
-//!   what the registrar lists and its kinds, and a manifest and what it provides; and a
-//!   range that names a prerelease is refused.
+//!   what the registrar lists and its kinds, and a manifest and what it provides; so are
+//!   the contracts' lists that a new device, driver or kind of workflow adds to: a pixel
+//!   format, a camera's triggers and its reasons for dropped frames, the HAL's events, a
+//!   device's role and its kind, a workflow's category, and a job's and the lock's events,
+//!   with [`Role::ORDER`](crate::workflow::Role::ORDER) and
+//!   [`Category::ALL`](crate::workflow::Category::ALL) slices, so that they can grow too;
+//!   and a range that names a prerelease is refused.
 
 use semver::{Version, VersionReq};
 use tetera_core::{Error, Result};

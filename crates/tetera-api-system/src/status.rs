@@ -351,6 +351,8 @@ impl Tracker {
             }
             CameraEvent::Dropped { .. } | CameraEvent::Stopped | CameraEvent::FeatureSet { .. } => {
             }
+            // An event a later 1.x adds says nothing here of whether the camera works.
+            _ => {}
         }
     }
 
@@ -371,6 +373,8 @@ impl Tracker {
                 self.failed = Some(format!("{}: {message}", kind.name()));
             }
             StageEvent::Backlash { .. } => {}
+            // An event a later 1.x adds says nothing here of whether the stage works.
+            _ => {}
         }
     }
 
@@ -382,6 +386,8 @@ impl Tracker {
                 self.failed = Some(format!("{}: {message}", kind.name()));
             }
             IlluminationEvent::Flash { .. } => {}
+            // An event a later 1.x adds says nothing here of whether the light works.
+            _ => {}
         }
     }
 
@@ -393,6 +399,8 @@ impl Tracker {
                 self.failed = Some(format!("{}: {message}", kind.name()));
             }
             TurretEvent::Turning { .. } => {}
+            // An event a later 1.x adds says nothing here of whether the turret works.
+            _ => {}
         }
     }
 
@@ -535,8 +543,8 @@ impl StatusThing {
         let at = clock.utc();
         let devices = host.devices().clone();
         let trackers = Role::ORDER
-            .into_iter()
-            .filter_map(|role| {
+            .iter()
+            .filter_map(|&role| {
                 let slot = host.slot(role);
                 let made = devices.get(role).is_some();
                 if !made && slot.is_none() {
@@ -676,7 +684,7 @@ impl StatusThing {
     /// state read, as it may be in alarm already.
     fn begin(self: &Arc<Self>) {
         let mut followers = self.followers.iter();
-        for role in Role::ORDER {
+        for &role in Role::ORDER {
             let follower = followers.next();
             let (Some(follower), Some(device)) = (follower, self.devices.get(role)) else {
                 continue;
@@ -717,6 +725,10 @@ impl StatusThing {
                     thing,
                     Told::Objective,
                 ),
+                // A kind of device a later 1.x adds, whose events this doesn't read.
+                _ => Err(tetera_core::Error::invalid_argument(
+                    "the status reads no events of a device of this kind",
+                )),
             };
             if let Err(e) = started {
                 tracing::error!("the status won't follow the {role}: {e}");

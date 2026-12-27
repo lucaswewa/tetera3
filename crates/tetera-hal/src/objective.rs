@@ -131,8 +131,38 @@ pub struct TurretReading {
 }
 
 /// What a turret tells its subscribers.
+///
+/// A 1.x may add an event (ADR-0035). So a match outside this crate has an arm for one it
+/// doesn't know:
+///
+/// ```
+/// use tetera_hal::TurretEvent;
+///
+/// fn said(event: &TurretEvent) -> &'static str {
+///     match event {
+///         TurretEvent::Turning { .. } => "turning",
+///         TurretEvent::InPlace { .. } => "in place",
+///         TurretEvent::Error { .. } => "failed",
+///         _ => "another event",
+///     }
+/// }
+/// ```
+///
+/// Without that arm, the match doesn't build:
+///
+/// ```compile_fail,E0004
+/// # use tetera_hal::TurretEvent;
+/// # fn said(event: &TurretEvent) -> &'static str {
+/// match event {
+///     TurretEvent::Turning { .. } => "turning",
+///     TurretEvent::InPlace { .. } => "in place",
+///     TurretEvent::Error { .. } => "failed",
+/// }
+/// # }
+/// ```
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "event", rename_all = "snake_case")]
+#[non_exhaustive]
 pub enum TurretEvent {
     /// It began turning to the objective named `to`.
     Turning {

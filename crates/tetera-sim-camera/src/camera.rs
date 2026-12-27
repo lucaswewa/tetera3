@@ -951,6 +951,11 @@ impl Camera for VirtualCamera {
                 (Some(tx), Some(rx))
             }
             Trigger::FreeRun => (None, None),
+            other => {
+                return Err(Error::invalid_argument(format!(
+                    "the simulated camera has no trigger {other:?}"
+                )));
+            }
         };
         // Said before the thread can say anything, so that a stream's events begin with it.
         self.shared.events.emit(CameraEvent::Started);

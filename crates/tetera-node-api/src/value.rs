@@ -758,6 +758,11 @@ impl Value {
                 }
                 Image::new(w, h, channels, samples)?.into()
             }
+            other => {
+                return Err(Error::invalid_argument(format!(
+                    "a frame's pixels are {other:?}, which no value holds yet"
+                )));
+            }
         })
     }
 }
