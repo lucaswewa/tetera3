@@ -12,6 +12,9 @@
 //! some drivers keep large binary values there. Every value at once took half a minute on the
 //! laptop; and Windows' whole key, and the class's text values by their type, each took up to
 //! five seconds while its memory was short, where a value by its name took a fraction of one.
+//! The values are asked for all at once, each by a `reg` of its own, so that the reads take
+//! about as long as the slowest of them: one after another, the eleven still kept a busy
+//! machine's first read past five seconds.
 //! And `reg` runs from the system folder: Windows leaves a killed server's children running,
 //! and one would keep the folder it ran in from being removed.
 
@@ -101,11 +104,10 @@ impl Machine {
             .ok()
             .filter(|name| !name.is_empty())
             .unwrap_or_else(|| "unknown".to_owned());
-        let windows = windows_by(reg_query);
+        let (windows, gpus) = machine_by(reg_query);
         if windows.is_none() {
             tracing::warn!("Windows' version can't be read from the registry: it isn't shown");
         }
-        let gpus = gpus_by(reg_query);
         Self {
             hostname,
             windows,
@@ -266,22 +268,48 @@ fn windows_of(out: &str) -> Option<Windows> {
     })
 }
 
+/// Windows' version and the GPUs, as `query` reads the registry: every value of both asked
+/// for at once.
+fn machine_by(query: impl Fn(&[&str]) -> Option<String> + Sync) -> (Option<Windows>, Vec<Gpu>) {
+    std::thread::scope(|scope| {
+        let windows = scope.spawn(|| windows_by(&query));
+        let gpus = gpus_by(&query);
+        (joined(windows.join()), gpus)
+    })
+}
+
 /// Windows' version, as `query` reads the registry: what it prints of each of
-/// [`WINDOWS_VALUES`], where it finds it, one after another, read as one.
-fn windows_by(mut query: impl FnMut(&[&str]) -> Option<String>) -> Option<Windows> {
-    let printed: String = (WINDOWS_VALUES.into_iter())
-        .filter_map(|name| query(&[CURRENT_VERSION, "/v", name]))
-        .collect();
-    windows_of(&printed)
+/// [`WINDOWS_VALUES`], where it finds it, all asked for at once, read as one in their order.
+fn windows_by(query: impl Fn(&[&str]) -> Option<String> + Sync) -> Option<Windows> {
+    let asked = WINDOWS_VALUES.map(|name| vec![CURRENT_VERSION, "/v", name]);
+    windows_of(&at_once(&asked, &query))
 }
 
 /// The GPUs, as `query` reads the registry: what it prints of each of [`GPU_VALUES`], in the
-/// class and every key under it, where it finds any, one after another, read as one.
-fn gpus_by(mut query: impl FnMut(&[&str]) -> Option<String>) -> Vec<Gpu> {
-    let printed: String = (GPU_VALUES.into_iter())
-        .filter_map(|name| query(&[DISPLAY_ADAPTERS, "/s", "/v", name]))
-        .collect();
-    gpus_of(&printed)
+/// class and every key under it, where it finds any, all asked for at once, read as one in
+/// their order.
+fn gpus_by(query: impl Fn(&[&str]) -> Option<String> + Sync) -> Vec<Gpu> {
+    let asked = GPU_VALUES.map(|name| vec![DISPLAY_ADAPTERS, "/s", "/v", name]);
+    gpus_of(&at_once(&asked, &query))
+}
+
+/// What `query` prints for each of `asked`, one after another in their order: each asked on a
+/// thread of its own, all at once, so that the reads take about as long as the slowest.
+fn at_once(asked: &[Vec<&str>], query: &(impl Fn(&[&str]) -> Option<String> + Sync)) -> String {
+    std::thread::scope(|scope| {
+        let reading: Vec<_> = (asked.iter())
+            .map(|args| scope.spawn(move || query(&args[..])))
+            .collect();
+        (reading.into_iter())
+            .filter_map(|read| joined(read.join()))
+            .collect()
+    })
+}
+
+/// What a thread of the reads gave, or its panic, again: a test's registry panics at a query
+/// it doesn't answer.
+fn joined<T>(read: std::thread::Result<T>) -> T {
+    read.unwrap_or_else(|panic| std::panic::resume_unwind(panic))
 }
 
 /// The GPUs, from what `reg query` printed of the display adapters' class and the keys under
@@ -491,6 +519,8 @@ impl Thing for SystemThing {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::{Condvar, Mutex};
+    use std::time::Duration;
 
     const CURRENT: &str = "\r
 HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\r
@@ -640,12 +670,13 @@ HKEY_LOCAL_MACHINE\\SYSTEM\\CurrentControlSet\\Control\\Class\\{4d36e968-e325-11
 
     #[test]
     fn windows_is_read_by_its_values_names_never_its_whole_key() {
-        let mut queries = Vec::new();
+        let queries = Mutex::new(Vec::new());
         let windows = windows_by(|args| {
-            queries.push(args.join(" "));
+            queries.lock().unwrap().push(args.join(" "));
             asked(CURRENT, args)
         });
         assert_eq!(windows, windows_of(CURRENT), "as the whole key says");
+        let queries = queries.into_inner().unwrap();
         assert_eq!(queries.len(), WINDOWS_VALUES.len(), "{queries:#?}");
         // A value an older Windows doesn't say, as `DisplayVersion` and `UBR`, finds nothing
         // and fails, and the others still say what it is.
@@ -663,9 +694,9 @@ HKEY_LOCAL_MACHINE\\SYSTEM\\CurrentControlSet\\Control\\Class\\{4d36e968-e325-11
 
     #[test]
     fn the_gpus_are_read_by_their_values_names_never_by_type_or_all_at_once() {
-        let mut queries = Vec::new();
+        let queries = Mutex::new(Vec::new());
         let gpus = gpus_by(|args| {
-            queries.push(args.join(" "));
+            queries.lock().unwrap().push(args.join(" "));
             asked(ADAPTERS, args)
         });
         assert_eq!(gpus.len(), 2, "{gpus:#?}");
@@ -674,6 +705,7 @@ HKEY_LOCAL_MACHINE\\SYSTEM\\CurrentControlSet\\Control\\Class\\{4d36e968-e325-11
             gpus_of(ADAPTERS),
             "as every value at once says, in order"
         );
+        let queries = queries.into_inner().unwrap();
         assert_eq!(queries.len(), GPU_VALUES.len(), "{queries:#?}");
         // Where no driver says `qwMemorySize`, the query for it finds nothing and fails, and
         // the others still find each GPU, by `MemorySize`.
@@ -688,6 +720,37 @@ HKEY_LOCAL_MACHINE\\SYSTEM\\CurrentControlSet\\Control\\Class\\{4d36e968-e325-11
         let gpus = gpus_by(|args| asked(&older, args));
         assert_eq!(gpus.len(), 2, "{gpus:#?}");
         assert_eq!(gpus[1].memory_bytes, 0xfff0_0000, "as `MemorySize` says");
+    }
+
+    /// The safety net of a test that waits on the threads of the reads: never a measure.
+    const NET: Duration = Duration::from_secs(10);
+
+    #[test]
+    fn every_value_is_asked_for_at_once() {
+        // Each query waits until all of them are asked. Asked one after another, the first
+        // would wait alone, and fail at the net.
+        let all = WINDOWS_VALUES.len() + GPU_VALUES.len();
+        let (count, more) = (Mutex::new(0), Condvar::new());
+        let registry = format!("{CURRENT}{ADAPTERS}");
+        let (windows, gpus) = machine_by(|args| {
+            let mut so_far = count.lock().unwrap();
+            *so_far += 1;
+            more.notify_all();
+            let (so_far, net) = (more.wait_timeout_while(so_far, NET, |n| *n < all)).unwrap();
+            assert!(
+                !net.timed_out(),
+                "{} of {all} values asked for at once",
+                *so_far
+            );
+            drop(so_far);
+            asked(&registry, args)
+        });
+        assert_eq!(windows, windows_of(CURRENT), "as the whole key says");
+        assert_eq!(
+            gpus,
+            gpus_of(ADAPTERS),
+            "as every value at once says, in order"
+        );
     }
 
     #[test]
