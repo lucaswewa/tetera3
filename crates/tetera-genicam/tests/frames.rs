@@ -171,6 +171,15 @@ fn a_stamp_never_goes_back_though_the_exposure_grows() {
     let frames = rig.stream();
     rig.frame(&frames);
     let last = rig.frame(&frames).meta().exposure_start.mono;
+    // The stream plans its next frame, at the exposure it has then, before it waits for it
+    // on the clock beside the keeper. Only once both wait is the exposure made longer, so
+    // that the frame on its way is the shorter's, however late the stream's thread runs: a
+    // frame planned at the longer would come after the rig's next frame time, and the clock
+    // would never reach it.
+    assert!(
+        rig.clock.wait_for_waiters(2, WAIT),
+        "the stream and the keeper wait"
+    );
     let longer = CameraConfig {
         exposure: Duration::from_millis(30),
         ..rig.camera.config()
