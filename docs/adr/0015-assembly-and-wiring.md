@@ -10,6 +10,7 @@
 - **Amended:** 2026-12-23, by P0.01, after P1.17's shared frame (#61) and the server's wiring of it (#62): the stage the instrument is given counts in the frame among the host's services.
 - **Amended:** 2026-12-23, by P0.01, after P1.22 and P1.24 and the server's wiring of them (#69): the capture workflow is installed once the acquisition has started, given it; and the simulator draws on the GPU when the compute backend has one.
 - **Amended:** 2026-12-24, by P2.00, for M2: M2's entry points, each a stub until its phase fills it ("M2's entry points", below); the `extensions` Thing moved to `tetera-api-ext`; the configuration's tables and the data root's folders for M2's phases; and the extensions' members' pattern, `extensions/*/ext-*`, with no row in the layer table.
+- **Amended:** 2026-12-27, by P0.01, after P2.15 (#130): the service's options are `--install` and `--uninstall`, and installing reads the configuration the service will run on ([ADR-0031](0031-the-windows-service.md)); and which of M2's entry points are filled, after their table.
 
 ## Context
 
@@ -151,11 +152,11 @@ It is logged as an error, and its `Slot` says why. The server serves on: it show
   - `--config <FILE>`;
   - `--port <PORT>`, over the file's, 0 for one the system picks;
   - `--emit-api <FILE>`, `-` for standard output;
-  - the service's, `service::Args`, flattened in: none until P2.15 adds `--install` and `--uninstall`.
+  - the service's, `service::Args`, flattened in: `--install` and `--uninstall`, each for an administrator (P2.15, [ADR-0031](0031-the-windows-service.md)).
 - **Its exit codes:** 0 when it stopped as asked, 1 when it failed, 2 when the command line or the configuration won't do.
 - **It says when it serves.** Once its port is bound, its Things built and its signals heard, it prints `tetera-server: listening on http://<address>` on its standard output.
 - **It stops on teta-wot's `shutdown_signal`:** Ctrl-C, Ctrl-Break, the console closing, logging off or shutting down. It stops gracefully: the Things stop first, then the devices close as the host goes.
-- **The service is asked first** (`service::run`, P2.15): installing needs no configuration, and the Service Control Manager runs the server its own way, through the same `listen` as the console, with its stop for the shutdown.
+- **The service is asked first** (`service::run`, P2.15): installing reads the configuration the service will run on, and refuses one that won't do. The Service Control Manager runs the server its own way, through the same `listen` as the console, with its stop for the shutdown.
 
 ### Logging
 
@@ -220,6 +221,8 @@ P2.00 wrote each as a stub, which the server calls from M2's start, so that no M
 | `xtask/src/gate/python.rs`'s steps, in `gate pr` | skipped | P2.11 |
 
 `tetera-ext-host` calls `tetera-ext-python`, and `tetera-ext-abi` once P2.09 depends on it; the server calls the host. `tetera-genicam`, `tetera-shm`, `tetera-ext-sdk` and `tetera-kit` have no entry point the server calls, and got their skeletons alone. A phase keeps its entry point's signature, as in M1; the server, `configs/` and the layer table are P2.00's.
+
+By 2026-12-27, with P2.15, each phase had filled its entry point but two: P2.07's, which waits for grblHAL's simulator, and P2.01's, Tucsen's, which is skipped for now. `tetera.grbl` and `tetera.tucsen` still register nothing.
 
 ## Consequences
 
