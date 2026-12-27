@@ -7,7 +7,7 @@ publisher = "Tetera"
 version = "0.1.0"
 license = "MIT"
 description = "Multiplies an image's samples by a gain, and takes frames along x into a dataset."
-extension_api = "^1.0.0-alpha.2"
+extension_api = "^1.0"
 # Its workflow drives the stage and the camera, which the server lends only if this names them.
 permissions = ["instrument"]
 

@@ -186,7 +186,7 @@ fn a_manifest_is_served_as_its_tables() {
     assert_eq!(extension["id"], ID);
     assert_eq!(extension["version"], "1.2.3");
     assert_eq!(extension["publisher"], "Example");
-    assert_eq!(extension["extension_api"], "^1.0.0-alpha.2");
+    assert_eq!(extension["extension_api"], "^1.0");
     assert_eq!(extension["provides"]["nodes"], json!(["example.invert"]));
     assert_eq!(extension["permissions"], json!(["gpu"]));
 

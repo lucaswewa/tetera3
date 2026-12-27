@@ -46,9 +46,103 @@ fn a_failure_keeps_its_kind_message_context_and_pointer_across() {
 fn text_that_isnt_a_failures_json_is_an_internal_failure_that_says_it() {
     let read = Failure::read("it went wrong");
     assert_eq!(read, Failure::internal("it went wrong"));
-    // A kind this Tetera doesn't know refuses the JSON, which is then said as it is.
-    let newer = r#"{"kind":"conflict","message":"x"}"#;
-    assert_eq!(Failure::read(newer), Failure::internal(newer));
+    // A kind this Tetera doesn't know, which a later 1.x may add, is read as internal, its
+    // words kept: in a reply too.
+    let newer = r#"{"kind":"conflict","message":"x","context":["y"]}"#;
+    let read = Failure::read(newer);
+    assert_eq!(
+        (read.kind, read.said()),
+        (ErrorKind::Internal, "y: x".to_owned())
+    );
+    let reply = r#"{"failure":{"kind":"conflict","message":"x"},"cancelled":false}"#;
+    let reply: crate::calls::Reply = serde_json::from_str(reply).unwrap();
+    assert_eq!(reply.failure, Some(Failure::internal("x")));
+    // A kind that isn't one refuses the JSON, which is then said as it is.
+    let numbered = r#"{"kind":7,"message":"x"}"#;
+    assert_eq!(Failure::read(numbered), Failure::internal(numbered));
+}
+
+/// `value`, read back with a field a later 1.x adds beside its own: the same.
+fn takes_a_later_field<T>(value: T)
+where
+    T: serde::Serialize + serde::de::DeserializeOwned + PartialEq + std::fmt::Debug,
+{
+    let mut json = serde_json::to_value(&value).unwrap();
+    let fields = json.as_object_mut().expect("an object");
+    fields.insert("added_in_1_1".into(), json!({ "what": "a later 1.x's" }));
+    let read: T = serde_json::from_value(json.clone()).unwrap_or_else(|e| panic!("{json}: {e}"));
+    assert_eq!(read, value);
+}
+
+#[test]
+fn what_the_host_sends_a_library_takes_a_field_a_later_1_x_adds() {
+    use crate::asks::Ask;
+    use crate::calls::{About, Begun, Holding, Lent, Reply, Start, Swapped, Wrote};
+    use tetera_ext_api::core::{FrameLayout, FrameMeta, Id, PixelFormat};
+    use tetera_ext_api::hal::TurretCapabilities;
+    use tetera_ext_api::job::{Claim, WorkId};
+    let job = Id::new();
+    let turret = TurretCapabilities {
+        model: "Fake".into(),
+        positions: Vec::new(),
+        motorised: false,
+    };
+    let lent = Lent::Objective {
+        capabilities: turret,
+    };
+    takes_a_later_field(lent.clone());
+    takes_a_later_field(Start {
+        workflow: "walk".into(),
+        settings: tetera_ext_api::ui::Values::new(),
+        job,
+        claim: Claim::new(WorkId::Job { id: job }, "walk", "Walk", "test"),
+        project: Id::new(),
+        devices: vec![lent],
+        cancelled: false,
+    });
+    takes_a_later_field(Reply {
+        answer: Some(json!(3)),
+        failure: None,
+        cancelled: true,
+    });
+    takes_a_later_field(Reply::failed(Failure::invalid("no"), false));
+    let layout = FrameLayout::new(PixelFormat::Mono8, 4, 4).unwrap();
+    takes_a_later_field(About {
+        layout,
+        meta: FrameMeta::default(),
+    });
+    takes_a_later_field(Holding { hold: 2 });
+    takes_a_later_field(Begun {
+        writer: 1,
+        id: Id::new(),
+        written: 0,
+    });
+    takes_a_later_field(Wrote {
+        index: 4,
+        written: 5,
+    });
+    takes_a_later_field(Swapped {
+        swapped: false,
+        kept: None,
+    });
+    takes_a_later_field(Ask::CameraCapabilities);
+    takes_a_later_field(Ask::CameraFeature {
+        name: "Gain".into(),
+    });
+}
+
+#[test]
+fn what_a_library_sends_the_host_refuses_a_field_it_doesnt_know() {
+    use crate::calls::Request;
+    let said = json!({ "call": "log", "level": "info", "message": "x" });
+    let request: Request = serde_json::from_value(said).unwrap();
+    let mut json = serde_json::to_value(&request).unwrap();
+    json["added_in_1_1"] = json!(true);
+    let e = serde_json::from_value::<Request>(json).unwrap_err();
+    assert!(
+        e.to_string().contains("unknown field `added_in_1_1`"),
+        "{e}"
+    );
 }
 
 #[test]

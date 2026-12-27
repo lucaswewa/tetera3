@@ -3,10 +3,11 @@
 //! - **The description** says who the extension is and everything it registers: each node's
 //!   and each workflow's descriptor whole, each panel and each card type whole (P2.12), and
 //!   each device provider's descriptor whole (P2.25). A field it doesn't know refuses the
-//!   description.
+//!   description, once its range is checked: a later 1.x's is refused by its range first.
 //! - **A failure** keeps what a caller acts on across the boundary: an error's kind, its
 //!   message, the context it passed through, and the pointer to the parameter it is about,
-//!   which a recipe's check places it by.
+//!   which a recipe's check places it by. A kind this side doesn't know, which a later 1.x
+//!   may add, as [`ErrorKind`] may grow, is read as [`ErrorKind::Internal`], its words kept.
 
 use serde::{Deserialize, Serialize};
 use tetera_core::{Error, ErrorKind};
@@ -76,7 +77,8 @@ impl Description {
 /// Why a call failed, as it crosses: an error's kind, message, context and pointer.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Failure {
-    /// Its kind.
+    /// Its kind: [`ErrorKind::Internal`] if it crossed as one this side doesn't know.
+    #[serde(deserialize_with = "kind_or_internal")]
     pub kind: ErrorKind,
     /// Its own message.
     pub message: String,
@@ -86,6 +88,15 @@ pub struct Failure {
     /// The JSON Pointer to the parameter it is about, if it says.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub at: Option<String>,
+}
+
+/// A failure's kind, by its name: [`ErrorKind::Internal`] if this side doesn't know it.
+fn kind_or_internal<'de, D>(deserializer: D) -> std::result::Result<ErrorKind, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let name = String::deserialize(deserializer)?;
+    Ok(serde_json::from_value(serde_json::Value::String(name)).unwrap_or(ErrorKind::Internal))
 }
 
 impl Failure {

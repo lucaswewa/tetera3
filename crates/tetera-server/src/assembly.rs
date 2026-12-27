@@ -201,11 +201,7 @@ fn device(
         )));
     }
     let values = (registered.item.settings()).read(settings, &descriptor.owner()?)?;
-    let setup = Setup {
-        clock: clock.clone(),
-        settings: values,
-        devices: made,
-    };
+    let setup = Setup::new(clock.clone(), values, made);
     registrar.devices().create(kind, &setup)
 }
 
@@ -632,7 +628,8 @@ mod tests {
     #[test]
     fn a_builtin_refused_stops_the_assembly_naming_it() {
         fn twice(r: &mut Registrar) -> Result<()> {
-            let card = tetera_ext_api::data::CardType::standard(DatasetKind::Capture);
+            let mut card = tetera_ext_api::data::CardType::standard(DatasetKind::Capture);
+            card.name = "tetera.twice".into();
             r.card_type(card)
         }
         let both = [

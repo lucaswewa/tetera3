@@ -49,10 +49,9 @@ fn numbers() -> Library {
 
 /// What a manifest provides: these nodes.
 fn provides(nodes: &[&str]) -> Provides {
-    Provides {
-        nodes: nodes.iter().map(|&n| n.to_owned()).collect(),
-        ..Provides::default()
-    }
+    let mut provides = Provides::default();
+    provides.nodes = nodes.iter().map(|&n| n.to_owned()).collect();
+    provides
 }
 
 /// A registrar with the pipeline's stock nodes, and `library`, checked against its manifest
@@ -267,10 +266,8 @@ fn a_library_that_registers_what_its_manifest_doesnt_name_is_refused_naming_both
         ),
         "{said}"
     );
-    let more = Provides {
-        panels: vec!["numbers.panel".into()],
-        ..provides(&NODES)
-    };
+    let mut more = provides(&NODES);
+    more.panels = vec!["numbers.panel".into()];
     let e = library.check(&more).unwrap_err().to_string();
     assert!(
         e.ends_with(r#"it registers panels [], and its manifest provides ["numbers.panel"]"#),

@@ -122,10 +122,9 @@ fn the_test_allocator_watches_its_large_allocations_while_they_live() {
 
 /// What a manifest provides: these nodes.
 fn provides(nodes: &[&str]) -> Provides {
-    Provides {
-        nodes: nodes.iter().map(|&n| n.to_owned()).collect(),
-        ..Provides::default()
-    }
+    let mut provides = Provides::default();
+    provides.nodes = nodes.iter().map(|&n| n.to_owned()).collect();
+    provides
 }
 
 /// A registrar with the pipeline's stock nodes.

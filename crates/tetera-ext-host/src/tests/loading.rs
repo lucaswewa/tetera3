@@ -635,12 +635,10 @@ fn walk_lent(permissions: &[Permission]) -> FakeInstrument {
     let python = Python::new(&settings, &scratch.0.join("python"), clock);
     let loaders = Loaders { python: &python };
     let about = About::new("org.example.workflows", "Workflows", Version::new(0, 1, 0));
-    let provides = Provides {
-        workflows: vec!["dwell".into(), "walk".into()],
-        panels: vec!["workflows.walk".into()],
-        card_types: vec!["workflows.walks".into()],
-        ..Provides::default()
-    };
+    let mut provides = Provides::default();
+    provides.workflows = vec!["dwell".into(), "walk".into()];
+    provides.panels = vec!["workflows.walk".into()];
+    provides.card_types = vec!["workflows.walks".into()];
     let library = workflows_library();
     let extension = (loaders.library(about, &provides, permissions, &library)).unwrap();
     let mut registrar = Registrar::new();

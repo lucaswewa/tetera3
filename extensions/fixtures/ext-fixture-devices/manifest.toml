@@ -7,7 +7,7 @@ publisher = "Example"
 version = "0.1.0"
 license = "MIT"
 description = "A camera, a stage and a light from a library, over the HAL's fakes, and a camera whose calls panic."
-extension_api = "^1.0.0-alpha.2"
+extension_api = "^1.0"
 
 [extension.provides]
 devices = ["example-camera", "example-light", "example-panics", "example-stage"]

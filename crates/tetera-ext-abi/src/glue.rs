@@ -247,10 +247,11 @@ pub(crate) unsafe fn host<'a>(table: *const HostTable, ctx: Ctx) -> Option<Host<
     // SAFETY: a host's table begins with its version, and its size after it in ABI 1, as the
     // caller promises; checked non-null.
     let (version, size) = unsafe { abi::read_header(table.cast()) };
-    if version != abi::ABI || size? < HostTable::SIZE {
+    if version != abi::ABI || size? < HostTable::FROZEN {
         return None;
     }
-    // SAFETY: an ABI 1 table at least as long as this crate's, the host's for the call.
+    // SAFETY: an ABI 1 table at least as long as it was at the freeze, which is this crate's
+    // (`abi`'s assertions), the host's for the call.
     let table = unsafe { &*table };
     Some(Host { table, ctx })
 }

@@ -1,13 +1,42 @@
-//! A package's manifest, for M2's packages: who the extension is, what it provides, and
-//! what it asks the host for (Tetera's ADR-0025, ported).
+//! A package's manifest: who the extension is, what it provides, and what it asks the host
+//! for (Tetera's ADR-0025, ported).
 //!
-//! The types are serde's, in no format of their own: M2 reads them from its packages'
-//! files, and tests read them from JSON. A manifest is read in two steps, as
-//! [`Manifest::from_json`] does: its `extension_api` range first, then the rest. So a
-//! manifest written for a newer API, with fields this one lacks, is refused by its range,
+//! The types are serde's, in no format of their own: a package's `manifest.toml` holds them
+//! as its `[extension]` table, and tests read them from JSON. A manifest is read in two
+//! steps, as [`Manifest::from_json`] does: its `extension_api` range first, then the rest. So
+//! a manifest written for a newer API, with fields this one lacks, is refused by its range,
 //! naming both versions, rather than for a field this Tetera doesn't know.
 //!
-//! What an extension's code is, a library or a Python module, is M2's to add.
+//! **What the extension's code is** is the host's to read, as loading it is
+//! (`tetera-ext-host`, ADR-0028): one more table, beside `[extension]`, names it.
+//!
+//! | Table | Field | What it is |
+//! |---|---|---|
+//! | `[rust]` | `library` | The library's path in the package, `/`-separated: a DLL for Windows on x86-64, built against ABI 1 with `tetera-ext-sdk` (ADR-0029) |
+//! | `[python]` | `entry` | The module the worker imports, by its dotted name (ADR-0030) |
+//! | `[python]` | `requires_python` | The Python versions it runs on, as `pyproject.toml` writes them: shown, and given to uv |
+//!
+//! A manifest has one of the two tables, never both, and no other; a Python extension's
+//! package has its `pyproject.toml` and `uv.lock` beside it. An extension of one node, in
+//! Rust:
+//!
+//! ```toml
+//! [extension]
+//! id = "org.example.invert"
+//! name = "Invert"
+//! publisher = "Example"
+//! version = "1.2.3"
+//! license = "MIT"
+//! description = "Inverts an image's samples."
+//! extension_api = "^1.0"
+//! permissions = ["gpu"]
+//!
+//! [extension.provides]
+//! nodes = ["example.invert"]
+//!
+//! [rust]
+//! library = "lib/invert.dll"
+//! ```
 
 use crate::devices;
 use crate::extension::{About, check_id};
@@ -19,9 +48,12 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 use tetera_core::{Error, Result};
 
-/// A package's manifest.
+/// A package's manifest, its `[extension]` table: the code's table beside it is the host's
+/// ([the module](self)). A 1.x may add a field, which a manifest gives only once it asks
+/// for that 1.x: so the manifest is read, never built whole.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
+#[non_exhaustive]
 pub struct Manifest {
     /// Its ID, reverse DNS in lower case, as `org.example.invert`
     /// ([`check_id`]).
@@ -49,9 +81,11 @@ pub struct Manifest {
     pub permissions: Vec<Permission>,
 }
 
-/// What an extension provides, each by its ID, as it registers it.
+/// What an extension provides, each by its ID, as it registers it. A 1.x may add a kind of
+/// thing, so it is made by [`Default`] and filled in, never built whole.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
+#[non_exhaustive]
 pub struct Provides {
     /// Device providers, by kind, as `sim-camera`.
     #[serde(default)]
@@ -116,11 +150,12 @@ impl Provides {
     }
 }
 
-/// What the host lends an extension that names it.
+/// What the host lends an extension that names it: a 1.x may lend more.
 #[derive(
     Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, JsonSchema,
 )]
 #[serde(rename_all = "snake_case")]
+#[non_exhaustive]
 pub enum Permission {
     /// The host's GPU: its context, its streams and a share of its memory.
     Gpu,
@@ -240,7 +275,7 @@ mod tests {
             "version": "0.2.0",
             "license": "MIT",
             "description": "Inverts an image.",
-            "extension_api": "^1.0.0-alpha.1",
+            "extension_api": "^1.0",
             "provides": {"nodes": ["example.invert"], "workflows": ["spiral_scan"]},
             "permissions": ["gpu"]
         })
@@ -267,7 +302,17 @@ mod tests {
         assert_eq!(
             e.message(),
             "extension `org.example.invert`: it needs the extension API ^2.0, and this \
-             Tetera offers 1.0.0-alpha.2"
+             Tetera offers 1.0.0"
+        );
+
+        let mut alpha = invert();
+        alpha["extension_api"] = json!("^1.0.0-alpha.2");
+        let e = Manifest::from_json(&alpha.to_string()).unwrap_err();
+        assert_eq!(
+            e.message(),
+            "extension `org.example.invert`: it needs the extension API ^1.0.0-alpha.2, and \
+             this Tetera offers 1.0.0: it is built for a prerelease, and must be built again \
+             for ^1.0"
         );
 
         let mut unknown = invert();
@@ -279,6 +324,20 @@ mod tests {
         none.as_object_mut().unwrap().remove("extension_api");
         let e = Manifest::from_json(&none.to_string()).unwrap_err();
         assert_eq!(e.message(), "the manifest names no `extension_api`");
+    }
+
+    #[test]
+    fn a_manifest_may_not_provide_a_card_type_with_a_standard_types_name() {
+        let mut standard = invert();
+        standard["provides"] = json!({"card_types": ["example.scan", "scan"]});
+        let manifest: Manifest = serde_json::from_value(standard).unwrap();
+        assert_eq!(
+            manifest.problems(),
+            [
+                "provides: `scan` is a standard card type's name, which no registered type may \
+                 have: name it for its extension, as `example.scan`"
+            ]
+        );
     }
 
     #[test]

@@ -42,7 +42,7 @@
 //!
 //! let clock: Arc<dyn Clock> = Arc::new(ManualClock::default());
 //! let made = Devices::new();
-//! let setup = Setup { clock, settings: Values::new(), devices: &made };
+//! let setup = Setup::new(clock, Values::new(), &made);
 //! let stage = registrar.devices().create("fake-stage", &setup)?;
 //! assert_eq!(stage.role(), Role::Stage);
 //! # Ok::<(), tetera_core::Error>(())
@@ -156,6 +156,11 @@ impl DeviceDescriptor {
 
 /// What a device's factory is given: the clock its time comes from, its settings, and the
 /// devices made before it.
+///
+/// It is made by [`Setup::new`], and its fields are read, never matched whole: so a 1.x may
+/// give a factory more, as the host's buffers for a camera's frames, and every factory made
+/// for 1.0 builds against it unchanged.
+#[non_exhaustive]
 pub struct Setup<'a> {
     /// The clock the device's time comes from.
     pub clock: Arc<dyn Clock>,
@@ -163,6 +168,18 @@ pub struct Setup<'a> {
     pub settings: Values,
     /// The devices made before it, in [`Role::ORDER`].
     pub devices: &'a Devices,
+}
+
+impl<'a> Setup<'a> {
+    /// What a factory is given: the `clock` the device's time comes from, its `settings`,
+    /// checked, and the `devices` made before it.
+    pub fn new(clock: Arc<dyn Clock>, settings: Values, devices: &'a Devices) -> Self {
+        Self {
+            clock,
+            settings,
+            devices,
+        }
+    }
 }
 
 /// A provider of one kind of device: a driver, or a simulator.

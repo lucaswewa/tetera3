@@ -180,7 +180,7 @@ async fn a_refused_package_is_the_clients_error_naming_the_guard_and_why() {
         "{detail}"
     );
     // One the extension API excludes, by the api guard.
-    let text = manifest("1.2.3").replace("^1.0.0-alpha.2", "^2");
+    let text = manifest("1.2.3").replace("^1.0", "^2");
     let refused = bench.upload(with_manifest(&text, "# Invert\n")).await;
     assert_eq!(
         (refused.status, &refused.json["guard"]),
@@ -322,7 +322,7 @@ async fn a_package_its_start_cant_load_says_why() {
     bench.stop().await;
     // Its manifest, edited where it is installed, now excludes this Tetera's extension API.
     let folder = scratch.extensions().join(ID).join("1.2.3");
-    let edited = manifest("1.2.3").replace("^1.0.0-alpha.2", "^2");
+    let edited = manifest("1.2.3").replace("^1.0", "^2");
     std::fs::write(folder.join("manifest.toml"), edited).unwrap();
     let bench = Bench::start(&scratch).await;
     let plan = bench.read("plan").await;

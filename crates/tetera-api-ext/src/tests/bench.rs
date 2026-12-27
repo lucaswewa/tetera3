@@ -83,7 +83,7 @@ publisher = "Example"
 version = "{version}"
 license = "MIT OR Apache-2.0"
 description = "Inverts an image's samples."
-extension_api = "^1.0.0-alpha.2"
+extension_api = "^1.0"
 permissions = ["gpu"]
 
 [extension.provides]

@@ -67,7 +67,7 @@ export interface SystemValues {
 export const LAPTOP: Readonly<SystemValues> = {
   hostname: 'LAB-MICROSCOPE-2',
   version: '0.1.0',
-  extension_api: '1.0.0-alpha.2',
+  extension_api: '1.0.0',
   windows: { name: 'Windows 11 Pro', release: '26H2', build: '26300.10251' },
   gpus: [
     {
@@ -253,7 +253,7 @@ export function extensionRefused(at = '2026-12-23T09:10:00Z'): Status {
       level: 'degraded',
       reasons: [
         '`org.example.focus` 1.2.0 was refused by its manifest guard: it asks for extension ' +
-          'API ^2.0.0, and this server offers 1.0.0-alpha.2',
+          'API ^2.0.0, and this server offers 1.0.0',
       ],
       loaded: 5,
     },
@@ -266,13 +266,13 @@ export const EXTENSIONS: ValueOf<'extensions', 'extensions'> = [
     id: 'tetera.sim-stage',
     name: 'The simulated stage',
     version: '0.1.0',
-    extension_api: '^1.0.0-alpha.2',
+    extension_api: '^1.0',
   },
   {
     id: 'tetera.sim-camera',
     name: 'The simulated camera',
     version: '0.1.0',
-    extension_api: '^1.0.0-alpha.2',
+    extension_api: '^1.0',
   },
 ]
 

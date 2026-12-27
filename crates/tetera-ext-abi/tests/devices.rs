@@ -145,10 +145,8 @@ const KINDS: [&str; 4] = [
 fn loaded() -> Registrar {
     let path = library("ext-fixture-devices");
     let mut library = tetera_ext_abi::load(about(DEVICES), &path).unwrap();
-    let provides = Provides {
-        devices: KINDS.map(str::to_owned).to_vec(),
-        ..Provides::default()
-    };
+    let mut provides = Provides::default();
+    provides.devices = KINDS.map(str::to_owned).to_vec();
     library.check(&provides).unwrap();
     library.permit(&[]);
     let mut registrar = Registrar::new();
@@ -158,11 +156,8 @@ fn loaded() -> Registrar {
 
 /// A device of `kind`, of `registrar`'s, on `clock`, with its settings' defaults.
 fn made(registrar: &Registrar, kind: &str, clock: &ManualClock) -> Device {
-    let setup = Setup {
-        clock: Arc::new(clock.clone()),
-        settings: Values::new(),
-        devices: &Devices::new(),
-    };
+    let made = Devices::new();
+    let setup = Setup::new(Arc::new(clock.clone()), Values::new(), &made);
     registrar.devices().create(kind, &setup).unwrap()
 }
 

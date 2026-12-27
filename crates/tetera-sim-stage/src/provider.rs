@@ -320,11 +320,7 @@ mod tests {
     }
 
     fn make(provider: &SimStages, clock: &Arc<dyn Clock>, settings: Values) -> Result<Device> {
-        provider.create(&Setup {
-            clock: clock.clone(),
-            settings,
-            devices: &Devices::new(),
-        })
+        provider.create(&Setup::new(clock.clone(), settings, &Devices::new()))
     }
 
     #[test]

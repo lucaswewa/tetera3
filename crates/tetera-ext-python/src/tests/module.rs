@@ -15,10 +15,9 @@ fn nodes<'a>(nodes: &[&'a str]) -> Registers<'a> {
 
 /// What a manifest provides: these nodes, and nothing else.
 fn provides(nodes: &[&str]) -> Provides {
-    Provides {
-        nodes: nodes.iter().map(|&n| n.to_owned()).collect(),
-        ..Provides::default()
-    }
+    let mut provides = Provides::default();
+    provides.nodes = nodes.iter().map(|&n| n.to_owned()).collect();
+    provides
 }
 
 #[test]
@@ -36,13 +35,10 @@ fn a_module_that_registers_what_its_manifest_provides_passes_whatever_the_order(
         card_types: BTreeSet::from(["fixture.stack"]),
         ..nodes(&["fixture.add"])
     };
-    let provided = Provides {
-        nodes: vec!["fixture.add".into()],
-        workflows: vec!["stack".into()],
-        panels: vec!["fixture.stack".into()],
-        card_types: vec!["fixture.stack".into()],
-        ..Provides::default()
-    };
+    let mut provided = provides(&["fixture.add"]);
+    provided.workflows = vec!["stack".into()];
+    provided.panels = vec!["fixture.stack".into()];
+    provided.card_types = vec!["fixture.stack".into()];
     assert!(checked("fixture.nodes", "flows", &every, &provided).is_ok());
 }
 
@@ -63,13 +59,11 @@ fn what_differs_is_said_kind_by_kind_naming_the_module() {
          provides: it registers nodes [\"fixture.add\", \"fixture.invert\"], and its manifest \
          provides [\"fixture.add\"]"
     );
-    let every = Provides {
-        devices: vec!["fixture.camera".into()],
-        nodes: vec!["fixture.add".into(), "fixture.invert".into()],
-        workflows: vec!["fixture.scan".into()],
-        panels: vec!["fixture.panel".into()],
-        card_types: vec!["fixture.card".into()],
-    };
+    let mut every = provides(&["fixture.add", "fixture.invert"]);
+    every.devices = vec!["fixture.camera".into()];
+    every.workflows = vec!["fixture.scan".into()];
+    every.panels = vec!["fixture.panel".into()];
+    every.card_types = vec!["fixture.card".into()];
     let e = checked("fixture.nodes", "kinds", &registered, &every).unwrap_err();
     assert_eq!(
         e.message(),

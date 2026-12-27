@@ -63,11 +63,7 @@ impl Rig {
     fn create(&self, value: Value) -> Result<Arc<dyn Camera>> {
         let clock: Arc<dyn Clock> = self.clock.clone();
         let devices = Devices::new();
-        let setup = Setup {
-            clock,
-            settings: values(value),
-            devices: &devices,
-        };
+        let setup = Setup::new(clock, values(value), &devices);
         match self.provider.create(&setup)? {
             Device::Camera(camera) => Ok(camera),
             other => panic!("not a camera: {other:?}"),

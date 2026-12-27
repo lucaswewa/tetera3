@@ -283,7 +283,8 @@ The answer is the run's invocation, `pending`. `/api/v1/action_invocations/<its 
 |---|---|
 | `nodes` | Words of lower-case letters, digits and `_`, joined by dots: `example.my_scan` |
 | `workflows` | A lower-case letter, then lower-case letters, digits and `_`, at most 48: `example_my_scan` |
-| `panels`, `card_types` | A lower-case letter, then lower-case letters, digits, `_`, `.` and `-` |
+| `panels` | A lower-case letter, then lower-case letters, digits, `_`, `.` and `-` |
+| `card_types` | The same, and not a standard type's name, `capture`, `burst`, `stack`, `scan`, `sequence` or `result`, by which the Gallery shows what no registered type shows: `example.scan` |
 | `devices` | A device's kind, from a library: [Devices](#devices) |
 
 **`[rust]`:** `library`, the path of its DLL in the package, with `/`: `lib/ext_mine.dll`.
@@ -294,11 +295,11 @@ The answer is the run's invocation, `pending`. `/api/v1/action_invocations/<its 
 
 | Version | Now | What it is |
 |---|---|---|
-| **The extension API** | `1.0.0-alpha.2` | `tetera-ext-api`'s, which every extension is written against, in Rust or through the Python SDK. A manifest's `extension_api` is the range it is built for: `new` writes `^1.0.0-alpha.2`, the range of this Tetera's. A package whose range doesn't take this Tetera's API is refused as it is read, by the `api` guard, naming both: by `pack`, by `check` and by the server |
-| **The ABI** | `1` | How the server and a library call each other, which `tetera-ext-sdk` keeps: `export!` writes it into the library. A library built for another ABI installs, and the server refuses it as it loads it, saying which it is built for and which it loads. Build it again with this Tetera's SDK ([ADR-0029](../adr/0029-the-rust-abi.md)) |
+| **The extension API** | `1.0.0` | `tetera-ext-api`'s, which every extension is written against, in Rust or through the Python SDK. A manifest's `extension_api` is the range it is built for: `new` writes `^1.0`, the range of this Tetera's. A package whose range doesn't take this Tetera's API is refused as it is read, by the `api` guard, naming both: by `pack`, by `check` and by the server. So is one whose range names a prerelease, as an alpha's `^1.0.0-alpha.2` does |
+| **The ABI** | `1` | How the server and a library call each other, which `tetera-ext-sdk` keeps: `export!` writes it into the library. It froze with the extension API's 1.0, so a library built for 1.0 loads in every 1.x. A library built for another ABI installs, and the server refuses it as it loads it, saying which it is built for and which it loads. Build it again with this Tetera's SDK ([ADR-0029](../adr/0029-the-rust-abi.md)) |
 | **The protocol** | `1` | What the server and a Python extension's worker say to each other, which the SDK, `tetera_ext` 0.1.0, speaks. The server brings its own SDK, so a module always speaks the server's protocol ([ADR-0030](../adr/0030-python-extensions-uv-the-worker-and-its-protocol.md)) |
 
-**The extension API is frozen at 1.0.0 at Milestone 2's close** (P2.23): its range is then `^1.0`, and an extension made for an alpha is made again, or its `extension_api` changed, and built and tested again. Until then, an alpha may change what an extension is written against.
+**The extension API is 1.0.0, frozen for every 1.x** since Milestone 2's close (P2.23, [ADR-0035](../adr/0035-the-extension-api-1-0.md)). What an extension builds against 1.0.0 keeps working through 1.x, which may add to the API and to ABI 1, and changes nothing they have: a change that would break an extension waits for 2.0. An extension made for an alpha asks for its range, as `^1.0.0-alpha.2`, and is refused, naming both versions. Change its `extension_api` to `^1.0`, then build and test it again. Its code may need changing too, where 1.0 changed the alpha's API: a device's `Setup` is made by `Setup::new`, a manifest's `Provides` is filled in from its `Default`, and no card type may have a standard type's name. ADR-0035 lists each change.
 
 ## The permissions
 
