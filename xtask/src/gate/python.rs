@@ -13,6 +13,14 @@
 //! their own environments with uv offline, find every package in uv's cache and never reach
 //! the network themselves. Made already, they are checked in a moment. `gate quick` skips the
 //! step when no changed crate's tests make environments from the fixtures.
+//!
+//! **The Python extensions' tests** (P0.01, after P2.13), after the package's, in `gate pr`:
+//! each Python extension in the workspace, a folder of a group in `extensions` with a
+//! `pyproject.toml`, as the kit's `new` makes one, is tested as the package is, with uv in its
+//! folder. The samples' locks pin what the package's does, so the package's run fills uv's
+//! cache for them. So the gates test what `new` makes of each Python template, as they build
+//! and test what it makes of the Rust one. Each is tested, even after one fails, and the step
+//! names each that failed.
 
 use super::{Outcome, Scope, Step, manifest_of, names, test_scope};
 use crate::git;
@@ -24,6 +32,12 @@ use std::process::{Command, ExitStatus};
 
 /// The step's name.
 pub const NAME: &str = "the Python package's tests";
+
+/// The step of the Python extensions' tests.
+pub const EXTENSIONS: &str = "the Python extensions' tests";
+
+/// The workspace's folder of extensions, with a folder for each group of them.
+const EXTENSIONS_FOLDER: &str = "extensions";
 
 /// What uv is asked to run in the package's folder: pytest, in an environment just as the lock
 /// says, and the lock as `pyproject.toml` says.
@@ -126,9 +140,7 @@ fn fixtures(root: &Path) -> Vec<PathBuf> {
 
 /// Makes each fixture's environment in a folder of `made` named as the fixture is.
 fn make(fixtures: &[PathBuf], made: &Path) -> Outcome {
-    let path = env::var_os("PATH");
-    let home = env::var_os("USERPROFILE");
-    let Some(uv) = uv(path.as_deref(), home.as_deref(), Path::is_file) else {
+    let Some(uv) = installed() else {
         return Outcome::Failed(format!("uv isn't installed: {INSTALL}"));
     };
     for fixture in fixtures {
@@ -159,36 +171,110 @@ fn make(fixtures: &[PathBuf], made: &Path) -> Outcome {
     Outcome::Passed(format!("{} made: {}", fixtures.len(), named.join(", ")))
 }
 
-/// The package's step, in the workspace at `root`; none where there is no package.
+/// The package's step, and the Python extensions' after it, in the workspace at `root`: none
+/// for a package, or extensions, that aren't there.
 pub fn steps(root: &Path) -> Vec<Step<'_>> {
+    let mut steps = Vec::new();
     let package = root.join("python").join("tetera_ext");
-    if !package.join("pyproject.toml").is_file() {
-        return Vec::new();
+    if package.join("pyproject.toml").is_file() {
+        steps.push(Step::new(NAME, move || run(&package)));
     }
-    vec![Step::new(NAME, move || run(&package))]
+    let extensions = extensions(root);
+    if !extensions.is_empty() {
+        steps.push(Step::new(EXTENSIONS, move || run_each(root, &extensions)));
+    }
+    steps
+}
+
+/// The Python extensions in the workspace at `root`: each folder of a group in `extensions`
+/// with a `pyproject.toml`, sorted.
+fn extensions(root: &Path) -> Vec<PathBuf> {
+    let folders = |of: &Path| -> Vec<PathBuf> {
+        (std::fs::read_dir(of).into_iter().flatten().flatten())
+            .map(|entry| entry.path())
+            .filter(|path| path.is_dir())
+            .collect()
+    };
+    let mut extensions: Vec<PathBuf> = (folders(&root.join(EXTENSIONS_FOLDER)).iter())
+        .flat_map(|group| folders(group))
+        .filter(|folder| folder.join("pyproject.toml").is_file())
+        .collect();
+    extensions.sort();
+    extensions
 }
 
 /// Runs the package's tests with uv.
 fn run(package: &Path) -> Outcome {
-    let path = env::var_os("PATH");
-    let home = env::var_os("USERPROFILE");
-    let Some(uv) = uv(path.as_deref(), home.as_deref(), Path::is_file) else {
+    let Some(uv) = installed() else {
         return Outcome::Failed(format!("uv isn't installed: {INSTALL}"));
     };
-    let status = Command::new(uv)
-        .args(ARGS)
-        .current_dir(package)
-        // An environment that is active is another's, not the package's.
-        .env_remove("VIRTUAL_ENV")
-        .status();
-    outcome(status)
+    tested(&uv, package, "python/tetera_ext")
 }
 
-/// What came of uv's run: the step passes only if the tests all passed.
-fn outcome(status: io::Result<ExitStatus>) -> Outcome {
+/// Runs each extension's tests with uv, in the workspace at `root`.
+fn run_each(root: &Path, extensions: &[PathBuf]) -> Outcome {
+    let Some(uv) = installed() else {
+        return Outcome::Failed(format!("uv isn't installed: {INSTALL}"));
+    };
+    each(root, extensions, |folder, shown| tested(&uv, folder, shown))
+}
+
+/// What came of testing each of `extensions`, in the workspace at `root`, with `test`: every
+/// one, even after one fails. The step passes only if they all passed, and names each that
+/// didn't.
+fn each(
+    root: &Path,
+    extensions: &[PathBuf],
+    mut test: impl FnMut(&Path, &str) -> Outcome,
+) -> Outcome {
+    let mut failed = Vec::new();
+    for folder in extensions {
+        if let Outcome::Failed(why) = test(folder, &shown(root, folder)) {
+            failed.push(why);
+        }
+    }
+    if !failed.is_empty() {
+        return Outcome::Failed(failed.join("; "));
+    }
+    let named: Vec<_> = (extensions.iter())
+        .map(|folder| folder.file_name().unwrap_or_default().to_string_lossy())
+        .collect();
+    Outcome::Passed(format!("{} tested: {}", extensions.len(), named.join(", ")))
+}
+
+/// `folder`'s path in the workspace at `root`, with `/`, as a step's words name it.
+fn shown(root: &Path, folder: &Path) -> String {
+    let within = folder.strip_prefix(root).unwrap_or(folder);
+    let parts: Vec<_> = (within.components())
+        .map(|part| part.as_os_str().to_string_lossy())
+        .collect();
+    parts.join("/")
+}
+
+/// uv, where it is installed.
+fn installed() -> Option<PathBuf> {
+    let path = env::var_os("PATH");
+    let home = env::var_os("USERPROFILE");
+    uv(path.as_deref(), home.as_deref(), Path::is_file)
+}
+
+/// Runs the tests of the Python project in `folder`, which the step's words call `shown`,
+/// with `uv`.
+fn tested(uv: &Path, folder: &Path, shown: &str) -> Outcome {
+    let status = Command::new(uv)
+        .args(ARGS)
+        .current_dir(folder)
+        // An environment that is active is another's, not the project's.
+        .env_remove("VIRTUAL_ENV")
+        .status();
+    outcome(shown, status)
+}
+
+/// What came of uv's run in `shown`: the step passes only if the tests all passed.
+fn outcome(shown: &str, status: io::Result<ExitStatus>) -> Outcome {
     match status {
         Ok(status) if status.success() => Outcome::Passed(String::new()),
-        Ok(status) => Outcome::Failed(failure(&status.to_string())),
+        Ok(status) => Outcome::Failed(failure(shown, &status.to_string())),
         Err(error) => Outcome::Failed(format!("couldn't run uv: {error}; {INSTALL}")),
     }
 }
@@ -210,11 +296,11 @@ fn uv(
         .find(|candidate| is_file(candidate))
 }
 
-/// What a run that failed says: the command, how it ended, and what may help.
-fn failure(ended: &str) -> String {
+/// What a run in `shown` that failed says: the command, how it ended, and what may help.
+fn failure(shown: &str, ended: &str) -> String {
     format!(
-        "`uv {}` in python/tetera_ext ended with {ended}; if Python 3.13 is missing, install \
-         it from python.org; if `uv.lock` is behind `pyproject.toml`, run `uv lock` there",
+        "`uv {}` in {shown} ended with {ended}; if Python 3.13 is missing, install it from \
+         python.org; if `uv.lock` is behind `pyproject.toml`, run `uv lock` there",
         ARGS.join(" ")
     )
 }
@@ -224,11 +310,116 @@ mod tests {
     use super::*;
     use std::ffi::OsString;
 
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    /// A new folder of the test's own in the temp folder, never one already there, removed as
+    /// it goes.
+    struct Scratch(PathBuf);
+
+    impl Scratch {
+        fn new() -> Self {
+            static NEXT: AtomicU64 = AtomicU64::new(0);
+            loop {
+                let n = NEXT.fetch_add(1, Ordering::Relaxed);
+                let dir = env::temp_dir().join(format!("xtask-python-{}-{n}", std::process::id()));
+                match std::fs::create_dir(&dir) {
+                    Ok(()) => return Self(dir),
+                    Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {}
+                    Err(e) => panic!("{}: {e}", dir.display()),
+                }
+            }
+        }
+
+        /// Makes an empty file at `path`, with `/`, and its folders.
+        fn file(&self, path: &str) {
+            let file = path
+                .split('/')
+                .fold(self.0.clone(), |at, part| at.join(part));
+            std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+            std::fs::write(&file, "").unwrap();
+        }
+    }
+
+    impl Drop for Scratch {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
     #[test]
-    fn the_package_has_its_one_step() {
+    fn the_package_and_the_python_extensions_have_their_steps() {
         let root = crate::workspace::root();
         let names: Vec<String> = steps(&root).into_iter().map(|s| s.name).collect();
-        assert_eq!(names, [NAME]);
+        assert_eq!(names, [NAME, EXTENSIONS]);
+        let found: Vec<_> = (extensions(&root).iter())
+            .map(|folder| shown(&root, folder))
+            .collect();
+        assert_eq!(
+            found,
+            [
+                "extensions/samples/py-spiral-scan",
+                "extensions/samples/py-threshold"
+            ]
+        );
+    }
+
+    #[test]
+    fn the_python_extensions_are_the_folders_of_a_group_with_a_pyproject() {
+        let scratch = Scratch::new();
+        for file in [
+            "extensions/samples/py-b/pyproject.toml",
+            "extensions/samples/ext-c/Cargo.toml",
+            "extensions/samples/py-d/tests/test_d.py",
+            "extensions/mine/py-a/pyproject.toml",
+            "extensions/mine/py-a/tests/nested/pyproject.toml",
+            "extensions/py-e/pyproject.toml",
+            "extensions/README.md",
+        ] {
+            scratch.file(file);
+        }
+        let found: Vec<_> = (extensions(&scratch.0).iter())
+            .map(|folder| shown(&scratch.0, folder))
+            .collect();
+        assert_eq!(found, ["extensions/mine/py-a", "extensions/samples/py-b"]);
+        let names: Vec<String> = (steps(&scratch.0).into_iter()).map(|s| s.name).collect();
+        assert_eq!(
+            names,
+            [EXTENSIONS],
+            "the extensions' step, without the package's"
+        );
+    }
+
+    #[test]
+    fn each_extension_is_tested_though_one_fails_and_the_step_names_it() {
+        let root = Path::new("workspace");
+        let extensions: Vec<PathBuf> = (["py-a", "py-b", "py-c"].iter())
+            .map(|name| root.join("extensions").join("samples").join(name))
+            .collect();
+        let mut tested = Vec::new();
+        let failed = each(root, &extensions, |folder, shown| {
+            tested.push(shown.to_string());
+            if folder.ends_with("py-b") {
+                Outcome::Failed(failure(shown, "exit code: 1"))
+            } else {
+                Outcome::Passed(String::new())
+            }
+        });
+        assert_eq!(
+            tested,
+            [
+                "extensions/samples/py-a",
+                "extensions/samples/py-b",
+                "extensions/samples/py-c"
+            ]
+        );
+        assert!(
+            matches!(&failed, Outcome::Failed(why) if why.starts_with(
+                "`uv run --locked pytest` in extensions/samples/py-b ended with exit code: 1;"
+            ) && !why.contains("py-a") && !why.contains("py-c")),
+            "{failed:?}"
+        );
+        let passed = each(root, &extensions, |_, _| Outcome::Passed(String::new()));
+        assert_eq!(passed, Outcome::Passed("3 tested: py-a, py-b, py-c".into()));
     }
 
     #[test]
@@ -331,12 +522,15 @@ mod tests {
     fn the_step_fails_when_a_test_fails_or_uv_cant_run() {
         use std::os::windows::process::ExitStatusExt;
         assert!(matches!(
-            outcome(Ok(ExitStatus::from_raw(0))),
+            outcome("python/tetera_ext", Ok(ExitStatus::from_raw(0))),
             Outcome::Passed(_)
         ));
-        let failed = outcome(Ok(ExitStatus::from_raw(1)));
+        let failed = outcome("python/tetera_ext", Ok(ExitStatus::from_raw(1)));
         assert!(matches!(&failed, Outcome::Failed(why) if why.contains("ended with exit code: 1")));
-        let missing = outcome(Err(io::Error::from(io::ErrorKind::NotFound)));
+        let missing = outcome(
+            "python/tetera_ext",
+            Err(io::Error::from(io::ErrorKind::NotFound)),
+        );
         assert!(
             matches!(&missing, Outcome::Failed(why) if why.starts_with("couldn't run uv: ")
                 && why.contains("Python 3.13"))
@@ -345,10 +539,18 @@ mod tests {
 
     #[test]
     fn a_failed_run_names_its_command_and_what_may_help() {
-        let text = failure("exit code: 1");
+        let text = failure("python/tetera_ext", "exit code: 1");
         assert!(
             text.starts_with(
                 "`uv run --locked pytest` in python/tetera_ext ended with exit code: 1;"
+            ),
+            "{text}"
+        );
+        let text = failure("extensions/samples/py-threshold", "exit code: 1");
+        assert!(
+            text.starts_with(
+                "`uv run --locked pytest` in extensions/samples/py-threshold ended with exit \
+                 code: 1;"
             ),
             "{text}"
         );
