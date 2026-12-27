@@ -1,0 +1,35 @@
+# Tetera's configuration, as the Windows service reads it: tetera.toml in the data root,
+# C:\ProgramData\Tetera unless install.ps1 was given another (README.md). install.ps1 writes
+# it on the first install, naming the data root below, and keeps it on every upgrade: edit
+# it, then restart the service, by the app's Power tab or `Restart-Service Tetera`.
+#
+# Every key the server reads is in crates/tetera-server/src/config.rs, with its default. A
+# key it doesn't know is refused, with its name: the service then stops, and says why in
+# logs\tetera-server.log in this file's folder.
+#
+# The app is the release's own, web\dist beside tetera-server.exe, as the service runs in
+# its program's folder: so [web] names nothing.
+
+[server]
+# On this PC alone, until [network] names an address the lab reaches it on (ADR-0033).
+port = 5000
+
+[data]
+# The data root: the logs, the settings, the jobs, the datasets and the compiled kernels.
+root = 'C:\ProgramData\Tetera'
+
+[log]
+filter = "info"
+file = true
+
+[devices]
+# The simulated instrument, until this names the lab's own: a stage of "sim-stage" or
+# "grbl", and a camera of "sim-camera", "pylon", "vimba" or "tucsen".
+stage = "sim-stage"
+camera = "sim-camera"
+
+# Python's extensions run under uv. The service runs it as LocalSystem, so it must be one
+# only the administrators may change, never one in a user's folder:
+#
+# [python]
+# uv = 'C:\Program Files\uv\uv.exe'
