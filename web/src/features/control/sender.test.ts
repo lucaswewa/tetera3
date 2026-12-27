@@ -1,6 +1,6 @@
 // The jogs' sender: one jog on its way at a time, each sent once the one before it has ended; the
-// latest asked for meanwhile waiting in place of any before it, a stop too; and a failure told,
-// with the next still sent, and each jog that runs told too.
+// latest asked for meanwhile waiting in place of any before it, a stop too; a failure told, with
+// the next still sent, and each jog that runs told too; and whether one is on its way.
 import { describe, expect, it } from 'vitest'
 import { JogSender, STOP, type JogRequest } from './sender'
 
@@ -8,6 +8,7 @@ import { JogSender, STOP, type JogRequest } from './sender'
 function sender() {
   const ran: JogRequest[] = []
   const told: string[] = []
+  const busy: boolean[] = []
   const ends: { resolve: () => void; reject: (error: Error) => void }[] = []
   const jogs = new JogSender({
     run: (jog) => {
@@ -16,6 +17,7 @@ function sender() {
     },
     failed: (error) => told.push(`failed: ${(error as Error).message}`),
     ran: () => told.push('ran'),
+    busy: (sending) => busy.push(sending),
   })
   /** The jog on its way ended; then the next has been sent, if one waits. */
   const end = async (error?: Error) => {
@@ -24,7 +26,7 @@ function sender() {
     else next?.reject(error)
     for (let turn = 0; turn < 5; turn += 1) await Promise.resolve()
   }
-  return { jogs, ran, told, end }
+  return { jogs, ran, told, busy, end }
 }
 
 const by = (x: number): JogRequest => ({ x, y: 0, z: 0, stop: false })
@@ -56,6 +58,21 @@ describe('the jogs’ sender', () => {
     await end()
     await end()
     expect(ran).toEqual([by(1), by(3), STOP])
+  })
+
+  it('tells when a jog comes to be on its way, and when none is, a stop after it too', async () => {
+    const { jogs, ran, busy, end } = sender()
+    jogs.jog({ x: 1, y: 0, z: 0 })
+    expect(busy).toEqual([true])
+    jogs.stop()
+    await end()
+    expect(ran).toEqual([by(1), STOP])
+    expect(busy, 'the stop on its way after the jog').toEqual([true])
+    await end()
+    expect(busy).toEqual([true, false])
+    jogs.jog({ x: 2, y: 0, z: 0 })
+    await end()
+    expect(busy).toEqual([true, false, true, false])
   })
 
   it('tells why a jog failed, and still sends the next', async () => {

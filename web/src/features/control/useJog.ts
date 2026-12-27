@@ -31,6 +31,11 @@ export const SHORTCUTS_GROUP = 'Stage'
 export interface StageJog {
   /** Whether a press is held: the stage keeps moving until it is released. */
   readonly holding: Readonly<Ref<boolean>>
+  /**
+   * Whether a jog, or a stop, is on its way to the stage: it may move yet, though it is still
+   * for a moment, as a jog halts the one before it.
+   */
+  readonly sending: Readonly<Ref<boolean>>
   /** Why the last jog failed, until one runs. */
   readonly failure: Readonly<Ref<string | undefined>>
   /** A D-pad's button pressed. */
@@ -47,12 +52,14 @@ export function useJog(): StageJog {
   const preferences = useControlPreferences()
   const failure = ref<string>()
   const holding = ref(false)
+  const sending = ref(false)
   const sender = new JogSender({
     run: async (jog) => {
       await stage.value?.run('jog', jog)
     },
     failed: (error) => (failure.value = messageOf(error)),
     ran: () => (failure.value = undefined),
+    busy: (now) => (sending.value = now),
   })
   const controller = new JogController({
     jog: (by) => sender.jog(by),
@@ -92,6 +99,7 @@ export function useJog(): StageJog {
 
   return {
     holding,
+    sending,
     failure,
     press: (direction) => controller.press(`pad:${direction}`, PAD[direction]),
     release: (direction) => controller.release(`pad:${direction}`),
