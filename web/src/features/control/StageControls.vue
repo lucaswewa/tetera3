@@ -52,7 +52,10 @@ const position = computed(() => {
   return state?.known === true && isPosition(state.value) ? state.value : undefined
 })
 const stageState = computed(() => followedState.state.value?.value as StageState | undefined)
-const status = computed(() => doing(stageState.value, props.jog.holding.value))
+// A jog on its way, a stop too, is the stage moving yet, though it is still for a moment.
+const status = computed(() =>
+  doing(stageState.value, props.jog.holding.value || props.jog.sending.value),
+)
 
 /** Where to move to, µm: NaN where nothing is typed. */
 const target = reactive<Record<Axis, number>>({ x: NaN, y: NaN, z: NaN })

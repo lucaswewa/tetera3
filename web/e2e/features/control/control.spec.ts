@@ -85,11 +85,18 @@ async function read(service: Service, thing: string, property: string): Promise<
 /** `um` as the line shows it, with a hyphen for a minus: to a tenth, and never −0.0. */
 const tenths = (um: number) => um.toFixed(1).replace(/^-(0\.0)$/, '$1')
 
-/** The stage still, and the line showing where the service says it is. */
+/**
+ * The stage still, as the line and the service say, and the line showing where the service says
+ * it is. The line says it is moving while a jog is on its way, a stop too, as the stage is still
+ * for a moment while a jog halts the one before it (P1.26's notes, "After the stage's test saw a
+ * jog after its stop").
+ */
 async function stopped(page: Page, service: Service) {
   await expect(doing(page)).toHaveText('')
   await expect
     .poll(async () => {
+      const state = await read(service, 'stage', 'state')
+      if (state !== 'idle') return `the stage ${String(state)}`
       const at = (await read(service, 'stage', 'position')) as Record<Axis, number>
       const said = AXES.map((name) => tenths(at[name])).join(' ')
       const shown = (await Promise.all(AXES.map((name) => shownAt(page, name)))).map(tenths)

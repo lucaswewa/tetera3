@@ -24,9 +24,12 @@ export function formatUm(um: number): string {
   return /^-0\.0$/.test(text) ? '0.0' : text.replace('-', '\u2212')
 }
 
-/** What the status line says the stage is doing: nothing once it is still. */
-export function doing(state: StageState | undefined, holding: boolean): string {
+/**
+ * What the status line says the stage is doing: nothing once it is still, and `jogging` is
+ * false, no press held and no jog on its way.
+ */
+export function doing(state: StageState | undefined, jogging: boolean): string {
   if (state === 'homing') return 'Homing…'
-  if (holding || state === 'moving' || state === 'jogging') return 'Moving…'
+  if (jogging || state === 'moving' || state === 'jogging') return 'Moving…'
   return ''
 }

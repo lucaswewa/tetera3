@@ -3,6 +3,10 @@
  * (P1.17). teta-wot answers an action's request before the action runs, so two jogs sent at once
  * could run in either order: each is sent once the one before it has ended, and one asked for
  * meanwhile waits, in place of any that waited before it. A stop is a jog too.
+ *
+ * It tells when a jog comes to be on its way, and when none is any longer: the stage may be
+ * still for a moment while one is, as a jog halts the one before it, and moves again once it
+ * starts (P1.26's notes, "After the stage's test saw a jog after its stop").
  */
 import type { Axes } from './jog'
 
@@ -22,6 +26,8 @@ export interface SenderOptions {
   readonly failed: (error: unknown) => void
   /** Told each jog that ran. */
   readonly ran?: () => void
+  /** Told when a jog comes to be on its way, `true`, and when none is any longer, `false`. */
+  readonly busy?: (sending: boolean) => void
 }
 
 /** Sends jogs one at a time, each once the one before it has ended, the latest winning. */
@@ -56,6 +62,7 @@ export class JogSender {
 
   async #send(): Promise<void> {
     this.#sending = true
+    this.#options.busy?.(true)
     while (this.#waiting !== undefined) {
       const jog = this.#waiting
       this.#waiting = undefined
@@ -67,5 +74,6 @@ export class JogSender {
       }
     }
     this.#sending = false
+    this.#options.busy?.(false)
   }
 }

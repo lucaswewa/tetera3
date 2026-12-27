@@ -10,6 +10,8 @@ import { type } from '../../server-ui/testing'
 import { until } from '../../ui/testing'
 import Control from '../../views/Control.vue'
 import { Decoder, Observers } from '../live-image/testing'
+import { JOG_INTERVAL_MS } from './jog'
+import { STOP } from './sender'
 import { ControlService, button, field, key, mountControl } from './testing'
 import type { MountedControl } from './testing'
 
@@ -83,8 +85,30 @@ describe('the stage', () => {
     await nextTick()
     expect(m.find('.doing').textContent).toBe('Moving…')
     key('keyup', 'ArrowUp')
+    // Released, a tap's step is let run, and says so until it has.
+    await until(() => expect(m.find('.doing').textContent).toBe(''))
+  })
+
+  it('says it is moving until the stop after a held press has run, though it is still meanwhile', async () => {
+    const service = new ControlService({ holdJogs: true })
+    const m = await ready(service)
+    key('keydown', 'ArrowUp')
+    await until(() => expect(service.runsOf('stage', 'jog')).toHaveLength(1))
+    // Held past the interval, the jog is renewed, and the renewal waits behind the first.
+    await vi.advanceTimersByTimeAsync(JOG_INTERVAL_MS)
+    key('keyup', 'ArrowUp')
     await nextTick()
-    expect(m.find('.doing').textContent).toBe('')
+    // Released, the stage still as the service says: the stop waits behind the jog on its way,
+    // which halts what is under way and then moves on.
+    expect(m.find('.doing').textContent).toBe('Moving…')
+    service.runsOf('stage', 'jog')[0]?.end('completed', { x: 0, y: -100, z: 0 })
+    await polled()
+    await until(() => expect(service.runsOf('stage', 'jog')).toHaveLength(2))
+    expect(service.jogs().at(-1), 'the stop, in place of the renewal').toEqual(STOP)
+    expect(m.find('.doing').textContent).toBe('Moving…')
+    service.runsOf('stage', 'jog')[1]?.end('completed', { x: 0, y: -100, z: 0 })
+    await polled()
+    await until(() => expect(m.find('.doing').textContent).toBe(''))
   })
 
   it('fills the fields in with where it is, and moves to what they say, by Move or Enter', async () => {
