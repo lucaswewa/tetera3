@@ -2693,7 +2693,13 @@ dependencies = [
 name = "tetera-pylon"
 version = "0.1.0"
 dependencies = [
+ "libloading",
+ "schemars",
+ "serde",
  "tetera-ext-api",
+ "tetera-genicam",
+ "tetera-testkit",
+ "tokio",
 ]
 
 [[package]]
