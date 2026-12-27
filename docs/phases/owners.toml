@@ -602,7 +602,8 @@ paths = [
     "docs/demos/checkpoint-b.md",
 ]
 
-# Waits for the stage (Q2).
+# Replaced on 2026-12-27 by P2.07's run on grblHAL's simulator, by the owner's word; kept for a
+# stage connected later.
 [phases."P2.20"]
 title = "grblHAL on the real stage"
 paths = ["crates/tetera-grbl/", "docs/hardware/grblhal.md"]
@@ -669,3 +670,8 @@ paths = [
     "xtask/src/gate/libraries.rs",
     "docs/adr/0037-*",
 ]
+
+# A real camera's check, in the MIChrome 20's place, by the owner's word on 2026-12-27.
+[phases."P2.26"]
+title = "A real camera: Allied Vision's Alvium 1800 U-507m, on Vimba X"
+paths = ["crates/tetera-vimba/", "docs/hardware/allied-vision.md"]
