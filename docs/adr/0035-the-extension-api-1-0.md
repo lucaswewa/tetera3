@@ -24,7 +24,7 @@
 ### The version
 
 1. **The API is `1.0.0`, and an extension built against it asks for `^1.0`,** `version::compatible()`: this version and every later 1.x. `About::new` asks for it, and so does the kit's `new`, in the manifest it writes.
-2. **A range that names a prerelease is refused,** while the API is a release, by `version::check` and `check_for`. The words name both versions, and say what to do: "it needs the extension API ^1.0.0-alpha.2, and this Tetera offers 1.0.0: it is built for a prerelease, and must be built again for ^1.0". It refuses wherever a range is checked: the manifest, as the API's `Manifest::from_json` and the host's TOML reader read it, by the `api` guard; `About::check`, as the registrar installs an extension; and a library's description, as the ABI's loader reads it.
+2. **A range that names a prerelease is refused,** while the API is a release, by `version::check` and `check_for`. The words name both versions, and say what to do: "it needs the extension API ^1.0.0-alpha.2, and this Tetera offers 1.0.0: it is built for a prerelease, and must be built again for ^1.0". It refuses wherever a range is checked: a manifest, as the API's `Manifest::from_json` reads it, and as the host's TOML reader does, by its `api` guard; `About::check`, as the registrar installs an extension; and a library's description, as the ABI's loader reads it.
 
    *Why:* the range is read as Cargo reads it, as ADR-0013 chose, and then this one rule is added. 1.0.0 changed what an alpha's extension builds against (decisions 4 to 6). An alpha's extension that loaded would fail later, far from the cause. Refused as it is read, it names both versions.
 3. **What a 1.x may do, and what waits for 2.0.** A 1.x bumps the minor version, and a fix the patch.
@@ -35,7 +35,7 @@
 ### What 1.0 changes
 
 4. **No card type may have a standard type's name.** The standard types are the dataset kinds' own: `capture`, `burst`, `stack`, `scan`, `sequence` and `result`, `DatasetKind::ALL`'s names, which `CardType::standard` gives. The Gallery shows a dataset with them. A registered type with one of those names took its place (P1.19's notes).
-   - **`cards::check(&CardType)`** checks a card type as `CardType::check` does, then refuses a standard name: "card type \"scan\": \`scan\` is a standard card type's name, which no registered type may have: name it for its extension, as \`example.scan\`". **`cards::check_name`** does the same for a name alone.
+   - **`cards::check(&CardType)`** checks a card type as `CardType::check` does, then refuses a standard name: ``card type "scan": `scan` is a standard card type's name, which no registered type may have: name it for its extension, as `example.scan` ``. **`cards::check_name`** does the same for a name alone.
    - **Every door calls it:** the registrar's `card_type`; the ABI's loader, for a library's description; the Python host, for a module's; and `Manifest::check`, for `provides.card_types`.
    - *Why here:* the registrar's check is the API's, so the refusal is the same in every door, in the same words. Dataset kinds don't grow in a 1.x (ADR-0010: a new kind changes the contract), so these six names stay the only ones through 1.x.
 5. **A device's `Setup` is made by `Setup::new(clock, settings, devices)`,** and is `#[non_exhaustive]`. A provider reads its fields as before, and a 1.x may give a factory more, such as the host's buffers for a camera's frames (decision 10).
@@ -86,7 +86,7 @@
     - **ADR-0028, rule 4:** the host's reader checks the range with the API's `version::check_for`, as the rule says, where it had matched the range itself. So an alpha's range is refused there too (decision 2).
     - **ADR-0029:**
       - *Rule 3:* ABI 1 is frozen (decision 8). "Until the API's 1.0 freezes it" is past.
-      - *Rule 4:* a kind of failure the host doesn't know is read as `Internal` (decision 9).
+      - *Rule 4:* a failure's kind that a side doesn't know is read as `Internal`, its words kept (decision 9).
       - *Rule 8:* a library's card types are checked with `cards::check`, beyond `CardType::check` (decision 4).
       - *Costs:* "P2.23 may lend samples without a copy" becomes a 1.x's addition (decision 10).
       - *Alternatives:* how the calls' JSON grows (decision 9).
