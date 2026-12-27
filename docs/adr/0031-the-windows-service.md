@@ -64,7 +64,7 @@ The service's code runs in the tests without being installed: the dispatcher beh
   - what the scripts change is said before they change it, and a dry run shows it all without an administrator;
   - an ordinary user of the PC can't change what LocalSystem runs or reads, nor plant a `network\` for the token.
 - **Costs:**
-  - **the data root is the service's:** a server started in a console by a user who isn't elevated can no longer write to `C:\ProgramData\Tetera`, so a console run takes a data root of its own, as the tests' and Checkpoint B's do;
+  - **the data root is the service's,** and stays so when the service is uninstalled: a server started in a console by a user who isn't elevated can no longer write to `C:\ProgramData\Tetera`, so a console run then takes a data root of its own, as the tests' and `configs\checkpoint-a.toml` do, and a trial of the service a `-DataRoot` of its own;
   - every start but three asks Windows whether it is the service: 1 to 2 ms;
   - at the PC's shutdown the server has Windows' 5 s, as teta-wot doesn't take the pre-shutdown, which would give it longer.
 - **For Checkpoint B's seventh step,** with the owner's word, from an elevated PowerShell: a release made by `packaging\release.ps1`; its `install.ps1`, which starts the service as LocalSystem; the app at `http://127.0.0.1:5000/`; Power's restart; and its `uninstall.ps1`. That it starts with Windows is seen on the PC's next start. `TETERA_SERVICE=1` runs the same steps as a test, in folders of its own.

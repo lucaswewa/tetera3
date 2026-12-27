@@ -89,8 +89,10 @@ and only then does the lab need the port open. A lab network that Windows calls 
 rule changed by hand, or the network made private.
 
 Once installed, the app is at `http://127.0.0.1:5000/` on this PC. The data root is the
-service's: a server started in a console as a user who isn't elevated can no longer write to
-it, so a console run takes a data root of its own, as the tests and Checkpoint B's do.
+service's, and stays so when the service is uninstalled: a server started in a console as a
+user who isn't elevated can no longer write to it. So a console run then takes a data root of
+its own, as the tests' and `configs\checkpoint-a.toml` do; and a trial of the service, which
+shouldn't take over `C:\ProgramData\Tetera`, is installed with a `-DataRoot` of its own.
 
 ## Upgrading, and repairing
 
