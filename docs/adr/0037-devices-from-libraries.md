@@ -4,6 +4,7 @@
 - **Date:** 2026-12-26
 - **Phase:** P2.25
 - **Amends:** ADR-0029, the Rust ABI: rules 1, 3, 7, 8, 9 and 12, as rule 12 below says.
+- **Amended:** 2026-12-27, by P0.01, after P2.23. ABI 1 froze with the extension API's 1.0, as this phase left it (Context). A camera writing into the host's buffers itself (decision 8), and a grace of each device's own (To watch), are a 1.x's additions; one grace for every device stays ([ADR-0035](0035-the-extension-api-1-0.md), decisions 8, 10 and 13).
 
 ## Context
 
