@@ -86,6 +86,11 @@ pub struct Settings {}
 /// it is stopped. Its exit code then; none when the server is to run in the console, as a
 /// start the Service Control Manager didn't make does, and `--emit-api`.
 pub fn run(cli: &Cli) -> Option<ExitCode> {
+    run_with(cli, &Windows)
+}
+
+/// [`run`], asking `dispatcher` whether the Service Control Manager started this process.
+fn run_with(cli: &Cli, dispatcher: &dyn Dispatcher) -> Option<ExitCode> {
     if cli.service.install {
         return Some(install::install(cli));
     }
@@ -96,7 +101,9 @@ pub fn run(cli: &Cli) -> Option<ExitCode> {
         // It never serves, so it never asks.
         return None;
     }
-    dispatched(cli, &Windows, |cli, stop| Box::pin(serve_until(cli, stop)))
+    dispatched(cli, dispatcher, |cli, stop| {
+        Box::pin(serve_until(cli, stop))
+    })
 }
 
 /// What the service serves: the server `cli` describes until the stop completes, its exit
