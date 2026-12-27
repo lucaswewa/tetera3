@@ -4,6 +4,7 @@
 - **Date:** 2026-12-24
 - **Amended:** 2026-12-25, by P2.10b. ABI 1 carries every value the pipeline has on the host, frames and images among them (rule 1). The host lends each input where it holds it, makes each output at the sizes the library asks, and the library gives each back once, through the host's new `release`; a step that writes past an output, or keeps what it is lent, is caught (rule 2). Loading takes ports of any of these values (rule 8).
 - **Amended:** 2026-12-25, by P2.12. A library registers workflows, panels and card types (rules 8, 9, 12 and 13). The extension's table gains `check`, `migrate`, `start`, `work` and `cancel`, and the host's `answer` and `call`; a status for a run that ended cancelled, and a kind for bytes (rule 1). A run's calls of the host may come from any of its threads, one at a time, and its cancel from any thread (rule 7). The library's code logs through the host (rule 14).
+- **Amended:** 2026-12-26, by P0.01, after P2.25. A library registers devices, a camera, a stage and a light, each lent a context of its own, and the tables are 112 and 128 bytes (rules 1, 3, 7, 8, 9 and 12) ([ADR-0037](0037-devices-from-libraries.md), decision 12)
 - **Phase:** P2.10 (P2.10b adds frames and images; P2.12 workflows, panels and card types; P2.25 devices)
 
 ## Context
@@ -21,8 +22,8 @@
 
 1. **The boundary is C, ABI 1,** in `tetera-ext-abi`'s `abi` module, `#[repr(C)]`:
    - **one symbol,** `tetera_extension`, which gives the extension's table;
-   - **the extension's table:** its header, then `describe`, `prepare`, `run` and `release`; and, from P2.12, a workflow's `check`, `migrate`, `start`, `work` and `cancel` (rule 12);
-   - **the host's table,** lent to every call with the call's context: its header, then `describe`, `output`, `fail`, `log`, from P2.10b `release`, and from P2.12 `answer`, which takes a call's answer as JSON, and `call`, which answers a workflow's call during its run (rule 12);
+   - **the extension's table:** its header, then `describe`, `prepare`, `run` and `release`; and, from P2.12, a workflow's `check`, `migrate`, `start`, `work` and `cancel` (rule 12); and, from P2.25, a device's `create`, `call`, `abort` and `close` (ADR-0037);
+   - **the host's table,** lent to every call with the call's context: its header, then `describe`, `output`, `fail`, `log`, from P2.10b `release`, and from P2.12 `answer`, which takes a call's answer as JSON, and `call`, which answers a workflow's call during its run (rule 12); and from P2.25 a device's, on its own context: `stamp`, `begin`, `wait`, `wake`, `event`, `frame`, `deliver` and `ended` (ADR-0037);
    - **a header:** the table's ABI version, a `u32`, then its size in bytes;
    - **values,** in one layout for every kind, Tetera's: a kind, the fields of an image, a scalar, and a text. ABI 1 carries every value the pipeline has on the host (P2.10b):
      - raw mosaics, of 16-bit sites (kind 1) and of 8-bit sites (7), with their tile and significant bits;
@@ -52,6 +53,8 @@
    P2.10b's `release` made the host's table 48 bytes, so this glue refuses a host's table of P2.10's 40. A library built with P2.10's glue still loads: its nodes' ports are scalars and tables, which lend no buffer, so it needs no `release`.
 
    P2.12's functions make the extension's table 80 bytes and the host's 64. A library built before P2.12, whose table ends at `release`, is refused, to be built again, and this glue refuses a host's table shorter than 64: ABI 1 isn't frozen yet, and the gates build every fixture again.
+
+   P2.25's functions make the extension's table 112 bytes and the host's 128 (ADR-0037). A library built before P2.25 is refused, to be built again.
 4. **Failures cross as JSON:** `{"kind", "message", "context", "at"}`. That is the error's kind, its words, its context outermost first, and the pointer to the parameter at fault. So a library's node's error keeps its kind, and is placed in a recipe as a stock node's is. A text that isn't that JSON is an internal failure, in its words.
 5. **Panics are caught on both sides of every call.**
    - The glue wraps each of the library's functions, and tells the host the panic's message through `fail`, answering PANICKED.
@@ -59,22 +62,23 @@
    - A step that panics as it drops is logged as a warning.
    - A library built with `panic = "abort"`, in which nothing can be caught, is refused as it describes itself.
 6. **A call is OK only if it answered OK and the host refused nothing in it,** as an output made twice, or a loan given back twice, and it broke no buffer's rules. Otherwise it is failed with the host's reasons.
-7. **The host's functions are called during the call they are lent to,** on the thread the host called on, one at a time. Their context is the host's, for that call alone. Two exceptions, from P2.12:
+7. **The host's functions are called during the call they are lent to,** on the thread the host called on, one at a time. Their context is the host's, for that call alone. Two exceptions, from P2.12, and a third from P2.25:
    - **a run's `call`** may come from any of the run's threads, one at a time, while its `work` lasts, as a workflow in the server may use its context from threads of its own. The host touches the call only once `work` returns, and the glue lends the host to the run's threads behind one lock, which `work` ends before it returns: a call after it, from a proxy kept past the run, is refused, and the host is never called;
    - **the extension's `cancel`** may be called from any thread, at any time, even while the host answers one of the run's calls: it waits for nothing of the run's. The glue cancels the run's token on a thread of its own, so that what the run does as it is cancelled, which may call the host, never waits for the call that the host is answering.
+   - **a device's context** (P2.25, ADR-0037): the host's functions that take it may be called from any of the library's threads at once, from `create` until `close` returns; and the extension's `abort` from any thread, at any time, as `cancel` is.
 8. **Loading,** `tetera_ext_abi::load(about, library)`, takes the library at its full path, and checks it in order:
    1. **the library,** loaded with Windows' search for its own DLLs kept to its folder and the system's (`LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_SYSTEM32`), through `libloading`;
    2. **its symbol;**
    3. **its version and size;**
    4. **its description,** asked for through the host's table:
       - it is its manifest's extension, at its manifest's version, built against an extension API this Tetera offers;
-      - it registers no device, which a library registers from P2.25: one is refused, named;
+      - each device's descriptor, given whole, passes `devices::check`, the check the registrar gives its own providers; a provider for the objective turret is refused, named (P2.25, ADR-0037);
       - each node's descriptor passes the pipeline's check, with ports of values ABI 1 carries, run on the CPU. A node for either backend runs on the CPU; one for a GPU alone is refused. A port of a type the node API adds later, which ABI 1 has no kind for, is refused, naming it;
       - each workflow, panel and card type, given whole as JSON, passes the check the host's registrar gives its own: a workflow's descriptor and panel, and its settings' schema, which the host must be able to check (rule 12); a panel's ID, title, Thing and elements; a card type's name and fields. The host calls the registry's own check, `tetera_workflow_api::workflow::check`, `PanelEntry::check` and `CardType::check`, as P2.12b's Python modules do, never one of its own. A refusal says which, and why: ``describes workflow `x`, which the host refuses: …``, or ``describes panel `x`, which isn't one as this Tetera reads it: …``.
 
    A refusal names the extension and the library, and says why. **Libraries are never unloaded,** not even one refused.
 9. **What a library registers is checked against its manifest,** by `Library::check(&provides)`, which P2.09's host calls between `load` and the registrar's `install`. Any other kind of extension that a package's manifest describes is checked the same way, and says so in the same words: P2.11b's Python modules too.
-   - **What it compares:** for each of the manifest's lists, in its order (`devices`, `nodes`, `workflows`, `panels`, `card_types`), the set of IDs the extension registers of that kind with the set the list names. Two sets are equal whatever their order, a node registered at two versions is one ID, and an ID the list names twice is one. Every set must be equal: a thing registered that the manifest doesn't name, and a thing the manifest names that isn't registered, are each refused. A card type's ID is its name. A library registers no device yet, so that set is empty.
+   - **What it compares:** for each of the manifest's lists, in its order (`devices`, `nodes`, `workflows`, `panels`, `card_types`), the set of IDs the extension registers of that kind with the set the list names. Two sets are equal whatever their order, a node registered at two versions is one ID, and an ID the list names twice is one. Every set must be equal: a thing registered that the manifest doesn't name, and a thing the manifest names that isn't registered, are each refused. A card type's ID is its name, and a device's its kind (P2.25, ADR-0037).
    - **What its manifest lends it** (P2.12, as P0.01 decided on 2026-12-25): the host's `Loader` is given the extension's permissions, its manifest's `permissions`, right after `provides`, as `&[Permission]`. Its loader of libraries gives them to the library with `Library::permit`, beside its `check`, before the registrar installs it, as P2.12b's loader of modules gives a module its own with `Module::permit`. **Deny by default:** a library never given a permission doesn't have it. ABI 1 lends a library's workflows the instrument only with `instrument` (rule 12); `gpu` isn't enforced yet.
    - **How it says what differs:** one `InvalidArgument` for all of it, ``extension `<id>`'s library `<path>` doesn't register what its manifest provides: `` followed by a clause for each kind that differs, in the lists' order, joined by `; `: ``it registers <kind> <registered>, and its manifest provides <provided>``. `<kind>` is `devices`, `nodes`, `workflows`, `panels` or `card types`; each list is its IDs, each once, sorted and quoted, as `["numbers.add", "numbers.sum"]`, or `[]`. P2.11b's names its module where this names the library.
 10. **The glue:** `tetera_ext_sdk::export!(about, register)`, or `export!(extension)`, expands into the symbol and its table. They come from macros in `tetera-ext-abi`, which the SDK re-exports, so the extension's crate has no unsafe code of its own.
@@ -91,7 +95,7 @@
    - **Its datasets** are written through the host's store, into the run's project, as the job's: the host begins each in its context, so each is the job's however the run ends. A frame crosses as its layout and metadata with its samples, and is copied once each way: into the library's own frame, and into the host's as it is written.
    - **Its cancel** reaches the library through `cancel`, as the job is cancelled, and with the reply to every call made after. A wait the run asks the host for, on its clock, a device or the lock, is the host's, and the job's cancel ends it at once. The library's run is told that it is cancelled, not who cancelled it: the job's error says who, as the host ends a cancelled run with the job's cancel.
    - **What it leaves,** a dataset begun and neither finished nor dropped, a dataset opened, a hold on the lock, is the host's, and is dropped as its run ends, as a run in the server drops what it holds.
-   - **A device's events don't cross,** and a library's run doesn't stream the camera: it takes the preview's frames, or snaps.
+   - **A run's devices' events don't cross,** and a library's run doesn't stream the camera: it takes the preview's frames, or snaps. A library's own device's events do, from P2.25, into its proxy's channel (ADR-0037, decision 9).
 13. **Its panels and card types are data,** given in its description and checked as the host checks its own (rule 8), then registered as the server's are (P2.12).
 14. **The library's code logs through the host** (P2.12): `tetera_ext_sdk::log`'s functions, and its macros `error!`, `warn!`, `info!` and `debug!`, write into the server's log, at their level, with the extension's ID, through the host's `log`, during any call the host makes of the library, on the thread it is called on. Elsewhere there is no host to take it, and each says so. A workflow logs its run through its context, whose log is kept with its job.
 
