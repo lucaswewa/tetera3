@@ -389,6 +389,10 @@ mod tests {
         // SAFETY: a null.
         let none = unsafe { text(std::ptr::null()) };
         assert_eq!((read.as_str(), none.as_str()), ("hello", ""));
+    }
+
+    #[test]
+    fn a_list_is_read_as_vmbc_gives_it_and_asked_for_again_while_it_grows() {
         let listed = list::<u32>("a list", |items, length, found, _| {
             // SAFETY: the list's contract: `found` is a count to write.
             unsafe { found.write(3) };
