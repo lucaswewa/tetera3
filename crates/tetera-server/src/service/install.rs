@@ -16,7 +16,7 @@
 //! What each says of a refusal is in Windows' words, and, for the refusals an owner meets,
 //! in the server's too ([`words`]).
 
-use super::{DESCRIPTION, DISPLAY_NAME, NAME, configuration_file};
+use super::{DESCRIPTION, DISPLAY_NAME, NAME, configuration_file, given};
 use crate::Cli;
 use crate::config::Config;
 use std::ffi::OsString;
@@ -57,8 +57,9 @@ pub(super) fn install(cli: &Cli) -> ExitCode {
         }
     };
     let file = configuration_file(cli);
+    // As the service will serve it: the file's, with the port `--install` was given over it.
     let config = match Config::load(&file) {
-        Ok(config) => config,
+        Ok(config) => given(cli, config),
         Err(e) => {
             eprintln!(
                 "tetera-server: the service would read {}, which won't do, so nothing was \

@@ -219,6 +219,16 @@ fn the_configuration_it_reads_is_named_by_its_full_path() {
 }
 
 #[test]
+fn the_port_given_is_served_over_the_files_and_said_by_install() {
+    let file = Config::from_toml("[server]\nport = 5002\n", Path::new(r"D:\lab")).unwrap();
+    assert_eq!(given(&cli(&[]), file.clone()).server.port, 5002);
+    let ported = given(&cli(&["--install", "--port", "5003"]), file.clone());
+    assert_eq!(ported.server.port, 5003);
+    // Nothing else changes.
+    assert_eq!(ported.data, file.data);
+}
+
+#[test]
 fn after_a_failure_the_service_control_manager_restarts_it() {
     assert_eq!(RESTARTS_MS, [5_000, 30_000, 60_000]);
     assert_eq!(RESET_S, 86_400);
