@@ -1,5 +1,7 @@
 //! The ownership check (plan §7.2): a phase's branch changes only the paths that
-//! `docs/phases/owners.toml` gives the phase, plus its notes and `Cargo.lock`.
+//! `docs/phases/owners.toml` gives the phase, plus its notes and `Cargo.lock`. A contract
+//! phase (plan §7.5), whose row says `contract = true`, may change what other phases own
+//! too, as it updates every caller of the interface it changes, but no notes but its own.
 
 use crate::{Findings, Options, git, glob, workspace};
 use serde::Deserialize;
@@ -20,6 +22,10 @@ pub struct Owners {
 struct Phase {
     title: String,
     paths: Vec<String>,
+    /// A contract phase (plan §7.5): it runs alone, and changes every implementation and
+    /// caller its interface's change reaches, in other phases' paths too.
+    #[serde(default)]
+    contract: bool,
 }
 
 impl Owners {
@@ -78,7 +84,10 @@ pub fn check(phase: &str, owners: &Owners, changed: &[String]) -> Vec<String> {
     for file in changed {
         let allowed = file == "Cargo.lock"
             || *file == notes
-            || own.paths.iter().any(|p| glob::path_matches(p, file));
+            || own.paths.iter().any(|p| glob::path_matches(p, file))
+            || (own.contract
+                && !file.starts_with("docs/notes/")
+                && !owners.owners_of(file).is_empty());
         if allowed {
             continue;
         }
@@ -133,6 +142,10 @@ mod tests {
     use super::*;
 
     const OWNERS_TEXT: &str = r#"
+[phases."P0.01"]
+title = "The workspace, its rules and its gates"
+paths = ["xtask/", "docs/notes/README.md"]
+
 [phases."P0.02"]
 title = "Core types"
 paths = ["crates/tetera-core/", "docs/adr/0005-*"]
@@ -140,6 +153,11 @@ paths = ["crates/tetera-core/", "docs/adr/0005-*"]
 [phases."P0.08"]
 title = "The HAL"
 paths = ["crates/tetera-hal/", "docs/hal-walkthrough.md"]
+
+[phases."P2.23"]
+title = "The extension API at 1.0"
+paths = ["crates/tetera-ext-api/"]
+contract = true
 "#;
 
     fn owners() -> Owners {
@@ -187,6 +205,32 @@ paths = ["crates/tetera-hal/", "docs/hal-walkthrough.md"]
     }
 
     #[test]
+    fn a_contract_phase_may_change_what_other_phases_own() {
+        let changed = files(&[
+            "crates/tetera-ext-api/src/version.rs",
+            "crates/tetera-core/src/lib.rs",
+            "docs/hal-walkthrough.md",
+            "xtask/src/owners.rs",
+            "docs/notes/P2.23.md",
+            "Cargo.lock",
+        ]);
+        assert_eq!(check("P2.23", &owners(), &changed), Vec::<String>::new());
+    }
+
+    #[test]
+    fn a_contract_phase_changes_no_notes_but_its_own_nor_a_file_no_phase_owns() {
+        let changed = files(&["docs/notes/README.md", "docs/notes/P0.08.md", "README.md"]);
+        let found = check("P2.23", &owners(), &changed);
+        assert_eq!(found.len(), 3, "{found:?}");
+        assert!(found[0].starts_with(
+            "`docs/notes/README.md` belongs to P0.01 (The workspace, its rules and its gates), \
+             not to P2.23"
+        ));
+        assert!(found[1].starts_with("`docs/notes/P0.08.md` belongs to no phase, not to P2.23"));
+        assert!(found[2].starts_with("`README.md` belongs to no phase, not to P2.23"));
+    }
+
+    #[test]
     fn a_phase_with_no_row_fails() {
         let found = check("P0.99", &owners(), &[]);
         assert_eq!(found, vec![format!("P0.99 has no row in {OWNERS}")]);
@@ -229,5 +273,8 @@ paths = ["crates/tetera-hal/", "docs/hal-walkthrough.md"]
         let real = Owners::parse(include_str!("../../docs/phases/owners.toml")).unwrap();
         assert!(real.phases.contains_key("P0.01"));
         assert!(real.phases.contains_key("P0.14"));
+        // Plan §7.5's: P2.23 freezes the extension API at 1.0, and updates its callers.
+        assert!(real.phases["P2.23"].contract);
+        assert!(!real.phases["P0.08"].contract);
     }
 }

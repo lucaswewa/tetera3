@@ -1,5 +1,7 @@
 # Each phase's paths (plan §7.2), read by `cargo xtask owners` and `gate pr`. A phase's
-# branch may change only these, plus its notes (docs/notes/<id>.md) and Cargo.lock.
+# branch may change only these, plus its notes (docs/notes/<id>.md) and Cargo.lock. A
+# contract phase's row says `contract = true` (plan §7.5): it may change what other phases
+# own too, but no notes but its own.
 #
 # Patterns: a path ending in `/` is a folder and everything beneath it; `*` matches within
 # one path segment; `**` matches any number of segments. Each milestone's kickoff adds its
@@ -641,9 +643,11 @@ paths = [
 ]
 
 # A contract phase (plan §7.5): it runs alone, and may touch every caller its changes reach.
+# `contract = true` lets it change what other phases own too, but no notes but its own.
 [phases."P2.23"]
 title = "The extension API at 1.0"
 paths = ["crates/tetera-ext-api/", "docs/adr/0035-*"]
+contract = true
 
 [phases."P2.24"]
 title = "A node in the live view"
