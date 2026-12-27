@@ -50,13 +50,14 @@ powershell -ExecutionPolicy Bypass -File .\install.ps1
 ```
 
 The dry run needs no administrator, and changes nothing: it says each step, and the command a
-real run would run, word for word. A real run says each step as it runs it, and, if one fails,
-which, with the steps before it done. It refuses, and changes nothing, if the service is
+real run would run, word for word. A real run says each step as it runs it, with what its
+program says under it, and, if one fails, which, with the steps before it done. It refuses, and changes nothing, if the service is
 installed already from another folder or on another configuration, if `network\` in the data
 root was made by another account, or if the port is taken, such as by a server started in a
 console. Then it:
 
-1. **Stops the service,** if it runs, to replace what it runs.
+1. **Stops the service,** if it runs, to replace what it runs, and waits for its process to
+   end, as Windows says the service has stopped while its process may still hold the program.
 2. **Copies the release into the program folder,** `C:\Program Files\Tetera`, which only
    LocalSystem and the administrators may change, as the service runs what is there as
    LocalSystem. The app installed before is removed first, so that none of its files stays.
@@ -110,8 +111,8 @@ powershell -ExecutionPolicy Bypass -File .\uninstall.ps1 -DryRun
 powershell -ExecutionPolicy Bypass -File .\uninstall.ps1
 ```
 
-It stops the service, uninstalls it with `tetera-server.exe --uninstall`, waits for Windows to
-let it go, removes Windows Firewall's rule `Tetera` if `install.ps1` made one, and removes the
+It stops the service and waits for its process to end, uninstalls it with
+`tetera-server.exe --uninstall`, waits for Windows to let it go, removes Windows Firewall's rule `Tetera` if `install.ps1` made one, and removes the
 program folder. **It keeps the data root,** with the configuration, the settings, the datasets,
 the logs and the lab's token, for the next install: remove it by hand once nothing in it is
 wanted. It refuses a service installed from another folder than `-ProgramFolder` names.

@@ -122,9 +122,18 @@ function New-CmdletStep {
         param($With)
         $splat = @{}
         foreach ($name in $With.Parameters.Keys) { $splat[$name] = $With.Parameters[$name] }
-        & $With.Command @splat -ErrorAction Stop
+        # What it returns, such as the folder New-Item made, the step's line says already.
+        & $With.Command @splat -ErrorAction Stop | Out-Null
     }
     New-Step -Kind run -What $What -Line (Format-CmdletLine $Command $Parameters) -Run $run -With @{ Command = $Command; Parameters = $Parameters }
+}
+
+function New-EndedStep {
+    # A step that waits for the service's process, $ProcessId, to end once the service has
+    # stopped, so that nothing holds its program when the next step replaces or removes it.
+    param([Parameter(Mandatory = $true)] [int] $ProcessId)
+    $wait = { param($With) Wait-Ended -ProcessId $With.ProcessId }
+    New-Step -Kind wait -What "waits for the service's process to end, so that nothing holds its program" -Line "process $ProcessId ends, for up to $TeteraWaitSeconds s" -Run $wait -With @{ ProcessId = $ProcessId }
 }
 
 function Format-Step {
@@ -157,8 +166,9 @@ function Format-Plan {
 }
 
 function Invoke-Plan {
-    # Runs a plan's steps in order, saying each first; or, in a dry run, says them alone.
-    # Refused, it runs nothing, and says why. True if it ran, or would run, to its end.
+    # Runs a plan's steps in order, saying each first, and what its program says under it; or,
+    # in a dry run, says them alone. Refused, it runs nothing, and says why. True if it ran, or
+    # would run, to its end, and nothing else: what the steps say is shown, not returned.
     param([Parameter(Mandatory = $true)] [object[]] $Plan, [switch] $DryRun)
     $refusals = @($Plan | Where-Object { $_.Kind -eq 'refuse' })
     if ($refusals.Count -gt 0 -or $DryRun) {
@@ -168,7 +178,7 @@ function Invoke-Plan {
     foreach ($step in $Plan) {
         Write-Host (Format-Step $step)
         if ($null -ne $step.Run) {
-            try { & $step.Run $step.With }
+            try { & $step.Run $step.With | ForEach-Object { Write-Host "    $_" } }
             catch {
                 throw "it stopped at this step, '$($step.What)', with the steps before it done: $($_.Exception.Message)"
             }
@@ -450,6 +460,7 @@ function Get-InstallPlan {
     } else {
         if ($null -ne $service -and $service.Running) {
             $plan.Add((New-CmdletStep -What "stops the service $TeteraService, to replace what it runs" -Command 'Stop-Service' -Parameters ([ordered]@{ Name = $TeteraService })))
+            if ($service.ProcessId -gt 0) { $plan.Add((New-EndedStep -ProcessId $service.ProcessId)) }
         }
         if ($Machine.ProgramFolder.Web) {
             $plan.Add((New-CmdletStep -What 'removes the app installed before, so that none of its files stays' -Command 'Remove-Item' -Parameters ([ordered]@{ LiteralPath = (Join-Path $ProgramFolder 'web'); Recurse = $true; Force = $true })))
@@ -557,6 +568,7 @@ function Get-UninstallPlan {
     } else {
         if ($service.Running) {
             $plan.Add((New-CmdletStep -What "stops the service $TeteraService" -Command 'Stop-Service' -Parameters ([ordered]@{ Name = $TeteraService })))
+            if ($service.ProcessId -gt 0) { $plan.Add((New-EndedStep -ProcessId $service.ProcessId)) }
         }
         if ($Machine.ProgramFolder.Program) {
             $plan.Add((New-ProgramStep -What "uninstalls the service $TeteraService" -Program $program -Arguments @('--uninstall')))
@@ -616,6 +628,20 @@ function Wait-Answer {
         Start-Sleep -Milliseconds 500
     }
     throw "the service $TeteraService didn't answer on 127.0.0.1:$Port within $TeteraWaitSeconds s: if the configuration's [network] names another address, that's why; else logs\tetera-server.log in its data root says why"
+}
+
+function Wait-Ended {
+    # Waits for the service's process, $ProcessId, to end: Windows says a service has stopped
+    # once it says so itself, while its process may still be ending, its program held. A
+    # process of that id by another name than $Name is another's, so the service's has ended.
+    param([Parameter(Mandatory = $true)] [int] $ProcessId, [string] $Name = 'tetera-server')
+    $until = [DateTime]::UtcNow.AddSeconds($TeteraWaitSeconds)
+    while ([DateTime]::UtcNow -lt $until) {
+        $process = Get-Process -Id $ProcessId -ErrorAction SilentlyContinue
+        if ($null -eq $process -or $process.ProcessName -ne $Name) { return }
+        Start-Sleep -Milliseconds 250
+    }
+    throw "the service's process, $ProcessId, hadn't ended $TeteraWaitSeconds s after the service stopped: Stop-Process -Id $ProcessId ends it, and then this can run again"
 }
 
 function Wait-Gone {

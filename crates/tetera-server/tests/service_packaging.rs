@@ -160,6 +160,12 @@ Format-Plan $plan
         at("runs: Copy-Item") < at("runs: Start-Service -Name Tetera"),
         "{out}"
     );
+    // Its process waited for, once it is stopped, so that nothing holds what it replaces.
+    let ended = at("waits: process 4242 ends, for up to 60 s");
+    assert!(
+        at("runs: Stop-Service -Name Tetera") < ended && ended < at("runs: Remove-Item"),
+        "{out}"
+    );
     assert!(!out.contains("New-Item"), "both folders are there: {out}");
     // What the data root holds is given to the administrators, its folders all through, but
     // network\, which is the server's.
@@ -471,6 +477,8 @@ Show $machine
     let expected = format!(
         r"- stops the service Tetera
   would run: Stop-Service -Name Tetera
+- waits for the service's process to end, so that nothing holds its program
+  would wait: process 4242 ends, for up to 60 s
 - uninstalls the service Tetera
   would run: & 'C:\Program Files\Tetera\tetera-server.exe' --uninstall
 - waits for Windows to let the service go
@@ -495,6 +503,10 @@ Show $machine
     );
     assert!(!cases[1].contains("Stop-Service"), "it was stopped: {out}");
     assert!(
+        !cases[1].contains("process 4242 ends"),
+        "a stopped service's process has ended: {out}"
+    );
+    assert!(
         cases[1].contains(r"- keeps C:\Program Files\Tetera, as it holds no tetera-server.exe"),
         "{out}"
     );
@@ -509,6 +521,82 @@ Show $machine
     assert!(
         cases[3].starts_with(r"refused: the service Tetera runs D:\Old\tetera-server.exe, not C:\Program Files\Tetera\tetera-server.exe"),
         "{out}"
+    );
+}
+
+#[test]
+fn a_real_run_shows_what_each_step_says_and_stops_at_the_first_that_fails() {
+    // Steps that change nothing, run for real: what each says is shown under it, not
+    // returned, so the run gives true alone; a step that fails stops the run there.
+    let scratch = Scratch::new("packaging-real-run");
+    let out = case(
+        &scratch,
+        r#"
+$cmd = Join-Path $env:SystemRoot 'System32\cmd.exe'
+$plan = @(
+    (New-Step -Kind run -What 'says two things' -Line 'Write-Output' -Run { param($With) 'said by the step'; 42 } -With @{}),
+    (New-Note 'a note, which runs nothing'),
+    (New-ProgramStep -What 'runs a program' -Program $cmd -Arguments @('/c', 'echo', 'said-by-cmd')),
+    (New-CmdletStep -What 'runs a cmdlet' -Command 'Get-Item' -Parameters ([ordered]@{ LiteralPath = $cmd }))
+)
+$ran = Invoke-Plan $plan
+"returned: $($ran.GetType().Name) $ran"
+$failing = @(
+    (New-ProgramStep -What 'runs a program that fails' -Program $cmd -Arguments @('/c', 'exit', '3')),
+    (New-Step -Kind run -What 'comes after it' -Line 'Write-Output' -Run { param($With) 'ran after the failure' } -With @{})
+)
+try { $ran = Invoke-Plan $failing; "returned: $ran" } catch { "failed: $($_.Exception.Message)" }
+"#,
+    );
+    let expected = r"- says two things
+  runs: Write-Output
+    said by the step
+    42
+- a note, which runs nothing
+- runs a program
+  runs: C:\WINDOWS\System32\cmd.exe /c echo said-by-cmd
+    said-by-cmd
+- runs a cmdlet
+  runs: Get-Item -LiteralPath C:\WINDOWS\System32\cmd.exe
+returned: Boolean True
+- runs a program that fails
+  runs: C:\WINDOWS\System32\cmd.exe /c exit 3
+failed: it stopped at this step, 'runs a program that fails', with the steps before it done: cmd.exe ended with 3
+";
+    let system_root = system_root();
+    assert_eq!(out, expected.replace(r"C:\WINDOWS", &system_root));
+}
+
+#[test]
+fn the_service_stopped_its_process_is_waited_for_until_it_ends() {
+    // On a second's limit: a process that has ended is waited for no longer, nor one of its
+    // id by another name, which is another's; one still running is given up on, and said.
+    let scratch = Scratch::new("packaging-ended");
+    let out = case(
+        &scratch,
+        r#"
+$TeteraWaitSeconds = 1
+"pid: $PID"
+$cmd = Join-Path $env:SystemRoot 'System32\cmd.exe'
+$ended = Start-Process -FilePath $cmd -ArgumentList '/c', 'exit' -WindowStyle Hidden -PassThru
+$ended.WaitForExit()
+Wait-Ended -ProcessId $ended.Id -Name 'cmd'
+'ended: waited for no longer'
+Wait-Ended -ProcessId $PID
+'another: waited for no longer'
+try { Wait-Ended -ProcessId $PID -Name 'powershell'; 'running: returned' } catch { "running: $($_.Exception.Message)" }
+"#,
+    );
+    let pid = (out.lines().next())
+        .and_then(|line| line.strip_prefix("pid: "))
+        .unwrap_or_else(|| panic!("no pid: {out}"));
+    assert_eq!(
+        out,
+        format!(
+            "pid: {pid}\nended: waited for no longer\nanother: waited for no longer\nrunning: the \
+             service's process, {pid}, hadn't ended 1 s after the service stopped: Stop-Process \
+             -Id {pid} ends it, and then this can run again\n"
+        )
     );
 }
 

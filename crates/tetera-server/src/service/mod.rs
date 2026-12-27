@@ -211,11 +211,16 @@ pub async fn serve_until(cli: Cli, stop: impl Future<Output = ()> + Send + 'stat
 /// The configuration `cli` asks for, with the file it came from, as [`Cli::config`] reads
 /// it: the file's, with the port over it.
 fn configuration(cli: &Cli) -> tetera_ext_api::core::Result<(Config, Option<PathBuf>)> {
-    let (mut config, file) = Config::find(cli.config.as_deref())?;
+    let (config, file) = Config::find(cli.config.as_deref())?;
+    Ok((given(cli, config), file))
+}
+
+/// `config` with what `cli` gives over it, as the server serves it: its `--port`, if any.
+fn given(cli: &Cli, mut config: Config) -> Config {
     if let Some(port) = cli.port {
         config.server.port = port;
     }
-    Ok((config, file))
+    config
 }
 
 /// The folder the service runs in: its program's, so that `[web] root`'s default, `web\dist`
