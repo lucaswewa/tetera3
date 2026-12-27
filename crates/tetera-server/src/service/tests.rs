@@ -7,9 +7,19 @@ use clap::{CommandFactory, Parser};
 use std::sync::atomic::{AtomicBool, Ordering};
 
 /// A stand-in for the Service Control Manager: it answers as `answer` says, running the
-/// service first, as Windows' would, if it is to start it.
+/// service first, as Windows' would, if it is to start it; and it keeps whether it was asked.
 struct StandIn {
     answer: Answer,
+    asked: AtomicBool,
+}
+
+impl StandIn {
+    fn new(answer: Answer) -> Self {
+        Self {
+            answer,
+            asked: AtomicBool::new(false),
+        }
+    }
 }
 
 enum Answer {
@@ -23,6 +33,7 @@ enum Answer {
 
 impl Dispatcher for StandIn {
     fn dispatch(&self, serve: Serve) -> std::result::Result<(), ServiceError> {
+        self.asked.store(true, Ordering::SeqCst);
         match self.answer {
             Answer::NotAService => Err(ServiceError::NotAService),
             Answer::Refused(code) => Err(ServiceError::Runtime(std::io::Error::from_raw_os_error(
@@ -105,9 +116,7 @@ fn the_command_line_takes_install_and_uninstall_each_alone() {
 #[test]
 fn a_start_the_service_control_manager_didnt_make_runs_in_the_console() {
     let ran = Arc::new(AtomicBool::new(false));
-    let stand_in = StandIn {
-        answer: Answer::NotAService,
-    };
+    let stand_in = StandIn::new(Answer::NotAService);
     let code = dispatched(&cli(&["--port", "5004"]), &stand_in, serving(&ran, 0));
     assert!(code.is_none(), "the console's start");
     assert!(!ran.load(Ordering::SeqCst), "nothing served as the service");
@@ -126,9 +135,7 @@ fn this_test_wasnt_started_by_the_service_control_manager() {
 fn started_as_the_service_it_serves_until_stopped_and_exits_as_it_stopped() {
     for code in [0, 1, 2] {
         let ran = Arc::new(AtomicBool::new(false));
-        let stand_in = StandIn {
-            answer: Answer::Stopped,
-        };
+        let stand_in = StandIn::new(Answer::Stopped);
         let exit = dispatched(&cli(&[]), &stand_in, serving(&ran, code));
         assert!(ran.load(Ordering::SeqCst), "it served, and heard the stop");
         assert_eq!(exit, Some(ExitCode::from(code)));
@@ -138,9 +145,7 @@ fn started_as_the_service_it_serves_until_stopped_and_exits_as_it_stopped() {
 #[test]
 fn a_service_control_manager_that_cant_be_asked_is_exit_code_1() {
     let ran = Arc::new(AtomicBool::new(false));
-    let stand_in = StandIn {
-        answer: Answer::Refused(5),
-    };
+    let stand_in = StandIn::new(Answer::Refused(5));
     let exit = dispatched(&cli(&[]), &stand_in, serving(&ran, 0));
     assert_eq!(exit, Some(ExitCode::FAILURE));
     assert!(!ran.load(Ordering::SeqCst));
@@ -148,7 +153,15 @@ fn a_service_control_manager_that_cant_be_asked_is_exit_code_1() {
 
 #[test]
 fn emit_api_runs_in_the_console_without_asking() {
-    assert!(run(&cli(&["--emit-api", "-"])).is_none());
+    let stand_in = StandIn::new(Answer::NotAService);
+    assert!(run_with(&cli(&["--emit-api", "-"]), &stand_in).is_none());
+    assert!(
+        !stand_in.asked.load(Ordering::SeqCst),
+        "it never serves, so it never asks"
+    );
+    // Any other start asks.
+    assert!(run_with(&cli(&["--port", "5004"]), &stand_in).is_none());
+    assert!(stand_in.asked.load(Ordering::SeqCst));
 }
 
 #[test]

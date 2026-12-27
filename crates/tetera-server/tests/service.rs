@@ -175,6 +175,13 @@ fn serves_until_stdin_closes(config: &Path) {
         let _ = stop.await;
     });
     assert_eq!(code, ExitCode::SUCCESS);
+    // It ran in its program's folder, where the release puts the app beside it, and not in
+    // the folder it was started in, as Windows starts a service in its own.
+    let program = std::env::current_exe().unwrap();
+    assert_eq!(
+        std::env::current_dir().unwrap().as_path(),
+        program.parent().unwrap()
+    );
 }
 
 /// The run as the service on a configuration that won't do: it stops at once, with 2.
