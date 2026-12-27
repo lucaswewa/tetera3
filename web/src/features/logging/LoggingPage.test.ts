@@ -15,6 +15,14 @@ import { LATE, RING_EVERY } from './reader'
 
 const mounted: Mounted[] = []
 
+/**
+ * The limit of the test of the pages, which reads and draws more than a thousand records: about
+ * 1 s on its own, it took 10.5 s once among the whole suite while four phases built, past
+ * Vitest's own 5 s, though each of its checks came within `until`'s bound. A safety net, never a
+ * measure: what it waits for, it waits for with `until`.
+ */
+const PAGES_LIMIT = 30_000
+
 beforeEach(() => {
   vi.useFakeTimers({
     toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'performance', 'Date'],
@@ -326,23 +334,27 @@ describe('the Logging tab', () => {
     expect(firstMessage(m)).toBe('m26')
   })
 
-  it('reads older records, a page at a time, as the pages go back', async () => {
-    const service = new SystemThings()
-    // Eleven groups of a hundred records: the first page asked for has ten of them.
-    for (let group = 0; group < 11; group += 1) {
-      for (let i = 0; i < 100; i += 1) service.log('info', `target::${group}`, `g${group} r${i}`)
-    }
-    const m = open(service)
-    await until(() => expect(groups(m)).toHaveLength(10))
-    // The page has no room for another, so whether there are older is read at once.
-    await until(() => expect(m.find('.page').textContent).toBe('Page 1 of 2'))
-    const searches = service.searches()
-    expect(searches[0]).toEqual({ level: 'info', limit: 1000 })
-    expect(searches).toContainEqual({ level: 'info', before: 101, limit: 1000 })
-    button(m, 'Older').click()
-    await until(() => expect(titles(m)).toEqual(['target::0']))
-    expect(groups(m)[0]?.querySelector('.meta')?.textContent).toMatch(/ · 100 records$/)
-  })
+  it(
+    'reads older records, a page at a time, as the pages go back',
+    { timeout: PAGES_LIMIT },
+    async () => {
+      const service = new SystemThings()
+      // Eleven groups of a hundred records: the first page asked for has ten of them.
+      for (let group = 0; group < 11; group += 1) {
+        for (let i = 0; i < 100; i += 1) service.log('info', `target::${group}`, `g${group} r${i}`)
+      }
+      const m = open(service)
+      await until(() => expect(groups(m)).toHaveLength(10))
+      // The page has no room for another, so whether there are older is read at once.
+      await until(() => expect(m.find('.page').textContent).toBe('Page 1 of 2'))
+      const searches = service.searches()
+      expect(searches[0]).toEqual({ level: 'info', limit: 1000 })
+      expect(searches).toContainEqual({ level: 'info', before: 101, limit: 1000 })
+      button(m, 'Older').click()
+      await until(() => expect(titles(m)).toEqual(['target::0']))
+      expect(groups(m)[0]?.querySelector('.meta')?.textContent).toMatch(/ · 100 records$/)
+    },
+  )
 
   it('reads the log again from its start when the server began a new run', async () => {
     const service = new SystemThings()
