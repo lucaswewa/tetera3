@@ -20,7 +20,7 @@ Read [goal.md](goal.md) and [lessons-learned.md](lessons-learned.md) first: this
 
 ## 1. The goal
 
-The build spec is [goal.md](goal.md), the owner's, revised on 2026-12-21: three makes of camera (the Tucsen MIChrome 20, and Basler and Allied Vision on their SDKs' simulated cameras), and Windows only, on one machine: this laptop. The owner's decisions in [lessons-learned.md](lessons-learned.md#decided-for-tetera3) shape how it is built:
+The build spec is [goal.md](goal.md), the owner's, revised on 2026-12-21: three makes of camera (the Tucsen MIChrome 20, and Basler and Allied Vision on their SDKs' simulated cameras), and Windows only, on one machine: this laptop. On 2026-12-27 the owner put an Allied Vision camera, an Alvium 1800 U-507m, in the MIChrome 20's place for M2 (P2.26). The owner's decisions in [lessons-learned.md](lessons-learned.md#decided-for-tetera3) shape how it is built:
 
 - **extensibility first:** Tetera's own devices, nodes, workflows and panels plug in through the same extension API that third parties use;
 - **the HAL and the simulated camera and stage first,** then the real devices;
@@ -51,12 +51,12 @@ Everything runs on this laptop, which is also the instrument. The owner moves th
 | GPU | RTX 3070 Ti Laptop, 8 GB |
 | Disks | C: 188 GB free; D: 923 GB free |
 | Toolchain | Rust 1.100 (MSVC), Visual Studio 2026 Community with C++ (CMake inside it, not on the path), CUDA 13.5, Node. NASM since M1, for libjpeg-turbo (P1.05); Python 3.13 and uv since M2, for Python extensions, by the owner's word on 2026-12-24 (P2.11). The doctor (P0.07) lists what is missing |
-| Devices | The MIChrome 20 on USB 3, with Tucsen's Windows SDK, once the owner moves it here. The grblHAL stage later (Q2) |
+| Devices | The MIChrome 20 on USB 3, with Tucsen's Windows SDK, once the owner moves it here. An Allied Vision Alvium 1800 U-507m on USB 3 from 2026-12-27, in the MIChrome 20's place for M2 (P2.26). The grblHAL stage later (Q2), with grblHAL's simulator in its place until then |
 | Stand-ins | Basler: pylon's camera emulator. Allied Vision: Vimba X's camera simulator (its Camera Simulator TL). The stage: grblHAL's own simulator, until the stage is connected (Q2, Q11) |
 
-Every driver is built and tested against a stand-in first: recorded sessions for Tucsen's SDK, pylon's emulator, Vimba X's simulator, and grblHAL's simulator. The MIChrome 20 is checked on itself in M2; the stage once it is connected (P2.20); a real Basler or Allied Vision camera once the owner has one (Q11).
+Every driver is built and tested against a stand-in first: recorded sessions for Tucsen's SDK, pylon's emulator, Vimba X's simulator, and grblHAL's simulator. The MIChrome 20 is checked on itself once it is attached; the stage once it is connected; the Alvium, the first real Allied Vision camera, in M2 (P2.26, Q11).
 
-**Where,** in the phase tables: **L** runs on the laptop at any time; **H** needs the MIChrome 20 connected (the stage, for P2.20), and its measurements run with no other agent building (§7.4).
+**Where,** in the phase tables: **L** runs on the laptop at any time; **H** needs its device connected (the MIChrome 20, or the Alvium for P2.26), and its measurements run with no other agent building (§7.4).
 
 ## 4. Architecture
 
@@ -239,7 +239,7 @@ One Claude Code session in the desktop app is the **orchestrator**, and each pha
 5. The owner reviews and merges, in any order within the wave, or tells the orchestrator to merge. Under the standing approval for M0's rest, M1 and M2 (Q8), the orchestrator merges each pull request itself, one at a time, as `CLAUDE.md`'s "Commits and pull requests" says, and then archives its session.
 6. As phases merge, the orchestrator pulls `main` and starts the phases they unblock, without waiting for the whole wave.
 
-Hardware phases (H) run on this laptop with the device connected (Q1), one at a time. The MIChrome 20 isn't attached for now, so its phases, P0.04, P2.01 and P2.02, wait until it is (the owner's word, 2026-12-21).
+Hardware phases (H) run on this laptop with the device connected (Q1), one at a time. The MIChrome 20 isn't attached for now, so its phases, P0.04, P2.01 and P2.02, wait until it is (the owner's word, 2026-12-21). The Alvium 1800 U-507m, attached on 2026-12-27, takes its place in M2 (P2.26).
 
 ### 7.2 Ownership
 
@@ -284,7 +284,7 @@ A contract crate (L1) changes only in a phase of its own, run while no phase tha
 |---|---|---|---|---|
 | **M0** Foundations and contracts | The workspace and gates; every interface frozen; the SDKs and stand-ins measured | 15 | 6 | 0: the doctor, the gates, the measurements, the frozen APIs, the app's components. Without the camera, which isn't attached yet: its measurements join once it is (P0.04) |
 | **M1** The virtual microscope | OpenFlexure's View, Control, Gallery, Settings, Logging and About on the simulator, through the extension API | 31 | 12 | A: live view, jogging, capture, the Gallery. On the simulator |
-| **M2** Real devices, extensions and the service | The four drivers; Rust and Python extensions, and devices from libraries; the Windows service and the lab's network | 29 | 10 | B: Basler's and Allied Vision's simulated cameras live; the stage jogged on grblHAL's simulator; packages installed, with a library's camera live and a Python node in the live view; the lab's network with a token; the service at boot. The MIChrome 20 joins once it is attached (P2.01, P2.02) |
+| **M2** Real devices, extensions and the service | The four drivers; Rust and Python extensions, and devices from libraries; the Windows service and the lab's network | 30 | 10 | B: Basler's and Allied Vision's simulated cameras live, and the Alvium, a real camera; the stage jogged on grblHAL's simulator; packages installed, with a library's camera live and a Python node in the live view; the lab's network with a token; the service at boot. The MIChrome 20 joins once it is attached (P2.01, P2.02) |
 | **M3** Calibration and focus | Camera–stage mapping, autofocus, camera and stage calibration, the wizard, darks and flats, the ISP | 12 | 5 | C: calibrated from the wizard; double-click to move; autofocus. On the simulator, and the camera's own calibration on the camera; everything again once the stage is connected |
 | **M4** Slide scanning, stitching and sequences | OpenFlexure's Slide Scan and Sequence tabs; stitching to deep zoom | 11 | 3 | D: a histo scan stitched and viewed in deep zoom; a timelapse. On the simulator, and on the instrument once the stage is connected |
 | **M5** Analysis and the Workspace | The goal's extension nodes and workflows; the Workspace | 11 | 8 | E: a z-stack to depth and 3D; nuclei counted; a report. With the camera |
@@ -373,7 +373,7 @@ graph LR
 
 ### M2: Real devices, extensions and the service
 
-Three independent lanes: devices, extensions and the service. P2.20 waits for the stage, and P2.01 and P2.02 for the camera, after P0.04; none of them holds up Checkpoint B.
+Three independent lanes: devices, extensions and the service. P2.01 and P2.02 wait for the MIChrome 20, after P0.04, and don't hold up Checkpoint B. By the owner's word on 2026-12-27, the stage stays on grblHAL's simulator through M2, with P2.20's checks running on it in P2.07, and the Alvium takes the MIChrome 20's place, checked by P2.26 before Checkpoint B.
 
 The kickoff measured the phases against what M1's landed at ([m2.md's sizes](phases/m2.md#sizes)). It split three of them, P2.10, P2.11 and P2.12, as each would have passed 7,500 lines. It added five, for what M2 delivers that no phase held: the lab's network and the app on it, the extension API frozen at 1.0, a node in the live view, and third-party devices from libraries, which §4.2's registries have from M2. **The critical path** is the extensions' lane: P2.08, P2.10 and P2.11; then P2.10b and P2.11b; P2.12 and P2.12b; P2.13, P2.23 and P2.19.
 
@@ -402,12 +402,13 @@ The kickoff measured the phases against what M1's landed at ([m2.md's sizes](pha
 | P2.17 | The app: extensions, a package uploaded, and the live view's node | `web/src/features/extensions` | P2.14, P2.22, P2.24 | L | 3 | L |
 | P2.18 | The app: Power, and the host's health | `web/src/features/{power,status}` | P2.16 | L | 2 | L |
 | P2.19 | Checkpoint B | `configs/`, `web/e2e/checkpoint-b/`, the indexes, the demo | Every M2 phase but those that wait | M | 6 | L |
-| P2.20 | grblHAL on the real stage: a session recorded, the contract suite, the moves checked | `tetera-grbl` (fixes), `docs/hardware/grblhal.md` | P2.07, and the stage connected (Q2) | S | When the stage is connected | H |
+| P2.20 | grblHAL on the real stage: a session recorded, the contract suite, the moves checked | `tetera-grbl` (fixes), `docs/hardware/grblhal.md` | P2.07, and the stage connected (Q2); replaced on 2026-12-27 by P2.07's run on the simulator | S | When the stage is connected | H |
 | P2.21 | The lab's network: where the server listens, and a token | `tetera-server/src/network` | P2.00 | M | 1 | L |
 | P2.22 | The app on the lab's network: the token, and the client's headers | `web/src/api`, `web/src/features/sign-in` | P2.21 | M | 2 | L |
 | P2.23 | The extension API at 1.0 | `tetera-ext-api`, and every caller its changes reach | Every M2 phase but P2.19 and those that wait | M | 5 | L |
 | P2.24 | A node in the live view | `tetera-api-media` | P2.00 | M | 1 | L |
 | P2.25 | Devices from libraries: a camera, a stage and a light across the ABI | `tetera-ext-abi`, `tetera-ext-sdk` | P2.12 | L | 4 | L |
+| P2.26 | A real camera: Allied Vision's Alvium 1800 U-507m, on Vimba X | `tetera-vimba` (fixes), `docs/hardware/allied-vision.md` | P2.05, and the camera attached | M | 6 | H |
 
 ### M3: Calibration and focus
 
@@ -505,12 +506,12 @@ Beyond OpenFlexure, from goal.md: the Workspace (M5), the status indicator (P1.2
 | R2 | The MIChrome 20 stalls until it is power-cycled, as it did three times in WSL | P2.02's watchdog notices, the status says so, and the driver reconnects. If the camera stays stuck, the app tells the user to replug it |
 | R3 | The slower link Tetera saw from 2026-12-17 persists on Windows | P0.04 tries the laptop's other USB 3 sockets, and other cables |
 | R4 | Windows' power settings hold the GPU's clock low, more so on a laptop (battery, heat) | The doctor reports the clock under load and whether the laptop is on mains; P0.04 sets the power plan |
-| R5 | The stage isn't connected yet (Q2) | The driver is built and tested on grblHAL's simulator and a fake (P2.06, P2.07); P2.20 checks it on the stage once it is connected. M3's and M4's stage work runs on our simulator until then, and their checkpoints are run again on the stage |
+| R5 | The stage isn't connected yet (Q2) | The driver is built and tested on grblHAL's simulator and a fake (P2.06, P2.07). By the owner's word on 2026-12-27 the simulator stands in for the stage through M2, P2.20's checks running on it in P2.07; a check on the stage waits until one is connected. M3's and M4's stage work runs on our simulator until then, and their checkpoints are run again on the stage |
 | R6 | A frozen interface proves wrong once implementations depend on it | The HAL is checked against all four devices' SDKs or stand-ins before it freezes (P0.08, P0.08b, P0.14). Changes go through §7.5 |
 | R7 | Parallel phases collide | Ownership checked by `gate pr` (§7.2); shared files settled at kickoffs (§7.3) |
 | R8 | The laptop's 16 GB under four parallel builds, and the camera's buffers beside them | Four agents at most, four jobs each or two under 4 GB free, separate targets on D:, the doctor's memory check; hardware measurements run with no build beside them (§7.4) |
 | R9 | GPL code from OpenFlexure creeps in | Spec-first phases; no OpenFlexure source open while writing; OpenFlexure screenshots outside git |
-| R10 | The Basler and Allied Vision drivers are proven only on simulated cameras, which lack a real camera's timing, link limits and faults. Vimba X's release notes report wrong colours from its simulator's moving test image in Bayer formats | P0.05 lists what the simulated cameras can't show, and P2.04 and P2.05 test those paths against fakes instead. A real camera's check is a phase of its own once the owner has one (Q11) |
+| R10 | The Basler and Allied Vision drivers are proven only on simulated cameras, which lack a real camera's timing, link limits and faults. Vimba X's release notes report wrong colours from its simulator's moving test image in Bayer formats | P0.05 lists what the simulated cameras can't show, and P2.04 and P2.05 test those paths against fakes instead. A real camera's check is a phase of its own once the owner has one (Q11): P2.26, on an Alvium 1800 U-507m, from 2026-12-27 |
 | R11 | Ported code carries its source's assumptions: WSL's paths and clock, microscope's 8-bit `CameraApi` | Each file is reviewed as it is ported; `xtask` catches direct clock calls and hard-coded `/` |
 | R12 | teta-wot lacks something Tetera3 needs | Fix it upstream in `../teta-wot` first, as Tetera's ADR-0004 did |
 | R13 | The laptop is now the instrument: 8 GB of GPU memory where Tetera had 12, and one machine for building, testing and measuring | GPU memory budgets are set for 8 GB, and M4's stitching and M5's deconvolution work in tiles that fit. The performance suite records the laptop's figures as the budgets |
@@ -522,8 +523,8 @@ The owner decided Q1, Q2, Q8, Q11, Q12 and Q15 on 2026-12-21. Each of the others
 
 | ID | Question | Answer |
 |---|---|---|
-| Q1 | Where do the hardware phases and checkpoints run? | **Decided:** on this laptop. The owner moves the MIChrome 20, and later the stage, to it (§3). The camera isn't attached yet, so its phases wait for it (§7.1) |
-| Q2 | Is the grblHAL stage connected now? | **Decided:** not yet; it comes later. Until then grblHAL's simulator stands in, and P2.20 checks the driver on the stage (R5) |
+| Q1 | Where do the hardware phases and checkpoints run? | **Decided:** on this laptop. The owner moves the MIChrome 20, and later the stage, to it (§3). The MIChrome 20 isn't attached yet, so its phases wait for it (§7.1); an Alvium 1800 U-507m takes its place in M2 (P2.26) |
+| Q2 | Is the grblHAL stage connected now? | **Decided:** not yet; it comes later. Until then grblHAL's simulator stands in (R5). On 2026-12-27 the owner chose the simulator in the stage's place for M2: the orchestrator built it, and P2.20's checks run on it, in P2.07 |
 | Q3 | JPEG: libjpeg-turbo, as Tetera used, needs CMake (inside Visual Studio) and NASM; nvJPEG ships with CUDA but needs its own FFI | libjpeg-turbo, with NASM 3.02 and Visual Studio's CMake, both on the laptop since 2026-12-21. Its IJG licence is allowed for `turbojpeg-sys` alone, as in Tetera (the owner's word, 2026-12-21), and acknowledged in `THIRD_PARTY_NOTICES.md`. nvJPEG is measured later if the preview falls short |
 | Q4 | Is the app served on loopback only, or on the lab's network? | Loopback in M1. The lab's network, with teta-wot's bearer authentication, from M2 |
 | Q5 | Which account does the service run as? | LocalSystem, as teta-wot's installer makes it. A narrower account later |
@@ -532,7 +533,7 @@ The owner decided Q1, Q2, Q8, Q11, Q12 and Q15 on 2026-12-21. Each of the others
 | Q8 | Approvals | **Decided:** a standing approval for M0's rest, M1 and M2, the Tucsen camera's phases aside (2026-12-21). The orchestrator pushes each phase's branch, opens its pull request, and merges it by rebase after rerunning `gate pr`, one at a time; it starts up to four phase sessions at once, and archives each once its pull request has merged. It runs each checkpoint's demo script and goes on (§6.1). It decides within the rules: a phase allowed whole up to 7,500 lines, and crates and npm packages at least two weeks old under `deny.toml`'s licences. A new kind of dependency, a licence outside the list, or an ignored advisory still goes to the owner, gathered at a kickoff where it can be. It installs tools and sets the user's own settings; the administrator's steps, such as Windows' long paths, installing the service and the firewall's rules, are the owner's |
 | Q9 | The app's languages | English only, with its strings kept in one place so translations can come later |
 | Q10 | The lights | Set by hand until chosen; the `illumination` Thing drives the simulator's light from M1 |
-| Q11 | Which Basler and Allied Vision cameras? | **Decided:** their SDKs' simulated cameras, pylon's camera emulator and Vimba X's camera simulator. A real camera's check becomes a phase of its own once the owner has one (R10) |
+| Q11 | Which Basler and Allied Vision cameras? | **Decided:** their SDKs' simulated cameras, pylon's camera emulator and Vimba X's camera simulator. A real camera's check becomes a phase of its own once the owner has one (R10). On 2026-12-27 the owner attached an Alvium 1800 U-507m, serial number 01494, in the MIChrome 20's place: P2.26 checks the Vimba X driver on it |
 | Q12 | The rail: goal.md's tabs (Control and Live View, Scan workflow, …) or OpenFlexure's (View, Control, Slide Scan, Sequence, Gallery)? | **Decided:** OpenFlexure's, plus Workspace: View, Control, Slide Scan, Sequence, Gallery and Workspace; Settings, Logging, About and Power; the status indicator at the rail's foot. Control holds the camera and stage controls beside the live view. goal.md now says the same |
 | Q13 | Themes and accent: goal.md asks for OScope's; OpenFlexure's accent is magenta | OScope's tokens, with an accent the user may choose, magenta among them (as microscope's ADR-0047) |
 | Q14 | How many phase sessions at once? | Four on the laptop, with hardware measurements run alone (§7.4) |
