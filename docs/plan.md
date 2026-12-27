@@ -274,7 +274,7 @@ The files many phases would otherwise touch are settled at each kickoff:
 
 ### 7.5 Changing a frozen interface
 
-A contract crate (L1) changes only in a phase of its own, run while no phase that uses it is in progress. It bumps the API's version, updates every implementation and caller in the same pull request, and is the one kind of phase allowed to touch other phases' paths.
+A contract crate (L1) changes only in a phase of its own, run while no phase that uses it is in progress. It bumps the API's version, updates every implementation and caller in the same pull request, and is the one kind of phase allowed to touch other phases' paths. Its row in `owners.toml` says `contract = true`, and `gate pr`'s ownership check then lets it change any file a phase owns, but no notes but its own (P0.01's notes, from P2.23).
 
 `tetera-core`, at layer 0, is frozen with the contracts, as extensions build against it through `tetera_ext_api::core`. The orchestrator decided this on 2026-12-22, at P0.14's freeze. It changes under this rule too, and since every phase uses it, such a phase runs between waves. Until then, a phase that needs something new in `tetera-core` keeps it in its own crate, and says so in its notes.
 
