@@ -99,11 +99,12 @@ impl<T> fmt::Debug for Registry<T> {
     }
 }
 
-/// What kind of thing an entry of a listing is.
+/// What kind of thing an entry of a listing is: a 1.x may add a kind.
 #[derive(
     Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, JsonSchema,
 )]
 #[serde(rename_all = "snake_case")]
+#[non_exhaustive]
 pub enum What {
     /// A device provider, by kind.
     Device,
@@ -131,8 +132,10 @@ impl What {
 }
 
 /// A thing a registry holds, as a listing names it: what it is, its ID, its version if it
-/// is a node, and the extension that registered it.
+/// is a node, and the extension that registered it. The registrar makes it, and a 1.x may
+/// tell more of it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[non_exhaustive]
 pub struct Listed {
     /// What it is.
     pub what: What,
@@ -399,11 +402,12 @@ impl Registrar {
         checked
     }
 
-    /// Registers a card type, as [`CardType::check`] checks it, by its name.
+    /// Registers a card type, as [`cards::check`](crate::cards::check) checks it, by its
+    /// name: never with a standard type's name.
     pub fn card_type(&mut self, card: CardType) -> Result<()> {
         let name = card.name.clone();
         let staged = Self::staged(&mut self.staged, What::CardType, &name)?;
-        let checked = card.check().and_then(|()| {
+        let checked = crate::cards::check(&card).and_then(|()| {
             let staging = staged.card_types.iter().any(|c| c.name == name);
             clash(What::CardType, &name, self.card_types.get(&name), staging)
         });

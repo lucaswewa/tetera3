@@ -204,6 +204,12 @@ fn a_panel_or_a_card_type_the_host_wont_take_is_refused_saying_why() {
         "a card type the host won't take: card type \"fixture.stack\": it shows no kind of \
          dataset"
     );
+    assert_eq!(
+        refused("card_types", json!([card("stack")])),
+        "a card type the host won't take: card type \"stack\": `stack` is a standard card \
+         type's name, which no registered type may have: name it for its extension, as \
+         `example.stack`"
+    );
     let mut bad = card("fixture.stack");
     bad["viewer"] = json!({ "type": "hologram" });
     assert!(

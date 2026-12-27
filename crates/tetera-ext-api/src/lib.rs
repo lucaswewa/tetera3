@@ -1,12 +1,14 @@
 //! The one door through which everything plugs in (plan §4.2, ADR-0013): the [`Registrar`]
 //! and its registries for devices, nodes, workflows, panels and card types; the
 //! [`Extension`] trait; the API's version and the check of an extension's range against
-//! it; and a package's manifest, for M2.
+//! it; and a package's manifest.
 //!
-//! **Frozen** at the extension API's `1.0.0-alpha.1`, by P0.14 on 2026-12-22. From then
-//! on, a change to what this crate makes public is a phase of its own, run while no phase
-//! that uses it is in progress: it bumps that version, and updates every implementation
-//! and caller with it (plan §7.5).
+//! **Frozen** at the extension API's `1.0.0-alpha.1`, by P0.14 on 2026-12-22, and at its
+//! `1.0.0`, for every 1.x, by P2.23 on 2026-12-27 (ADR-0035): what an extension builds
+//! against 1.0.0 keeps working through 1.x, which may add to what this crate makes public
+//! and keeps what it has. Each change is a phase of its own, run while no phase that uses it
+//! is in progress: it bumps that version, and updates every implementation and caller with
+//! it (plan §7.5).
 //!
 //! First-party crates register exactly as extensions do. An extension depends on this
 //! crate alone: it re-exports the other contracts, as [`core`], [`hal`], [`node`],
@@ -17,7 +19,7 @@
 //! - [`registrar`]: the [`Registrar`], which installs an extension whole or not at all;
 //! - [`devices`], [`nodes`], [`workflows`], [`panels`] and [`cards`]: what each kind of
 //!   thing is, and its registry, each with an example;
-//! - [`version`]: the API's version, `1.0.0-alpha.2`, and its range check;
+//! - [`version`]: the API's version, `1.0.0`, and its range check;
 //! - [`manifest`]: a package's manifest, read in two steps.
 //!
 //! An extension of one workflow, installed, and a second refused for registering it again:

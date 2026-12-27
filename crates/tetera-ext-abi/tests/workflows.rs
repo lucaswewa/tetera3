@@ -41,12 +41,11 @@ const NET: Duration = Duration::from_secs(10);
 
 /// What its manifest would provide.
 fn provides() -> Provides {
-    Provides {
-        workflows: vec!["dwell".into(), "walk".into()],
-        panels: vec!["workflows.walk".into()],
-        card_types: vec!["workflows.walks".into()],
-        ..Provides::default()
-    }
+    let mut provides = Provides::default();
+    provides.workflows = vec!["dwell".into(), "walk".into()];
+    provides.panels = vec!["workflows.walk".into()];
+    provides.card_types = vec!["workflows.walks".into()];
+    provides
 }
 
 /// The fixture's library, loaded, lent `permissions`.
@@ -252,10 +251,8 @@ fn the_fixtures_library_registers_its_workflows_panel_and_card_type_as_its_manif
     assert_eq!(card.item.workflow.as_deref(), Some("walk"));
 
     // What its manifest doesn't provide is refused, as a library's nodes are.
-    let fewer = Provides {
-        workflows: vec!["walk".into()],
-        ..provides()
-    };
+    let mut fewer = provides();
+    fewer.workflows = vec!["walk".into()];
     let refused = workflows(&[]).check(&fewer).unwrap_err();
     assert!(
         refused.message().ends_with(

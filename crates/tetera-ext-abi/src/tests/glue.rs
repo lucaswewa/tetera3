@@ -206,6 +206,15 @@ static HOST_SHORT: HostTable = HostTable {
     },
     ..HOST
 };
+/// A host of a later 1.x, whose table is longer: the glue calls what ABI 1 had at its
+/// freeze, and nothing past it.
+static HOST_LONGER: HostTable = HostTable {
+    header: Header {
+        abi: abi::ABI,
+        size: HostTable::FROZEN + 16,
+    },
+    ..HOST
+};
 /// A host of ABI 1 as P2.10 built it, before `release`: too short for this glue.
 static HOST_P2_10: HostTable = HostTable {
     header: Header {
@@ -363,7 +372,7 @@ fn describing_installs_the_extension_once_in_a_registrar_of_its_own() {
     // Then installed, and kept: described again without asking it again.
     let (status, said) = describe(shy, &HOST);
     assert_eq!(status, Status::OK, "{:?}", said.failed);
-    let expected = r#"{"about":{"id":"org.example.shy","name":"org.example.shy","version":"0.1.0","extension_api":"^1.0.0-alpha.2"},"nodes":[],"devices":[],"workflows":[],"panels":[],"card_types":[]}"#;
+    let expected = r#"{"about":{"id":"org.example.shy","name":"org.example.shy","version":"0.1.0","extension_api":"^1.0"},"nodes":[],"devices":[],"workflows":[],"panels":[],"card_types":[]}"#;
     assert_eq!(said.described.as_deref(), Some(expected));
     SHY_PANICS.store(true, Ordering::SeqCst);
     let (status, said) = describe(shy, &HOST);
@@ -569,6 +578,14 @@ fn a_host_it_cant_trust_is_refused_and_nothing_of_it_called() {
         assert_eq!(status, Status::FAILED);
         assert!(said.described.is_none() && said.failed.is_empty() && said.logged.is_empty());
     }
+}
+
+#[test]
+fn a_later_1_xs_host_with_a_longer_table_is_trusted() {
+    let table = calc!();
+    let (status, said) = describe(table, &raw const HOST_LONGER);
+    assert_eq!(status, Status::OK, "{:?}", said.failed);
+    assert!(said.described.is_some());
 }
 
 #[test]

@@ -34,6 +34,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::thread::JoinHandle;
 use std::time::Duration;
 use tetera_core::{Error, Result};
+use tetera_ext_api::cards;
 use tetera_ext_api::data::CardType;
 use tetera_ext_api::panels::PanelEntry;
 use tetera_ext_api::ui::{Settings, SettingsSchema, Values};
@@ -559,7 +560,8 @@ fn card_types(told: Option<Json>) -> std::result::Result<Vec<CardType>, String> 
         if told[..i].iter().any(|c| c.name == card.name) {
             return Err(format!("card type `{}` twice", card.name));
         }
-        (card.check()).map_err(|e| format!("a card type the host won't take: {}", e.message()))?;
+        (cards::check(card))
+            .map_err(|e| format!("a card type the host won't take: {}", e.message()))?;
     }
     Ok(told)
 }

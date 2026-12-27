@@ -261,7 +261,7 @@ fn a_package_needs_a_sound_manifest_at_its_root() {
     refused_by(
         raw::zip(&[Raw::stored(
             "manifest.toml",
-            with("\"^1.0.0-alpha.2\"", "\"^2\"").as_bytes(),
+            with("\"^1.0\"", "\"^2\"").as_bytes(),
         )]),
         Guard::Api,
         "needs the extension API ^2",

@@ -347,11 +347,7 @@ mod tests {
         settings: Values,
         devices: &Devices,
     ) -> Result<Device> {
-        provider.create(&Setup {
-            clock: clock.clone(),
-            settings,
-            devices,
-        })
+        provider.create(&Setup::new(clock.clone(), settings, devices))
     }
 
     #[test]

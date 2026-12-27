@@ -197,11 +197,7 @@ mod tests {
 
     fn make(provider: &VimbaCameras, clock: &Arc<dyn Clock>, settings: Value) -> Result<Device> {
         let devices = Devices::new();
-        provider.create(&Setup {
-            clock: clock.clone(),
-            settings: values(settings),
-            devices: &devices,
-        })
+        provider.create(&Setup::new(clock.clone(), values(settings), &devices))
     }
 
     #[test]

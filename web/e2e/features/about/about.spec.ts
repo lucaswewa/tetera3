@@ -193,7 +193,7 @@ test('links to the source, to its issues, and to the service’s API', async ({ 
 const STILL: Facts = {
   hostname: 'LAB-MICROSCOPE-2',
   version: '0.1.0',
-  extension_api: '1.0.0-alpha.2',
+  extension_api: '1.0.0',
   windows: { name: 'Windows 11 Pro', release: '26H2', build: '26300.10251' },
   gpus: [
     {

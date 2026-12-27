@@ -363,7 +363,7 @@ publisher = "Example"
 version = "0.1.0"
 license = "MIT OR Apache-2.0"
 description = "Nodes on numbers and tables, run across ABI 1."
-extension_api = "^1.0.0-alpha.2"
+extension_api = "^1.0"
 
 [extension.provides]
 nodes = {NODES:?}

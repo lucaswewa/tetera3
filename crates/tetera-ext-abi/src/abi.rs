@@ -41,10 +41,19 @@
 //! `release` drops.
 //!
 //! **Versions:** every table starts with its [`Header`], the ABI's version first: a side
-//! reads nothing more of a table of another version. Until the extension API's 1.0 freezes
-//! it (P2.23), ABI 1 grows at its tables' ends alone, so each table's header says its size
-//! too: a side refuses a table too short for what it calls. Tests pin every layout, number
-//! and function.
+//! reads nothing more of a table of another version. ABI 1 froze with the extension API's
+//! 1.0 (P2.23, ADR-0035): its tables' layouts, its numbers and its functions are what they
+//! were then, for every 1.x. A 1.x may add a function at a table's end alone, so each
+//! table's header says its size too. A side refuses a table shorter than it was at the
+//! freeze, [`HostTable::FROZEN`] and [`ExtensionTable::FROZEN`], as an alpha's; it takes a
+//! longer one, a later 1.x's, and calls a function past the freeze only once the other
+//! side's table holds it. Tests pin every layout, number and function.
+//!
+//! **What crosses as JSON** grows as the tables do: a 1.x may add a field the library reads,
+//! which a library built for 1.0 ignores, but no field it must know, and no call or role it
+//! doesn't have. The host reads what a library sends strictly, unknown fields refused, as a
+//! library built for a later 1.x that sends more asks for that 1.x, and is refused by its
+//! range first.
 //!
 //! **Kinds and statuses are numbers,** not Rust enums: a value the other side sends that this
 //! one doesn't know must be refused, never read as a variant that isn't there.
@@ -428,14 +437,31 @@ const fn size_of<T>() -> u32 {
 }
 
 impl HostTable {
-    /// Its size in ABI 1, as this crate builds it: a host's table must be at least this.
+    /// Its size in ABI 1, as this crate builds it: [`HostTable::FROZEN`], and more once a
+    /// 1.x adds a function at its end.
     pub const SIZE: u32 = size_of::<HostTable>();
+
+    /// Its size when ABI 1 froze, at the extension API's 1.0: a library takes a host's table
+    /// at least this long, and calls nothing past it unless the table holds it.
+    pub const FROZEN: u32 = 128;
 }
 
 impl ExtensionTable {
-    /// Its size in ABI 1, as this crate builds it: a library's table must be at least this.
+    /// Its size in ABI 1, as this crate builds it: [`ExtensionTable::FROZEN`], and more once a
+    /// 1.x adds a function at its end.
     pub const SIZE: u32 = size_of::<ExtensionTable>();
+
+    /// Its size when ABI 1 froze, at the extension API's 1.0: the host takes a library's
+    /// table at least this long, and calls nothing past it unless the table holds it.
+    pub const FROZEN: u32 = 112;
 }
+
+// Each side takes the other's table as a `&HostTable` or a `&ExtensionTable` whole, which is
+// sound only while each is as long as it was at the freeze. A 1.x that adds a function
+// keeps those references to the frozen part, reads the new function by its offset once the
+// other side's size holds it, and makes these `>=` (ADR-0035).
+const _: () = assert!(HostTable::SIZE == HostTable::FROZEN);
+const _: () = assert!(ExtensionTable::SIZE == ExtensionTable::FROZEN);
 
 /// The header of the table at `table`, read field by field: its size only if its version
 /// is this crate's, as a table of another ABI may have none.

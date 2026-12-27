@@ -264,7 +264,7 @@ fn breaking(guard: Guard) -> Vec<u8> {
         Guard::Checksum => with_raw(Raw::stored("data.bin", b"the data"), |r| r.crc ^= 1),
         Guard::Manifest => raw::zip(&[Raw::deflated("lib/invert.dll", &library())]),
         Guard::Api => raw::zip(&[
-            manifest(&with("\"^1.0.0-alpha.2\"", "\"^2\"")),
+            manifest(&with("\"^1.0\"", "\"^2\"")),
             Raw::deflated("lib/invert.dll", &library()),
         ]),
         Guard::Missing => raw::zip(&[manifest(MANIFEST)]),
@@ -635,7 +635,7 @@ fn a_package_this_tetera_can_no_longer_take_is_refused_or_fails_its_plan() {
         Outcome::Failed(said) => assert!(said.contains(why), "{said}"),
         other => panic!("{other:?}"),
     };
-    fs::write(&manifest, with("\"^1.0.0-alpha.2\"", "\"^2\"")).unwrap();
+    fs::write(&manifest, with("\"^1.0\"", "\"^2\"")).unwrap();
     match planned() {
         Outcome::Refused { by, why } => {
             assert_eq!(by, Some(Guard::Api));

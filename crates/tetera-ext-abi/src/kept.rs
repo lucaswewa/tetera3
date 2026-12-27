@@ -602,11 +602,7 @@ fn made(
         last: Mutex::new(Timestamp::default()),
     });
     let made = Devices::new();
-    let setup = Setup {
-        clock,
-        settings,
-        devices: &made,
-    };
+    let setup = Setup::new(clock, settings, &made);
     let device = provider.create(&setup).map_err(|e| Failure::of(&e))?;
     let role = provider.descriptor().role;
     if device.role() != role {

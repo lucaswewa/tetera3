@@ -30,6 +30,7 @@ use crate::host::{Call, HOST};
 use crate::json::Description;
 use crate::nodes::{ProxyNode, Shared};
 use crate::workflows::ProxyWorkflow;
+use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use std::collections::BTreeSet;
 use std::fmt;
@@ -40,7 +41,7 @@ use tetera_ext_api::data::CardType;
 use tetera_ext_api::devices::DeviceDescriptor;
 use tetera_ext_api::panels::PanelEntry;
 use tetera_ext_api::workflow::{Role, WorkflowDescriptor};
-use tetera_ext_api::{About, Extension, Permission, Provides, Registrar, version};
+use tetera_ext_api::{About, Extension, Permission, Provides, Registrar, cards, version};
 use tetera_node_api::{Backends, Descriptor, Encoding, PortType};
 
 /// An extension's library, loaded and checked: an extension the registrar installs, which
@@ -281,19 +282,20 @@ pub(crate) unsafe fn from_table(
         )));
     }
     let size = size.unwrap_or_default();
-    if size < ExtensionTable::SIZE {
+    if size < ExtensionTable::FROZEN {
         return Err(refuse(format!(
-            "has a table of {size} bytes, and ABI 1's has {}: it is built against an older \
-             ABI 1, and must be built again",
-            ExtensionTable::SIZE
+            "has a table of {size} bytes, and ABI 1's has at least {}: it is built against an \
+             older ABI 1, and must be built again",
+            ExtensionTable::FROZEN
         )));
     }
     // SAFETY: an ABI 1 table, holding its functions, which lives as long as the process.
     let table: &'static ExtensionTable = unsafe { &*table };
     let json = describe(&about, path, table)?;
-    let description: Description = serde_json::from_str(&json)
-        .map_err(|e| refuse(format!("gave a description that isn't ABI 1's: {e}")))?;
-    let said = &description.about;
+    let isnt = |e: serde_json::Error| refuse(format!("gave a description that isn't ABI 1's: {e}"));
+    // Who it says it is first, and the API it asks for: a library built for a later 1.x, which
+    // may describe more than this Tetera reads, is refused by its range, naming both versions.
+    let said = serde_json::from_str::<Said>(&json).map_err(isnt)?.about;
     if (&said.id, &said.version) != (&about.id, &about.version) {
         return Err(refuse(format!(
             "says it is `{}` {}, and its manifest says `{}` {}",
@@ -302,6 +304,7 @@ pub(crate) unsafe fn from_table(
     }
     version::check(&said.extension_api)
         .map_err(|e| refuse(format!("is refused: {}", e.message())))?;
+    let description: Description = serde_json::from_str(&json).map_err(isnt)?;
     let nodes = (description.nodes.into_iter())
         .map(|json| node(json).map_err(|why| refuse(format!("describes {why}"))))
         .collect::<Result<Vec<_>>>()?;
@@ -332,6 +335,13 @@ pub(crate) unsafe fn from_table(
         devices,
         permissions: Vec::new(),
     })
+}
+
+/// The first step of reading a description: who the library says it is, every other field
+/// let through.
+#[derive(Deserialize)]
+struct Said {
+    about: About,
 }
 
 /// What `json` is, as a `T`, named `what` as it is found by `key`: or why it isn't, to follow
@@ -402,7 +412,7 @@ fn panel(json: serde_json::Value) -> std::result::Result<PanelEntry, String> {
 /// follow "describes".
 fn card_type(json: serde_json::Value) -> std::result::Result<CardType, String> {
     let (card, named): (CardType, _) = read(json, "card type", "name")?;
-    card.check().map_err(|e| refusal_of(&named, &e))?;
+    cards::check(&card).map_err(|e| refusal_of(&named, &e))?;
     Ok(card)
 }
 

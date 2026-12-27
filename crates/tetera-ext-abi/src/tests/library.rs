@@ -9,7 +9,7 @@ use crate::abi::{ExtensionTable, Header, Status};
 use serde_json::json;
 use tetera_core::{Error, ErrorKind};
 use tetera_ext_api::devices::DeviceDescriptor;
-use tetera_ext_api::semver::Version;
+use tetera_ext_api::semver::{Version, VersionReq};
 use tetera_ext_api::ui::SettingsSchema;
 use tetera_ext_api::workflow::Role;
 use tetera_ext_api::{About, Extension, Provides, Registrar};
@@ -77,9 +77,10 @@ fn a_library_is_its_extension_registering_its_nodes_as_proxies() {
 #[test]
 fn what_a_library_registers_is_checked_against_its_manifests_provides() {
     let library = crafted::from(about(CALC), calc()).unwrap();
-    let nodes = |ids: &[&str]| Provides {
-        nodes: ids.iter().map(|&id| id.to_owned()).collect(),
-        ..Provides::default()
+    let nodes = |ids: &[&str]| {
+        let mut provides = Provides::default();
+        provides.nodes = ids.iter().map(|&id| id.to_owned()).collect();
+        provides
     };
     let all = [
         "calc.tally",
@@ -102,11 +103,9 @@ fn what_a_library_registers_is_checked_against_its_manifests_provides() {
         missing.to_string(),
         r#"extension `org.example.calc`'s library `C:\crafted\crafted.dll` doesn't register what its manifest provides: it registers nodes ["calc.add", "calc.copy", "calc.fail", "calc.keep", "calc.panic", "calc.scale", "calc.table", "calc.tally"], and its manifest provides ["calc.add", "calc.copy", "calc.fail", "calc.keep", "calc.panic", "calc.scale", "calc.table"]"#
     );
-    let more = Provides {
-        workflows: vec!["calc.walk".into()],
-        card_types: vec!["calc.card".into()],
-        ..nodes(&all)
-    };
+    let mut more = nodes(&all);
+    more.workflows = vec!["calc.walk".into()];
+    more.card_types = vec!["calc.card".into()];
     let e = library.check(&more).unwrap_err().to_string();
     assert!(
         e.ends_with(
@@ -142,8 +141,8 @@ fn a_table_that_isnt_abi_1s_is_refused_before_anything_else_of_it_is_read() {
     let short = crafted::from(crafted(), &raw const SHORT).unwrap_err();
     assert_eq!(
         refused(short),
-        "has a table of 32 bytes, and ABI 1's has 112: it is built against an older ABI 1, and \
-         must be built again"
+        "has a table of 32 bytes, and ABI 1's has at least 112: it is built against an older \
+         ABI 1, and must be built again"
     );
     // One built before P2.12, whose table ends at `release`, is built again too.
     static P2_10B: ExtensionTable = ExtensionTable {
@@ -151,14 +150,14 @@ fn a_table_that_isnt_abi_1s_is_refused_before_anything_else_of_it_is_read() {
         ..crafted::TABLE
     };
     let older = crafted::from(crafted(), &raw const P2_10B).unwrap_err();
-    assert!(refused(older).starts_with("has a table of 40 bytes, and ABI 1's has 112"));
+    assert!(refused(older).starts_with("has a table of 40 bytes, and ABI 1's has at least 112"));
     // And one built before P2.25, whose table ends at `cancel`.
     static P2_12: ExtensionTable = ExtensionTable {
         header: Header { abi: 1, size: 80 },
         ..crafted::TABLE
     };
     let older = crafted::from(crafted(), &raw const P2_12).unwrap_err();
-    assert!(refused(older).starts_with("has a table of 80 bytes, and ABI 1's has 112"));
+    assert!(refused(older).starts_with("has a table of 80 bytes, and ABI 1's has at least 112"));
     // A longer one is a later ABI 1's, whose functions this Tetera doesn't call.
     static LONGER: ExtensionTable = ExtensionTable {
         header: Header { abi: 1, size: 120 },
@@ -192,6 +191,22 @@ fn a_description_that_isnt_given_or_isnt_abi_1s_is_refused() {
     assert!(
         said.starts_with("gave a description that isn't ABI 1's: unknown field `frames`"),
         "{said}"
+    );
+    // One built for a later 1.x, which describes what this Tetera doesn't read, is refused by
+    // its range first, naming both versions.
+    let later = crafted().needs(VersionReq::parse("^1.1").unwrap());
+    let not = described(json!({ "about": later, "frames": [] })).unwrap_err();
+    assert_eq!(
+        refused(not),
+        "is refused: it needs the extension API ^1.1, and this Tetera offers 1.0.0"
+    );
+    // And one built for the alpha, whatever it describes.
+    let alpha = crafted().needs(VersionReq::parse("^1.0.0-alpha.2").unwrap());
+    let not = described(json!({ "about": alpha, "frames": [] })).unwrap_err();
+    assert_eq!(
+        refused(not),
+        "is refused: it needs the extension API ^1.0.0-alpha.2, and this Tetera offers 1.0.0: \
+         it is built for a prerelease, and must be built again for ^1.0"
     );
 }
 

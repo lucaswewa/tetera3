@@ -29,11 +29,12 @@ use tetera_ui_api::Panel;
 /// The longest a panel's ID may be.
 pub const MAX_ID: usize = 64;
 
-/// Where the app shows a panel.
+/// Where the app shows a panel: a 1.x may add a place.
 #[derive(
     Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, JsonSchema,
 )]
 #[serde(rename_all = "snake_case")]
+#[non_exhaustive]
 pub enum PanelPlace {
     /// A tab of its own, after the app's.
     Tab,

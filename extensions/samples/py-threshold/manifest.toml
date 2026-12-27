@@ -6,7 +6,7 @@ publisher = "Tetera"
 version = "0.1.0"
 license = "MIT"
 description = "Keeps an image's samples above a level of its brightest, in the live view too."
-extension_api = "^1.0.0-alpha.2"
+extension_api = "^1.0"
 
 # Everything its module declares, by ID: the server refuses a module that declares more, or
 # less.

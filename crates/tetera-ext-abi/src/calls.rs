@@ -4,6 +4,9 @@
 //!
 //! - **A request** names its call, `"call": "stage.move_to"`, and gives its arguments by name.
 //!   A field the host doesn't know refuses it.
+//! - **What the host sends,** a run's start, a reply and its answers, a library reads letting
+//!   through a field it doesn't know: one a later 1.x adds, which a library built for 1.0
+//!   needn't know (ADR-0035). A call or a role it doesn't know is refused all the same.
 //! - **A reply** gives the call's answer, or why it failed, an error's kind and words as a
 //!   [`Failure`] keeps them; and whether the run's job is cancelled, as the host found it
 //!   once it had answered, so that the run is told of its cancel with the answer whose wait
@@ -34,7 +37,6 @@ use tetera_ext_api::workflow::Level;
 /// What a run is given as `work` begins it: its workflow, its settings, its job, and the
 /// devices the host has.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub(crate) struct Start {
     /// The workflow, by ID.
     pub workflow: String,
@@ -57,7 +59,7 @@ pub(crate) struct Start {
 // Each is read once, as a run starts, and kept as its proxy: never many at a time.
 #[allow(clippy::large_enum_variant)]
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(tag = "role", rename_all = "snake_case", deny_unknown_fields)]
+#[serde(tag = "role", rename_all = "snake_case")]
 pub(crate) enum Lent {
     /// The stage.
     Stage {
@@ -487,7 +489,6 @@ impl Request {
 
 /// The host's reply to a call.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub(crate) struct Reply {
     /// The answer, if the call did what it was asked: none for a call that answers nothing.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -521,7 +522,6 @@ impl Reply {
 
 /// A frame, as it crosses: its layout and metadata, its samples lent beside.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub(crate) struct About {
     /// Its layout.
     pub layout: FrameLayout,
@@ -541,7 +541,6 @@ impl About {
 
 /// A hold on the lock, by its number.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub(crate) struct Holding {
     /// Its number, to let go of it by.
     pub hold: u64,
@@ -549,7 +548,6 @@ pub(crate) struct Holding {
 
 /// A dataset begun.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub(crate) struct Begun {
     /// Its number, to write into it by.
     pub writer: u64,
@@ -561,7 +559,6 @@ pub(crate) struct Begun {
 
 /// A frame written.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub(crate) struct Wrote {
     /// Its number in the dataset.
     pub index: u64,
@@ -571,7 +568,6 @@ pub(crate) struct Wrote {
 
 /// A dataset opened, to read.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub(crate) struct Opened {
     /// Its number, to read it by.
     pub reader: u64,
@@ -583,7 +579,6 @@ pub(crate) struct Opened {
 
 /// What came of a swap of settings.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub(crate) struct Swapped {
     /// Whether they were kept: not, if what is kept was no longer what the run found.
     pub swapped: bool,

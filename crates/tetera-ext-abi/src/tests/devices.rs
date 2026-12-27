@@ -180,11 +180,8 @@ fn made(kind: &str, clock: &ManualClock) -> Result<Device> {
     let library = unsafe { library::from_table(about(DEVS), Path::new(r"C:\devs.dll"), devs()) }?;
     let mut registrar = Registrar::new();
     registrar.install(&library)?;
-    let setup = Setup {
-        clock: Arc::new(clock.clone()),
-        settings: Values::new(),
-        devices: &Devices::new(),
-    };
+    let made = Devices::new();
+    let setup = Setup::new(Arc::new(clock.clone()), Values::new(), &made);
     registrar.devices().create(kind, &setup)
 }
 
@@ -466,11 +463,8 @@ fn crafted(dev: Dev, grace: Duration) -> (Arc<dyn Camera>, u64) {
     let descriptor = DeviceDescriptor::new(dev.kind(), Role::Camera, "A crafted camera", settings)
         .blurb("A camera made by hand.");
     let provider = ProxyProvider::new(shared, descriptor).with_grace(grace);
-    let setup = Setup {
-        clock: Arc::new(ManualClock::default()),
-        settings: Values::new(),
-        devices: &Devices::new(),
-    };
+    let made = Devices::new();
+    let setup = Setup::new(Arc::new(ManualClock::default()), Values::new(), &made);
     let camera = camera(provider.create(&setup).unwrap());
     (camera, crafted::handle_of(dev).unwrap())
 }

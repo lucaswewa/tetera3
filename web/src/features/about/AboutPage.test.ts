@@ -62,7 +62,7 @@ describe('the About tab', () => {
     expect(Object.fromEntries(rows)).toMatchObject({
       Windows: 'Windows 11 Pro 26H2, build 26300.10251',
       Tetera: 'Version 0.1.0',
-      'Extension API': 'Version 1.0.0-alpha.2',
+      'Extension API': 'Version 1.0.0',
       'Data folder': 'C:\\ProgramData\\Tetera',
       Port: '5000',
     })

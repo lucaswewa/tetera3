@@ -2,11 +2,12 @@
 //! async code.
 //!
 //! **Frozen** at the extension API's `1.0.0-alpha.1`, with the contracts, by P0.14 on
-//! 2026-12-22, as extensions build against it through `tetera_ext_api::core`. From then
-//! on, a change to what this crate makes public is a phase of its own: it bumps that
-//! version, and updates every caller with it (plan §7.5). Every phase uses this crate, so
-//! that phase runs between waves. A phase that needs something new here keeps it in its
-//! own crate until then, and says so in its notes.
+//! 2026-12-22, as extensions build against it through `tetera_ext_api::core`, and at its
+//! `1.0.0`, for every 1.x, by P2.23 on 2026-12-27 (ADR-0035): a 1.x may add to what this
+//! crate makes public, and keeps what it has. Each change is a phase of its own: it bumps
+//! that version, and updates every caller with it (plan §7.5). Every phase uses this
+//! crate, so that phase runs between waves. A phase that needs something new here keeps it
+//! in its own crate until then, and says so in its notes.
 //!
 //! - [`units`]: lengths in micrometres, times as durations, and their conversions at the
 //!   API's edge;

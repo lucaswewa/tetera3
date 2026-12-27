@@ -5,7 +5,8 @@
 //! - **An ask** names its call, `"call": "camera.snap"`, and gives its arguments by name, as
 //!   a run's call of the same device does ([`crate::calls::Request`]): with the calls a run
 //!   doesn't make added, each device's `capabilities` and the camera's `start`. A field the
-//!   library doesn't know refuses it. One whose values JSON can't carry, as a number that
+//!   library doesn't know is let through, as a later 1.x may add one (ADR-0035); a call it
+//!   doesn't know is refused. One whose values JSON can't carry, as a number that
 //!   isn't finite, which would cross as `null`, is refused before it crosses, as an invalid
 //!   argument, as the HAL's devices refuse such a value.
 //! - **Its answer** is the HAL's call's, as JSON, through the host's `answer`: `null` for a
@@ -21,7 +22,7 @@ use tetera_ext_api::hal::{Backlash, CameraConfig, LightState, Velocity};
 // Each is made, and read, once: never kept, nor many at a time.
 #[allow(clippy::large_enum_variant)]
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(tag = "call", deny_unknown_fields)]
+#[serde(tag = "call")]
 pub(crate) enum Ask {
     /// What the camera can do.
     #[serde(rename = "camera.capabilities")]

@@ -23,7 +23,7 @@ fn refused_by(text: &str, guard: Guard, words: &str) {
 
 /// The manifest with its range replaced by `range`.
 fn ranged(range: &str) -> String {
-    with("\"^1.0.0-alpha.2\"", &format!("\"{range}\""))
+    with("\"^1.0\"", &format!("\"{range}\""))
 }
 
 #[test]
@@ -36,7 +36,7 @@ fn every_field_of_a_manifest_is_read() {
     assert_eq!(manifest.version(), &Version::new(1, 2, 3));
     assert_eq!(extension.license, "MIT OR Apache-2.0");
     assert_eq!(extension.description, "Inverts an image's samples.");
-    assert_eq!(manifest.extension_api().to_string(), "^1.0.0-alpha.2");
+    assert_eq!(manifest.extension_api().to_string(), "^1.0");
     assert_eq!(extension.provides.nodes, ["example.invert"]);
     assert!(extension.provides.workflows.is_empty() && extension.provides.panels.is_empty());
     assert_eq!(extension.permissions, [Permission::Gpu]);
@@ -52,7 +52,7 @@ fn every_field_of_a_manifest_is_read() {
     assert_eq!(
         manifest.about(),
         About::new("org.example.invert", "Invert", Version::new(1, 2, 3))
-            .needs(VersionReq::parse("^1.0.0-alpha.2").unwrap())
+            .needs(VersionReq::parse("^1.0").unwrap())
     );
 }
 
@@ -110,36 +110,50 @@ fn an_unknown_field_or_table_is_refused_by_its_name_wherever_it_is() {
 
 #[test]
 fn the_extension_api_range_is_checked_against_this_one() {
-    for range in [
-        "^1.0.0-alpha.1",
-        "^1.0.0-alpha.2",
-        ">=1.0.0-alpha.1, <2",
-        "=1.0.0-alpha.2",
-    ] {
+    for range in ["^1.0", "^1", "^1.0.0", "~1.0", ">=1.0.0, <2", "=1.0.0"] {
         assert!(Manifest::parse(&ranged(range)).is_ok(), "{range}");
     }
-    // A range that names no prerelease waits for 1.0.0 itself.
+    // An extension that needs a later API is refused by an earlier Tetera, which says why.
+    let text = ranged("^1.1");
     refused_by(
-        &ranged("^1"),
+        &text,
         Guard::Api,
         &format!(
-            "extension `org.example.invert`: it needs the extension API ^1, and this Tetera \
+            "extension `org.example.invert`: it needs the extension API ^1.1, and this Tetera \
              offers {}",
             version::API
         ),
     );
-    assert!(Manifest::parse_for(&ranged("^1"), &Version::new(1, 0, 0)).is_ok());
-    // An extension that needs a later API is refused by an earlier Tetera, which says why.
-    let text = ranged("^1.1");
-    let refusal = Manifest::parse_for(&text, &Version::new(1, 0, 0)).unwrap_err();
-    assert_eq!(refusal.guard, Guard::Api, "{refusal}");
-    assert!(
-        refusal
-            .reason
-            .contains("needs the extension API ^1.1, and this Tetera offers 1.0.0"),
-        "{refusal}"
-    );
     assert!(Manifest::parse_for(&text, &Version::new(1, 6, 0)).is_ok());
+}
+
+#[test]
+fn an_extension_built_for_the_alpha_is_refused_naming_both_versions() {
+    for range in [
+        "^1.0.0-alpha.2",
+        "^1.0.0-alpha.1",
+        "^1.0.0-alpha",
+        ">=1.0.0-alpha.1, <2",
+    ] {
+        refused_by(
+            &ranged(range),
+            Guard::Api,
+            &format!(
+                "extension `org.example.invert`: it needs the extension API {}, and this \
+                 Tetera offers 1.0.0: it is built for a prerelease, and must be built again \
+                 for ^1.0",
+                VersionReq::parse(range).unwrap()
+            ),
+        );
+    }
+    refused_by(
+        &ranged("=1.0.0-alpha.2"),
+        Guard::Api,
+        "it needs the extension API =1.0.0-alpha.2, and this Tetera offers 1.0.0",
+    );
+    // The alpha took its own ranges, and a later alpha's.
+    let alpha = Version::parse("1.0.0-alpha.2").unwrap();
+    assert!(Manifest::parse_for(&ranged("^1.0.0-alpha.1"), &alpha).is_ok());
 }
 
 #[test]
@@ -163,12 +177,12 @@ fn a_newer_manifest_is_refused_by_its_range_not_by_its_new_fields() {
 #[test]
 fn the_range_must_be_given_as_a_range() {
     refused_by(
-        &with("extension_api = \"^1.0.0-alpha.2\"\n", ""),
+        &with("extension_api = \"^1.0\"\n", ""),
         Guard::Manifest,
         "names no `extension_api`",
     );
     refused_by(
-        &with("\"^1.0.0-alpha.2\"", "1"),
+        &with("\"^1.0\"", "1"),
         Guard::Manifest,
         "as other than text",
     );

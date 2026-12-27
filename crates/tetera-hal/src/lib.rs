@@ -2,10 +2,11 @@
 //! capabilities, its configuration and its events; a fake of each, with faults on demand;
 //! and the contract suites every implementation must pass.
 //!
-//! **Frozen** at the extension API's `1.0.0-alpha.1`, by P0.14 on 2026-12-22. From then
-//! on, a change to what this crate makes public is a phase of its own, run while no phase
-//! that uses it is in progress: it bumps that version, and updates every implementation
-//! and caller with it (plan §7.5).
+//! **Frozen** at the extension API's `1.0.0-alpha.1`, by P0.14 on 2026-12-22, and at its
+//! `1.0.0`, for every 1.x, by P2.23 on 2026-12-27 (ADR-0035): a 1.x may add to what this
+//! crate makes public, and keeps what it has. Each change is a phase of its own, run while
+//! no phase that uses it is in progress: it bumps that version, and updates every
+//! implementation and caller with it (plan §7.5).
 //!
 //! - [`Camera`], [`Stage`], [`Illumination`] and [`ObjectiveTurret`]: the traits, each in
 //!   its module beside its types, [`camera`], [`stage`], [`illumination`] and [`objective`].

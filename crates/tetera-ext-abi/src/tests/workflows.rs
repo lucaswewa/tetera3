@@ -699,12 +699,10 @@ fn a_librarys_panels_and_card_types_are_registered_as_the_hosts_own() {
             "walk"
         ]
     );
-    let provides = Provides {
-        workflows: ids.iter().map(|&id| id.to_owned()).collect(),
-        panels: vec!["walks.view".into()],
-        card_types: vec!["walks.walks".into()],
-        ..Provides::default()
-    };
+    let mut provides = Provides::default();
+    provides.workflows = ids.iter().map(|&id| id.to_owned()).collect();
+    provides.panels = vec!["walks.view".into()];
+    provides.card_types = vec!["walks.walks".into()];
     library.check(&provides).unwrap();
     let e = library.check(&Provides::default()).unwrap_err();
     assert!(
@@ -806,6 +804,23 @@ fn a_workflow_or_card_type_that_breaks_the_hosts_rules_is_refused_saying_which_a
     let said = refused(described);
     assert!(
         said.starts_with("describes card type `Not A Name`, which the host refuses: "),
+        "{said}"
+    );
+    // A card type with a standard type's name, which no registry takes.
+    let mut standard = card();
+    standard.name = "burst".into();
+    let mut described = description(&about(CRAFTED), json!([]));
+    described["card_types"] = json!([standard]);
+    let said = refused(described);
+    assert!(
+        said.starts_with("describes card type `burst`, which the host refuses: "),
+        "{said}"
+    );
+    assert!(
+        said.ends_with(
+            "`burst` is a standard card type's name, which no registered type may have: name \
+             it for its extension, as `example.burst`"
+        ),
         "{said}"
     );
 }

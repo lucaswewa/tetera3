@@ -119,10 +119,9 @@ pub fn hint(why: &str) -> &'static str {
 
 /// What a manifest provides: these nodes.
 pub fn provides(nodes: &[&str]) -> Provides {
-    Provides {
-        nodes: nodes.iter().map(|&n| n.to_owned()).collect(),
-        ..Provides::default()
-    }
+    let mut provides = Provides::default();
+    provides.nodes = nodes.iter().map(|&n| n.to_owned()).collect();
+    provides
 }
 
 /// A registrar with `module` installed, checked against what it provides first, as the

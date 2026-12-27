@@ -29,7 +29,7 @@ publisher = "Tetera"
 version = "0.1.0"
 license = "MIT"
 description = "Workflows for P2.12b's tests."
-extension_api = "^1.0.0-alpha.2"
+extension_api = "^1.0"
 permissions = ["instrument"]
 
 [extension.provides]

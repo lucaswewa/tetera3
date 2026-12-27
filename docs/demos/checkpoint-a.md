@@ -163,7 +163,7 @@ Start-Process http://127.0.0.1:5000/
 **Shows:**
 
 - **Logging:** the server's records at Info and above, in groups by what made them, the newest group first, with a link to this run's log file. **capture.run** opens on the capture's seven records: `capture` queued as a job, its start, `0%, 0 of 1: Capturing`, `it made dataset` and the dataset's ID, `100%, 1 of 1: Making its preview`, and the two artifacts it attached. The group **tetera_api_sim::thing** says `a picture of 3840 × 2400 pixels lies on the simulated slide`.
-- **About:** Tetera's version, `0.1.0`, and the extension API's, `1.0.0-alpha.2`; the simulated stage and camera, each Healthy; the graphics cards, on the laptop Intel's Iris Xe and the NVIDIA GeForce RTX 3070 Ti Laptop GPU; and what it computes on, `CUDA, on the graphics card`, with why.
+- **About:** Tetera's version, `0.1.0`, and the extension API's, `1.0.0` (`1.0.0-alpha.2` before P2.23); the simulated stage and camera, each Healthy; the graphics cards, on the laptop Intel's Iris Xe and the NVIDIA GeForce RTX 3070 Ti Laptop GPU; and what it computes on, `CUDA, on the graphics card`, with why.
 
 ## 6. A sample extension's workflow
 

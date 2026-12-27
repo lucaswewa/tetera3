@@ -243,11 +243,7 @@ impl Host {
         let settings = provider.settings().read(&*bench.settings, &owner)?;
         let made = Devices::new();
         let clock: Arc<dyn Clock> = Arc::new(bench.clock.clone());
-        let setup = Setup {
-            clock,
-            settings,
-            devices: &made,
-        };
+        let setup = Setup::new(clock, settings, &made);
         let stage = self.registrar.devices().create(kind, &setup)?;
         let workflows = Arc::new(self.registrar.workflows().clone());
         let devices = made.with(stage).with(Device::Camera(bench.camera.clone()));
@@ -464,7 +460,14 @@ fn an_id_registered_twice_is_refused_naming_both() {
 #[test]
 fn an_extension_for_an_api_out_of_range_is_refused_naming_both_versions() {
     let asked = Arc::new(AtomicBool::new(false));
-    for range in ["^1.0", "^2", "=1.0.0-alpha.1", "^1.0.0-alpha.3"] {
+    let alpha = ": it is built for a prerelease, and must be built again for ^1.0";
+    for (range, why) in [
+        ("^1.1", ""),
+        ("^2", ""),
+        ("=1.0.0-alpha.1", ""),
+        ("^1.0.0-alpha.2", alpha),
+        ("^1.0.0-alpha.3", alpha),
+    ] {
         let flag = asked.clone();
         let later = extension::from_fn(
             About::new("org.example.later", "Later", Version::new(3, 0, 0))
@@ -482,7 +485,7 @@ fn an_extension_for_an_api_out_of_range_is_refused_naming_both_versions() {
             e.message(),
             format!(
                 "extension `org.example.later`: it needs the extension API {range}, and this \
-                 Tetera offers 1.0.0-alpha.2"
+                 Tetera offers 1.0.0{why}"
             )
         );
         assert!(registrar.list().is_empty());
@@ -641,6 +644,29 @@ fn nothing_of_a_refused_extension_is_kept_and_it_may_be_installed_once_fixed() {
 }
 
 #[test]
+fn a_card_type_with_a_standard_types_name_is_refused_with_its_extension() {
+    for kind in DatasetKind::ALL {
+        let mut registrar = Registrar::new();
+        let standard = ext("org.example.standard", move |r| {
+            r.card_type(toy_card("standard.moves"))?;
+            r.card_type(CardType::standard(kind))
+        });
+        let e = registrar.install(&standard).unwrap_err();
+        assert_eq!(e.kind(), ErrorKind::InvalidArgument);
+        let name = kind.name();
+        assert_eq!(
+            e.message(),
+            format!(
+                "extension `org.example.standard` is refused: card type {name:?}: `{name}` is a \
+                 standard card type's name, which no registered type may have: name it for its \
+                 extension, as `example.{name}`"
+            )
+        );
+        assert!(registrar.list().is_empty());
+    }
+}
+
+#[test]
 fn an_extension_that_fails_or_panics_as_it_registers_is_refused_whole() {
     let mut registrar = Registrar::new();
     let fails = ext("org.example.fails", |r| {
@@ -708,11 +734,7 @@ fn a_device_of_another_role_than_its_provider_says_is_refused_when_made() {
         "device `liar-stage` made a camera, where it provides a stage"
     );
     let made = Devices::new();
-    let setup = Setup {
-        clock: Arc::new(bench.clock.clone()),
-        settings: Values::new(),
-        devices: &made,
-    };
+    let setup = Setup::new(Arc::new(bench.clock.clone()), Values::new(), &made);
     let e = host
         .registrar
         .devices()

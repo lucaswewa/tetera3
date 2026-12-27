@@ -133,6 +133,8 @@ fn abi_1s_layouts_and_numbers_are_pinned() {
         [0, 8, 16, 24, 32, 40, 48, 56, 64, 72, 80, 88, 96, 104]
     );
     assert_eq!((HostTable::SIZE, ExtensionTable::SIZE), (128, 112));
+    // As they froze at the extension API's 1.0, for every 1.x.
+    assert_eq!((HostTable::FROZEN, ExtensionTable::FROZEN), (128, 112));
     assert_eq!((crate::POOL, crate::GRACE.as_secs()), (4, 10));
     // The numbers each side agrees on.
     assert_eq!(

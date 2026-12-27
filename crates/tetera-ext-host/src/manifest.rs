@@ -12,7 +12,7 @@
 //! version = "1.2.3"
 //! license = "MIT"
 //! description = "Inverts an image's samples."
-//! extension_api = "^1.0.0-alpha.2"
+//! extension_api = "^1.0"
 //!
 //! [extension.provides]
 //! nodes = ["example.invert"]
@@ -169,15 +169,8 @@ impl Manifest {
                 "gives `extension_api` `{range}`, which isn't a range: {e}"
             ))
         })?;
-        if !range.matches(api) {
-            return Err(Refusal::new(
-                Guard::Api,
-                format!(
-                    "extension `{who}`: it needs the extension API {range}, and this Tetera \
-                     offers {api}"
-                ),
-            ));
-        }
+        version::check_for(&range, api)
+            .map_err(|e| Refusal::new(Guard::Api, format!("extension `{who}`: {}", e.message())))?;
         let whole: Whole = toml::from_str(text)
             .map_err(|e| bad(format!("is wrong{}: {}", at(text, &e), e.message())))?;
         let extension = whole.extension;

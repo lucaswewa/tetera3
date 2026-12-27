@@ -44,12 +44,11 @@ const STACK: &str = "fixture.stack";
 
 /// What the fixture's manifest provides for its module `flows`.
 fn provides() -> Provides {
-    Provides {
-        workflows: WORKFLOWS.map(String::from).to_vec(),
-        panels: vec![STACK.to_owned()],
-        card_types: vec![STACK.to_owned()],
-        ..Provides::default()
-    }
+    let mut provides = Provides::default();
+    provides.workflows = WORKFLOWS.map(String::from).to_vec();
+    provides.panels = vec![STACK.to_owned()];
+    provides.card_types = vec![STACK.to_owned()];
+    provides
 }
 
 /// What a module given the instrument is permitted.
