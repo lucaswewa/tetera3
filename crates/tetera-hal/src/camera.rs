@@ -789,7 +789,14 @@ impl FeatureKind {
         match (self, value) {
             (Self::Bool, Value::Bool(_)) => None,
             (Self::Integer { min, max, step }, Value::Number(n)) => match n.as_i64() {
-                Some(v) if (*min..=*max).contains(&v) && (v - min) % (*step).max(1) == 0 => None,
+                // Its steps are counted from `min` unsigned, as a range may span every i64, as
+                // many of GenApi's do: `v - min` would overflow.
+                Some(v)
+                    if (*min..=*max).contains(&v)
+                        && v.abs_diff(*min) % (*step).max(1).unsigned_abs() == 0 =>
+                {
+                    None
+                }
                 _ => Some(format!("a whole number {min} to {max} in steps of {step}")),
             },
             (Self::Number { span, .. }, Value::Number(n)) => match n.as_f64() {
@@ -815,7 +822,15 @@ impl FeatureKind {
         match self {
             Self::Bool => json!({"type": "boolean"}),
             Self::Integer { min, max, step } => {
-                json!({"type": "integer", "minimum": min, "maximum": max, "multipleOf": step})
+                let mut schema = json!({"type": "integer", "minimum": min, "maximum": max});
+                // JSON Schema counts `multipleOf` from 0, and a feature its steps from `min`:
+                // the two agree only where `min` is a multiple of the step. Elsewhere the
+                // schema says less, and `check` refuses a value between the steps.
+                let step = (*step).max(1);
+                if min.rem_euclid(step) == 0 {
+                    schema["multipleOf"] = json!(step);
+                }
+                schema
             }
             Self::Number { span, unit } => {
                 let mut schema =
@@ -1416,6 +1431,55 @@ mod tests {
         assert_eq!(
             int.check(&json!(26)).unwrap_err().to_string(),
             "F takes a whole number 0 to 255 in steps of 5, not 26"
+        );
+        // A range of every i64, as GenApi gives many, is checked without overflowing.
+        let every = feature(FeatureKind::Integer {
+            min: i64::MIN,
+            max: i64::MAX,
+            step: 1,
+        });
+        for good in [i64::MIN, -1, 0, 1, i64::MAX] {
+            every.check(&json!(good)).unwrap();
+        }
+        let even = feature(FeatureKind::Integer {
+            min: i64::MIN,
+            max: i64::MAX,
+            step: 2,
+        });
+        even.check(&json!(i64::MAX - 1)).unwrap();
+        even.check(&json!(i64::MIN + 2)).unwrap();
+        assert_eq!(
+            even.check(&json!(i64::MAX)).unwrap_err().kind(),
+            ErrorKind::InvalidArgument,
+            "an odd number of steps from the least"
+        );
+        assert_eq!(every.schema()["multipleOf"], json!(1), "{}", every.schema());
+        // Steps from a least that isn't a multiple of the step: 1, 3, 5, 7 and 9. JSON
+        // Schema's `multipleOf` would refuse them all, so the schema leaves it out.
+        let odd = feature(FeatureKind::Integer {
+            min: 1,
+            max: 9,
+            step: 2,
+        });
+        odd.check(&json!(3)).unwrap();
+        assert_eq!(
+            odd.check(&json!(4)).unwrap_err().to_string(),
+            "F takes a whole number 1 to 9 in steps of 2, not 4"
+        );
+        assert_eq!(
+            odd.schema(),
+            json!({"type": "integer", "minimum": 1, "maximum": 9,
+                   "title": "A feature", "description": "For tests", "readOnly": true})
+        );
+        let negative = feature(FeatureKind::Integer {
+            min: -10,
+            max: 10,
+            step: 5,
+        });
+        assert_eq!(
+            negative.schema()["multipleOf"],
+            json!(5),
+            "-10 is a multiple of 5"
         );
         assert_eq!(
             int.schema(),
