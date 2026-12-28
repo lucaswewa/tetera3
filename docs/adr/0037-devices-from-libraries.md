@@ -5,6 +5,7 @@
 - **Phase:** P2.25
 - **Amends:** ADR-0029, the Rust ABI: rules 1, 3, 7, 8, 9 and 12, as rule 12 below says.
 - **Amended:** 2026-12-27, by P0.01, after P2.23. ABI 1 froze with the extension API's 1.0, as this phase left it (Context). A camera writing into the host's buffers itself (decision 8), and a grace of each device's own (To watch), are a 1.x's additions; one grace for every device stays ([ADR-0035](0035-the-extension-api-1-0.md), decisions 8, 10 and 13).
+- **Amended:** 2026-12-27, by P2.27. A library's camera's capabilities are asked each time, as setting a vendor feature can change them; ABI 1 had the call (decision 6, [ADR-0038](0038-the-cameras-contract-as-a-real-camera-keeps-it.md)).
 
 ## Context
 
@@ -34,7 +35,7 @@
 6. **A device's calls cross as a run's do,** one `call` of JSON each: `{"call": "camera.snap", "timeout": …}`, named and shaped as a run's calls of the same device, with the calls a run doesn't make added: each device's `capabilities`, and the camera's `start`. The answer is JSON, through the host's `answer`; a failure is the call's error, its kind kept.
    - **Each call is numbered by the host,** never 0, so that `abort` and the frames know which call they are for.
    - **They may come from any of the host's threads at once,** as the HAL's traits allow. The library runs each on the thread it is called on.
-   - **Capabilities are asked once,** as the device is made, and kept: they say what a device is, and don't change.
+   - **Capabilities are asked as the device is made.** A stage's and a light's are kept: they say what the device is, and don't change. A camera's are asked again each time they are wanted, as setting a vendor feature can change them (ADR-0038).
    - **A device's call the HAL can't fail,** as `config`, answers the last value it gave if the library fails it, and the device is failed.
 
    - **A call whose arguments JSON can't carry,** as a number that isn't finite, which would cross as `null`, is refused before it crosses, as an invalid argument, as the HAL's devices refuse such a value: the host checks that each call reads back as itself.

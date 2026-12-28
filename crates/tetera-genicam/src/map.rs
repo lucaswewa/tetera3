@@ -1,6 +1,7 @@
 //! GenICam's standard features mapped to the HAL: which of them a camera has, what it can
-//! do, read once as it opens, a configuration written to it in an order every camera takes,
-//! and its other features passed through as the HAL's vendor features.
+//! do, read as it opens and again after a vendor feature is set (ADR-0038), a configuration
+//! written to it in an order every camera takes, and its other features passed through as
+//! the HAL's vendor features.
 //!
 //! The names are SFNC's, GenICam's standard features naming convention, with the older
 //! ones GigE Vision cameras still have beside them: `ExposureTimeAbs` beside `ExposureTime`,
@@ -299,7 +300,8 @@ pub(crate) struct Carried {
     pub exposure_us: (f64, f64),
 }
 
-/// A camera's features mapped to the HAL, read once as it opens.
+/// A camera's features mapped to the HAL, read as it opens, and read again whole after a
+/// vendor feature may have changed what it can do.
 #[derive(Debug, Clone)]
 pub(crate) struct Map {
     /// The standard names it has.
@@ -769,7 +771,8 @@ impl Map {
 
     /// The camera's other features, as the HAL's vendor features: each that reads, of a
     /// type the HAL has, whose value its own schema takes. A text whose longest the SDK
-    /// doesn't say is read only.
+    /// doesn't say is read only, and so is a value the camera keeps through its power
+    /// ([`crate::kept`]), its help saying why.
     pub fn vendor(&self, dev: &dyn GenicamDevice) -> Vec<Feature> {
         let mut features = Vec::new();
         for name in &self.names.order {
@@ -786,7 +789,8 @@ impl Map {
                 continue;
             };
             let value = to_json(&value);
-            let mut writable = info.writable;
+            let kept = crate::kept::kept(name).is_some();
+            let mut writable = info.writable && !kept;
             let kind = match &info.kind {
                 FeatureType::Integer { min, max, inc } => FeatureKind::Integer {
                     min: *min,
@@ -817,10 +821,21 @@ impl Map {
                 }
                 _ => continue,
             };
+            let help = if kept {
+                let why = "The camera keeps it through its power, so Tetera reads it and never \
+                           sets it.";
+                Some(
+                    info.help
+                        .as_ref()
+                        .map_or(why.to_owned(), |h| format!("{h} {why}")),
+                )
+            } else {
+                info.help.clone()
+            };
             let feature = Feature {
                 name: name.clone(),
                 label: info.label.clone().unwrap_or_else(|| name.clone()),
-                help: info.help.clone(),
+                help,
                 kind,
                 writable,
                 while_streaming: writable,

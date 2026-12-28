@@ -403,7 +403,9 @@ impl Stage for RemoteStage {
 }
 
 /// The camera, the host's. It doesn't stream to a run: a run takes the preview's frames, or
-/// snaps.
+/// snaps. What it can do is as the host lent it at the run's start, through 1.0: a vendor
+/// feature set during the run may change the host camera's, and asking again is a 1.x's call
+/// (ADR-0038). The host's camera checks each configuration against what it can do now.
 struct RemoteCamera {
     session: Arc<Session>,
     capabilities: CameraCapabilities,

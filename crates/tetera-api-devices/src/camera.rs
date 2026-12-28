@@ -66,9 +66,9 @@ pub(crate) struct FeatureValue {
 
 /// The camera, served as a Thing.
 pub(crate) struct CameraThing {
+    /// The camera, asked each time what it can do, as setting a vendor feature can change it
+    /// (ADR-0038).
     camera: Arc<dyn Camera>,
-    /// What it can do, as it said when the Thing was made.
-    caps: CameraCapabilities,
     lock: Arc<dyn InstrumentLock>,
     provider: Option<Provider>,
     affordances: Affordances,
@@ -90,7 +90,6 @@ impl CameraThing {
             &mut taken,
         ));
         let thing = Self {
-            caps: camera.capabilities(),
             camera,
             lock: host.jobs().lock(),
             provider,
@@ -131,7 +130,7 @@ impl CameraThing {
         let refused = |e: Error| error::property(e, Some(value));
         let _held = self.hold(what, value)?;
         let mut config = self.camera.config();
-        change(&mut config, &self.caps).map_err(refused)?;
+        change(&mut config, &self.camera.capabilities()).map_err(refused)?;
         self.camera.configure(&config).map_err(refused)
     }
 
@@ -181,9 +180,9 @@ impl CameraThing {
     /// The panel the Settings tab draws: the exposure, the gain and the mode, the vendor
     /// features, and the provider's panel, as they are now.
     fn manual(&self) -> Panel {
-        let config = self.camera.config();
+        let (caps, config) = (self.camera.capabilities(), self.camera.config());
         let mut camera: Vec<Element> = Vec::new();
-        if let Some(format) = self.caps.mode_format(&config) {
+        if let Some(format) = caps.mode_format(&config) {
             let exposures = &format.exposure_ms;
             let mut exposure = Number::new("exposure", "Exposure")
                 .unit(units::MS)
@@ -193,15 +192,15 @@ impl CameraThing {
             }
             camera.push(exposure.help("How long each frame is exposed.").into());
         }
-        if let Some(gains) = &self.caps.gain {
+        if let Some(gains) = &caps.gain {
             let mut gain = Number::new("gain", "Gain").range(gains.span.min, gains.span.max);
             if let Some(step) = gains.step {
                 gain = gain.step(step);
             }
             camera.push(gain.help("The gain, as a factor: 1 is none.").into());
         }
-        if !self.caps.modes.is_empty() {
-            let modes = (self.caps.modes.iter()).map(|m| (m.name.as_str(), m.id));
+        if !caps.modes.is_empty() {
+            let modes = (caps.modes.iter()).map(|m| (m.name.as_str(), m.id));
             let mode = Select::new("mode", "Mode", modes);
             camera.push(mode.help("How the sensor is read out.").into());
         }
@@ -378,10 +377,11 @@ impl Thing for CameraThing {
              nearest the one it had is taken. While the camera streams, a change of mode is \
              busy. Setting it takes the instrument lock.",
         );
-        let capabilities = device::read_only(|t: &CameraThing| t.caps.clone()).doc(
+        let capabilities = device::read_only(|t: &CameraThing| t.camera.capabilities()).doc(
             "What the camera can do.\n\nIts model, its modes and their formats, exposures in ms \
              and frame rates, its binnings, its region of interest, gain, white balance, frame \
-             rate and triggers.",
+             rate and triggers. Setting a vendor feature can change it: a client that keeps it \
+             reads it again after `feature_set`, and after `configured`.",
         );
         let settings_ui = device::settings_ui(|t: &CameraThing| &t.affordances, |t| t.panel());
         let manual = device::read_only(|t: &CameraThing| t.affordances.serve(&t.manual())).doc(
@@ -390,11 +390,15 @@ impl Thing for CameraThing {
              element bound to what isn't served marked broken.",
         );
         let configured = EventSpec::new(|t: &CameraThing| &t.configured).doc(
-            "The camera applied a configuration.\n\nAs it applied it, or as an automatic setting \
-             run once settled on it.",
+            "The camera applied a configuration.\n\nAs it applied it, as an automatic setting \
+             run once settled on it, or as it was fitted to what the camera can do once a vendor \
+             feature changed that.",
         );
-        let feature_set = EventSpec::new(|t: &CameraThing| &t.feature_set)
-            .doc("A vendor feature was set.\n\nIts name, and its value now.");
+        let feature_set = EventSpec::new(|t: &CameraThing| &t.feature_set).doc(
+            "A vendor feature was set.\n\nIts name, and its value now. What the camera can do may \
+             have changed with it, so `capabilities` and `manual_camera_settings` are to be \
+             read again.",
+        );
         let definition = ThingDefinition::new("Camera")
             .description(
                 "The camera, whatever camera fills the role: its exposure, gain and mode, and \

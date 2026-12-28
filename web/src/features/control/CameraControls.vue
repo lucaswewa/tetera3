@@ -2,14 +2,15 @@
 // The camera's exposure and gain (P1.26), drawn by P1.12's renderers from the panel the camera
 // serves, `manual_camera_settings` (P1.17): its elements bound to those two, with the ranges and
 // steps of the camera's mode. The panel is read when it is drawn, when the service describes the
-// camera again, and each time the camera says it was configured, as a new mode changes them. A
-// camera the service doesn't serve, a panel that couldn't be read, and one with neither, are said.
+// camera again, and each time the camera says it was configured, as a new mode changes them, or
+// that a vendor feature was set, as one can change what the camera can do (ADR-0038). A camera
+// the service doesn't serve, a panel that couldn't be read, and one with neither, are said.
 import { computed, watch } from 'vue'
 import { useConnectionStore, useThingsStore } from '../../api'
 import { PanelView, readPanel } from '../../server-ui'
 import Button from '../../ui/Button.vue'
 import Notice from '../../ui/Notice.vue'
-import { CAMERA, CONFIGURED, DRAWN, MANUAL, picked } from './camera'
+import { CAMERA, CONFIGURED, DRAWN, FEATURE_SET, MANUAL, picked } from './camera'
 
 const connection = useConnectionStore()
 const things = useThingsStore()
@@ -29,7 +30,9 @@ watch(() => connection.descriptions?.[CAMERA], read, { immediate: true })
 watch(
   live,
   (found, _, onCleanup) => {
-    if (found !== undefined) onCleanup(found.onEvent(CONFIGURED, read))
+    if (found === undefined) return
+    const leave = [CONFIGURED, FEATURE_SET].map((event) => found.onEvent(event, read))
+    onCleanup(() => leave.forEach((go) => go()))
   },
   { immediate: true },
 )

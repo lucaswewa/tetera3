@@ -471,7 +471,7 @@ fn features_are_read_and_written_by_their_types() {
         ("Gamma", Float(2.5)),
         ("TestPattern", Enumeration("GreyDiagonalSawtooth8".into())),
         ("LineInverter", Boolean(true)),
-        ("DeviceUserID", Text("bench 2".into())),
+        ("ImageFilename", Text("bench 2.png".into())),
     ] {
         device.set(name, &value).expect(name);
         assert_eq!(device.get(name).expect(name), value, "{name}");
@@ -481,7 +481,30 @@ fn features_are_read_and_written_by_their_types() {
         .set("Gamma", &Integer(2))
         .expect("a float takes a whole number");
     assert_eq!(device.get("Gamma").unwrap(), Float(2.0));
-    device.execute("UserSetSave").expect("a command runs");
+    device.execute("TriggerSoftware").expect("a command runs");
+    // What the camera keeps through its power is never set, nor written by a command, and
+    // the camera is left alone.
+    fake.take_writes();
+    let kept = device
+        .set("DeviceUserID", &Text("bench 2".into()))
+        .unwrap_err();
+    assert_eq!(
+        (kept.kind(), kept.message()),
+        (
+            ErrorKind::InvalidArgument,
+            "DeviceUserID is kept by the camera through its power, so Tetera doesn't set it"
+        )
+    );
+    let save = device.execute("UserSetSave").unwrap_err();
+    assert_eq!(
+        (save.kind(), save.message()),
+        (
+            ErrorKind::InvalidArgument,
+            "UserSetSave writes what the camera keeps through its power, so Tetera doesn't run it"
+        )
+    );
+    assert!(fake.take_writes().is_empty(), "nothing reached the camera");
+    assert_eq!(fake.value("DeviceUserID"), Some(Text(String::new())));
     let wrong = device.set("DigitalShift", &Text("3".into())).unwrap_err();
     assert_eq!(wrong.kind(), ErrorKind::InvalidArgument);
     assert_eq!(

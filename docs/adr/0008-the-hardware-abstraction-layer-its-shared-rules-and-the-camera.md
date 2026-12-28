@@ -5,6 +5,7 @@
 - **Phase:** P0.08
 - **Amended:** 2026-12-21, after M0's wave 2. Rules 2, 3, 7 and 8 take in how P0.08b applied them ([ADR-0024](0024-the-stage-illumination-and-objective-in-the-hal.md#how-this-half-applies-adr-0008)), as the orchestrator agreed while both halves were written
 - **Amended:** 2026-12-22, by P0.14. Rule 3's `Problem` is one type for every kind; rule 7's suites take their safety net; rule 9 gives each device a way to its own type, as the orchestrator asked for M1's simulators; and the camera takes in what P0.05's two SDKs and TUCam showed ([What P0.14 changed](#what-p014-changed))
+- **Amended:** 2026-12-27, by P2.27, as a real camera keeps the camera's contract ([ADR-0038](0038-the-cameras-contract-as-a-real-camera-keeps-it.md)): which frames a live change reaches; the capabilities may change with a vendor feature; what a camera keeps through its power is offered read-only; and `Stamps::Camera` drifts
 
 ## Context
 
@@ -86,7 +87,7 @@ Tetera's HAL (its P1.09a and P1.09b, its ADR-0013) is the start, ported. Here it
 - **A gain is a factor, or there is none.** A camera whose gain is in units of its own, with no factor known for each, has `gain: None` and gives its gain as a vendor feature until its factors are measured. A camera without a gain is configured with `gain: None`, and its frames' gain is 1.
 - **The binning's mode** counts only while a configuration bins: `CameraConfig::binning_mode` is then one of the camera's.
 - **Rounding is the HAL's.** `CameraCapabilities::rounded` puts the exposure, gain, white balance and frame rate each on its nearest step within its range. Every camera applies a configuration rounded so, and reads back what it applied: what `config()` gives is what the frames were taken with. An exposure's range is compared as durations, to the nanosecond, so that an end such as TUCam's 0.0184 ms holds exactly.
-- **Live changes.** While streaming, `configure` may change the exposure, gain, white balance, frame rate and automatic settings. These are what `CameraConfig::same_stream` leaves out. A change of mode, format, binning, the binning's mode while binned, ROI or trigger is `Busy`.
+- **Live changes.** While streaming, `configure` may change the exposure, gain, white balance, frame rate and automatic settings. These are what `CameraConfig::same_stream` leaves out. A change of mode, format, binning, the binning's mode while binned, ROI or trigger is `Busy`. A live change reaches the frames whose exposure begins after `configure` returns; a frame whose exposure began before may have either setting, and be labelled with either (ADR-0038).
 - **Streaming.**
   - `start(sink)` streams frames from the camera's own `FramePool` into a `FrameSink`. A sink is any `Fn(Frame)`, and it must not block.
   - A sink that keeps its frames empties the pool, and the camera drops frames with `NoBuffer`.
@@ -98,11 +99,13 @@ Tetera's HAL (its P1.09a and P1.09b, its ADR-0013) is the start, ported. Here it
   - Each is a `Feature` with a typed `FeatureKind` (`Bool`, `Integer`, `Number`, `Choice` or `Text`), whether it is writable, and whether it may change while streaming.
   - `Feature::schema()` gives its JSON Schema, from which the app draws its settings panel.
   - `Feature::check` refuses a value outside its kind, as `InvalidArgument`.
+  - Setting one can change the capabilities, so a client that keeps them reads them again after `FeatureSet` (ADR-0038).
+  - What the camera keeps through its power is offered read-only, or not offered (ADR-0038).
 - **Its events** are `CameraEvent`: `Configured`, `Settled`, `FeatureSet`, `Started`, `Dropped` (with a count and a `DropReason`), `Stopped`, `Disconnected`, `Reconnected` and `Error`.
 - **A frame's metadata** is core's `FrameMeta`:
   - its `roi` is the frame's region in the sensor's sites, which `CameraCapabilities::sensor_region` gives: a binned mode scales the ROI by its binning, and a cropped mode shifts it by its region;
   - `seq` counts every frame the camera numbered, so a gap is `dropped_before` on the next frame;
-  - its times are always on the HAL's clock. A camera that stamps its frames in ticks of its own, at a rate the driver knows, has `Stamps::Camera`: the driver maps the ticks to the clock once, at the start, and keeps the camera's spacing. One that stamps nothing, or stamps every frame 0, has `Stamps::Arrival`: the driver takes when each frame came, less the frame's time.
+  - its times are always on the HAL's clock. A camera that stamps its frames in ticks of its own, at a rate the driver knows, has `Stamps::Camera`: the driver maps the ticks to the clock once, at the start, and keeps the camera's spacing, so its times drift as the camera's clock does (ADR-0038). One that stamps nothing, or stamps every frame 0, has `Stamps::Arrival`: the driver takes when each frame came, less the frame's time.
 
 ### What P0.14 changed
 

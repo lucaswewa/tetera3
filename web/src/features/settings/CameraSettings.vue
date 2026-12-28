@@ -4,7 +4,8 @@
 // panel `manual_camera_settings` (P1.17), drawn by P1.12's renderers. The panel's first group is
 // the exposure, the gain and the mode, which are set at once; then its provider's settings, which
 // it says are read when the server starts. It is read when it is drawn, when the service describes
-// the camera again, and each time the camera says it was configured, as a mode changes its ranges.
+// the camera again, and each time the camera says it was configured, as a mode changes its ranges,
+// or that a vendor feature was set, as one can change what the camera can do (ADR-0038).
 // While another holds the microscope, its writes are refused as busy: what holds it is said above.
 // The small image is P1.20's live image, so it is off where Display turned the live image off.
 import { computed, watch } from 'vue'
@@ -24,6 +25,9 @@ const MANUAL = 'manual_camera_settings'
 /** The event the camera tells as its configuration changes, which may change its panel. */
 const CONFIGURED = 'configured'
 
+/** The event the camera tells as a vendor feature is set, which may change its panel too. */
+const FEATURE_SET = 'feature_set'
+
 const connection = useConnectionStore()
 const things = useThingsStore()
 const live = computed(() => things.thing(CAMERA))
@@ -40,7 +44,9 @@ watch(() => connection.descriptions?.[CAMERA], read, { immediate: true })
 watch(
   live,
   (found, _, onCleanup) => {
-    if (found !== undefined) onCleanup(found.onEvent(CONFIGURED, read))
+    if (found === undefined) return
+    const leave = [CONFIGURED, FEATURE_SET].map((event) => found.onEvent(event, read))
+    onCleanup(() => leave.forEach((go) => go()))
   },
   { immediate: true },
 )

@@ -347,7 +347,9 @@ fn another_stream(caps: &CameraCapabilities, config: &CameraConfig) -> Option<Ca
 }
 
 /// Streaming delivers frames in order; refuses meanwhile what would change its frames, and
-/// takes what wouldn't; and once `stop` returns, delivers nothing more and holds no sink.
+/// takes what wouldn't, each frame after it labelled with the exposure before or after, as
+/// [`Camera::configure`] says, until the new one reaches them; and once `stop` returns,
+/// delivers nothing more and holds no sink.
 pub fn a_stream_runs_in_order_and_stops_dead(camera: &dyn Camera, net: Duration) {
     let caps = camera.capabilities();
     let events = camera.subscribe();
@@ -390,9 +392,18 @@ pub fn a_stream_runs_in_order_and_stops_dead(camera: &dyn Camera, net: Duration)
         camera
             .configure(&live)
             .expect("an exposure set while streaming");
+        let (before, after) = (config.exposure, live.exposure);
         let reached = (0..100)
             .map_while(|_| frames.recv_timeout(net).ok())
-            .any(|f| f.meta().exposure == live.exposure);
+            .map(|f| f.meta().exposure)
+            .inspect(|&e| {
+                assert!(
+                    e == before || e == after,
+                    "each frame after an exposure set while streaming is labelled with the \
+                     exposure before or after, {before:?} or {after:?}, not {e:?}"
+                );
+            })
+            .any(|e| e == after);
         assert!(
             reached,
             "an exposure set while streaming reaches the frames"
@@ -534,7 +545,8 @@ pub fn automatic_settings_settle_once(camera: &dyn Camera, net: Duration) {
 }
 
 /// Each vendor feature has a name of its own, a schema, and a value its schema takes. A
-/// writable one takes its own value back and says so, and refuses a value of the wrong
+/// writable one takes its own value back and says so, leaving a configuration the
+/// capabilities take, as [`Camera::capabilities`] says, and refuses a value of the wrong
 /// type; a read-only one refuses any. An unknown name isn't found.
 pub fn vendor_features_keep_to_their_schemas(camera: &dyn Camera, net: Duration) {
     let features = camera.features();
@@ -575,6 +587,9 @@ pub fn vendor_features_keep_to_their_schemas(camera: &dyn Camera, net: Duration)
             },
             "{name}: setting a feature says so"
         );
+        if let Err(e) = camera.capabilities().check(&camera.config()) {
+            panic!("{name} set: the configuration is one the capabilities take now: {e}");
+        }
         let wrong = match f.kind {
             FeatureKind::Bool => json!("yes"),
             _ => json!(true),
@@ -618,7 +633,8 @@ mod tests {
     use crate::fake::camera::FakeCamera;
     use serde_json::Value;
     use std::sync::Mutex;
-    use tetera_core::SystemClock;
+    use tetera_core::frame::HostAllocator;
+    use tetera_core::{FramePool, SystemClock};
 
     /// The safety net for a camera flawed on purpose: long enough for its frames, short
     /// enough that a check it fails by waiting fails soon.
@@ -662,6 +678,11 @@ mod tests {
         WaitsForNothing,
         /// It takes any value for a feature.
         TakesAnyValue,
+        /// The first frame after an exposure set while it streams is labelled with one
+        /// between the old and the new.
+        LabelsBetween,
+        /// Once a feature is set, what it can do no longer takes its configuration.
+        UnfitOnceAFeatureIsSet,
     }
 
     /// The fake camera, with a flaw.
@@ -670,6 +691,10 @@ mod tests {
         flaw: Flaw,
         given: Mutex<Option<CameraConfig>>,
         kept: Mutex<Vec<Arc<dyn FrameSink>>>,
+        /// The exposure the next frame is labelled with, for [`Flaw::LabelsBetween`].
+        between: Arc<Mutex<Option<Duration>>>,
+        /// Whether a feature has been set, for [`Flaw::UnfitOnceAFeatureIsSet`].
+        featured: Mutex<bool>,
     }
 
     fn flawed(flaw: Flaw) -> Flawed {
@@ -678,7 +703,19 @@ mod tests {
             flaw,
             given: Mutex::new(None),
             kept: Mutex::new(Vec::new()),
+            between: Arc::new(Mutex::new(None)),
+            featured: Mutex::new(false),
         }
+    }
+
+    /// `frame`, labelled with the exposure `exposure`.
+    fn relabelled(frame: &Frame, exposure: Duration) -> Frame {
+        let pool = FramePool::new(*frame.layout(), 1, &HostAllocator).expect("a pool");
+        let mut copy = pool.take().expect("a frame");
+        copy.data_mut().copy_from_slice(frame.data());
+        *copy.meta_mut() = frame.meta().clone();
+        copy.meta_mut().exposure = exposure;
+        copy.freeze()
     }
 
     impl Camera for Flawed {
@@ -690,6 +727,13 @@ mod tests {
                 Flaw::ExposuresRunDown => {
                     let range = &mut caps.modes[0].formats[0].exposure_ms.span;
                     (range.min, range.max) = (range.max, range.min);
+                }
+                Flaw::UnfitOnceAFeatureIsSet if *self.featured.lock().unwrap() => {
+                    let past = self.camera.config().exposure.as_secs_f64() * 1e3 + 1.0;
+                    for f in caps.modes.iter_mut().flat_map(|m| m.formats.iter_mut()) {
+                        f.exposure_ms.span.min = past;
+                        f.exposure_ms.span.max = f.exposure_ms.span.max.max(past);
+                    }
                 }
                 _ => {}
             }
@@ -734,6 +778,13 @@ mod tests {
                     *self.given.lock().unwrap() = Some(config.clone());
                     Ok(())
                 }
+                Flaw::LabelsBetween if self.camera.is_streaming() => {
+                    let before = self.camera.config().exposure;
+                    self.camera.configure(config)?;
+                    let after = self.camera.config().exposure;
+                    *self.between.lock().unwrap() = Some((before + after) / 2);
+                    Ok(())
+                }
                 _ => self.camera.configure(config),
             }
         }
@@ -748,6 +799,14 @@ mod tests {
                         sink.deliver(frame);
                     };
                     return self.camera.start(Arc::new(twice));
+                }
+                Flaw::LabelsBetween => {
+                    let between = self.between.clone();
+                    let labelled = move |frame: Frame| match between.lock().unwrap().take() {
+                        Some(exposure) => sink.deliver(relabelled(&frame, exposure)),
+                        None => sink.deliver(frame),
+                    };
+                    return self.camera.start(Arc::new(labelled));
                 }
                 _ => {}
             }
@@ -800,7 +859,9 @@ mod tests {
                     return Ok(());
                 }
             }
-            self.camera.set_feature(name, value)
+            self.camera.set_feature(name, value)?;
+            *self.featured.lock().unwrap() = true;
+            Ok(())
         }
 
         fn subscribe(&self) -> Receiver<CameraEvent> {
@@ -824,7 +885,7 @@ mod tests {
 
     #[test]
     fn each_flaw_fails_its_check_saying_what_is_wrong() {
-        let cases: [(Check, Flaw, &str); 16] = [
+        let cases: [(Check, Flaw, &str); 18] = [
             (
                 |c, _| capabilities_are_sound(c),
                 Flaw::NoModes,
@@ -904,6 +965,16 @@ mod tests {
                 vendor_features_keep_to_their_schemas,
                 Flaw::TakesAnyValue,
                 "a value of the wrong type",
+            ),
+            (
+                a_stream_runs_in_order_and_stops_dead,
+                Flaw::LabelsBetween,
+                "labelled with the exposure before or after",
+            ),
+            (
+                vendor_features_keep_to_their_schemas,
+                Flaw::UnfitOnceAFeatureIsSet,
+                "the configuration is one the capabilities take now",
             ),
         ];
         for (check, flaw, said) in cases {

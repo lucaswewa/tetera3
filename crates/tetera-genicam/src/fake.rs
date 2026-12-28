@@ -4,8 +4,10 @@
 //!
 //! Its camera has GenICam's standard features as a [`Shape`] gives them, with their ranges
 //! hanging on one another as a camera's do: `Width`'s most on the binning and `OffsetX`, the
-//! exposure's least on the bit depth, the frame rate's most on the exposure. The features
-//! that change the stream's layout don't write while it grabs.
+//! exposure's least on the bit depth, the frame rate's most on the exposure, and both on the
+//! vendor feature `DeviceLinkThroughputLimit`, where the shape has it. The features that
+//! change the stream's layout don't write while it grabs. It keeps nothing through its
+//! power: what a camera would keep, it sets and runs as any other.
 //!
 //! Its stream is paced by its clock: frame `k` starts its exposure a frame time after frame
 //! `k − 1`, and comes once it has been exposed and read out. On a
@@ -35,8 +37,9 @@ pub enum Shape {
     /// A colour camera with every standard feature: 640 × 480; `Mono8`, `Mono12`,
     /// `Mono12p`, `BayerRG8`, `BayerRG12`, `BayerRG12Packed`, `RGB8`, `BGR8` and a
     /// `YCbCr422_8` the core leaves alone; a gain in dB, a white balance, binning 1 to 4,
-    /// summed or averaged, every automatic setting, a software trigger, and timestamps in
-    /// nanoseconds, as its SDK says.
+    /// summed or averaged, every automatic setting, a software trigger, timestamps in
+    /// nanoseconds, as its SDK says, and a link throughput limit that writes while it
+    /// streams.
     Full,
     /// As pylon's camera emulator: monochrome, `ExposureTimeAbs` beside `ExposureTime`, a
     /// `ResultingFrameRateAbs` that always reads 100, a frame rate held on from the start,
@@ -46,7 +49,8 @@ pub enum Shape {
     /// As Vimba X's simulated camera: colour as `BGR8` and the packed formats, no gain, no
     /// automatic settings, no binning, no white balance, an ROI in steps of 8 across and 2
     /// down, a frame rate that writes only while it is enabled, whose most hangs on the
-    /// exposure, no `ResultingFrameRate`, and timestamps in nanoseconds no feature says.
+    /// exposure, no `ResultingFrameRate`, timestamps in nanoseconds no feature says, and a
+    /// link throughput limit that writes only while it doesn't stream, as an Alvium's.
     Vimba,
     /// As an older GigE Vision camera: `ExposureTimeAbs` alone, `BayerRG8`,
     /// `BayerRG12Packed` and `BGR8Packed`, a gain in its own units only, `BalanceRatioAbs`
@@ -238,6 +242,14 @@ static FULL: Spec = Spec {
             false,
         ),
         vendor("DeviceUserID", Kind::Text(Some(16), ""), true, false),
+        vendor("ImageFilename", Kind::Text(Some(64), ""), true, false),
+        vendor(
+            "UserSetDefault",
+            Kind::Choice(&["Default", "UserSet1"], "Default"),
+            true,
+            false,
+        ),
+        vendor("DeviceLinkThroughputLimit", LINK_LIMIT, true, false),
         vendor(
             "DeviceFirmwareVersion",
             Kind::Text(None, "1.2.3"),
@@ -301,6 +313,7 @@ static PYLON: Spec = Spec {
             true,
         ),
         vendor("DeviceUserID", Kind::Text(None, ""), true, false),
+        vendor("ImageFilename", Kind::Text(None, ""), true, false),
     ],
 };
 
@@ -354,6 +367,7 @@ static VIMBA: Spec = Spec {
             false,
         ),
         vendor("DeviceUserID", Kind::Text(Some(32), "bench"), true, false),
+        vendor("DeviceLinkThroughputLimit", LINK_LIMIT, true, true),
     ],
 };
 
@@ -421,6 +435,10 @@ const SETTLES_AFTER: u32 = 3;
 /// A row's readout, and the link's bytes a second.
 const ROW_TIME: Duration = Duration::from_micros(5);
 const LINK_BYTES: f64 = 100e6;
+/// `DeviceLinkThroughputLimit`, in bytes a second: at its most, the link's own. Lower, it
+/// slows each frame's readout, and so each format's fastest rate, and its least exposure
+/// grows as much, as an Alvium 1800 U-507m's do (P2.26).
+const LINK_LIMIT: Kind = Kind::Int(10_000_000, 100_000_000, 1_000_000, 100_000_000);
 /// How far its tick counter had run when the fake was made: an hour.
 const UPTIME_NS: u128 = 3_600_000_000_000;
 
@@ -692,7 +710,16 @@ impl Cam {
         } else {
             least
         };
-        (least, most, inc)
+        let slowed = (LINK_BYTES / self.link_bytes()).max(1.0);
+        ((least * slowed).min(most), most, inc)
+    }
+
+    /// The link's bytes a second, as its throughput limit has it, if it has one.
+    fn link_bytes(&self) -> f64 {
+        match self.nodes.vendor.get("DeviceLinkThroughputLimit") {
+            Some(FeatureValue::Integer(limit)) if *limit > 0 => *limit as f64,
+            _ => LINK_BYTES,
+        }
     }
 
     fn payload(&self) -> i64 {
@@ -704,7 +731,7 @@ impl Cam {
     fn readout(&self) -> Duration {
         self.spec.readout.unwrap_or_else(|| {
             let rows = ROW_TIME.saturating_mul(self.nodes.height as u32);
-            let link = Duration::from_secs_f64(self.payload() as f64 / LINK_BYTES);
+            let link = Duration::from_secs_f64(self.payload() as f64 / self.link_bytes());
             rows.max(link)
         })
     }
@@ -1166,6 +1193,11 @@ impl Cam {
                     n.vendor.insert(v.name, value);
                 }
             }
+        }
+        if name == "DeviceLinkThroughputLimit" {
+            // The exposure is kept within what the link takes now.
+            let (least, most, _) = self.exposure_range();
+            self.nodes.exposure_us = self.nodes.exposure_us.clamp(least, most);
         }
     }
 

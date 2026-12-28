@@ -388,7 +388,10 @@ impl GenicamDevice for VimbaDevice {
         }
     }
 
+    /// Sets `name` to `value`: never what the camera keeps through its power
+    /// ([`tetera_genicam::kept`]).
     fn set(&self, name: &str, value: &FeatureValue) -> Result<()> {
+        tetera_genicam::kept::refuse(name)?;
         let data_type = self.type_of(name)?;
         let (f, raw, c_name) = (self.f(), self.raw(), c(name));
         let at = c_name.as_ptr();
@@ -430,7 +433,10 @@ impl GenicamDevice for VimbaDevice {
         }
     }
 
+    /// Runs the command `name`: never one that writes what the camera keeps through its
+    /// power ([`tetera_genicam::kept`]).
     fn execute(&self, name: &str) -> Result<()> {
+        tetera_genicam::kept::refuse(name)?;
         let c_name = c(name);
         // SAFETY: the camera is open, and `c_name` a C string.
         let code = unsafe { (self.f().command_run)(self.raw(), c_name.as_ptr()) };

@@ -5,6 +5,7 @@
 - **Phase:** P2.23
 - **Amends:** ADR-0013, ADR-0028, ADR-0029, ADR-0030 and ADR-0037, as decision 13 says.
 - **Amended:** 2026-12-27, by P2.23, as the owner chose after its merge. The contracts' lists that a new device, driver or kind of workflow adds to are `#[non_exhaustive]` too, and `Role::ORDER` and `Category::ALL` are slices (decision 6).
+- **Amended:** 2026-12-27, by P2.27, before the freeze closed. The camera's contract says what a real camera keeps, in docs alone, so the version stays 1.0.0 ([ADR-0038](0038-the-cameras-contract-as-a-real-camera-keeps-it.md)); and decision 10's additions take ADR-0038's.
 
 ## Context
 
@@ -78,6 +79,7 @@
     - **A library's `tracing` reaching the server's log** (P2.12): the SDK's glue may forward `tracing`'s events through the host's `log`, during a call. **A device's threads' log** (P2.25): a function at the end of the host's table, on the device's context.
     - **A grace of each device's own** (P2.25). One grace for every device stays, as ADR-0037 decided. A device's own would be a provided method of `DeviceProvider`, or a field of its descriptor read with a default.
     - **A Python workflow's settings migrations** (P2.12b): arguments of `@workflow`, each with a default.
+    - **The camera's, from a real camera** (P2.27, [ADR-0038](0038-the-cameras-contract-as-a-real-camera-keeps-it.md), decision 8): a frame's exposure labelled from the camera's chunk; stamps mapped to the clock as frames come; a run's camera asking again what it can do, a call beside a run's device events; and reading again only what a write changed.
 11. **Decided, with nothing to wait for:**
     - **A run's calls stay two,** as P2.12 asked: ABI 1's, `calls::Request` and `Reply`, and the Python protocol's. ABI 1's calls are frozen with its tables, and are what a library built for 1.0 makes. The protocol is the host's own on both ends, as the host carries the SDK (ADR-0030, rule 29), so it changes with the host, in any version, under the SDK's API for authors. Made one, the protocol would freeze with ABI 1, or ABI 1's calls would change with the protocol.
     - **The Python SDK stays `tetera_ext` 0.1.0, speaking protocol 1.** Its version names the files the host carries, and its `hello` matches them. A Python extension asks for the API's range, as a Rust one does. What it writes against, the SDK's decorators and types, is under the same promise as the API.

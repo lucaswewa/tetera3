@@ -9,6 +9,7 @@
 //! $env:TETERA_PYLON = '1'; $env:PYLON_CAMEMU = '2'
 //! cargo test -p tetera-pylon --test emulator_suite
 //! cargo test -p tetera-pylon --test emulator_faults
+//! cargo test -p tetera-pylon --test emulator_kept
 //! cargo build -p tetera-server; cargo test -p tetera-pylon --test server
 //! ```
 

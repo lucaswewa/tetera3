@@ -11,6 +11,8 @@
 //!   this process, and a keeper that watches the stream and opens the camera again once it
 //!   answers.
 //! - [`Search`] finds an SDK's library, in P0.05's order, for its crate to load.
+//! - [`kept`] names what a camera keeps through its power, which Tetera never sets or runs
+//!   (ADR-0038): the core offers none of it to set, and each SDK's device refuses it.
 //! - [`fake::FakeSdk`] is an SDK with a camera that isn't there, every fault on demand, on
 //!   any clock.
 //!
@@ -18,6 +20,7 @@
 
 mod camera;
 pub mod fake;
+pub mod kept;
 mod load;
 mod map;
 pub mod pixels;
