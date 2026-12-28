@@ -311,7 +311,7 @@ In the first window:
 cargo run -p tetera-server -- --config configs/checkpoint-b.toml
 ```
 
-**Shows** the server's log, with a warning that the camera wasn't made, as no device `example-camera` is registered, then the listening line.
+**Shows** the server's log: an error that the camera wasn't made, as no device `example-camera` is registered, and the status's warning after it, then the listening line.
 
 **By pointer:**
 
