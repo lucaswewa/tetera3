@@ -267,15 +267,15 @@ cargo run -p tetera-server -- --config configs/grblhal-simulated.toml
 
 1. Open the app, `Start-Process http://127.0.0.1:5000/`, and click **Control**. Click the status indicator at the foot of the rail, read its details, and close them.
 2. Click **Home the stage** in Control's notice, then **Home** in its confirmation, **Home the stage?**
-3. Click the D-pad's **Move right**, then **Move down**: one step each.
-4. In **Move to**, type `x` far along its travel, such as 1 000 µm from its far end, and click **Move**. Once the stage is moving, click **Stop**.
+3. Click the D-pad's **Move left**, then **Move up**: one step each, towards the travel's room, as it runs from 0 towards minus, 200 mm along each axis.
+4. In **Move to**, type `-199000` in `x`, a millimetre short of the travel's far end, and click **Move**: about 24 s at the stage's fastest, 500 mm/min. Once the stage is moving, click **Stop**.
 
 **By keyboard:**
 
 1. Press **Shift+↓**, from View to Control. Press **Tab** until the status indicator has the focus, then **Enter**; read its details, and press **Escape**.
 2. Press **Tab** until **Home the stage** has the focus, then **Enter**; **Tab** to **Home**, then **Enter**.
-3. Press **Tab** until the D-pad's **Move right** has the focus, then **Enter**. Then press **→**, and **↓**: one step each.
-4. **Tab** to **Move to**'s `x`, **Ctrl+A**, type the far target, and **Tab** to **Move**, then **Enter**. Once the stage is moving, press **Enter** again: **Move** is **Stop** while it moves, and keeps the focus.
+3. Press **Tab** until the D-pad's **Move left** has the focus, then **Enter**. Then press **←**, and **↑**: one step each.
+4. **Tab** to **Move to**'s `x`, **Ctrl+A**, type `-199000`, and **Tab** to **Move**, then **Enter**. Once the stage is moving, press **Enter** again: **Move** is **Stop** while it moves, and keeps the focus.
 
 **Shows:**
 

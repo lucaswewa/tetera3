@@ -2,15 +2,16 @@
 // `spikes/grbl-probe/src/sim.rs`: found where the owner unpacks it, in this checkout's
 // spikes\grbl-probe\sim or, from a worktree under .claude\worktrees, the main checkout's; run as a
 // raw telnet server on a port the system picks, `-p <port>`, in a folder of its own, where its
-// output goes, its stdin kept open, as it reads hardware events there. The test talks to it
-// straight only before the server connects, to set it up as a stage that needs homing at its
-// start, as grblHAL's `$22` asks: then the alarm it raises as it starts again is the step's, and
-// homing clears it. P2.07 starts its own the same way, and names the device's settings that say
-// where it is.
+// output goes, its stdin kept open, as it reads hardware events there; its welcome taken as its
+// first client, as P2.07's launcher takes it, so that the server's stage connects as the next. As
+// built, homing off, it starts still. The test talks to it straight only before the server
+// connects, to set it up as a stage that needs homing at its start, as grblHAL's `$22` asks, for
+// the step's alarm, which waits on the owner (grbl.spec.ts). P2.07 starts its own the same way,
+// and names the device's settings that say where it is.
 import { spawn, type ChildProcess } from 'node:child_process'
 import { createWriteStream, existsSync, readdirSync } from 'node:fs'
 import { mkdir } from 'node:fs/promises'
-import { createConnection, createServer } from 'node:net'
+import { createConnection, createServer, type Socket } from 'node:net'
 import { dirname, join } from 'node:path'
 import { CHANGE, ROOT, expect, type DeviceSettings } from './harness.js'
 
@@ -57,8 +58,8 @@ export function freePort(): Promise<number> {
   })
 }
 
-/** Whether something answers a connection to 127.0.0.1 at `port`: closed at once if so. */
-function answers(port: number): Promise<boolean> {
+/** Whether something takes a connection at 127.0.0.1 `port`: closed at once if so. */
+function listening(port: number): Promise<boolean> {
   return new Promise((resolve) => {
     const socket = createConnection({ host: '127.0.0.1', port })
     socket.once('connect', () => {
@@ -67,6 +68,94 @@ function answers(port: number): Promise<boolean> {
     })
     socket.once('error', () => resolve(false))
   })
+}
+
+/** A connection of the test's own to the simulator, what it says kept a line at a time. */
+class Talk {
+  /** Every line heard, trimmed, blank lines left out. */
+  readonly heard: string[] = []
+  #closed = false
+  readonly #socket: Socket
+
+  private constructor(socket: Socket) {
+    this.#socket = socket
+    let rest = ''
+    socket.setEncoding('latin1')
+    socket.on('data', (data: string) => {
+      rest += data
+      const parts = rest.split(/\r?\n/)
+      rest = parts.pop() ?? ''
+      for (const line of parts.map((part) => part.trim()).filter((part) => part !== '')) {
+        this.heard.push(line)
+      }
+    })
+    socket.on('close', () => {
+      this.#closed = true
+    })
+  }
+
+  /** Connected to 127.0.0.1 `port`; refused if nothing listens there. */
+  static async to(port: number): Promise<Talk> {
+    const socket = createConnection({ host: '127.0.0.1', port })
+    const talk = new Talk(socket)
+    await new Promise<void>((resolve, reject) => {
+      socket.once('connect', resolve)
+      socket.once('error', reject)
+    })
+    return talk
+  }
+
+  /** Whether the simulator has closed it. */
+  get closed(): boolean {
+    return this.#closed
+  }
+
+  /** `text` sent as it is. */
+  send(text: string): void {
+    this.#socket.write(text)
+  }
+
+  /** Closed, from this end. */
+  end(): void {
+    this.#socket.destroy()
+  }
+}
+
+/** grblHAL's welcome, its first line once started: `GrblHAL 1.1f ['$' or '$HELP' for help]`. */
+const WELCOME = /^Grbl(HAL)? \S+ \[/
+
+/**
+ * The simulator's welcome taken at `port`, as its first client, then let go, as P2.07's launcher
+ * takes it (`crates/tetera-grbl/tests/common/sim.rs`): only the first client gets it, after
+ * `error:7` in a fresh folder, and the next is served once that one has closed. Until it has
+ * started, nothing takes a connection: `exited` says if it ended meanwhile.
+ */
+async function welcomed(port: number, exited: () => string | undefined): Promise<void> {
+  let talk: Talk | undefined
+  await expect
+    .poll(
+      async () => {
+        talk = await Talk.to(port).catch(() => undefined)
+        return talk !== undefined ? 'listening' : (exited() ?? 'not yet')
+      },
+      { ...CHANGE, message: `the simulator takes a connection on ${port}` },
+    )
+    .toBe('listening')
+  const first = talk as Talk
+  try {
+    await expect
+      .poll(
+        () => {
+          if (first.heard.some((line) => WELCOME.test(line))) return 'welcomed'
+          const said = first.heard.join(' | ')
+          return first.closed ? `closed, having said: ${said}` : `waiting, having said: ${said}`
+        },
+        { ...CHANGE, message: 'the simulator’s welcome, to its first client' },
+      )
+      .toBe('welcomed')
+  } finally {
+    first.end()
+  }
 }
 
 /** The simulator running on a port, in a folder of its own. */
@@ -81,7 +170,7 @@ export class Simulator {
     this.#child = child
   }
 
-  /** `exe -p <port>` started in `folder`, on a port the system picks, once it takes a client. */
+  /** `exe -p <port>` started in `folder`, on a port the system picks, its welcome taken. */
   static async start(exe: string, folder: string): Promise<Simulator> {
     await mkdir(folder, { recursive: true })
     const port = await freePort()
@@ -95,12 +184,9 @@ export class Simulator {
     child.stdout?.pipe(output)
     child.stderr?.pipe(output)
     const sim = new Simulator(port, folder, child)
-    await expect
-      .poll(async () => {
-        if (child.exitCode !== null) return `it ended with ${child.exitCode}`
-        return (await answers(port)) ? 'listening' : 'not yet'
-      }, CHANGE)
-      .toBe('listening')
+    await welcomed(port, () =>
+      child.exitCode !== null ? `it ended with ${child.exitCode}` : undefined,
+    )
     return sim
   }
 
@@ -109,13 +195,17 @@ export class Simulator {
     return this.#child.pid
   }
 
-  /** Ends its process, if it runs, and waits until it has. */
+  /** Ends its process, if it runs, and waits until it has, and nothing takes its port. */
   async stop(): Promise<void> {
     const child = this.#child
-    if (child.exitCode !== null || child.signalCode !== null) return
-    const exited = new Promise((done) => child.once('exit', done))
-    child.kill()
-    await exited
+    if (child.exitCode === null && child.signalCode === null) {
+      const exited = new Promise((done) => child.once('exit', done))
+      child.kill()
+      await exited
+    }
+    await expect
+      .poll(() => listening(this.port), { ...CHANGE, message: `${this.port} let go` })
+      .toBe(false)
   }
 
   /** `lines` asked of it, as `askOn` asks them: only while no server is connected. */
@@ -135,54 +225,50 @@ export interface Asked {
  * answered `ok` or `error:N` before the next. Only while no server is connected, as the
  * simulator serves one client at a time (P0.06).
  *
- * - **A report first.** The simulator says what it says as it starts to its first client,
- *   whenever that connects: in a fresh folder, `error:7` before its welcome, as it has no
- *   settings yet. Bytes sent before it has started are answered after its welcome, so a `?` sent
- *   at once is answered by a report after all of that, and no answer is counted before it.
+ * - **A report first.** To its first client, whenever that connects, the simulator says what it
+ *   says as it starts: in a fresh folder, `error:7` before its welcome, as it has no settings
+ *   yet. `Simulator.start` takes that, but a client of the owner's may be first, as in the
+ *   script's step 3. Bytes sent before it has started are answered after its welcome, so a `?`
+ *   sent at once is answered by a report after all of that, and no answer is counted before it.
  * - **A report after the last answer,** to a `?` sent after it. A setting reaches the
  *   simulator's file only after its `ok`, and a kill within a millisecond of the `ok` can lose it
  *   or break the file (P0.06), so the simulator may be stopped once this returns.
  */
 export async function askOn(port: number, lines: readonly string[]): Promise<Asked> {
-  const socket = createConnection({ host: '127.0.0.1', port })
-  const heard: string[] = []
-  const answers: string[] = []
-  let reports = 0
-  let rest = ''
-  socket.setEncoding('latin1')
-  socket.on('data', (data: string) => {
-    rest += data
-    const parts = rest.split(/\r?\n/)
-    rest = parts.pop() ?? ''
-    for (const line of parts.map((part) => part.trim()).filter((part) => part !== '')) {
-      heard.push(line)
-      if (line.startsWith('<')) reports += 1
-      else if (reports > 0 && (line === 'ok' || line.startsWith('error:'))) answers.push(line)
-    }
-  })
-  await new Promise<void>((resolve, reject) => {
-    socket.once('connect', resolve)
-    socket.once('error', reject)
-  })
+  const talk = await Talk.to(port)
+  const reports = () => talk.heard.filter((line) => line.startsWith('<')).length
+  const answers = () => {
+    const first = talk.heard.findIndex((line) => line.startsWith('<'))
+    if (first < 0) return []
+    return talk.heard.slice(first + 1).filter((line) => line === 'ok' || line.startsWith('error:'))
+  }
   /** One `?` sent, and a report heard after it. */
   const reported = async (why: string): Promise<void> => {
-    const before = reports
-    socket.write('?')
-    await expect.poll(() => reports, { ...CHANGE, message: why }).toBeGreaterThan(before)
+    const before = reports()
+    talk.send('?')
+    await expect.poll(reports, { ...CHANGE, message: why }).toBeGreaterThan(before)
   }
   try {
     await reported('a report, after what the simulator says as it starts')
     for (const [at, line] of lines.entries()) {
-      socket.write(`${line}\n`)
+      talk.send(`${line}\n`)
       await expect
-        .poll(() => answers.length, { ...CHANGE, message: `an answer to ${line}` })
+        .poll(() => answers().length, { ...CHANGE, message: `an answer to ${line}` })
         .toBeGreaterThan(at)
     }
     await reported('a report after the last answer, once its setting is kept')
   } finally {
-    socket.destroy()
+    talk.end()
   }
-  return { answers, heard }
+  return { answers: answers(), heard: [...talk.heard] }
+}
+
+/**
+ * The simulator as built, homing off (`$22=0`), started in `folder`, fresh: it starts still,
+ * at 0, 0, 0, its travel from 0 towards minus, 200 mm along each axis (P2.07).
+ */
+export function asBuilt(folder: string): Promise<Simulator> {
+  return Simulator.start(simulator(), folder)
 }
 
 /**

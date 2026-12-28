@@ -29,7 +29,7 @@ Only for decisions that are hard to undo (ADR-0001). Each number is assigned to 
 | [0023](0023-the-preview-path.md) | The preview path | P1.15 | Accepted; amended after P2.24 |
 | [0024](0024-the-stage-illumination-and-objective-in-the-hal.md) | The stage, illumination and objective in the HAL | P0.08b | Accepted; amended by P0.14 |
 | [0025](0025-genicam-cameras-one-core-over-each-vendors-sdk.md) | GenICam cameras: one core over each vendor's SDK | P2.03 | Accepted; amended after P2.04 and P2.05 |
-| [0026](0026-the-grblhal-driver-its-links-its-protocol-and-its-stand-ins.md) | The grblHAL driver: its links, its protocol and its stand-ins | P2.06 | Accepted |
+| [0026](0026-the-grblhal-driver-its-links-its-protocol-and-its-stand-ins.md) | The grblHAL driver: its links, its protocol and its stand-ins | P2.06 | Accepted; amended by P2.07, after P0.06's session on grblHAL's simulator |
 | [0027](0027-shared-memory-on-windows.md) | Shared memory on Windows | P2.08 | Accepted |
 | [0028](0028-packages-the-tetx-its-manifest-and-installing-one.md) | Packages: the `.tetx`, its manifest, and installing one | P2.09 | Accepted; amended after P2.23 |
 | [0029](0029-the-rust-abi.md) | The Rust ABI | P2.10, with P2.10b and P2.12 | Accepted; amended by P2.10b and P2.12, and after P2.25 and P2.23 |
