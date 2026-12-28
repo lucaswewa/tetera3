@@ -1,17 +1,24 @@
-# Basler's camera, on pylon's camera emulator (P2.04, plan Q11), with the simulated stage. pylon
-# makes its emulated cameras only when `PYLON_CAMEMU` says how many, so start the server with
-# it set:
+# Basler's camera, on pylon's camera emulator (P2.04, plan Q11), with the simulated stage:
+# Checkpoint B's first step (P2.19, docs/demos/checkpoint-b.md). pylon makes its emulated
+# cameras only when `PYLON_CAMEMU` says how many, so start the server with it set:
 #
 #   $env:PYLON_CAMEMU = 2
 #   cargo run -p tetera-server -- --config configs/basler-emulated.toml
 #
 # The camera's own settings, such as which camera, are the device's, in the settings store
-# under `device.pylon` (P2.04); Settings > Camera shows them. Every key the server reads is in
-# crates/tetera-server/src/config.rs, with its default. Until P2.04 the camera's role is empty,
-# and the status says so.
+# under `device.pylon` (P2.04), not here; Settings > Camera shows them, and a change there is
+# taken at the next start. By default the camera is the first pylon finds, of any kind: the
+# script names the emulator's kind, `BaslerCamEmu`, before the first start, so that a Basler
+# camera attached is never opened in its place. Every key the server reads is in
+# crates/tetera-server/src/config.rs, with its default.
 
 [server]
 port = 5000
+
+[data]
+# A folder of its own, from this file's folder, as each of Checkpoint B's configurations has:
+# its settings the emulator's, and C:\ProgramData\Tetera left alone (P2.15's notes).
+root = '..\target\basler-emulated'
 
 [log]
 filter = "info"

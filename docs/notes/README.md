@@ -9,7 +9,7 @@ One file per phase, `<id>.md`, in the shape [CLAUDE.md](../../CLAUDE.md) gives: 
 | P0.03 | [The app's workspace and design system](P0.03.md) |
 | P0.04 | Spike: the MIChrome 20 on Tucsen's Windows SDK. Waits for the camera to be attached |
 | P0.05 | [Spike: pylon and Vimba X, on their simulated cameras](P0.05.md) |
-| P0.06 | [Spike: grblHAL, on its simulator](P0.06.md). Its documentation read; the simulator's run waits |
+| P0.06 | [Spike: grblHAL, on its simulator](P0.06.md). Its documentation read; the simulator's run under way, in its session |
 | P0.07 | [The doctor](P0.07.md) |
 | P0.08 | [The HAL: the camera](P0.08.md) |
 | P0.08b | [The HAL: the stage, illumination and objective](P0.08b.md) |
@@ -50,3 +50,33 @@ One file per phase, `<id>.md`, in the shape [CLAUDE.md](../../CLAUDE.md) gives: 
 | P1.28 | [The Settings tab](P1.28.md) |
 | P1.29 | [Sample extensions](P1.29.md) |
 | P1.30 | [Checkpoint A](P1.30.md) |
+| P2.00 | [Kickoff: M2's specs, skeletons and entry points](P2.00.md) |
+| P2.01 | Tucsen I: the SDK, sessions, opening and capabilities. Waits for the MIChrome 20, whose place the Alvium takes in M2 |
+| P2.02 | Tucsen II: streaming, unplugging and the stall watchdog. Waits with P2.01 |
+| P2.03 | [The GenICam camera core](P2.03.md) |
+| P2.04 | [Basler cameras through pylon, on its emulator](P2.04.md) |
+| P2.05 | [Allied Vision cameras through Vimba X, on its simulator](P2.05.md) |
+| P2.06 | [grblHAL I: serial and TCP links, the protocol, status reports](P2.06.md) |
+| P2.07 | grblHAL II: moves, jogs, homing, halts, alarms and reconnecting, on grblHAL's simulator. Under way |
+| P2.08 | [Shared memory on Windows](P2.08.md) |
+| P2.09 | [Packages and installing them](P2.09.md) |
+| P2.10 | [The Rust ABI and SDK: libraries loaded, and their nodes](P2.10.md) |
+| P2.10b | [Frames and images across the ABI](P2.10b.md) |
+| P2.11 | [The Python package: the worker's half and the authors' API](P2.11.md) |
+| P2.11b | [The Python worker: processes, environments and nodes](P2.11b.md) |
+| P2.12 | [Workflows, panels and card types from libraries](P2.12.md) |
+| P2.12b | [Workflows and panels from Python](P2.12b.md) |
+| P2.13 | [The developer kit and the guide](P2.13.md) |
+| P2.14 | [The extensions Thing](P2.14.md) |
+| P2.15 | [The Windows service](P2.15.md) |
+| P2.16 | [Power and the host's health on Windows](P2.16.md) |
+| P2.17 | [The app: extensions, a package uploaded, and the live view's node](P2.17.md) |
+| P2.18 | [The app: Power, and the host's health](P2.18.md) |
+| P2.19 | [Checkpoint B](P2.19.md) |
+| P2.20 | grblHAL on the real stage. Waits for the stage to be connected |
+| P2.21 | [The lab's network: where the server listens, and a token](P2.21.md) |
+| P2.22 | [The app on the lab's network: the token, and the client's headers](P2.22.md) |
+| P2.23 | [The extension API at 1.0](P2.23.md) |
+| P2.24 | [A node in the live view](P2.24.md) |
+| P2.25 | [Devices from libraries: a camera, a stage and a light across the ABI](P2.25.md) |
+| P2.26 | The Alvium 1800 U-507m, through P2.05's driver. Under way |

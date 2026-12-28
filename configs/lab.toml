@@ -1,0 +1,38 @@
+# The microscope on the lab's network (P2.21, ADR-0033, plan Q4), with the simulated stage and
+# camera, for Checkpoint B's fifth step (P2.19, docs/demos/checkpoint-b.md). It listens on every
+# IPv4 network the PC is on, and every caller gives the token, the PC's own loopback included:
+# a browser opening the app is asked for it, once. The token is made on the first start, in
+# network\token.txt in the data root, a folder only LocalSystem, the administrators and the
+# folder's owner may read; an administrator reads it there to give it. Run it as
+#
+#   cargo run -p tetera-server -- --config configs/lab.toml
+#
+# The first time a server listens beyond loopback, Windows' firewall asks whether to let it be
+# reached, which changes the machine's settings: that answer is the owner's. Open the app at the
+# PC's own address on the lab's network, such as http://192.168.1.20:5000/; the log's line
+# "listening on http://0.0.0.0:5000" says where it listens, not an address to open. Every key
+# the server reads is in crates/tetera-server/src/config.rs, with its default.
+
+[server]
+port = 5000
+
+[data]
+# A folder of its own, from this file's folder, so that the checkpoint leaves
+# C:\ProgramData\Tetera alone. On the lab's PC, run as the service, leave [data] out: its data,
+# and its token, are then in C:\ProgramData\Tetera.
+root = '..\target\lab'
+
+[log]
+filter = "info"
+
+[devices]
+stage = "sim-stage"
+camera = "sim-camera"
+
+[web]
+root = '..\web\dist'
+
+[network]
+# Every IPv4 network the PC is on. Beyond loopback, every caller gives the token: `token =
+# false` is refused here.
+address = "0.0.0.0"

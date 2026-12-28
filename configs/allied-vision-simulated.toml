@@ -1,15 +1,25 @@
 # Allied Vision's camera, on Vimba X's camera simulator (P2.05, plan Q11), with the simulated
-# stage:
+# stage: Checkpoint B's second step (P2.19, docs/demos/checkpoint-b.md). Run it as
 #
 #   cargo run -p tetera-server -- --config configs/allied-vision-simulated.toml
 #
 # The camera's own settings, such as which camera, are the device's, in the settings store
-# under `device.vimba` (P2.05); Settings > Camera shows them. Every key the server reads is in
-# crates/tetera-server/src/config.rs, with its default. Until P2.05 the camera's role is empty,
-# and the status says so.
+# under `device.vimba` (P2.05), not here; Settings > Camera shows them, and a change there is
+# taken at the next start. By default the camera is the first Vimba X finds, through the
+# transport layers VmbC.xml names, a real camera's among them: the script names the simulated
+# camera, `DEV_Cam1`, and the simulator's transport layer alone,
+# `C:\Program Files\Allied Vision\Vimba X\cti\VimbaCameraSimulatorTL.cti`, before the first
+# start, so that an Alvium attached is never opened in its place. Every key the server reads is
+# in crates/tetera-server/src/config.rs, with its default.
 
 [server]
 port = 5000
+
+[data]
+# A folder of its own, from this file's folder, as each of Checkpoint B's configurations has:
+# its settings the simulator's, beside allied-vision-alvium.toml's, and C:\ProgramData\Tetera
+# left alone (P2.15's notes).
+root = '..\target\allied-vision-simulated'
 
 [log]
 filter = "info"
