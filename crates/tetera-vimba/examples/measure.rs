@@ -9,9 +9,7 @@
 //! cargo run --release -p tetera-vimba --example measure -- DEV_1AB22C00CBC8 [seconds]
 //! ```
 //!
-//! Built for release, as the server ships: in a dev build `tetera-genicam` isn't optimised,
-//! and its unpacking of a full frame in a packed format holds VmbC's thread long enough
-//! to lose most of the camera's frames.
+//! Built for release, as the server ships, so that its figures are the release's.
 //!
 //! It opens the camera named, by Vimba X's ID or its serial number, through the transport
 //! layers `VmbC.xml` names, runs each stream for `seconds` (15 unless given), and prints a

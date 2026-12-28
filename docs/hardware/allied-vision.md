@@ -390,7 +390,7 @@ A probe since deleted streamed at 40 ms on the raw device to see where each chan
 - **On a software trigger,** at the default configuration, 100 frames:
   - each came 39.4 to 44.0 ms after `trigger` was called, median 40.3: its exposure and a readout;
   - the core put each exposure's start 0.48 to 1.24 ms after the call, median 0.70, as anchored at the run's first frame. The spread, 0.76 ms, is the command's way to the camera and the laptop's timing, with about 0.16 ms of drift over the run's 4 s.
-- **A dev build keeps up in Mono8 alone.** A first run, a dev build, ran Mono10p and Mono12p at 5.1 fps, losing 361 and 288 of the camera's frames in 15 s. `tetera-genicam` isn't optimised there, and its unpacking held VmbC's thread for about 180 ms a frame (P2.26's notes). Its Mono8 ran as release's, at 34.940 and 34.936 fps. On the trigger, its anchor put the exposure's start 0.87 to 1.45 ms after the call, where release's put it 0.48 to 1.24.
+- **A dev build kept up in Mono8 alone,** while `tetera-genicam` wasn't optimised in dev builds. A first run, a dev build, ran Mono10p and Mono12p at 5.1 fps, losing 361 and 288 of the camera's frames in 15 s: the core's unpacking held VmbC's thread for about 180 ms a frame (P2.26's notes). Its Mono8 ran as release's, at 34.940 and 34.936 fps. On the trigger, its anchor put the exposure's start 0.87 to 1.45 ms after the call, where release's put it 0.48 to 1.24. P0.01 has optimised `tetera-genicam` in dev builds since, in `fa0d167`; no dev build has run on the camera since.
 
 ### Frames lost
 
