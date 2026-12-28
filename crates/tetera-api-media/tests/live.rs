@@ -131,9 +131,13 @@ impl Gate {
         self.changed.notify_all();
     }
 
-    /// The runs held now.
+    /// The runs held now, but for those let through. A run let through is held no longer,
+    /// though its thread may not yet have woken to pass: counted as held, `settle` would
+    /// take a session as settled before the run had ended, and read its stream too soon.
     fn held(&self) -> usize {
-        locked(&self.state).held
+        let state = locked(&self.state);
+        let through = usize::try_from(state.through).unwrap_or(usize::MAX);
+        state.held.saturating_sub(through)
     }
 }
 
