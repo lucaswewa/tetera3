@@ -3,6 +3,7 @@
 - **Status:** Accepted
 - **Date:** 2026-12-22
 - **Phase:** P1.03
+- **Amended:** 2026-12-25, by P0.01, after P1.10's fix for the server's crash at start. The tests compute on the CPU unless `TETERA_CUDA=1` asks for the GPU; and NVIDIA's driver and NVRTC end the process, saying nothing, when memory runs short as they start (Consequences)
 
 ## Context
 

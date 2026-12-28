@@ -5,6 +5,7 @@
 - **Phase:** P0.08
 - **Amended:** 2026-12-21, after M0's wave 2. Rules 2, 3, 7 and 8 take in how P0.08b applied them ([ADR-0024](0024-the-stage-illumination-and-objective-in-the-hal.md#how-this-half-applies-adr-0008)), as the orchestrator agreed while both halves were written
 - **Amended:** 2026-12-22, by P0.14. Rule 3's `Problem` is one type for every kind; rule 7's suites take their safety net; rule 9 gives each device a way to its own type, as the orchestrator asked for M1's simulators; and the camera takes in what P0.05's two SDKs and TUCam showed ([What P0.14 changed](#what-p014-changed))
+- **Amended:** 2026-12-25, by P0.01, after P2.03. Of the alternatives, vendor features as text: ADR-0025 types the values inside `GenicamSdk` too, as Vimba X's calls are typed and GenApi gives pylon each node's type
 - **Amended:** 2026-12-27, by P2.27, as a real camera keeps the camera's contract ([ADR-0038](0038-the-cameras-contract-as-a-real-camera-keeps-it.md)): which frames a live change reaches; the capabilities may change with a vendor feature; what a camera keeps through its power is offered read-only; and `Stamps::Camera` drifts
 
 ## Context

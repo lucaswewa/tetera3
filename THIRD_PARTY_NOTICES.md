@@ -1,6 +1,6 @@
 # Third-party notices
 
-Tetera3 is under the MIT licence ([LICENSE](LICENSE)). Its Rust dependencies' licences are checked by `cargo deny` against `deny.toml`, and its app's npm packages by the app's own check (ADR-0007). This file holds the notices that some of them ask to be shown with Tetera3 itself.
+Tetera3 is under the MIT licence ([LICENSE](LICENSE)). Its Rust dependencies' licences are checked by `cargo deny` against `deny.toml`, and its app's npm packages by the app's own check (ADR-0007). This file holds the notices that some of them ask to be shown with Tetera3 itself, and, last, one for grblHAL's texts, which two commits of its history hold.
 
 ## libjpeg-turbo
 
@@ -60,3 +60,11 @@ Compiled into Tetera3's binaries with Swagger UI, above, for `/redoc`.
 |---|---|
 | `LICENSE` | `d3026d549cf68ab7355bcfa85877bf8f845b3334a7efbfdc63936432fb34ff0e` |
 | `redoc.standalone.js.LICENSE.txt` | `eed602ec32e00b2b9df1984fbcc26a687b1b3193ec01961389c4b8439e6edf73` |
+
+## grblHAL's texts, in two commits of the history
+
+Not part of Tetera3, nor used by it, but held by two commits of its history.
+
+- **Where:** `spikes/grbl-probe/session.txt`, as first recorded from grblHAL's simulator, in the commits `00268f6` and `0261214` of 2026-12-27 (P0.06, [#142](https://github.com/lucaswewa/tetera3/pull/142)). It holds 170 lines of grblHAL's own texts: the descriptions of its settings, alarms and errors, as the simulator sends them.
+- **Licence:** grblHAL's, the GNU General Public License, version 3 or later, not Tetera3's MIT licence.
+- **Removed:** by the next commit, `85f6eb5`. No other commit of `main` holds them, as each was checked on 2026-12-27 and 2026-12-28.

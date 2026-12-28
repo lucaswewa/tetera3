@@ -3,6 +3,7 @@
 - **Status:** Accepted
 - **Date:** 2026-12-22
 - **Phase:** P1.01, with what P1.02 and P1.13 decided, each named; P1.22 amends it for the GPU
+- **Amended:** 2026-12-23, by P1.22. The simulator draws on the GPU once the server installs it there, each kernel held to its CPU twin (decisions 27 to 30, On the GPU)
 
 ## Context
 

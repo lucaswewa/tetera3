@@ -10,6 +10,7 @@
 - **Amended:** 2026-12-23, by P0.01, after P1.17's shared frame (#61) and the server's wiring of it (#62): the stage the instrument is given counts in the frame among the host's services.
 - **Amended:** 2026-12-23, by P0.01, after P1.22 and P1.24 and the server's wiring of them (#69): the capture workflow is installed once the acquisition has started, given it; and the simulator draws on the GPU when the compute backend has one.
 - **Amended:** 2026-12-24, by P2.00, for M2: M2's entry points, each a stub until its phase fills it ("M2's entry points", below); the `extensions` Thing moved to `tetera-api-ext`; the configuration's tables and the data root's folders for M2's phases; and the extensions' members' pattern, `extensions/*/ext-*`, with no row in the layer table.
+- **Amended:** 2026-12-25, by P0.01, after P2.21. The `[server] port` serves on the address `[network]` gives: loopback unless the configuration names another (ADR-0033).
 - **Amended:** 2026-12-27, by P0.01, after P2.15 (#130): the service's options are `--install` and `--uninstall`, and installing reads the configuration the service will run on ([ADR-0031](0031-the-windows-service.md)); and which of M2's entry points are filled, after their table.
 
 ## Context
