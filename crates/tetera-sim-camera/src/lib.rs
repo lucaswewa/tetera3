@@ -6,7 +6,12 @@
 //! - [`camera`]: [`VirtualCamera`], its stream, its faults and its truth.
 //! - [`provider`]: the device `sim-camera`, its settings and its panel.
 //! - [`field`]: what reaches the sensor, the light through the specimen, focused or not,
-//!   smeared as the stage moves; [`levels`], the heights a tilted slide is drawn at.
+//!   smeared as the stage moves, through a camera upright or turned on its mount;
+//!   [`levels`], the heights a tilted slide is drawn at; [`dust`], the specks on the optics.
+//! - **The conditions** a real instrument has, for calibration to find, each off by default
+//!   ([`camera::Conditions`], P3.08): the mount's turn and flip, the true magnification, the
+//!   sensor's fixed pattern and crosstalk, dust on the optics and on the slide, and the
+//!   focus's drift.
 //! - [`optics`] and [`light`]: the objective's magnification, blur and depth of field, and
 //!   the light's level, colour and evenness.
 //! - [`sensor`]: the mosaic, the exposure, the noise, the well and the bits.
@@ -36,6 +41,7 @@
 //! ```
 
 pub mod camera;
+pub mod dust;
 pub mod field;
 pub mod gpu;
 pub mod levels;
@@ -45,7 +51,8 @@ pub mod provider;
 pub mod render;
 pub mod sensor;
 
-pub use camera::{CameraFault, FieldTruth, Rig, Timing, VirtualCamera};
+pub use camera::{CameraFault, Conditions, FieldTruth, Rig, Timing, VirtualCamera};
+pub use field::Mount;
 pub use provider::{KIND, SimCameraSettings, SimCameras};
 
 use std::sync::Arc;

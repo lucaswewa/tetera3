@@ -5,6 +5,7 @@ use crate::blobs::{BlobConfig, Blobs};
 use crate::glass::{Glass, GlassConfig};
 use crate::slide::{SlideConfig, SlideImage};
 use crate::specimen::{Kind, Specimen};
+use crate::targets::{Target, TargetConfig, TargetKind};
 use crate::tiles::Options;
 use crate::tissue::{Tissue, TissueConfig};
 use schemars::JsonSchema;
@@ -25,6 +26,10 @@ pub enum SpecimenConfig {
     Image(SlideConfig),
     /// Clear glass: [`Glass`].
     Glass(GlassConfig),
+    /// A stage micrometer, a calibration target: [`Target`] (P3.08).
+    Micrometer(TargetConfig),
+    /// A colour chart, a calibration target: [`Target`] (P3.08).
+    ColourChart(TargetConfig),
 }
 
 impl Default for SpecimenConfig {
@@ -42,6 +47,8 @@ impl SpecimenConfig {
             SpecimenConfig::Blobs(_) => Kind::Blobs,
             SpecimenConfig::Image(_) => Kind::Image,
             SpecimenConfig::Glass(_) => Kind::Glass,
+            SpecimenConfig::Micrometer(_) => Kind::Micrometer,
+            SpecimenConfig::ColourChart(_) => Kind::ColourChart,
         }
     }
 
@@ -57,6 +64,12 @@ impl SpecimenConfig {
             SpecimenConfig::Blobs(config) => Arc::new(Blobs::with(config.clone(), options)?),
             SpecimenConfig::Image(config) => Arc::new(SlideImage::open_with(config, options)?),
             SpecimenConfig::Glass(config) => Arc::new(Glass::new(*config)?),
+            SpecimenConfig::Micrometer(config) => {
+                Arc::new(Target::with(TargetKind::Micrometer, *config, options)?)
+            }
+            SpecimenConfig::ColourChart(config) => {
+                Arc::new(Target::with(TargetKind::ColourChart, *config, options)?)
+            }
         };
         Ok(specimen)
     }
@@ -103,6 +116,17 @@ mod tests {
             SpecimenConfig::Glass(GlassConfig::default())
         );
         assert_eq!(
+            read(json!({"kind": "micrometer", "centre": [100.0, -50.0]})),
+            SpecimenConfig::Micrometer(TargetConfig {
+                centre: [100.0, -50.0],
+                surface: Surface::FLAT,
+            })
+        );
+        assert_eq!(
+            read(json!({"kind": "colour_chart"})),
+            SpecimenConfig::ColourChart(TargetConfig::default())
+        );
+        assert_eq!(
             read(json!({"kind": "image", "path": "C:\\slides\\a.png", "pixel": 0.5})),
             SpecimenConfig::Image(SlideConfig {
                 path: "C:\\slides\\a.png".into(),
@@ -118,6 +142,8 @@ mod tests {
             json!({"kind": "tissue", "stain": {"eosine": 1.0}}),
             json!({"kind": "glass", "surface": {"tlit": [1.0, 0.0]}}),
             json!({"kind": "image", "pixel": 0.5}),
+            json!({"kind": "micrometer", "centre": [1.0]}),
+            json!({"kind": "colour_chart", "pitch": 200.0}),
         ] {
             assert!(
                 serde_json::from_value::<SpecimenConfig>(wrong.clone()).is_err(),
@@ -160,6 +186,14 @@ mod tests {
                 surface: Surface::FLAT,
             }),
             SpecimenConfig::Glass(GlassConfig::default()),
+            SpecimenConfig::Micrometer(TargetConfig {
+                centre: [2_000.0, 3_000.0],
+                surface: Surface {
+                    tilt: [1.5, 0.0],
+                    ..Surface::FLAT
+                },
+            }),
+            SpecimenConfig::ColourChart(TargetConfig::default()),
         ];
         for config in configs {
             let json = serde_json::to_value(&config).unwrap();
@@ -193,6 +227,8 @@ mod tests {
             SpecimenConfig::default(),
             SpecimenConfig::Tissue(TissueConfig::default()),
             SpecimenConfig::Glass(GlassConfig::default()),
+            SpecimenConfig::Micrometer(TargetConfig::default()),
+            SpecimenConfig::ColourChart(TargetConfig::default()),
         ] {
             let specimen = config.build_with(&options).unwrap();
             assert_eq!(specimen.kind(), config.kind());
@@ -203,6 +239,11 @@ mod tests {
             ..BlobConfig::default()
         });
         assert!(wrong.build_with(&options).is_err());
+        let far = SpecimenConfig::Micrometer(TargetConfig {
+            centre: [f64::INFINITY, 0.0],
+            ..TargetConfig::default()
+        });
+        assert!(far.build_with(&options).is_err());
         let missing = SpecimenConfig::Image(SlideConfig {
             path: std::env::temp_dir().join("tetera-sim-sample-no-such-slide.png"),
             pixel: 1.0,

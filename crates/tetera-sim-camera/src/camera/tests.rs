@@ -949,3 +949,370 @@ fn the_truth_is_where_the_stage_is_what_the_frame_holds_and_where_it_is_in_focus
     assert!(bare.nuclei.is_empty());
     assert_eq!(bare.in_focus_z, 998.0);
 }
+
+// Its conditions, for calibration to find (P3.08).
+
+#[test]
+fn every_condition_is_off_by_default() {
+    assert!(SimCameraSettings::default().conditions().is_none());
+    assert!(Conditions::NONE.is_none() && Conditions::default() == Conditions::NONE);
+    let b = Bench::new(&small());
+    assert!(b.camera.conditions().is_none());
+    // Each turned on is a condition.
+    let on = [
+        SimCameraSettings {
+            mount_rotation_deg: 0.6,
+            ..small()
+        },
+        SimCameraSettings {
+            mount_flipped: true,
+            ..small()
+        },
+        SimCameraSettings {
+            magnification_factor: 0.988,
+            ..small()
+        },
+        SimCameraSettings {
+            fixed_response: 0.01,
+            ..small()
+        },
+        SimCameraSettings {
+            hot_fraction: 2e-4,
+            ..small()
+        },
+        SimCameraSettings {
+            crosstalk: crate::provider::COLOUR_SENSOR,
+            ..small()
+        },
+        SimCameraSettings {
+            optics_dust: 1,
+            ..small()
+        },
+        SimCameraSettings {
+            slide_dust_per_mm2: 1.0,
+            ..small()
+        },
+        SimCameraSettings {
+            focus_drift_um_min: -0.5,
+            ..small()
+        },
+    ];
+    for settings in on {
+        assert!(!settings.conditions().is_none(), "{settings:?}");
+    }
+    let truth = b.camera.truth().unwrap();
+    assert_eq!((truth.mount, truth.focus_drift), (Mount::UPRIGHT, 0.0));
+    b.clock.advance(Duration::from_secs(3_600));
+    assert_eq!(b.camera.truth().unwrap().focus_drift, 0.0, "no drift");
+    assert_eq!(b.camera.own(), (small().optics(), small().light()));
+}
+
+#[test]
+fn the_mount_turns_and_mirrors_the_way_the_image_moves_with_the_stage() {
+    // As `the_image_moves_back_by_the_pixels_the_stage_moves`, upright: the stage 8 pixels
+    // right moves the image 8 left. Turned a quarter, the image moves 8 down; mirrored, 8
+    // right.
+    for (degrees, flipped, moved) in [
+        (0.0, false, (4, 0)),
+        (90.0, false, (0, -4)),
+        (0.0, true, (-4, 0)),
+    ] {
+        let settings = SimCameraSettings {
+            mount_rotation_deg: degrees,
+            mount_flipped: flipped,
+            ..tissue()
+        };
+        let b = Bench::new(&settings);
+        b.to(1_000.0, 1_000.0, 2.0);
+        let here = tiles(&b.snap());
+        b.to(1_000.0 + 8.0 * 0.24, 1_000.0, 2.0);
+        let there = tiles(&b.snap());
+        assert_eq!(
+            shift(&here, &there, 6),
+            moved,
+            "{degrees}°, mirrored {flipped}"
+        );
+        assert_eq!(
+            b.camera.truth().unwrap().mount,
+            Mount {
+                rotation_deg: degrees,
+                flipped
+            }
+        );
+    }
+}
+
+#[test]
+fn the_true_magnification_is_every_objectives_and_the_truth_says_so() {
+    let settings = SimCameraSettings {
+        magnification_factor: 0.988,
+        ..glass()
+    };
+    let b = Bench::new(&settings);
+    let truth = b.camera.truth().unwrap();
+    let optics = truth.optics.unwrap();
+    assert!((optics.magnification - 9.88).abs() < 1e-12, "{optics:?}");
+    assert!((truth.view.pixel - 0.24 / 0.988).abs() < 1e-12);
+    let clock = ManualClock::default();
+    let shared: Arc<dyn Clock> = Arc::new(clock.clone());
+    let turret: Arc<dyn ObjectiveTurret> = Arc::new(FakeTurret::new(shared));
+    let through = Bench::on(clock, &settings, Some(turret), None);
+    let optics = through.camera.truth().unwrap().optics.unwrap();
+    assert!(
+        (optics.magnification - 5.0 * 0.988).abs() < 1e-12,
+        "the turret's, truly"
+    );
+}
+
+#[test]
+fn a_fixed_pattern_is_the_same_in_every_frame_and_as_wide_as_set() {
+    // No noise and no light: the counts are the black level and the pattern alone.
+    let dark = SimCameraSettings {
+        noise: 0.0,
+        light_intensity: 0.0,
+        ..glass()
+    };
+    let b = Bench::new(&dark);
+    assert!(
+        counts(&b.snap()).iter().all(|&c| c == BLACK),
+        "no pattern by default"
+    );
+    let patterned = SimCameraSettings {
+        fixed_offset_e: 30.0,
+        ..dark
+    };
+    let b = Bench::new(&patterned);
+    let (first, second) = (counts(&b.snap()), counts(&b.snap()));
+    assert_eq!(first, second, "the same in every frame");
+    // 30 e⁻ at 3.76 e⁻ a count: 8 counts, and a little for the rounding.
+    let spread = deviation(&first);
+    assert!((spread - 30.0 / 3.76).abs() < 0.8, "{spread}");
+    assert_eq!(b.camera.conditions().fixed.offset, 30.0);
+}
+
+#[test]
+fn the_crosstalk_mixes_the_light_each_colour_sees() {
+    let even = SimCameraSettings {
+        noise: 0.0,
+        light_unevenness: 0.0,
+        vignetting: 0.0,
+        ..glass()
+    };
+    // Each colour's mean above black, over the RGGB mosaic.
+    let colours = |settings: &SimCameraSettings| {
+        let b = Bench::new(settings);
+        let frame = b.snap();
+        let (w, c) = (frame.layout().width as usize, counts(&frame));
+        let at = |dx: usize, dy: usize| {
+            let v: Vec<f64> = (c.iter().enumerate())
+                .filter(|(k, _)| (k % w) % 2 == dx && (k / w) % 2 == dy)
+                .map(|(_, v)| v - BLACK)
+                .collect();
+            mean(&v)
+        };
+        [at(0, 0), at(1, 0), at(1, 1)]
+    };
+    let ideal = colours(&even);
+    let mixed = colours(&SimCameraSettings {
+        crosstalk: crate::provider::COLOUR_SENSOR,
+        ..even
+    });
+    // Each colour sees its row of the matrix of the light's red, green and blue, which the
+    // ideal sensor sees each through its own quantum efficiency.
+    let qe = SensorModel::default().quantum_efficiency;
+    let light = ideal
+        .iter()
+        .zip(qe)
+        .map(|(v, q)| v / f64::from(q))
+        .collect::<Vec<_>>();
+    for (c, row) in crate::provider::COLOUR_SENSOR.iter().enumerate() {
+        let want = f64::from(qe[c]) * (0..3).map(|k| f64::from(row[k]) * light[k]).sum::<f64>();
+        assert!(
+            (mixed[c] / want - 1.0).abs() < 0.01,
+            "colour {c}: {} against {want}",
+            mixed[c]
+        );
+    }
+}
+
+/// Each tile of 2 × 2 sites' counts over the clean frame's, within `radius` sites of `centre`
+/// on the sensor: their mean, and the mean of the shade `shade` gives each tile's middle.
+fn shaded(
+    (dusty, w, _): &Image,
+    (clean, _, _): &Image,
+    centre: (f64, f64),
+    radius: f64,
+    shade: impl Fn(f64, f64) -> f64,
+) -> (f64, f64) {
+    let (mut seen, mut want, mut n) = (0.0, 0.0, 0.0);
+    for (k, (d, c)) in dusty.iter().zip(clean).enumerate() {
+        let (x, y) = (2.0 * (k % w) as f64 + 1.0, 2.0 * (k / w) as f64 + 1.0);
+        if (x - centre.0).hypot(y - centre.1) <= radius {
+            seen += d / c;
+            want += shade(x, y);
+            n += 1.0;
+        }
+    }
+    assert!(n >= 8.0, "{n} tiles about {centre:?}");
+    (seen / n, want / n)
+}
+
+/// A sensor of 512 × 384 sites over clear glass, lit evenly, without the sensor's own noise.
+fn dusty_glass() -> SimCameraSettings {
+    SimCameraSettings {
+        width: 512,
+        height: 384,
+        noise: 0.0,
+        light_unevenness: 0.0,
+        vignetting: 0.0,
+        ..glass()
+    }
+}
+
+#[test]
+fn the_dust_on_the_optics_stays_in_the_image_wherever_the_stage_is() {
+    let clean = Bench::new(&dusty_glass());
+    let b = Bench::new(&SimCameraSettings {
+        optics_dust: 6,
+        ..dusty_glass()
+    });
+    let specks = b.camera.conditions().optics_dust.clone();
+    assert_eq!(specks.len(), 6);
+    // Those whose shadows lie within the frame.
+    let inside: Vec<_> = (specks.iter())
+        .filter(|s| {
+            let (x, y, r) = (s.centre.0, s.centre.1, s.radius);
+            x > r && y > r && x + r < 512.0 && y + r < 384.0
+        })
+        .collect();
+    assert!(!inside.is_empty(), "{specks:?}");
+    for at in [(0.0, 0.0), (700.0, 300.0)] {
+        clean.to(at.0, at.1, 0.0);
+        b.to(at.0, at.1, 0.0);
+        let (dusty, bare) = (tiles(&b.snap()), tiles(&clean.snap()));
+        for s in &inside {
+            let centre = (f64::from(s.centre.0), f64::from(s.centre.1));
+            let (seen, want) = shaded(&dusty, &bare, centre, f64::from(s.radius), |x, y| {
+                f64::from(crate::dust::shade(&specks, (x as f32, y as f32)))
+            });
+            assert!(want < 1.0 - 0.3 * f64::from(s.depth), "{s:?}: {want}");
+            assert!(
+                (seen - want).abs() < 0.01,
+                "{at:?}, {s:?}: {seen} against {want}"
+            );
+        }
+    }
+}
+
+/// Each tile's share of the clean frame's light.
+fn ratio((dusty, w, h): &Image, (clean, _, _): &Image) -> Image {
+    (
+        dusty.iter().zip(clean).map(|(d, c)| d / c).collect(),
+        *w,
+        *h,
+    )
+}
+
+#[test]
+fn the_dust_on_the_slide_moves_with_it() {
+    let clean = Bench::new(&dusty_glass());
+    let b = Bench::new(&SimCameraSettings {
+        slide_dust_per_mm2: 100.0,
+        ..dusty_glass()
+    });
+    let dust = b.camera.conditions().slide_dust;
+    assert_eq!(
+        dust,
+        SlideDust {
+            seed: 1,
+            density: 100.0
+        }
+    );
+    let p = 0.24;
+    // At 100 a mm², the frame's 0.12 × 0.09 mm holds one speck or two: a place it holds
+    // three whose shadows are within it.
+    let within = |at: (f64, f64)| {
+        let corner = PointUm::new(at.0 - 256.0 * p, at.1 - 192.0 * p);
+        let far = PointUm::new(at.0 + 256.0 * p, at.1 + 192.0 * p);
+        let specks = dust.specks(&Area::new(corner, far), p);
+        let inside: Vec<_> = (specks.iter().copied())
+            .filter(|s| {
+                let reach = 2.0 * f64::from(s.radius) + 10.0 * p;
+                s.centre.x - reach > corner.x
+                    && s.centre.y - reach > corner.y
+                    && s.centre.x + reach < far.x
+                    && s.centre.y + reach < far.y
+            })
+            .collect();
+        (specks, inside)
+    };
+    let at = (0..400)
+        .map(|k| (f64::from(k % 20) * 150.0, f64::from(k / 20) * 150.0))
+        .find(|&at| within(at).1.len() >= 3)
+        .expect("a dusty place");
+    let (specks, inside) = within(at);
+    clean.to(at.0, at.1, 0.0);
+    b.to(at.0, at.1, 0.0);
+    let here = ratio(&tiles(&b.snap()), &tiles(&clean.snap()));
+    // Each speck's shadow where the truth says, within twice its radius: as dark as its
+    // shadow, the frame's pixels and the objective's blur spreading it a little.
+    for s in &inside {
+        let site = (
+            (s.centre.x - at.0) / p + 256.0,
+            (s.centre.y - at.1) / p + 192.0,
+        );
+        let r = 2.0 * f64::from(s.radius) / p;
+        let (seen, want) = shaded(&tiles(&b.snap()), &tiles(&clean.snap()), site, r, |x, y| {
+            let (sx, sy) = (at.0 + (x - 256.0) * p, at.1 + (y - 192.0) * p);
+            let one = |s: &tetera_sim_sample::dust::Speck| {
+                f64::from(s.through(sx - s.centre.x, sy - s.centre.y, 2.0 * p))
+            };
+            specks.iter().map(one).product()
+        });
+        assert!(want < 0.95, "{s:?}: {want}");
+        assert!((seen - want).abs() < 0.02, "{s:?}: {seen} against {want}");
+    }
+    // The stage 8 pixels right and 4 down: the shadows move back with the slide, 4 tiles
+    // left and 2 up, as its specimen would.
+    clean.to(at.0 + 8.0 * p, at.1 + 4.0 * p, 0.0);
+    b.to(at.0 + 8.0 * p, at.1 + 4.0 * p, 0.0);
+    let there = ratio(&tiles(&b.snap()), &tiles(&clean.snap()));
+    assert_eq!(shift(&here, &there, 6), (4, 2));
+}
+
+#[test]
+fn the_focus_drifts_on_the_clock_and_the_truth_follows_it() {
+    let settings = SimCameraSettings {
+        width: 192,
+        height: 128,
+        magnification: 20.0,
+        numerical_aperture: 0.42,
+        vignetting: 0.0,
+        light_unevenness: 0.0,
+        focus_drift_um_min: 2.0,
+        specimen: SpecimenConfig::Blobs(BlobConfig {
+            density: 20_000.0,
+            radius: [1.0, 3.0],
+            ..BlobConfig::default()
+        }),
+        ..small()
+    };
+    let b = Bench::new(&settings);
+    b.to(1_200.0, 1_100.0, 0.0);
+    let focus = b.camera.truth().unwrap().in_focus_z;
+    b.to(1_200.0, 1_100.0, focus);
+    let start = b.camera.truth().unwrap();
+    assert!(start.focal_plane.abs() < 2.0, "{start:?}");
+    let sharp = sharpness(&tiles(&b.snap()));
+    // Three minutes on: the focus has risen 6 µm, and a frame where it was is soft.
+    b.clock.advance(Duration::from_secs(180));
+    let later = b.camera.truth().unwrap();
+    assert!((later.focus_drift - 6.0).abs() < 0.01, "{later:?}");
+    assert!((later.in_focus_z - start.in_focus_z - 6.0).abs() < 0.01);
+    assert!((start.focal_plane - later.focal_plane - 6.0).abs() < 0.01);
+    let soft = sharpness(&tiles(&b.snap()));
+    assert!(soft < 0.5 * sharp, "{soft} against {sharp}");
+    b.to(1_200.0, 1_100.0, later.in_focus_z);
+    let again = sharpness(&tiles(&b.snap()));
+    assert!(again > 0.8 * sharp, "{again} against {sharp}");
+}

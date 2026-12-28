@@ -8,8 +8,11 @@
 //!   and thickness.
 //! - **The specimens:** [`Tissue`], a section stained with haematoxylin and eosin, Tetera's
 //!   model ([`he`]); [`Blobs`], sparse blobs on clear glass, like OpenFlexure's default,
-//!   microscope's; [`SlideImage`], a picture laid on the slide; and [`Glass`]. Each is
-//!   endless, and [`SpecimenConfig`] names one.
+//!   microscope's; [`SlideImage`], a picture laid on the slide; [`Glass`]; and the
+//!   calibration targets, a stage micrometer and a colour chart, Tetera's ([`targets`],
+//!   P3.08). Each is endless, and [`SpecimenConfig`] names one.
+//! - **Dust on the slide** ([`dust`], P3.08): specks over whatever specimen lies there,
+//!   moving with it.
 //! - **Tiles:** each draws its views from tiles at levels of detail, kept in an LRU cache
 //!   ([`tiles`]); a tile is a [`Patch`] of a level's pixels, which [`Specimen::draw`] draws on
 //!   the CPU, to the same bits whichever patch holds a pixel, so tiles meet without a seam.
@@ -27,6 +30,7 @@
 pub mod blobs;
 pub mod colour;
 pub mod config;
+pub mod dust;
 pub mod glass;
 pub mod gpu;
 pub mod he;
@@ -35,11 +39,13 @@ pub mod render;
 pub mod slide;
 pub mod specimen;
 pub mod surface;
+pub mod targets;
 pub mod tiles;
 pub mod tissue;
 
 pub use blobs::{BlobConfig, Blobs};
 pub use config::SpecimenConfig;
+pub use dust::{Dusted, SlideDust};
 pub use glass::{Glass, GlassConfig};
 pub use he::{Piece, Stain};
 pub use slide::{Layout, Picture, SlideConfig, SlideImage};
@@ -48,5 +54,6 @@ pub use specimen::{
     Renderer, Specimen, THIN, Transmittance, View,
 };
 pub use surface::Surface;
+pub use targets::{Target, TargetConfig, TargetKind};
 pub use tiles::{COARSEST, CacheStats, FINEST, Options, TILE};
 pub use tissue::{Tissue, TissueConfig};

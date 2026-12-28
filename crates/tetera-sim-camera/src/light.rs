@@ -92,7 +92,22 @@ impl Light {
     /// the light's colour `warmth`, as [`blackbody`] gives it: photoelectrons a ms at quantum
     /// efficiency 1, in red, green and blue.
     pub fn at(&self, warmth: [f32; 3], vignetting: f32, od: [f32; 3], u: f32, v: f32) -> [f32; 3] {
+        self.shaded(warmth, vignetting, 1.0, od, u, v)
+    }
+
+    /// [`Light::at`], `shade` of the light let through by the dust on the optics there
+    /// (P3.08).
+    pub fn shaded(
+        &self,
+        warmth: [f32; 3],
+        vignetting: f32,
+        shade: f32,
+        od: [f32; 3],
+        u: f32,
+        v: f32,
+    ) -> [f32; 3] {
         let k = self.intensity * unevenness(u, v, self.unevenness) * vignette(u, v, vignetting);
+        let k = k * shade;
         std::array::from_fn(|c| k * warmth[c] * 10f32.powf(-od[c]))
     }
 }

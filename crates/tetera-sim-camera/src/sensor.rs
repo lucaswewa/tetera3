@@ -72,7 +72,9 @@ impl FixedPattern {
         hot_dark_current: 0.0,
     };
 
-    fn is_none(&self) -> bool {
+    /// Whether it draws nothing: no offsets, no responses and no hot sites, whatever a hot
+    /// site's dark current would be.
+    pub fn is_none(&self) -> bool {
         self.offset == 0.0 && self.response == 0.0 && self.hot_fraction == 0.0
     }
 }

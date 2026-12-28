@@ -1,7 +1,8 @@
 // The frame's field on the GPU (P1.22): tetera-sim-camera's `field`, `optics` and `light`,
 // the CPU twin, in the same order of operations. Ported from Tetera's `field.cu`; the three
 // box blurs, the margin drawn for the blur, the levels' weights over a padded plane, and the
-// path each pixel averages as the stage moves are P1.13's.
+// path each pixel averages as the stage moves are P1.13's; a camera turned on its mount, read
+// along that path, and the dust on the optics are P3.08's.
 //
 // A plane is red, green and blue, three floats a pixel, row by row. The blurs are the CPU's
 // arithmetic exactly, sum for sum, so a blurred plane is the CPU's to the bit; the density's
@@ -9,15 +10,18 @@
 //
 // TETERA_BROKEN, for the twin tests alone: the path's bilinear reads half a pixel off, the
 // Gaussian's rows are a pixel off, the box blur starts a repeat of its edge short, each
-// level's weight ignores the levels' spacing, and the light's twist turns the other way.
+// level's weight ignores the levels' spacing, the light's twist turns the other way, and the
+// dust's shadows are twice as wide.
 
 #include "sim.cuh"
 
-// The path each pixel of a padded frame averages as the stage moves (`field.rs`'s
-// `transmitted`): where the frame and the grid it reads lie, and the motion.
+// The path each pixel of a padded frame averages as the stage moves, or where it looks as
+// the camera is turned on its mount (`field.rs`'s `transmitted`): where the frame lies, a
+// column's step and a row's on the slide, where the grid it reads lies, and the motion.
 struct Path {
     double x, y;
-    double pixel;
+    double ax, ay;
+    double bx, by;
     double ox, oy;
     double q;
     double vx, vy;
@@ -40,8 +44,12 @@ struct Density {
     u32 weighted, pad;
 };
 
+// The most specks of dust on the optics a frame's light takes.
+#define MOST_SPECKS 16
+
 // The light over the frame (`Light::at` at `Framing::place`): where the frame lies on the
-// sensor, and the light.
+// sensor, the light, and the dust on the optics, each speck its middle's x and y on the
+// sensor and its radius, in sites, and how much of the light it stops at its middle.
 struct Light {
     double first_x, first_y;
     double binning;
@@ -49,6 +57,9 @@ struct Light {
     float intensity, unevenness, vignetting;
     float warmth[3];
     u32 width, height;
+    u32 specks;
+    float speck[4 * MOST_SPECKS];
+    u32 pad;
 };
 
 // i64::clamp(v, 0, n - 1).
@@ -81,7 +92,9 @@ __device__ void bilinear(const float* plane, u32 w, u32 h, double x, double y, f
 }
 
 // The light each pixel of the padded frame lets through, averaged along its row's path
-// through its exposure, from the grid the specimen drew wider.
+// through its exposure, from the grid the specimen drew wider: each sample where the pixel's
+// middle looks, its column's and row's steps on the slide from the frame's corner, as far
+// as the stage has moved.
 extern "C" __global__ void field_path(float* through, const float* grid, const Path p)
 {
     u32 col = thread_x(), row = thread_y();
@@ -96,8 +109,8 @@ extern "C" __global__ void field_path(float* through, const float* grid, const P
         double dx = p.vx * t, dy = p.vy * t;
         float at[3];
         bilinear(grid, p.grid_width, p.grid_height,
-                 (p.x + (i + 0.5) * p.pixel + dx - p.ox) / p.q,
-                 (p.y + (j + 0.5) * p.pixel + dy - p.oy) / p.q, at);
+                 (p.x + (i + 0.5) * p.ax + (j + 0.5) * p.bx + dx - p.ox) / p.q,
+                 (p.y + (i + 0.5) * p.ay + (j + 0.5) * p.by + dy - p.oy) / p.q, at);
         for (int k = 0; k < 3; k++) {
             sum[k] += at[k];
         }
@@ -253,8 +266,28 @@ extern "C" __global__ void field_density(float* od, const float* blurred, const 
     }
 }
 
+// `dust::shade`: the share of the light the specks on the optics let through at the site
+// (`x`, `y`), each a Gaussian shadow.
+__device__ float shade(const Light* l, float x, float y)
+{
+    float through = 1.0f;
+    for (u32 s = 0; s < l->specks; s++) {
+        const float* d = l->speck + 4 * s;
+#ifdef TETERA_BROKEN
+        float r = 2.0f * d[2];
+#else
+        float r = d[2];
+#endif
+        float dx = (x - d[0]) / r;
+        float dy = (y - d[1]) / r;
+        through *= 1.0f - d[3] * expf(-0.5f * (dx * dx + dy * dy));
+    }
+    return through;
+}
+
 // Each frame pixel's irradiance through its optical density, in place: `Light::at` at the
-// pixel's place on the whole sensor, `Framing::place`.
+// pixel's place on the whole sensor, `Framing::place`, in the shadow of the dust on the
+// optics there.
 extern "C" __global__ void field_light(float* rgb, const Light l)
 {
     u32 col = thread_x(), row = thread_y();
@@ -270,6 +303,11 @@ extern "C" __global__ void field_light(float* rgb, const Light l)
 #endif
     float vignette = 1.0f - l.vignetting * (u * u + v * v) / 2.0f;
     float k = l.intensity * uneven * vignette;
+    if (l.specks > 0u) {
+        float x = (float)(l.first_x + ((double)col + 0.5) * l.binning);
+        float y = (float)(l.first_y + ((double)row + 0.5) * l.binning);
+        k = k * shade(&l, x, y);
+    }
     float* p = rgb + 3 * ((u64)row * l.width + col);
     for (int c = 0; c < 3; c++) {
         p[c] = k * l.warmth[c] * powf(10.0f, -p[c]);

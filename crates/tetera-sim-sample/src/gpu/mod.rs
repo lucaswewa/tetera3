@@ -1,25 +1,28 @@
-//! The specimens' rendering on the GPU (P1.22, ADR-0016): an H&E section's tiles drawn by
-//! `tetera-compute`'s simulator kernels, each the twin of [`crate::render::draw`]'s within
-//! the bound its tests hold it to.
+//! The specimens' rendering on the GPU (P1.22, ADR-0016): an H&E section's tiles and a
+//! calibration target's (P3.08) drawn by `tetera-compute`'s simulator kernels, each the twin
+//! of [`crate::render::draw`]'s or [`crate::Target`]'s within the bound its tests hold it to.
 //!
 //! Every specimen asks [`renderer`] for what draws its tiles as it is made, through
 //! [`crate::Options::new`]. None is there until the host installs one, with [`install`], once
 //! it has a GPU: `tetera-sim-camera`'s `gpu::install` does, for both crates. Tests never
 //! install it, so the CPU draws theirs, and the twin tests make their own [`GpuRenderer`].
 //!
-//! Only [`Tissue`] is drawn here. Blobs, pictures and glass are left to the CPU, which draws
-//! them quickly, as is a patch whose grids of cells won't fit in [`MOST_CELLS`] or whose
-//! tile the simulator's VRAM hasn't the room for.
+//! Only [`Tissue`] and the targets are drawn here. Blobs, pictures and glass are left to the
+//! CPU, which draws them quickly, as is a patch whose grids of cells won't fit in
+//! [`MOST_CELLS`] or whose tile the simulator's VRAM hasn't the room for.
 //!
 //! Ported from Tetera's `tetera-sim` `gpu.rs`, which drew its H&E tiles on the GPU.
 
 use crate::he::{HeSample, NUCLEUS_CELL, RED_CELL_CELL};
 use crate::render::{Span, points};
-use crate::specimen::{Patch, Renderer, Specimen, Transmittance};
+use crate::specimen::{Patch, Renderer, Specimen, THIN, Transmittance};
+use crate::targets::{self, CHART, Target, TargetKind};
 use crate::tissue::Tissue;
 use std::fmt;
 use std::sync::{Arc, OnceLock};
-use tetera_compute::kernels::sim::{CellGrid, HeSection, HeTile, MOST_CELLS, MOST_PIECES, Sim};
+use tetera_compute::kernels::sim::{
+    self as kernels, CellGrid, HeSection, HeTile, MOST_CELLS, MOST_PIECES, Sim, TargetTile,
+};
 use tetera_core::Result;
 
 /// A renderer, installed once for the process: what [`renderer`] gives.
@@ -75,7 +78,8 @@ pub fn install(sim: &Sim) -> bool {
     RENDERER.install(Arc::new(GpuRenderer::new(sim.clone())))
 }
 
-/// What draws an H&E section's tiles on the GPU, and leaves the rest to the CPU.
+/// What draws an H&E section's tiles and a target's on the GPU, and leaves the rest to the
+/// CPU.
 #[derive(Debug, Clone)]
 pub struct GpuRenderer {
     sim: Sim,
@@ -94,9 +98,40 @@ impl Renderer for GpuRenderer {
     }
 
     fn draw(&self, specimen: &dyn Specimen, patch: &Patch) -> Option<Result<Transmittance>> {
-        let tissue = specimen.as_any().downcast_ref::<Tissue>()?;
+        let any = specimen.as_any();
+        if let Some(target) = any.downcast_ref::<Target>() {
+            return draw_target(&self.sim, target, patch).transpose();
+        }
+        let tissue = any.downcast_ref::<Tissue>()?;
         draw(&self.sim, tissue.sample(), patch).transpose()
     }
+}
+
+/// `patch` of `target` drawn by `sim`: [`Target`]'s draw's twin, each pixel's transmittance.
+/// None where its VRAM hasn't the room for the tile.
+pub fn draw_target(sim: &Sim, target: &Target, patch: &Patch) -> Result<Option<Transmittance>> {
+    patch.check()?;
+    let (width, height) = patch.size;
+    let share = patch.depth.share(THIN);
+    if share == 0.0 {
+        return Ok(Some(Transmittance::clear(width, height)));
+    }
+    let pixel = patch.pixel();
+    let tile = TargetTile {
+        kind: match target.target() {
+            TargetKind::Micrometer => kernels::TargetKind::Micrometer,
+            TargetKind::ColourChart => kernels::TargetKind::ColourChart,
+        },
+        centre: (target.config().centre[0], target.config().centre[1]),
+        chart: CHART,
+        pixel,
+        first: patch.first,
+        size: patch.size,
+        sigma: targets::sigma(pixel),
+        share,
+    };
+    let drawn = sim.target_tile(&tile)?;
+    Ok(drawn.map(|rgb| Transmittance { width, height, rgb }))
 }
 
 /// `patch` of `sample` drawn by `sim`: [`crate::render::draw`]'s twin, each pixel's transmittance.
@@ -476,5 +511,136 @@ mod tests {
         // structure, past the bound.
         let c = twins(&broken, &tissue, &patches()[0]);
         assert!(!c.passes(), "the fault went unseen: {c}");
+    }
+
+    // The targets' twins (P3.08).
+
+    fn cpu_target(kind: TargetKind) -> Target {
+        let config = crate::TargetConfig {
+            centre: [2_000.0, -3_000.0],
+            ..crate::TargetConfig::default()
+        };
+        Target::with(kind, config, &Options::cpu()).unwrap()
+    }
+
+    /// Tiles of a target at the levels a camera takes, over its lines, its patches, their
+    /// edges and the glass beyond, whole and sliced.
+    fn target_patches(kind: TargetKind) -> Vec<Patch> {
+        let at = |level: u8, (x, y): (f64, f64), depth| {
+            let pixel = crate::FINEST * f64::from(1u32 << level);
+            Patch {
+                level,
+                first: (
+                    ((2_000.0 + x) / pixel).floor() as i64 - i64::from(TILE / 2),
+                    ((-3_000.0 + y) / pixel).floor() as i64 - i64::from(TILE / 2),
+                ),
+                size: (TILE, TILE),
+                depth,
+            }
+        };
+        let slice = Depth::Layers { first: 0, count: 1 };
+        let above = Depth::Layers { first: 1, count: 1 };
+        let edge = match kind {
+            TargetKind::Micrometer => (995.0, -1_000.0),
+            TargetKind::ColourChart => (-450.0 - 75.0, 270.0 + 75.0),
+        };
+        vec![
+            at(0, (3.0, 0.5), Depth::Whole),
+            at(2, (0.0, 0.0), Depth::Whole),
+            at(3, (-100.0, 90.0), slice),
+            at(3, edge, Depth::Whole),
+            at(5, (0.0, 0.0), above),
+            at(6, (500.0, -2_000.0), Depth::Whole),
+        ]
+    }
+
+    /// `patch` of `target`, drawn by `sim` and by the CPU, compared.
+    fn target_twins(sim: &Sim, target: &Target, patch: &Patch) -> Comparison {
+        let gpu = draw_target(sim, target, patch)
+            .unwrap()
+            .expect("room for a tile");
+        let cpu = target.draw(patch).unwrap();
+        assert_eq!((gpu.width, gpu.height), (cpu.width, cpu.height));
+        compare(&flat(&cpu), &flat(&gpu), BOUND).unwrap()
+    }
+
+    #[test]
+    fn the_targets_constants_are_the_cpus() {
+        assert_eq!(
+            numbers::<f64>("MICROMETER_PITCH"),
+            [targets::MICROMETER_PITCH]
+        );
+        assert_eq!(
+            numbers::<f32>("MICROMETER_LINE"),
+            [targets::MICROMETER_LINE]
+        );
+        assert_eq!(
+            numbers::<f32>("MICROMETER_LINE_T"),
+            [targets::MICROMETER_LINE_T]
+        );
+        assert_eq!(
+            numbers::<f64>("MICROMETER_HALF"),
+            [targets::MICROMETER_HALF]
+        );
+        assert_eq!(numbers::<usize>("CHART_COLUMNS"), [targets::CHART_COLUMNS]);
+        assert_eq!(numbers::<usize>("CHART_ROWS"), [targets::CHART_ROWS]);
+        assert_eq!(numbers::<f32>("PATCH"), [targets::PATCH]);
+        assert_eq!(numbers::<f64>("PATCH_PITCH"), [targets::PATCH_PITCH]);
+        assert_eq!(kernels::CHART_PATCHES, CHART.len());
+    }
+
+    #[test]
+    fn a_target_drawn_on_the_gpu_is_its_cpu_twin() {
+        let gpu = cuda_or_skip!();
+        let sim = sim(&gpu);
+        for kind in [TargetKind::Micrometer, TargetKind::ColourChart] {
+            let target = cpu_target(kind);
+            for patch in target_patches(kind) {
+                let c = target_twins(&sim, &target, &patch);
+                eprintln!("{kind:?}: {patch:?}: {c}");
+                c.check()
+                    .unwrap_or_else(|e| panic!("{kind:?}, {patch:?}: {e}"));
+            }
+        }
+    }
+
+    #[test]
+    fn the_renderer_draws_the_targets_through_their_cache() {
+        let gpu = cuda_or_skip!();
+        let renderer = Arc::new(GpuRenderer::new(sim(&gpu)));
+        let options = Options {
+            renderer: Some(renderer.clone()),
+            ..Options::cpu()
+        };
+        for kind in [TargetKind::Micrometer, TargetKind::ColourChart] {
+            let config = *cpu_target(kind).config();
+            let target = Target::with(kind, config, &options).unwrap();
+            assert_eq!(target.renderer(), Some("the GPU"));
+            assert!(renderer.draw(&target, &target_patches(kind)[0]).is_some());
+            let view = crate::View::new(
+                tetera_core::PointUm::new(1_900.0, -3_050.0),
+                300,
+                200,
+                0.345,
+            );
+            let cpu = cpu_target(kind).render(&view).unwrap();
+            let drawn = target.render(&view).unwrap();
+            compare(&flat(&cpu), &flat(&drawn), BOUND)
+                .unwrap()
+                .check()
+                .unwrap();
+        }
+    }
+
+    #[test]
+    fn the_broken_target_kernel_is_caught() {
+        let gpu = cuda_or_skip!();
+        let broken = Sim::broken(&gpu).unwrap();
+        // The micrometer's lines along x half a pitch off, the chart's patches a column over.
+        for (kind, k) in [(TargetKind::Micrometer, 0), (TargetKind::ColourChart, 2)] {
+            let target = cpu_target(kind);
+            let c = target_twins(&broken, &target, &target_patches(kind)[k]);
+            assert!(!c.passes(), "{kind:?}: the fault went unseen: {c}");
+        }
     }
 }

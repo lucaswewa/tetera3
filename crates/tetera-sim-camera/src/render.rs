@@ -107,6 +107,7 @@ mod tests {
             light: Light::default(),
             focus: 0.0,
             motion: Motion::STILL,
+            dust: &[],
         };
         let framing = Framing::whole(PointUm::new(0.0, 0.0), (16, 8), 2.4);
         let model = SensorModel::default();
