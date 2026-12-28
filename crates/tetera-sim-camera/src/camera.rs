@@ -21,17 +21,23 @@
 //!   as [`DropReason::Missed`]. Each loss is said, counted in the next frame's metadata, and
 //!   in [`VirtualCamera::lost`].
 //! - **Faults on demand:** [`CameraFault`].
+//! - **Conditions for calibration to find** ([`Conditions`], P3.08), each off by default: the
+//!   camera turned and mirrored on its mount, every objective's true magnification against
+//!   its nominal, its sensor's fixed pattern and crosstalk, dust on the optics, fixed in the
+//!   image, and on the slide, moving with it, and the focus drifting on the clock from when
+//!   the camera was made.
 //! - **Its truth:** [`VirtualCamera::truth`], what a frame truly sees.
 //!
 //! Ported from Tetera's simulator (`camera.rs`: the timing, the stream, the stall and the
 //! render), on the HAL's fake camera's pattern (P0.08).
 
-use crate::field::{Framing, Motion, Scene};
+use crate::dust::Speck;
+use crate::field::{Framing, Motion, Mount, Scene};
 use crate::light::Light;
 use crate::optics::Optics;
 use crate::provider::SimCameraSettings;
 use crate::render::{Renderer, Shot, drawn};
-use crate::sensor::{Exposure, SensorModel};
+use crate::sensor::{Exposure, FixedPattern, IDENTITY, SensorModel};
 use rayon::prelude::*;
 use serde_json::Value;
 use std::any::Any;
@@ -53,7 +59,7 @@ use tetera_hal::illumination::{Illumination, LightState};
 use tetera_hal::objective::{Objective, ObjectiveTurret};
 use tetera_hal::span::Span;
 use tetera_hal::stage::Stage;
-use tetera_sim_sample::{Nucleus, Specimen, View};
+use tetera_sim_sample::{Area, Dusted, Nucleus, SlideDust, Specimen, View};
 
 /// Buffers in the camera's pool.
 pub const POOL: usize = 4;
@@ -150,20 +156,86 @@ impl Timing {
     }
 }
 
+/// The conditions a real instrument has, which the camera draws for calibration to find
+/// (P3.08): each off by default, as [`Conditions::NONE`] is.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Conditions {
+    /// How it sits on its mount against the stage.
+    pub mount: Mount,
+    /// Every objective's true magnification, as a share of its nominal.
+    pub magnification_factor: f64,
+    /// Its sensor's fixed pattern.
+    pub fixed: FixedPattern,
+    /// Each colour of the mosaic's row: the light's red, green and blue it sees.
+    pub crosstalk: [[f32; 3]; 3],
+    /// The dust on the optics, fixed on the sensor.
+    pub optics_dust: Vec<Speck>,
+    /// The dust on the slide, moving with it.
+    pub slide_dust: SlideDust,
+    /// How fast the focus drifts, µm a minute: the stage's z in focus rises by it.
+    pub focus_drift_um_min: f64,
+}
+
+impl Conditions {
+    /// None of them: P1.13's camera.
+    pub const NONE: Conditions = Conditions {
+        mount: Mount::UPRIGHT,
+        magnification_factor: 1.0,
+        fixed: FixedPattern::NONE,
+        crosstalk: IDENTITY,
+        optics_dust: Vec::new(),
+        slide_dust: SlideDust::NONE,
+        focus_drift_um_min: 0.0,
+    };
+
+    /// Whether each is off: the camera draws as P1.13's, whatever the settings of a condition
+    /// that is off, such as a hot site's dark current where none is hot, say.
+    pub fn is_none(&self) -> bool {
+        self.mount.is_upright()
+            && self.magnification_factor == 1.0
+            && self.fixed.is_none()
+            && self.crosstalk == IDENTITY
+            && self.optics_dust.is_empty()
+            && self.slide_dust.is_none()
+            && self.focus_drift_um_min == 0.0
+    }
+
+    /// `optics` at their true magnification.
+    pub fn true_optics(&self, optics: Optics) -> Optics {
+        Optics {
+            magnification: optics.magnification * self.magnification_factor,
+            ..optics
+        }
+    }
+}
+
+impl Default for Conditions {
+    fn default() -> Self {
+        Self::NONE
+    }
+}
+
 /// What a frame truly sees: the ground truth to measure against.
 #[derive(Debug, Clone, PartialEq)]
 pub struct FieldTruth {
     /// Where the stage is: the sensor's middle looks at its x and y.
     pub stage: StagePos,
-    /// The frame on the slide, as the specimen draws it, at the frame's pixel.
+    /// The frame on the slide, as the specimen draws it, at the frame's pixel. Turned on its
+    /// mount, the frame runs from the view's origin, its first pixel's corner, along the
+    /// mount's axes.
     pub view: View,
-    /// The objective in place: none while there is none, or the turret turns.
+    /// How the camera sits on its mount.
+    pub mount: Mount,
+    /// The objective in place, at its true magnification: none while there is none, or the
+    /// turret turns.
     pub optics: Option<Optics>,
     /// The focal plane's height, µm above the slide's plane at the specimen's pivot.
     pub focal_plane: f64,
     /// The stage's z that puts the specimen in focus at the sensor's middle, halfway through
     /// its thickness there.
     pub in_focus_z: f64,
+    /// How far the focus has drifted since the camera was made, µm: the in-focus z's rise.
+    pub focus_drift: f64,
     /// The nuclei the frame holds: a section's; none of another specimen, or of none.
     pub nuclei: Vec<Nucleus>,
 }
@@ -302,6 +374,9 @@ struct Shared {
     sensor: (u32, u32),
     pitch: f64,
     seed: u64,
+    conditions: Conditions,
+    /// When it was made: its focus drifts from then.
+    made: MonoTime,
     device: Id<Device>,
     clock: Arc<dyn Clock>,
     rig: Rig,
@@ -363,11 +438,12 @@ impl Shared {
         }
     }
 
-    /// The objective in place, as optics with `own`'s vignetting: the turret's, or `own` where
-    /// there is no turret. None while none is in place, or the turret turns.
+    /// The objective in place, at its true magnification, as optics with `own`'s vignetting:
+    /// the turret's, or `own` where there is no turret. None while none is in place, or the
+    /// turret turns.
     fn optics(&self, own: Optics) -> Option<Optics> {
         let Some(turret) = &self.rig.turret else {
-            return Some(own);
+            return Some(self.conditions.true_optics(own));
         };
         let objective = match turret.reading() {
             Ok(reading) => {
@@ -377,10 +453,28 @@ impl Shared {
             }
             Err(_) => lock(&self.state).seen.objective.clone().flatten(),
         };
-        objective.map(|o| Optics {
-            vignetting: own.vignetting,
-            ..Optics::of(&o)
+        objective.map(|o| {
+            self.conditions.true_optics(Optics {
+                vignetting: own.vignetting,
+                ..Optics::of(&o)
+            })
         })
+    }
+
+    /// How far the focus has drifted by `at`, µm: the in-focus z's rise since the camera was
+    /// made.
+    fn drift(&self, at: MonoTime) -> f64 {
+        let minutes = at.saturating_since(self.made).as_secs_f64() / 60.0;
+        self.conditions.focus_drift_um_min * minutes
+    }
+
+    /// `specimen`, with the slide's dust over it where there is any.
+    fn dusted(&self, specimen: Option<Arc<dyn Specimen>>) -> Result<Option<Arc<dyn Specimen>>> {
+        let dust = self.conditions.slide_dust;
+        match specimen {
+            Some(s) if !dust.is_none() => Ok(Some(Arc::new(Dusted::new(s, dust)?))),
+            other => Ok(other),
+        }
     }
 
     /// The light on the slide: `own`, as the illumination's channel is set where there is
@@ -426,6 +520,7 @@ impl Shared {
             binning: sites * u32::from(config.binning.x.max(1)),
             width: layout.width,
             height: layout.height,
+            mount: self.conditions.mount,
         })
     }
 
@@ -467,14 +562,20 @@ impl Shared {
         let ((p0, t0), (p1, t1)) = (taken.first, taken.last);
         let framing = self.framing(config, &layout, p0.xy())?;
         let motion = motion(&framing, &optics, timing, (p0, t0), (p1, t1));
+        let specimen = self.dusted(sim.specimen.clone())?;
         let scene = Scene {
-            specimen: sim.specimen.as_deref(),
+            specimen: specimen.as_deref(),
             optics,
             light,
-            focus: (p0.z.um() + p1.z.um()) / 2.0 - sim.focus_z,
+            focus: (p0.z.um() + p1.z.um()) / 2.0 - sim.focus_z - self.drift(taken.start),
             motion,
+            dust: &self.conditions.optics_dust,
         };
-        let model = sim.model();
+        let model = SensorModel {
+            fixed: self.conditions.fixed,
+            crosstalk: self.conditions.crosstalk,
+            ..sim.model()
+        };
         let shot = Shot {
             model: &model,
             exposure: self.exposure(config, &framing),
@@ -757,12 +858,15 @@ impl VirtualCamera {
             stalled: false,
             lost: 0,
         };
+        let made = clock.now();
         Ok(Self {
             shared: Arc::new(Shared {
                 caps,
                 sensor: (settings.width, settings.height),
                 pitch: settings.pixel_um,
                 seed: settings.seed,
+                conditions: settings.conditions(),
+                made,
                 device: Id::new(),
                 clock,
                 rig,
@@ -852,6 +956,18 @@ impl VirtualCamera {
         Timing::of(&self.shared.caps, &self.config())
     }
 
+    /// The conditions it draws for calibration to find.
+    pub fn conditions(&self) -> &Conditions {
+        &self.shared.conditions
+    }
+
+    /// Its own objective and light, as its settings give them: what it images through and
+    /// by where the instrument has none.
+    pub fn own(&self) -> (Optics, Light) {
+        let s = lock(&self.shared.state);
+        (s.sim.optics, s.sim.light)
+    }
+
     /// What a frame would truly see now, as it is set, where the stage is.
     pub fn truth(&self) -> Result<FieldTruth> {
         let shared = &self.shared;
@@ -861,21 +977,34 @@ impl VirtualCamera {
         let sim = lock(&shared.state).sim.clone();
         let optics = shared.optics(sim.optics);
         let centre = stage.xy();
-        let view = (shared.framing(&config, &layout, centre)?).view(&optics.unwrap_or(sim.optics));
+        let framing = shared.framing(&config, &layout, centre)?;
+        let through = optics.unwrap_or(sim.optics);
+        let view = framing.view(&through);
         let (under, thickness, nuclei) = match &sim.specimen {
-            Some(s) => (
-                s.lower_face(centre),
-                f64::from(s.thickness(centre)),
-                s.nuclei(&view.area())?,
-            ),
+            Some(s) => {
+                let nuclei = if framing.mount.is_upright() {
+                    s.nuclei(&view.area())?
+                } else {
+                    // Those within the box the turned frame covers, and then within the frame.
+                    let (x0, y0, x1, y1) = framing.bounds(&through);
+                    let area = Area::new(PointUm::new(x0, y0), PointUm::new(x1, y1));
+                    (s.nuclei(&area)?.into_iter())
+                        .filter(|n| framing.holds(&through, n.centre.x, n.centre.y))
+                        .collect()
+                };
+                (s.lower_face(centre), f64::from(s.thickness(centre)), nuclei)
+            }
             None => (0.0, 0.0, Vec::new()),
         };
+        let drift = shared.drift(shared.clock.now());
         Ok(FieldTruth {
             stage,
             view,
+            mount: shared.conditions.mount,
             optics,
-            focal_plane: stage.z.um() - sim.focus_z,
-            in_focus_z: sim.focus_z + under + thickness / 2.0,
+            focal_plane: stage.z.um() - sim.focus_z - drift,
+            in_focus_z: sim.focus_z + drift + under + thickness / 2.0,
+            focus_drift: drift,
             nuclei,
         })
     }

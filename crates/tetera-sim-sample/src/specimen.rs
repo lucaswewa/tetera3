@@ -352,16 +352,23 @@ pub enum Kind {
     Image,
     /// Clear glass and nothing on it: [`crate::Glass`].
     Glass,
+    /// A stage micrometer, a calibration target: [`crate::Target`] (P3.08).
+    Micrometer,
+    /// A colour chart, a calibration target: [`crate::Target`] (P3.08).
+    ColourChart,
 }
 
 impl Kind {
-    /// Its name, as a configuration gives it: `tissue`, `blobs`, `image` or `glass`.
+    /// Its name, as a configuration gives it: `tissue`, `blobs`, `image`, `glass`,
+    /// `micrometer` or `colour_chart`.
     pub fn name(self) -> &'static str {
         match self {
             Kind::Tissue => "tissue",
             Kind::Blobs => "blobs",
             Kind::Image => "image",
             Kind::Glass => "glass",
+            Kind::Micrometer => "micrometer",
+            Kind::ColourChart => "colour_chart",
         }
     }
 }

@@ -1,7 +1,8 @@
-//! The simulator's kernels (P1.22, ADR-0016): the H&E specimen's rendering, the frame's
-//! defocus and light, and the sensor's noise and mosaic, on a CUDA device. Ported from
-//! Tetera's `he.cu`, `field.cu` and `sensor.cu`, with its `noise.cuh`, and the Rust that
-//! launched them from Tetera's `he.rs`, `field.rs` and `sensor.rs`.
+//! The simulator's kernels (P1.22, ADR-0016): the H&E specimen's rendering and the
+//! calibration targets' (P3.08), the frame's defocus and light, and the sensor's noise and
+//! mosaic, on a CUDA device. Ported from Tetera's `he.cu`, `target.cu`, `field.cu` and
+//! `sensor.cu`, with its `noise.cuh`, and the Rust that launched them from Tetera's `he.rs`,
+//! `field.rs` and `sensor.rs`.
 //!
 //! Each kernel is the twin of `tetera-sim-sample`'s or `tetera-sim-camera`'s CPU code, in its
 //! order of operations, compiled without fused multiply-adds: the blurs agree with the CPU's
@@ -9,9 +10,10 @@
 //! twin tests are in those crates' `gpu` modules, which depend on this one, and
 //! [`Sim::broken`] builds each kernel with a fault of its own, for those tests to see caught.
 //!
-//! - [`Sim`], made once for a device, holds the three modules, a stream of its own and a VRAM
+//! - [`Sim`], made once for a device, holds the four modules, a stream of its own and a VRAM
 //!   budget, [`USER`]'s.
 //! - [`Sim::he_tile`] draws a tile of the H&E model, as [`HeSection`] and [`HeTile`] say.
+//! - [`Sim::target_tile`] draws a tile of a calibration target, as [`TargetTile`] says.
 //! - [`Sim::frame`] gives a [`Frame`]: the field's optical density, a depth group at a time,
 //!   then its light, then the sensor's exposure of it.
 //!
@@ -53,10 +55,11 @@ const fn module(
     }
 }
 
-/// A build of the simulator's kernels: their three modules.
+/// A build of the simulator's kernels: their four modules.
 #[derive(Debug)]
 struct Build {
     he: KernelSource,
+    targets: KernelSource,
     field: KernelSource,
     sensor: KernelSource,
 }
@@ -64,6 +67,7 @@ struct Build {
 /// The simulator's kernels, as they are.
 static SOUND: Build = Build {
     he: module("sim-he", include_str!("he.cu"), &[]),
+    targets: module("sim-targets", include_str!("targets.cu"), &[]),
     field: module("sim-field", include_str!("field.cu"), &[]),
     sensor: module("sim-sensor", include_str!("sensor.cu"), &[]),
 };
@@ -71,6 +75,7 @@ static SOUND: Build = Build {
 /// The simulator's kernels, each with the fault its source marks `TETERA_BROKEN`.
 static BROKEN: Build = Build {
     he: module("sim-he-broken", include_str!("he.cu"), FAULTS),
+    targets: module("sim-targets-broken", include_str!("targets.cu"), FAULTS),
     field: module("sim-field-broken", include_str!("field.cu"), FAULTS),
     sensor: module("sim-sensor-broken", include_str!("sensor.cu"), FAULTS),
 };
@@ -83,6 +88,7 @@ pub fn defined(name: &str) -> Option<Vec<&'static str>> {
     let sources = [
         HEADERS[0].source,
         SOUND.he.source,
+        SOUND.targets.source,
         SOUND.field.source,
         SOUND.sensor.source,
     ];
@@ -218,6 +224,74 @@ impl HeTile {
     }
 }
 
+/// Which calibration target a tile is of: `tetera-sim-sample`'s `targets`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum TargetKind {
+    /// A stage micrometer: chrome lines along x and y.
+    Micrometer,
+    /// A colour chart of patches.
+    ColourChart,
+}
+
+/// The patches a colour chart has: six across, four down.
+pub const CHART_PATCHES: usize = 24;
+
+/// A tile of a calibration target to draw: a patch of a level's pixels, each placed by its
+/// index on the level, the target's transmittance at its middle blurred by its own width.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct TargetTile {
+    /// Which target.
+    pub kind: TargetKind,
+    /// Its centre on the slide, µm.
+    pub centre: (f64, f64),
+    /// The chart's patches' transmittance in red, green and blue, row by row from the least
+    /// y, each row from the least x: the colour chart's, unused by the micrometer.
+    pub chart: [[f32; 3]; CHART_PATCHES],
+    /// The level's pixel, µm.
+    pub pixel: f64,
+    /// Its first pixel's place on the level: column, row.
+    pub first: (i64, i64),
+    /// Its pixels: across, down.
+    pub size: (u32, u32),
+    /// The blur its pixels' own width adds, a Gaussian's σ, µm.
+    pub sigma: f32,
+    /// The share of the target's depth the tile takes, 0 to 1: the power its transmittance
+    /// is raised to.
+    pub share: f32,
+}
+
+impl TargetTile {
+    /// Whether it is one to draw: some pixels and at most [`MOST_PIXELS`], a pixel and a blur
+    /// of positive sizes, a share from 0 to 1, a centre and a chart of numbers.
+    pub fn check(&self) -> Result<()> {
+        let (w, h) = self.size;
+        let pixels = u64::from(w) * u64::from(h);
+        let finite = self.centre.0.is_finite()
+            && self.centre.1.is_finite()
+            && self.chart.iter().flatten().all(|t| t.is_finite());
+        if pixels == 0
+            || pixels > MOST_PIXELS
+            || !(self.pixel.is_finite() && self.pixel > 0.0)
+            || !(self.sigma.is_finite() && self.sigma > 0.0)
+            || !(0.0..=1.0).contains(&self.share)
+            || !finite
+        {
+            return Err(Error::invalid_argument(format!(
+                "a {:?} tile of {w} × {h} pixels of {} µm, blurred by {} µm, a share of {}, \
+                 centred at {:?}: some pixels and at most {MOST_PIXELS}, a pixel and a blur \
+                 above 0, a share from 0 to 1, and numbers throughout",
+                self.kind, self.pixel, self.sigma, self.share, self.centre
+            )));
+        }
+        Ok(())
+    }
+
+    /// The VRAM it takes: its pixels' transmittance.
+    pub fn bytes(&self) -> u64 {
+        u64::from(self.size.0) * u64::from(self.size.1) * PIXEL
+    }
+}
+
 /// A pixel of a plane: red, green and blue, three `f32`s.
 const PIXEL: u64 = 12;
 /// A nucleus's cell on the device: the kernel's `Nucleus`, six words.
@@ -263,14 +337,17 @@ pub struct Level<'a> {
     pub weight: Option<Weight>,
 }
 
-/// The path each pixel of a padded frame averages as the stage moves, through the grid the
-/// specimen drew wider: `tetera-sim-camera`'s `field.rs`, moving.
+/// The path each pixel of a padded frame averages as the stage moves, or where it looks as
+/// the camera is turned on its mount, through the grid the specimen drew wider:
+/// `tetera-sim-camera`'s `field.rs`, moving or turned.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Path {
-    /// The padded frame's first pixel's corner on the slide, µm.
+    /// Where the padded frame's first pixel's corner looks on the slide, µm.
     pub corner: (f64, f64),
-    /// The frame's pixel on the slide, µm.
-    pub pixel: f64,
+    /// A column's step on the slide, µm, each way: the frame's pixel along x, unturned.
+    pub across: (f64, f64),
+    /// A row's step on the slide, µm, each way: the frame's pixel along y, unturned.
+    pub down: (f64, f64),
     /// The grid's first pixel's corner, µm.
     pub origin: (f64, f64),
     /// The grid's pixel, µm.
@@ -299,10 +376,25 @@ pub enum Through<'a> {
     Moving(&'a [[f32; 3]], Path),
 }
 
-/// The light over the frame: `tetera-sim-camera`'s `Light::at`, at each pixel's place on the
-/// whole sensor.
+/// The most specks of dust on the optics a frame's light takes.
+pub const MOST_SPECKS: usize = 16;
+
+/// A speck of dust on the optics, fixed on the sensor: `tetera-sim-camera`'s `dust::Speck`, a
+/// Gaussian shadow.
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub struct Lighting {
+pub struct Speck {
+    /// Its middle on the sensor, sites from its first site's corner, across and down.
+    pub centre: (f32, f32),
+    /// Its radius, the shadow's σ, sites.
+    pub radius: f32,
+    /// How much of the light it stops at its middle, 0 to 1.
+    pub depth: f32,
+}
+
+/// The light over the frame: `tetera-sim-camera`'s `Light::at`, at each pixel's place on the
+/// whole sensor, in the shadow of the dust on the optics.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Lighting<'a> {
     /// The irradiance through glass at the field's middle.
     pub intensity: f32,
     /// Its colour, red, green and blue, as a blackbody's relative to green.
@@ -317,6 +409,8 @@ pub struct Lighting {
     pub binning: u32,
     /// The sensor's sites, across and down.
     pub sensor: (u32, u32),
+    /// The dust on the optics: [`MOST_SPECKS`] specks at most.
+    pub dust: &'a [Speck],
 }
 
 /// A sensor's fixed pattern, as `tetera-sim-camera`'s `FixedPattern` holds it.
@@ -494,13 +588,34 @@ struct TileArg {
     to: f32,
 }
 
+/// `targets.cu`'s `Target`.
+#[repr(C)]
+#[derive(Debug, Clone, Copy)]
+struct TargetArg {
+    pixel: f64,
+    cx: f64,
+    cy: f64,
+    first_x: i64,
+    first_y: i64,
+    width: u32,
+    height: u32,
+    kind: u32,
+    sigma: f32,
+    share: f32,
+    chart: [f32; 3 * CHART_PATCHES],
+    pad: u32,
+}
+
 /// `field.cu`'s `Path`.
 #[repr(C)]
 #[derive(Debug, Clone, Copy)]
 struct PathArg {
     x: f64,
     y: f64,
-    pixel: f64,
+    ax: f64,
+    ay: f64,
+    bx: f64,
+    by: f64,
     ox: f64,
     oy: f64,
     q: f64,
@@ -548,6 +663,9 @@ struct LightArg {
     warmth: [f32; 3],
     width: u32,
     height: u32,
+    specks: u32,
+    speck: [f32; 4 * MOST_SPECKS],
+    pad: u32,
 }
 
 /// `sensor.cu`'s `Sensor`.
@@ -593,6 +711,9 @@ unsafe impl DeviceRepr for GridArg {}
 // SAFETY: as above.
 #[allow(unsafe_code)]
 unsafe impl DeviceRepr for TileArg {}
+// SAFETY: as above.
+#[allow(unsafe_code)]
+unsafe impl DeviceRepr for TargetArg {}
 // SAFETY: as above.
 #[allow(unsafe_code)]
 unsafe impl DeviceRepr for PathArg {}
@@ -703,7 +824,7 @@ impl fmt::Debug for Sim {
 }
 
 impl Sim {
-    /// The simulator's kernels on `gpu`: its three modules, compiled or read from the kernel
+    /// The simulator's kernels on `gpu`: its four modules, compiled or read from the kernel
     /// cache now, so that a device that can't run them is known at once; a stream of its own,
     /// so that its work never waits on another's; and [`BUDGET`] of the device's VRAM, for
     /// [`USER`].
@@ -712,17 +833,18 @@ impl Sim {
     }
 
     /// The simulator's kernels on `gpu`, each built with a fault of its own: the H&E's points
-    /// at their squares' corners; the moving path's bilinear half a pixel off, the Gaussian's
-    /// rows a pixel off, the box blur a repeat of its edge short, each level's weight blind to
-    /// the levels' spacing and the light's twist turned; and the read noise drawn as the shot
-    /// noise. Its budget is `simulator, broken`'s. For the twin tests alone, to see each
+    /// at their squares' corners; the micrometer's lines half a pitch off and the chart's
+    /// patches a column over; the moving path's bilinear half a pixel off, the Gaussian's
+    /// rows a pixel off, the box blur a repeat of its edge short, each level's weight blind
+    /// to the levels' spacing, the light's twist turned and the dust's shadows twice as wide;
+    /// and the read noise drawn as the shot noise. Its budget is `simulator, broken`'s. For the twin tests alone, to see each
     /// fault caught (CLAUDE.md, "Tests"); never for a specimen or a camera.
     pub fn broken(gpu: &CudaBackend) -> Result<Self> {
         Self::with(gpu, &BROKEN, "simulator, broken")
     }
 
     fn with(gpu: &CudaBackend, build: &'static Build, user: &str) -> Result<Self> {
-        for source in [&build.he, &build.field, &build.sensor] {
+        for source in [&build.he, &build.targets, &build.field, &build.sensor] {
             gpu.module(source)?;
         }
         let budget = gpu.budgets().reserve(user, BUDGET)?;
@@ -809,6 +931,50 @@ impl Sim {
             // columns and rows, which the buffers above hold.
             launched("he_render", unsafe { launch.launch(grid(w, h)?) })?;
         }
+        s.download(&out).map(Some)
+    }
+
+    /// `tile` of a calibration target, drawn: each pixel's transmittance in red, green and
+    /// blue, row by row, as `tetera-sim-sample`'s `targets` draws it. None if the budget
+    /// hasn't the room.
+    #[allow(unsafe_code)]
+    pub fn target_tile(&self, tile: &TargetTile) -> Result<Option<Vec<[f32; 3]>>> {
+        tile.check()?;
+        let Some(_grant) = self.inner.grant(tile.bytes()) else {
+            return Ok(None);
+        };
+        let s = &self.inner;
+        let (w, h) = tile.size;
+        let mut chart = [0.0; 3 * CHART_PATCHES];
+        for (to, from) in chart.as_chunks_mut::<3>().0.iter_mut().zip(&tile.chart) {
+            *to = *from;
+        }
+        let arg = TargetArg {
+            pixel: tile.pixel,
+            cx: tile.centre.0,
+            cy: tile.centre.1,
+            first_x: tile.first.0,
+            first_y: tile.first.1,
+            width: w,
+            height: h,
+            kind: match tile.kind {
+                TargetKind::Micrometer => 0,
+                TargetKind::ColourChart => 1,
+            },
+            sigma: tile.sigma,
+            share: tile.share,
+            chart,
+            pad: 0,
+        };
+        let mut out = s.zeros::<[f32; 3]>(w as usize * h as usize)?;
+        let function = s.function(&s.build.targets, "target_tile")?;
+        let mut launch = s.stream.launch_builder(&function);
+        (launch.arg(&mut out)).arg(&arg);
+        // SAFETY: the kernel's parameters are (float*, Target), and the arguments match them
+        // in order and type, `Target` as its `repr(C)` twin. A thread writes pixel (x, y)'s
+        // three floats, which `out` holds, only for x < w and y < h, and reads a patch of the
+        // chart within its 24, as its column and row are held to the chart's.
+        launched("target_tile", unsafe { launch.launch(grid(w, h)?) })?;
         s.download(&out).map(Some)
     }
 
@@ -1182,7 +1348,10 @@ impl Frame<'_> {
                 let arg = PathArg {
                     x: path.corner.0,
                     y: path.corner.1,
-                    pixel: path.pixel,
+                    ax: path.across.0,
+                    ay: path.across.1,
+                    bx: path.down.0,
+                    by: path.down.1,
                     ox: path.origin.0,
                     oy: path.origin.1,
                     q: path.grid_pixel,
@@ -1255,13 +1424,23 @@ impl Frame<'_> {
     }
 
     /// Turns each pixel's optical density into its irradiance, in place: the light through
-    /// it, at its place on the sensor.
+    /// it, at its place on the sensor, in the shadow of the dust on the optics.
     #[allow(unsafe_code)]
-    pub fn light(&mut self, light: &Lighting) -> Result<()> {
+    pub fn light(&mut self, light: &Lighting<'_>) -> Result<()> {
         if self.lit {
             return Err(Error::invalid_argument(
                 "a frame's light is already through it",
             ));
+        }
+        if light.dust.len() > MOST_SPECKS {
+            return Err(Error::invalid_argument(format!(
+                "{} specks of dust: at most {MOST_SPECKS}",
+                light.dust.len()
+            )));
+        }
+        let mut speck = [0.0; 4 * MOST_SPECKS];
+        for (to, from) in speck.as_chunks_mut::<4>().0.iter_mut().zip(light.dust) {
+            *to = [from.centre.0, from.centre.1, from.radius, from.depth];
         }
         let s = &self.sim.inner;
         let arg = LightArg {
@@ -1276,6 +1455,9 @@ impl Frame<'_> {
             warmth: light.warmth,
             width: self.shape.width,
             height: self.shape.height,
+            specks: light.dust.len() as u32,
+            speck,
+            pad: 0,
         };
         let config = grid(self.shape.width, self.shape.height)?;
         let function = s.function(&s.build.field, "field_light")?;
@@ -1283,7 +1465,8 @@ impl Frame<'_> {
         (launch.arg(&mut self.od)).arg(&arg);
         // SAFETY: the kernel's parameters are (float*, Light), and the arguments match them
         // in order and type, `Light` as its `repr(C)` twin. A thread reads and writes pixel
-        // (x, y)'s three floats, which `od` holds, only for x < width and y < height.
+        // (x, y)'s three floats, which `od` holds, only for x < width and y < height, and
+        // reads the first `specks` of the struct's specks, which `light` checked fit.
         launched("field_light", unsafe { launch.launch(config) })?;
         self.lit = true;
         Ok(())
@@ -1327,9 +1510,10 @@ mod tests {
         assert_eq!(size_of::<SectionArg>(), 160);
         assert_eq!(size_of::<GridArg>(), 16);
         assert_eq!(size_of::<TileArg>(), 48);
-        assert_eq!(size_of::<PathArg>(), 112);
+        assert_eq!(size_of::<TargetArg>(), 352);
+        assert_eq!(size_of::<PathArg>(), 136);
         assert_eq!(size_of::<DensityArg>(), 40);
-        assert_eq!(size_of::<LightArg>(), 72);
+        assert_eq!(size_of::<LightArg>(), 336);
         assert_eq!(size_of::<SensorArg>(), 152);
         assert_eq!((NUCLEUS, RED_CELL), (48, 24), "the kernel's records");
     }
@@ -1512,8 +1696,65 @@ mod tests {
         assert!(binned.check().is_ok());
     }
 
+    fn target_tile() -> TargetTile {
+        TargetTile {
+            kind: TargetKind::Micrometer,
+            centre: (0.0, 0.0),
+            chart: [[0.5; 3]; CHART_PATCHES],
+            pixel: 0.04,
+            first: (-128, -128),
+            size: (256, 256),
+            sigma: 0.04 / 12f32.sqrt(),
+            share: 1.0,
+        }
+    }
+
+    #[test]
+    fn a_target_tile_has_pixels_a_blur_and_a_share_and_its_bytes_are_its_pixels() {
+        assert!(target_tile().check().is_ok());
+        assert_eq!(target_tile().bytes(), 256 * 256 * 12);
+        let mut chart = [[0.5; 3]; CHART_PATCHES];
+        chart[7][1] = f32::NAN;
+        for bad in [
+            TargetTile {
+                size: (0, 1),
+                ..target_tile()
+            },
+            TargetTile {
+                size: (1 << 13, 1 << 13),
+                ..target_tile()
+            },
+            TargetTile {
+                pixel: -0.04,
+                ..target_tile()
+            },
+            TargetTile {
+                sigma: 0.0,
+                ..target_tile()
+            },
+            TargetTile {
+                share: 1.5,
+                ..target_tile()
+            },
+            TargetTile {
+                centre: (f64::INFINITY, 0.0),
+                ..target_tile()
+            },
+            TargetTile {
+                chart,
+                ..target_tile()
+            },
+        ] {
+            assert!(bad.check().is_err(), "{bad:?}");
+        }
+    }
+
     #[test]
     fn the_kernels_constants_are_read_from_their_sources() {
+        assert_eq!(defined("MICROMETER_PITCH"), Some(vec!["10.0"]));
+        assert_eq!(defined("PATCH_PITCH"), Some(vec!["180.0"]));
+        assert_eq!(defined("MOST_SPECKS"), Some(vec!["16"]));
+        assert_eq!(MOST_SPECKS, 16, "the kernel's array is the Rust's");
         assert_eq!(defined("SHOT"), Some(vec!["40"]));
         assert_eq!(defined("POISSON_EXACT"), Some(vec!["16.0"]));
         assert_eq!(defined("LAYER"), Some(vec!["0.5"]));
@@ -1621,6 +1862,11 @@ mod tests {
             frame.add(Through::Still(&through), &[level]).is_err(),
             "no heights"
         );
+        let speck = Speck {
+            centre: (50.0, 25.0),
+            radius: 5.0,
+            depth: 0.5,
+        };
         let light = Lighting {
             intensity: 1_000.0,
             warmth: [1.0; 3],
@@ -1629,7 +1875,18 @@ mod tests {
             first: (0, 0),
             binning: 1,
             sensor: (100, 50),
+            dust: &[],
         };
+        let dusty = [speck; MOST_SPECKS + 1];
+        assert!(
+            frame
+                .light(&Lighting {
+                    dust: &dusty,
+                    ..light
+                })
+                .is_err(),
+            "more specks than the kernel holds"
+        );
         frame.light(&light).unwrap();
         let field = frame.field().unwrap();
         assert!(

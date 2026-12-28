@@ -146,6 +146,7 @@ fn time(
             light: Light::default(),
             focus: case.focus,
             motion: case.motion,
+            dust: &[],
         };
         let shot = Shot {
             model: &model,

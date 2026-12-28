@@ -11,29 +11,31 @@
 //! **What runs where.** The host plans a frame as [`crate::field::field`] does: its levels,
 //! the specimen's depth groups and their blurs, the margin, and each pixel's height. The
 //! specimen draws each group's light as it always does, through its cache of tiles, which
-//! `tetera-sim-sample`'s renderer draws on the GPU too, for tissue. The rest is the device's:
-//! the light averaged along each row's path as the stage moves, each level's blur, the
-//! densities, the light through them, and the sensor's exposure of it. The frame comes back
-//! as its raw counts.
+//! `tetera-sim-sample`'s renderer draws on the GPU too, for tissue and the targets. The rest
+//! is the device's: the light averaged along each row's path as the stage moves, or read
+//! where each pixel looks as the camera is turned on its mount, each level's blur, the
+//! densities, the light through them in the shadow of the dust on the optics, and the
+//! sensor's exposure of it. The frame comes back as its raw counts.
 //!
 //! Ported from Tetera's `tetera-sim` `gpu.rs` and its `field.rs` and `sensor.rs` launches.
 
-use crate::field::{Field, Framing, MOST_BLUR, Motion, Scene};
+use crate::dust;
+use crate::field::{Field, Framing, Grid, MOST_BLUR, Scene, grid, on_grid};
 use crate::levels::{Levels, footprint, heights};
 use crate::light::blackbody;
-use crate::optics::{DepthGroup, EXACT, Optics, depth_groups, gaussian, reach};
+use crate::optics::{DepthGroup, EXACT, depth_groups, gaussian, reach};
 use crate::render::{Renderer, Shot};
 use crate::sensor::{SensorModel, offset};
 use rayon::prelude::*;
 use std::sync::{Arc, Mutex, PoisonError};
 use tetera_compute::CudaBackend;
 use tetera_compute::kernels::sim::{
-    Blur, Fixed, Frame, FrameShape, Level, Lighting, Path, Readout, Sim, Through, Weight,
+    Blur, Fixed, Frame, FrameShape, Level, Lighting, Path, Readout, Sim, Speck, Through, Weight,
 };
 use tetera_core::{PointUm, Result};
 use tetera_sim_sample::gpu::Hook;
 use tetera_sim_sample::noise::Seed;
-use tetera_sim_sample::{Depth, MOST_PIXELS, Specimen, View};
+use tetera_sim_sample::{Depth, Specimen, View};
 
 /// The renderer [`install`] gave.
 static RENDERER: Hook<dyn Renderer> = Hook::new();
@@ -100,6 +102,8 @@ pub fn raw(
 ) -> Result<Option<Vec<u16>>> {
     scene.optics.check()?;
     scene.light.check()?;
+    framing.mount.check()?;
+    dust::check(scene.dust)?;
     shot.exposure.check()?;
     let Some(frame) = lit(sim, scene, framing)? else {
         return Ok(None);
@@ -112,6 +116,8 @@ pub fn raw(
 pub fn field(sim: &Sim, scene: &Scene<'_>, framing: &Framing) -> Result<Option<Field>> {
     scene.optics.check()?;
     scene.light.check()?;
+    framing.mount.check()?;
+    dust::check(scene.dust)?;
     let Some(frame) = lit(sim, scene, framing)? else {
         return Ok(None);
     };
@@ -146,6 +152,13 @@ fn lit<'a>(sim: &'a Sim, scene: &Scene<'_>, framing: &Framing) -> Result<Option<
         plan.add(&mut frame, scene, framing)?;
     }
     let light = &scene.light;
+    let specks: Vec<Speck> = (scene.dust.iter())
+        .map(|s| Speck {
+            centre: s.centre,
+            radius: s.radius,
+            depth: s.depth,
+        })
+        .collect();
     frame.light(&Lighting {
         intensity: light.intensity,
         warmth: blackbody(light.colour_temperature),
@@ -154,6 +167,7 @@ fn lit<'a>(sim: &'a Sim, scene: &Scene<'_>, framing: &Framing) -> Result<Option<
         first: framing.first,
         binning: framing.binning,
         sensor: framing.sensor,
+        dust: &specks,
     })?;
     Ok(Some(frame))
 }
@@ -171,8 +185,9 @@ struct Plan<'a> {
     margin: u32,
     /// Each pixel's height, where there are levels to weigh.
     heights: Option<Vec<f32>>,
-    /// Where the stage moves: the grid each group is drawn on, its pixel and size.
-    grid: Option<(f64, u32, u32)>,
+    /// Where the stage moves, or the camera is turned on its mount: the grid each group is
+    /// drawn on.
+    grid: Option<Grid>,
 }
 
 impl<'a> Plan<'a> {
@@ -206,7 +221,7 @@ impl<'a> Plan<'a> {
             .fold(0.0, f32::max);
         let margin = reach(widest) + 1;
         let heights = (levels.count > 1).then(|| heights(&surface, optics, framing, motion));
-        let grid = (!motion.is_still()).then(|| grid(optics, framing, motion, margin));
+        let grid = on_grid(framing, motion).then(|| grid(optics, framing, motion, margin));
         Self {
             specimen,
             levels,
@@ -229,7 +244,7 @@ impl<'a> Plan<'a> {
             width: framing.width,
             height: framing.height,
             padded: (framing.width + 2 * margin, framing.height + 2 * margin),
-            grid: self.grid.filter(|_| margin > 0).map(|(_, gw, gh)| (gw, gh)),
+            grid: self.grid.filter(|_| margin > 0).map(|g| g.size),
             weighted: self.heights.is_some() && margin > 0,
         }
     }
@@ -281,8 +296,8 @@ impl<'a> Plan<'a> {
     }
 
     /// The light the specimen lets through at `depth`, as the CPU's `transmitted` draws it:
-    /// still, on the frame's own pixels and the margin; moving, on the grid, for the device
-    /// to average along each row's path.
+    /// still and upright, on the frame's own pixels and the margin; moving or turned, on the
+    /// grid, for the device to average along each row's path from where each pixel looks.
     fn transmitted(&self, scene: &Scene<'_>, framing: &Framing, depth: Depth) -> Result<Drawn> {
         let (optics, motion) = (&scene.optics, &scene.motion);
         let p = framing.pixel(optics);
@@ -290,18 +305,23 @@ impl<'a> Plan<'a> {
         let m = f64::from(margin);
         let (w, h) = (framing.width + 2 * margin, framing.height + 2 * margin);
         let (x, y) = framing.position(optics, -m - 0.5, -m - 0.5);
-        let Some((q, gw, gh)) = self.grid else {
+        let Some(Grid {
+            pixel: q,
+            size: (gw, gh),
+            origin,
+        }) = self.grid
+        else {
             let view = View::new(PointUm::new(x, y), w, h, p).at(depth);
             return Ok(Drawn::Still(self.specimen.render(&view)?.rgb));
         };
-        let (tx, ty) = motion.travel(framing.height);
-        let origin = PointUm::new(x - (-tx).max(0.0) - q, y - (-ty).max(0.0) - q);
         let grid = self
             .specimen
             .render(&View::new(origin, gw, gh, q).at(depth))?;
+        let (across, down) = framing.steps(optics);
         let path = Path {
             corner: (x, y),
-            pixel: p,
+            across,
+            down,
             origin: (origin.x, origin.y),
             grid_pixel: q,
             grid: (gw, gh),
@@ -321,27 +341,6 @@ enum Drawn {
     Still(Vec<[f32; 3]>),
     /// On the grid, and the path through it.
     Moving(Vec<[f32; 3]>, Path),
-}
-
-/// The grid a moving frame's groups are drawn on, as the CPU's `transmitted` lays it out:
-/// wider by the travel each way the rows go, and a pixel more for the bilinear; at the
-/// frame's pixel, or coarser where a long smear would take more pixels than the specimen
-/// draws at once. Its pixel, µm, and its pixels across and down.
-fn grid(optics: &Optics, framing: &Framing, motion: &Motion, margin: u32) -> (f64, u32, u32) {
-    let p = framing.pixel(optics);
-    let (w, h) = (framing.width + 2 * margin, framing.height + 2 * margin);
-    let (tx, ty) = motion.travel(framing.height);
-    let (span_x, span_y) = (f64::from(w) * p + tx.abs(), f64::from(h) * p + ty.abs());
-    let grid_of = |q: f64| {
-        let cells = |span: f64| (span / q).ceil() as u32 + 2;
-        (q, cells(span_x), cells(span_y))
-    };
-    let fits = |(_, gw, gh): (f64, u32, u32)| u64::from(gw) * u64::from(gh) <= MOST_PIXELS;
-    let mut grid_at = grid_of(p);
-    while !fits(grid_at) {
-        grid_at = grid_of(grid_at.0 * 1.25);
-    }
-    grid_at
 }
 
 /// The thickest `specimen` is over the box (`x0`, `y0`, `x1`, `y1`), sampled every 16 pixels

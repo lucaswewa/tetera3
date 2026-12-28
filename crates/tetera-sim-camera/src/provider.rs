@@ -2,15 +2,21 @@
 //! makes on the instrument's stage, through its objective turret and in its light where it
 //! has them.
 
-use crate::camera::{MOST_NOISE, Rig, VirtualCamera};
+use crate::camera::{Conditions, MOST_NOISE, Rig, VirtualCamera};
+use crate::dust::{self, MOST_SPECKS};
+use crate::field::Mount;
 use crate::light::Light;
 use crate::optics::Optics;
+use crate::sensor::{FixedPattern, IDENTITY};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 use tetera_ext_api::prelude::*;
-use tetera_ext_api::ui::{Group, Integer, Number, Select, TextField};
-use tetera_sim_sample::{BlobConfig, GlassConfig, SpecimenConfig, TissueConfig};
+use tetera_ext_api::ui::{Fold, Group, Integer, Number, Select, TextField, Toggle};
+use tetera_sim_sample::dust::MOST_DUST;
+use tetera_sim_sample::{
+    BlobConfig, GlassConfig, SlideDust, SpecimenConfig, TargetConfig, TissueConfig,
+};
 
 /// The kind of device it provides.
 pub const KIND: &str = "sim-camera";
@@ -24,8 +30,21 @@ pub const LEAST_SITES: u32 = 64;
 /// The sensor's sites each way: to this many.
 pub const MOST_SITES: u32 = 4_096;
 
+/// The true magnification taken, as a share of the nominal: from, to.
+pub const MAGNIFICATION_FACTORS: std::ops::RangeInclusive<f64> = 0.8..=1.25;
+
+/// The fastest the focus may drift, µm a minute, either way.
+pub const MOST_DRIFT: f64 = 10.0;
+
+/// A colour sensor's crosstalk, Tetera's: each colour of the mosaic's row of the light's red,
+/// green and blue it sees.
+pub const COLOUR_SENSOR: [[f32; 3]; 3] =
+    [[0.82, 0.15, 0.03], [0.08, 0.84, 0.08], [0.03, 0.17, 0.80]];
+
 /// The simulated camera's settings: its sensor, the specimen on the slide and where it is in
-/// focus, its own objective and light, for an instrument that has none, and its noise.
+/// focus, its own objective and light, for an instrument that has none, and its noise; and
+/// the conditions a real instrument has, for calibration to find, each off by default
+/// (P3.08).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(default, deny_unknown_fields)]
 pub struct SimCameraSettings {
@@ -64,8 +83,35 @@ pub struct SimCameraSettings {
     /// How noisy its sensor is, as a share of the model's read noise and dark current: from
     /// 0 to 10.
     pub noise: f32,
-    /// The seed of its sensor's noise and fixed pattern.
+    /// The seed of its sensor's noise and fixed pattern, and of the dust.
     pub seed: u64,
+    /// Its turn on its mount against the stage, degrees, from −180 to 180: a pixel's offset
+    /// (u, v) from the sensor's middle looks at R(θ)·(u, v) on the slide, in the slide's
+    /// plane, x to the right and y down ([`Mount`]). 0, upright.
+    pub mount_rotation_deg: f64,
+    /// Whether its image is mirrored on its mount: the sensor's columns run the other way.
+    pub mount_flipped: bool,
+    /// Every objective's true magnification, as a share of its nominal: from 0.8 to 1.25. 1,
+    /// as it says.
+    pub magnification_factor: f64,
+    /// Its sites' fixed offsets, a Gaussian's σ, electrons: from 0, none, to 100.
+    pub fixed_offset_e: f32,
+    /// Its sites' fixed responses, a Gaussian's σ about 1: from 0, none, to 0.2.
+    pub fixed_response: f32,
+    /// The share of its sites that are hot: from 0, none, to 0.01.
+    pub hot_fraction: f32,
+    /// A hot site's dark current, electrons a second, besides the sensor's own: to 10⁶.
+    pub hot_dark_current_e_s: f32,
+    /// Each colour of the mosaic's row, red, green and blue: the light's red, green and blue
+    /// it sees, each from 0 to 1. The identity, for none.
+    pub crosstalk: [[f32; 3]; 3],
+    /// Specks of dust on the optics, fixed in the image: from 0 to 16.
+    pub optics_dust: u32,
+    /// Specks of dust on the slide, a mm², moving with it: from 0 to 100.
+    pub slide_dust_per_mm2: f64,
+    /// How fast the focus drifts, µm a minute: the stage's z in focus rises by it, on the
+    /// clock, from when the camera is made. From −10 to 10; 0, still.
+    pub focus_drift_um_min: f64,
 }
 
 impl Default for SimCameraSettings {
@@ -90,6 +136,17 @@ impl Default for SimCameraSettings {
             light_channel: String::new(),
             noise: 1.0,
             seed: 1,
+            mount_rotation_deg: 0.0,
+            mount_flipped: false,
+            magnification_factor: 1.0,
+            fixed_offset_e: 0.0,
+            fixed_response: 0.0,
+            hot_fraction: 0.0,
+            hot_dark_current_e_s: 40_000.0,
+            crosstalk: IDENTITY,
+            optics_dust: 0,
+            slide_dust_per_mm2: 0.0,
+            focus_drift_um_min: 0.0,
         }
     }
 }
@@ -111,6 +168,46 @@ impl SimCameraSettings {
             intensity: self.light_intensity,
             colour_temperature: self.colour_temperature_k,
             unevenness: self.light_unevenness,
+        }
+    }
+
+    /// The mount it sits on.
+    pub fn mount(&self) -> Mount {
+        Mount {
+            rotation_deg: self.mount_rotation_deg,
+            flipped: self.mount_flipped,
+        }
+    }
+
+    /// Its sensor's fixed pattern.
+    pub fn fixed_pattern(&self) -> FixedPattern {
+        FixedPattern {
+            offset: self.fixed_offset_e,
+            response: self.fixed_response,
+            hot_fraction: self.hot_fraction,
+            hot_dark_current: self.hot_dark_current_e_s,
+        }
+    }
+
+    /// The dust on its slide.
+    pub fn slide_dust(&self) -> SlideDust {
+        SlideDust {
+            seed: self.seed,
+            density: self.slide_dust_per_mm2,
+        }
+    }
+
+    /// The conditions it sets for calibration to find: its mount, true magnification, fixed
+    /// pattern, crosstalk, dust and drift.
+    pub fn conditions(&self) -> Conditions {
+        Conditions {
+            mount: self.mount(),
+            magnification_factor: self.magnification_factor,
+            fixed: self.fixed_pattern(),
+            crosstalk: self.crosstalk,
+            optics_dust: dust::specks(self.seed, self.optics_dust, (self.width, self.height)),
+            slide_dust: self.slide_dust(),
+            focus_drift_um_min: self.focus_drift_um_min,
         }
     }
 
@@ -141,9 +238,56 @@ impl SimCameraSettings {
         if !(0.0..=MOST_NOISE).contains(&self.noise) {
             problems.push(format!("a noise of {}: from 0 to {MOST_NOISE}", self.noise));
         }
-        for e in [self.optics().check(), self.light().check()]
-            .into_iter()
-            .filter_map(Result::err)
+        if !MAGNIFICATION_FACTORS.contains(&self.magnification_factor) {
+            problems.push(format!(
+                "a true magnification of {} of the nominal: from {} to {}",
+                self.magnification_factor,
+                MAGNIFICATION_FACTORS.start(),
+                MAGNIFICATION_FACTORS.end()
+            ));
+        }
+        let fixed = [
+            ("offsets", self.fixed_offset_e, 100.0),
+            ("responses", self.fixed_response, 0.2),
+            ("hot sites", self.hot_fraction, 0.01),
+            ("hot sites' current", self.hot_dark_current_e_s, 1e6),
+        ];
+        for (what, value, most) in fixed {
+            if !(0.0..=most).contains(&value) {
+                problems.push(format!("fixed {what} of {value}: from 0 to {most}"));
+            }
+        }
+        if !self
+            .crosstalk
+            .iter()
+            .flatten()
+            .all(|t| (0.0..=1.0).contains(t))
+        {
+            problems.push(format!(
+                "a crosstalk of {:?}: each from 0 to 1",
+                self.crosstalk
+            ));
+        }
+        if self.optics_dust > MOST_SPECKS {
+            problems.push(format!(
+                "{} specks of dust on the optics: at most {MOST_SPECKS}",
+                self.optics_dust
+            ));
+        }
+        if !(self.focus_drift_um_min.is_finite() && self.focus_drift_um_min.abs() <= MOST_DRIFT) {
+            problems.push(format!(
+                "a drift of {} µm a minute: from -{MOST_DRIFT} to {MOST_DRIFT}",
+                self.focus_drift_um_min
+            ));
+        }
+        for e in [
+            self.optics().check(),
+            self.light().check(),
+            self.mount().check(),
+            self.slide_dust().check(),
+        ]
+        .into_iter()
+        .filter_map(Result::err)
         {
             problems.push(e.message().to_owned());
         }
@@ -197,6 +341,18 @@ fn panel() -> Result<Panel> {
         specimen("Blobs", SpecimenConfig::Blobs(BlobConfig::default()))?,
         specimen("Tissue", SpecimenConfig::Tissue(TissueConfig::default()))?,
         specimen("Clear glass", SpecimenConfig::Glass(GlassConfig::default()))?,
+        specimen(
+            "Stage micrometer",
+            SpecimenConfig::Micrometer(TargetConfig::default()),
+        )?,
+        specimen(
+            "Colour chart",
+            SpecimenConfig::ColourChart(TargetConfig::default()),
+        )?,
+    ];
+    let crosstalks = [
+        ("None", serde_json::json!(IDENTITY)),
+        ("A colour sensor's", serde_json::json!(COLOUR_SENSOR)),
     ];
     let sites = |bind, label| {
         Integer::new(bind, label)
@@ -278,6 +434,53 @@ fn panel() -> Result<Panel> {
                     .into(),
             ],
         )
+        .into(),
+        Group::section(
+            "Conditions, for calibration",
+            vec![
+                Number::new("mount_rotation_deg", "Turned on its mount")
+                    .unit("°")
+                    .range(-180.0, 180.0)
+                    .step(0.1)
+                    .into(),
+                Toggle::new("mount_flipped", "Mirrored on its mount").into(),
+                Number::new("magnification_factor", "True magnification, of nominal")
+                    .range(*MAGNIFICATION_FACTORS.start(), *MAGNIFICATION_FACTORS.end())
+                    .step(0.001)
+                    .into(),
+                Number::new("fixed_offset_e", "Fixed offsets, σ")
+                    .unit("e⁻")
+                    .range(0.0, 100.0)
+                    .into(),
+                Number::new("fixed_response", "Fixed responses, σ")
+                    .range(0.0, 0.2)
+                    .step(0.001)
+                    .into(),
+                Number::new("hot_fraction", "Hot sites, a share")
+                    .range(0.0, 0.01)
+                    .step(0.0001)
+                    .into(),
+                Number::new("hot_dark_current_e_s", "A hot site's current")
+                    .unit("e⁻/s")
+                    .range(0.0, 1e6)
+                    .into(),
+                Select::new("crosstalk", "Colour crosstalk", crosstalks).into(),
+                Integer::new("optics_dust", "Dust on the optics")
+                    .unit("specks")
+                    .range(0, i64::from(MOST_SPECKS))
+                    .into(),
+                Number::new("slide_dust_per_mm2", "Dust on the slide")
+                    .unit("/mm²")
+                    .range(0.0, MOST_DUST)
+                    .into(),
+                Number::new("focus_drift_um_min", "Focus drift")
+                    .unit("µm/min")
+                    .range(-MOST_DRIFT, MOST_DRIFT)
+                    .step(0.01)
+                    .into(),
+            ],
+        )
+        .fold(Fold::Closed)
         .into(),
     ]))
 }
@@ -400,6 +603,14 @@ mod tests {
             noise: 11.0,
             numerical_aperture: 1.5,
             light_intensity: -1.0,
+            mount_rotation_deg: 200.0,
+            magnification_factor: 2.0,
+            fixed_offset_e: -1.0,
+            hot_fraction: 0.5,
+            crosstalk: [[1.5, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]],
+            optics_dust: 17,
+            slide_dust_per_mm2: 200.0,
+            focus_drift_um_min: 11.0,
             ..SimCameraSettings::default()
         };
         let e = bad.check().unwrap_err();
@@ -414,6 +625,14 @@ mod tests {
             "a noise of 11",
             "NA 1.5",
             "a light of -1",
+            "a camera turned 200° on its mount",
+            "a true magnification of 2 of the nominal",
+            "fixed offsets of -1",
+            "fixed hot sites of 0.5",
+            "a crosstalk of [[1.5",
+            "17 specks of dust on the optics",
+            "200 specks of dust a mm² of the slide",
+            "a drift of 11 µm a minute",
         ];
         for what in each {
             assert!(said.contains(what), "{what:?} in {said}");
@@ -457,5 +676,107 @@ mod tests {
         unlit.insert("light_channel".into(), json!("ultraviolet"));
         let e = make(&provider, &clock, unlit, &devices).unwrap_err();
         assert_eq!(e.kind(), ErrorKind::NotFound);
+    }
+
+    #[test]
+    fn the_conditions_read_back_from_their_settings() {
+        let read: SimCameraSettings = parse(values(json!({
+            "seed": 9,
+            "mount_rotation_deg": 0.6,
+            "mount_flipped": true,
+            "magnification_factor": 0.988,
+            "fixed_offset_e": 3.0,
+            "fixed_response": 0.01,
+            "hot_fraction": 2e-4,
+            "crosstalk": COLOUR_SENSOR,
+            "optics_dust": 5,
+            "slide_dust_per_mm2": 40.0,
+            "focus_drift_um_min": -0.5,
+        })))
+        .unwrap();
+        read.check().unwrap();
+        let c = read.conditions();
+        assert_eq!(
+            c.mount,
+            Mount {
+                rotation_deg: 0.6,
+                flipped: true
+            }
+        );
+        assert_eq!(
+            (c.magnification_factor, c.crosstalk, c.focus_drift_um_min),
+            (0.988, COLOUR_SENSOR, -0.5)
+        );
+        assert_eq!(
+            c.fixed,
+            FixedPattern {
+                offset: 3.0,
+                response: 0.01,
+                hot_fraction: 2e-4,
+                hot_dark_current: 40_000.0
+            }
+        );
+        assert_eq!(c.optics_dust, dust::specks(9, 5, (1_600, 1_200)));
+        assert_eq!(
+            c.slide_dust,
+            SlideDust {
+                seed: 9,
+                density: 40.0
+            }
+        );
+        // The settings' defaults are none of them.
+        assert!(SimCameraSettings::default().conditions().is_none());
+    }
+
+    /// Each setting `element`, serialised, binds, wherever it lies.
+    fn binds(element: &Value, into: &mut Vec<String>) {
+        if let Some(bind) = element.get("property").and_then(Value::as_str) {
+            into.push(bind.to_owned());
+        }
+        for child in (element.get("elements").and_then(Value::as_array))
+            .into_iter()
+            .flatten()
+        {
+            binds(child, into);
+        }
+    }
+
+    #[test]
+    fn its_panel_binds_its_settings_and_folds_the_conditions_away() {
+        let provider = SimCameras::new().unwrap();
+        let panel = serde_json::to_value(&provider.descriptor().panel).unwrap();
+        let defaults = provider.settings().schema().defaults.clone();
+        let mut all = Vec::new();
+        binds(&panel, &mut all);
+        assert!(all.len() > 20, "{all:?}");
+        for bind in &all {
+            assert!(defaults.contains_key(bind), "{bind} is no setting");
+        }
+        let sections = panel["elements"].as_array().unwrap();
+        let conditions = (sections.iter())
+            .find(|s| s["title"] == "Conditions, for calibration")
+            .expect("the conditions' section");
+        assert_eq!(conditions["fold"], "closed");
+        let mut theirs = Vec::new();
+        binds(conditions, &mut theirs);
+        let each = [
+            "mount_rotation_deg",
+            "mount_flipped",
+            "magnification_factor",
+            "fixed_offset_e",
+            "fixed_response",
+            "hot_fraction",
+            "hot_dark_current_e_s",
+            "crosstalk",
+            "optics_dust",
+            "slide_dust_per_mm2",
+            "focus_drift_um_min",
+        ];
+        assert_eq!(theirs, each);
+        // The specimens offer the targets, and the crosstalk Tetera's colour sensor's.
+        let text = panel.to_string();
+        for offered in ["Stage micrometer", "Colour chart", "A colour sensor's"] {
+            assert!(text.contains(offered), "{offered}");
+        }
     }
 }

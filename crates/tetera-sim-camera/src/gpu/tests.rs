@@ -3,7 +3,7 @@
 //! by the same comparison. What needs no device runs everywhere.
 
 use super::*;
-use crate::field::{self as cpu};
+use crate::field::{self as cpu, Motion, Mount};
 use crate::light::Light;
 use crate::optics::{self, Optics};
 use crate::render::{self, Shot};
@@ -108,6 +108,7 @@ fn scene<'a>(
         light,
         focus,
         motion,
+        dust: &[],
     }
 }
 
@@ -302,6 +303,26 @@ const MOVING: Motion = Motion {
     line_time: 20e-6,
 };
 
+/// Dust on the optics, on the default sensor: three specks over the frame [`framing`] gives,
+/// one wide and faint and one small.
+static DUST: [dust::Speck; 3] = [
+    dust::Speck {
+        centre: (760.0, 520.0),
+        radius: 30.0,
+        depth: 0.12,
+    },
+    dust::Speck {
+        centre: (640.0, 600.0),
+        radius: 12.0,
+        depth: 0.08,
+    },
+    dust::Speck {
+        centre: (900.0, 450.0),
+        radius: 45.0,
+        depth: 0.05,
+    },
+];
+
 /// The scenes the twins draw, by name.
 fn scenes(s: &Specimens) -> Vec<(&'static str, Scene<'_>)> {
     let light = Light::default();
@@ -339,7 +360,25 @@ fn scenes(s: &Specimens) -> Vec<(&'static str, Scene<'_>)> {
         ("blobs moving", scene(Some(blobs), ten, 0.0, MOVING)),
         ("tissue moving", scene(Some(tissue), forty, 2.0, MOVING)),
         ("tilted, moving", scene(Some(tilted), forty, 3.0, MOVING)),
+        (
+            "dust on the optics",
+            Scene {
+                dust: &DUST,
+                ..scene(Some(tissue), ten, 2.0, Motion::STILL)
+            },
+        ),
     ]
+}
+
+/// [`framing`]'s frame, the camera turned `degrees` on its mount and mirrored or not.
+fn turned(degrees: f64, flipped: bool) -> Framing {
+    Framing {
+        mount: Mount {
+            rotation_deg: degrees,
+            flipped,
+        },
+        ..framing()
+    }
 }
 
 /// `scene`'s field through `framing`, by `sim` and by the CPU, compared.
@@ -371,6 +410,50 @@ fn the_field_is_the_cpus() {
             c.check()
                 .unwrap_or_else(|e| panic!("{name}, binned {}: {e}", framing.binning));
         }
+    }
+}
+
+#[test]
+fn a_turned_or_mirrored_frame_is_the_cpus() {
+    let gpu = cuda_or_skip!();
+    let sim = sim(&gpu);
+    let specimens = Specimens::new();
+    let binned = Framing {
+        first: (300, 200),
+        binning: 2,
+        width: 300,
+        height: 200,
+        ..turned(-30.0, true)
+    };
+    let framings = [
+        ("turned 0.6°", turned(0.6, false)),
+        ("turned -30° and mirrored", turned(-30.0, true)),
+        ("turned, mirrored and binned", binned),
+        ("mirrored", turned(0.0, true)),
+    ];
+    for (how, framing) in framings {
+        for (name, scene) in scenes(&specimens) {
+            let c = fields(&sim, &scene, &framing);
+            eprintln!("{name}, {how}: {c}");
+            c.check().unwrap_or_else(|e| panic!("{name}, {how}: {e}"));
+        }
+    }
+    // Its raw frames, from a patterned sensor with crosstalk.
+    let patterned = SensorModel {
+        fixed: FixedPattern {
+            offset: 3.0,
+            response: 0.01,
+            hot_fraction: 2e-4,
+            hot_dark_current: 40_000.0,
+        },
+        crosstalk: [[0.82, 0.15, 0.03], [0.08, 0.84, 0.08], [0.03, 0.17, 0.80]],
+        ..SensorModel::default()
+    };
+    for (name, scene) in scenes(&specimens).into_iter().skip(4).step_by(3) {
+        let (c, share) = raws(&sim, &scene, &turned(0.6, false), &shot(&patterned));
+        eprintln!("{name}, turned 0.6°: {c}; {share:.5} apart");
+        c.check().unwrap_or_else(|e| panic!("{name}: {e}"));
+        assert!(share <= RAW_APART, "{name}: {share} of the counts apart");
     }
 }
 
@@ -567,11 +650,23 @@ fn each_broken_stage_is_caught_alone() {
             "the levels' weights",
             scene(Some(tilted), forty, even, 2.0, Motion::STILL),
         ),
+        // The dust's shadows twice as wide, the light even and no specimen.
+        (
+            "the dust",
+            Scene {
+                dust: &DUST,
+                ..scene(None, forty, even, 2.0, Motion::STILL)
+            },
+        ),
     ];
     for (stage, scene) in alone {
         let c = fields(&broken, &scene, &framing());
         assert!(!c.passes(), "{stage}: the fault went unseen: {c}");
     }
+    // The path's bilinear, half a pixel off, on a turned frame of a still specimen too.
+    let still = scene(Some(tissue), forty, even, 2.0, Motion::STILL);
+    let c = fields(&broken, &still, &turned(0.6, false));
+    assert!(!c.passes(), "the turned path: the fault went unseen: {c}");
     // The read noise drawn as the shot noise, on the CPU's own field.
     let model = SensorModel::default();
     let shot = shot(&model);
@@ -614,6 +709,17 @@ fn the_sound_stages_pass_where_the_broken_fail() {
         MOVING,
     );
     fields(&sim, &scene, &framing()).check().unwrap();
+    let still = Scene {
+        motion: Motion::STILL,
+        ..scene
+    };
+    fields(&sim, &still, &turned(0.6, false)).check().unwrap();
+    let dusty = Scene {
+        specimen: None,
+        dust: &DUST,
+        ..still
+    };
+    fields(&sim, &dusty, &framing()).check().unwrap();
     let model = SensorModel::default();
     let shot = shot(&model);
     let field = cpu::field(&scene, &framing()).unwrap();

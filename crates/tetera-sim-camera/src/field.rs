@@ -5,7 +5,9 @@
 //! stage's x and y as the frame's first row begins; the slide's plane is as the camera sees
 //! it, x to the right and y down, so the stage moved by +d moves the image by −d over the
 //! pixel. A frame is a part of the sensor, its pixels each one site or several binned: the
-//! light's unevenness and the vignetting are reckoned from its place on the whole sensor.
+//! light's unevenness, the vignetting and the dust on the optics are reckoned from its place
+//! on the whole sensor. A camera turned on its [`Mount`], or mirrored, looks along its turned
+//! axes (P3.08).
 //!
 //! **What it sees.** The specimen in groups of its depths, each as thick as the depth of
 //! field and one centred on the focal plane at the frame's middle level ([`depth_groups`]),
@@ -16,16 +18,20 @@
 //! each pixel takes its share of each blur's optical density; the groups' densities add, and
 //! the light comes through them. Groups blurred alike at every level, as all are far from
 //! focus, are drawn as one. Blurring the light, not the stains, keeps the light a frame lets
-//! through as it focuses, as a lens does. With no specimen, the field is the light alone.
+//! through as it focuses, as a lens does. With no specimen, the field is the light alone. A
+//! turned frame is drawn as a moving one is, from a grid drawn wider, each pixel read where
+//! it looks.
 //!
-//! Ported from Tetera's simulator (`optics.rs`: the field, the motion and their tests); the
-//! drawing through P1.02's specimens, and the margin drawn for the blur, are new.
+//! Ported from Tetera's simulator (`optics.rs`: the field, the motion and their tests, and
+//! the mount's turn); the drawing through P1.02's specimens, and the margin drawn for the
+//! blur, are new, as is the mount's flip (P3.08).
 
+use crate::dust::{self, Speck};
 use crate::levels::{Levels, footprint, heights};
 use crate::light::{Light, blackbody};
 use crate::optics::{DepthGroup, Optics, blur, depth_groups, reach};
 use rayon::prelude::*;
-use tetera_core::{PointUm, Result};
+use tetera_core::{Error, PointUm, Result};
 use tetera_sim_sample::{Depth, MOST_PIXELS, Specimen, View};
 
 /// The blurriest a frame gets, a Gaussian's σ in pixels: past it, further defocus changes
@@ -83,6 +89,70 @@ impl Motion {
     }
 }
 
+/// How the camera sits on its mount against the stage (P3.08): turned, and mirrored or not.
+/// Upright, the sensor's columns run along the slide's x and its rows along its y.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Mount {
+    /// Its turn, degrees: a pixel's offset (u, v) from the sensor's middle looks at
+    /// R(θ)·(u, v) from the optical axis on the slide, R(θ) = [[cos θ, −sin θ], [sin θ,
+    /// cos θ]], in the slide's plane, x to the right and y down. From −180 to 180.
+    pub rotation_deg: f64,
+    /// Whether the image is mirrored: the sensor's columns run the other way along the slide,
+    /// before the turn.
+    pub flipped: bool,
+}
+
+impl Mount {
+    /// Upright and not mirrored: P1.13's camera.
+    pub const UPRIGHT: Mount = Mount {
+        rotation_deg: 0.0,
+        flipped: false,
+    };
+
+    /// Whether it is upright and not mirrored.
+    pub fn is_upright(&self) -> bool {
+        self.rotation_deg == 0.0 && !self.flipped
+    }
+
+    /// Its matrix, row by row: a pixel's offset (u, v) on the sensor looks at M·(u, v) on the
+    /// slide, M the turn after the mirror.
+    pub fn matrix(&self) -> [[f64; 2]; 2] {
+        let (sin, cos) = self.rotation_deg.to_radians().sin_cos();
+        let f = if self.flipped { -1.0 } else { 1.0 };
+        [[cos * f, -sin], [sin * f, cos]]
+    }
+
+    /// Where the sensor's offset (`u`, `v`) looks from the optical axis, in the same units.
+    pub fn turn(&self, u: f64, v: f64) -> (f64, f64) {
+        let [[a, b], [c, d]] = self.matrix();
+        (a * u + b * v, c * u + d * v)
+    }
+
+    /// The sensor's offset that looks at (`x`, `y`) from the optical axis: the turn undone.
+    pub fn unturn(&self, x: f64, y: f64) -> (f64, f64) {
+        // The matrix is orthogonal: its inverse is its transpose.
+        let [[a, b], [c, d]] = self.matrix();
+        (a * x + c * y, b * x + d * y)
+    }
+
+    /// Whether it is a mount there can be: a turn from −180° to 180°.
+    pub fn check(&self) -> Result<()> {
+        if !(self.rotation_deg.is_finite() && self.rotation_deg.abs() <= 180.0) {
+            return Err(Error::invalid_argument(format!(
+                "a camera turned {}° on its mount: from -180° to 180°",
+                self.rotation_deg
+            )));
+        }
+        Ok(())
+    }
+}
+
+impl Default for Mount {
+    fn default() -> Self {
+        Self::UPRIGHT
+    }
+}
+
 /// Where a frame's pixels lie on the sensor, and so where they look on the slide.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Framing {
@@ -100,11 +170,13 @@ pub struct Framing {
     pub width: u32,
     /// The frame's height, pixels.
     pub height: u32,
+    /// How the camera sits on its mount.
+    pub mount: Mount,
 }
 
 impl Framing {
     /// The whole of a sensor of `sensor` sites of `pitch` µm, a pixel a site, its middle
-    /// looking at `centre`.
+    /// looking at `centre`, upright.
     pub fn whole(centre: PointUm, sensor: (u32, u32), pitch: f64) -> Self {
         Self {
             centre,
@@ -114,6 +186,7 @@ impl Framing {
             binning: 1,
             width: sensor.0,
             height: sensor.1,
+            mount: Mount::UPRIGHT,
         }
     }
 
@@ -133,7 +206,32 @@ impl Framing {
         let b = f64::from(self.binning);
         let u = f64::from(self.first.0) + (col + 0.5) * b - f64::from(self.sensor.0) / 2.0;
         let v = f64::from(self.first.1) + (row + 0.5) * b - f64::from(self.sensor.1) / 2.0;
-        (self.centre.x + u * site, self.centre.y + v * site)
+        if self.mount.is_upright() {
+            return (self.centre.x + u * site, self.centre.y + v * site);
+        }
+        let (x, y) = self.mount.turn(u, v);
+        (self.centre.x + x * site, self.centre.y + y * site)
+    }
+
+    /// A column's step on the slide through `optics` and a row's, µm, each way: the frame's
+    /// pixel along x and along y, upright.
+    pub fn steps(&self, optics: &Optics) -> ((f64, f64), (f64, f64)) {
+        let p = self.pixel(optics);
+        if self.mount.is_upright() {
+            return ((p, 0.0), (0.0, p));
+        }
+        let [[a, b], [c, d]] = self.mount.matrix();
+        ((a * p, c * p), (b * p, d * p))
+    }
+
+    /// The sensor's site under frame pixel (`col`, `row`)'s middle, across and down, from its
+    /// first site's corner: where the dust on the optics is reckoned.
+    pub fn site(&self, col: u32, row: u32) -> (f32, f32) {
+        let b = f64::from(self.binning);
+        (
+            (f64::from(self.first.0) + (f64::from(col) + 0.5) * b) as f32,
+            (f64::from(self.first.1) + (f64::from(row) + 0.5) * b) as f32,
+        )
     }
 
     /// Frame pixel (`col`, `row`)'s middle on the whole sensor, from −1 to 1 each way: where
@@ -150,7 +248,8 @@ impl Framing {
     }
 
     /// The frame on the slide through `optics`, as the specimen draws it: its pixels, from
-    /// its first pixel's corner, of the whole specimen.
+    /// its first pixel's corner, of the whole specimen. Turned on its mount, the frame runs
+    /// from that corner along the mount's axes, not the view's.
     pub fn view(&self, optics: &Optics) -> View {
         let (x, y) = self.position(optics, -0.5, -0.5);
         View::new(
@@ -163,8 +262,36 @@ impl Framing {
 
     /// The box on the slide the frame covers through `optics`: (x0, y0, x1, y1), µm.
     pub fn bounds(&self, optics: &Optics) -> (f64, f64, f64, f64) {
-        let area = self.view(optics).area();
-        (area.min.x, area.min.y, area.max.x, area.max.y)
+        if self.mount.is_upright() {
+            let area = self.view(optics).area();
+            return (area.min.x, area.min.y, area.max.x, area.max.y);
+        }
+        self.corners(optics, 0)
+    }
+
+    /// The box on the slide the frame covers through `optics` and `margin` pixels more each
+    /// way, from its corners: (x0, y0, x1, y1), µm.
+    fn corners(&self, optics: &Optics, margin: u32) -> (f64, f64, f64, f64) {
+        let m = f64::from(margin);
+        let (w, h) = (f64::from(self.width), f64::from(self.height));
+        let corners = [(-m, -m), (w + m, -m), (-m, h + m), (w + m, h + m)]
+            .map(|(col, row)| self.position(optics, col - 0.5, row - 0.5));
+        let (xs, ys) = (corners.map(|c| c.0), corners.map(|c| c.1));
+        let least = |v: [f64; 4]| v.into_iter().fold(f64::INFINITY, f64::min);
+        let most = |v: [f64; 4]| v.into_iter().fold(f64::NEG_INFINITY, f64::max);
+        (least(xs), least(ys), most(xs), most(ys))
+    }
+
+    /// Whether the point (`x`, `y`) on the slide, µm, lies within the frame through `optics`.
+    pub fn holds(&self, optics: &Optics, x: f64, y: f64) -> bool {
+        let site = optics.pixel(self.pitch);
+        let (u, v) = self
+            .mount
+            .unturn((x - self.centre.x) / site, (y - self.centre.y) / site);
+        let b = f64::from(self.binning);
+        let col = (u + f64::from(self.sensor.0) / 2.0 - f64::from(self.first.0)) / b;
+        let row = (v + f64::from(self.sensor.1) / 2.0 - f64::from(self.first.1)) / b;
+        (0.0..f64::from(self.width)).contains(&col) && (0.0..f64::from(self.height)).contains(&row)
     }
 }
 
@@ -193,6 +320,8 @@ pub struct Scene<'a> {
     pub focus: f64,
     /// The stage's motion over the frame.
     pub motion: Motion,
+    /// The dust on the optics, fixed on the sensor.
+    pub dust: &'a [Speck],
 }
 
 /// The optical density of `light`, a share of the light that is blurred: held above 0 for
@@ -239,10 +368,62 @@ fn thickest(specimen: &dyn Specimen, (x0, y0, x1, y1): (f64, f64, f64, f64), pix
         .reduce(|| 0.0, f32::max)
 }
 
+/// The grid a moving or turned frame's light is drawn on, before each pixel reads it where it
+/// looks: over the box the frame and its margin cover, wider by the travel each way the rows
+/// go, and a pixel more for the bilinear; at the frame's pixel, or coarser where a long smear
+/// would take more pixels than the specimen draws at once. The GPU's plan takes the same.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct Grid {
+    /// Its pixel, µm.
+    pub pixel: f64,
+    /// Its pixels, across and down.
+    pub size: (u32, u32),
+    /// Its first pixel's corner on the slide, µm.
+    pub origin: PointUm,
+}
+
+/// Whether a frame's light is drawn on a [`Grid`]: as the stage moves, or with the camera
+/// turned on its mount.
+pub(crate) fn on_grid(framing: &Framing, motion: &Motion) -> bool {
+    !motion.is_still() || !framing.mount.is_upright()
+}
+
+/// The [`Grid`] `framing`'s frame and `margin` pixels more each way are drawn on, through
+/// `optics`, the stage moving as `motion` says.
+pub(crate) fn grid(optics: &Optics, framing: &Framing, motion: &Motion, margin: u32) -> Grid {
+    let p = framing.pixel(optics);
+    let m = f64::from(margin);
+    let (w, h) = (framing.width + 2 * margin, framing.height + 2 * margin);
+    let (left, top, wide, tall) = if framing.mount.is_upright() {
+        let (x, y) = framing.position(optics, -m - 0.5, -m - 0.5);
+        (x, y, f64::from(w) * p, f64::from(h) * p)
+    } else {
+        let (x0, y0, x1, y1) = framing.corners(optics, margin);
+        (x0, y0, x1 - x0, y1 - y0)
+    };
+    let (tx, ty) = motion.travel(framing.height);
+    let (span_x, span_y) = (wide + tx.abs(), tall + ty.abs());
+    let grid_of = |q: f64| {
+        let cells = |span: f64| (span / q).ceil() as u32 + 2;
+        (q, cells(span_x), cells(span_y))
+    };
+    let fits = |(_, gw, gh): (f64, u32, u32)| u64::from(gw) * u64::from(gh) <= MOST_PIXELS;
+    let mut grid_at = grid_of(p);
+    while !fits(grid_at) {
+        grid_at = grid_of(grid_at.0 * 1.25);
+    }
+    let (q, gw, gh) = grid_at;
+    Grid {
+        pixel: q,
+        size: (gw, gh),
+        origin: PointUm::new(left - (-tx).max(0.0) - q, top - (-ty).max(0.0) - q),
+    }
+}
+
 /// The share of the light `specimen` lets through at `depth`, on the frame's pixels and
-/// `margin` more each way, row by row, the stage moving as `motion` says: still, drawn on the
-/// frame's own pixels; moving, drawn wider by the travel and each pixel averaged along its
-/// row's path through its exposure.
+/// `margin` more each way, row by row, the stage moving as `motion` says: still and upright,
+/// drawn on the frame's own pixels; moving or turned on its mount, drawn on a [`Grid`], each
+/// pixel averaged along its row's path through its exposure from where it looks.
 fn transmitted(
     specimen: &dyn Specimen,
     optics: &Optics,
@@ -255,28 +436,18 @@ fn transmitted(
     let m = f64::from(margin);
     let (w, h) = (framing.width + 2 * margin, framing.height + 2 * margin);
     let (x, y) = framing.position(optics, -m - 0.5, -m - 0.5);
-    if motion.is_still() {
+    if !on_grid(framing, motion) {
         let view = View::new(PointUm::new(x, y), w, h, p).at(depth);
         return Ok(specimen.render(&view)?.rgb);
     }
-    // Moving: a grid wider by the travel each way the rows go, and a pixel more for the
-    // bilinear; at the frame's pixel, or coarser where a long smear would take more pixels
-    // than the specimen draws at once.
-    let (tx, ty) = motion.travel(framing.height);
-    let (span_x, span_y) = (f64::from(w) * p + tx.abs(), f64::from(h) * p + ty.abs());
-    let grid_of = |q: f64| {
-        let cells = |span: f64| (span / q).ceil() as u32 + 2;
-        (q, cells(span_x), cells(span_y))
-    };
-    let fits = |(_, gw, gh): (f64, u32, u32)| u64::from(gw) * u64::from(gh) <= MOST_PIXELS;
-    let mut grid_at = grid_of(p);
-    while !fits(grid_at) {
-        grid_at = grid_of(grid_at.0 * 1.25);
-    }
-    let (q, gw, gh) = grid_at;
-    let origin = PointUm::new(x - (-tx).max(0.0) - q, y - (-ty).max(0.0) - q);
+    let Grid {
+        pixel: q,
+        size: (gw, gh),
+        origin,
+    } = grid(optics, framing, motion, margin);
     let grid = specimen.render(&View::new(origin, gw, gh, q).at(depth))?;
     let samples = motion.samples(p);
+    let (across, down) = framing.steps(optics);
     Ok((0..w as usize * h as usize)
         .into_par_iter()
         .map(|k| {
@@ -289,8 +460,8 @@ fn transmitted(
                     &grid.rgb,
                     gw,
                     gh,
-                    (x + (i + 0.5) * p + dx - origin.x) / q,
-                    (y + (j + 0.5) * p + dy - origin.y) / q,
+                    (x + (i + 0.5) * across.0 + (j + 0.5) * down.0 + dx - origin.x) / q,
+                    (y + (i + 0.5) * across.1 + (j + 0.5) * down.1 + dy - origin.y) / q,
                 );
                 for (s, t) in sum.iter_mut().zip(at) {
                     *s += t;
@@ -306,6 +477,8 @@ fn transmitted(
 pub fn field(scene: &Scene<'_>, framing: &Framing) -> Result<Field> {
     scene.optics.check()?;
     scene.light.check()?;
+    framing.mount.check()?;
+    dust::check(scene.dust)?;
     let (w, h) = (framing.width as usize, framing.height as usize);
     let mut od = vec![[0f32; 3]; w * h];
     if let Some(specimen) = scene.specimen {
@@ -315,8 +488,10 @@ pub fn field(scene: &Scene<'_>, framing: &Framing) -> Result<Field> {
     let rgb = (0..w * h)
         .into_par_iter()
         .map(|k| {
-            let (u, v) = framing.place((k % w) as u32, (k / w) as u32);
-            scene.light.at(warmth, scene.optics.vignetting, od[k], u, v)
+            let (col, row) = ((k % w) as u32, (k / w) as u32);
+            let (u, v) = framing.place(col, row);
+            let shade = dust::shade(scene.dust, framing.site(col, row));
+            (scene.light).shaded(warmth, scene.optics.vignetting, shade, od[k], u, v)
         })
         .collect();
     Ok(Field {
@@ -429,6 +604,7 @@ mod tests {
             light: even(),
             focus,
             motion: Motion::STILL,
+            dust: &[],
         }
     }
 
@@ -544,6 +720,7 @@ mod tests {
             light,
             focus: 0.0,
             motion: Motion::STILL,
+            dust: &[],
         };
         let bare = field(&off, &f).unwrap();
         let warmth = blackbody(light.colour_temperature);
@@ -736,6 +913,7 @@ mod tests {
         let moving = field(
             &Scene {
                 motion,
+                dust: &[],
                 ..scene(&section, o, 2.0)
             },
             &f,
@@ -809,6 +987,7 @@ mod tests {
         let skewed = field(
             &Scene {
                 motion,
+                dust: &[],
                 ..scene(&section, o, 2.0)
             },
             &f,
@@ -899,5 +1078,292 @@ mod tests {
         )
         .unwrap();
         assert_eq!(bare, off);
+    }
+    // The mount and the dust on the optics (P3.08).
+
+    /// A camera turned `degrees` on its mount, mirrored or not.
+    fn mounted(f: Framing, degrees: f64, flipped: bool) -> Framing {
+        Framing {
+            mount: Mount {
+                rotation_deg: degrees,
+                flipped,
+            },
+            ..f
+        }
+    }
+
+    #[test]
+    fn a_mounts_turn_is_its_matrix_and_undone_by_its_inverse() {
+        assert!(Mount::UPRIGHT.is_upright() && Mount::default() == Mount::UPRIGHT);
+        assert_eq!(Mount::UPRIGHT.matrix(), [[1.0, -0.0], [0.0, 1.0]]);
+        let quarter = Mount {
+            rotation_deg: 90.0,
+            flipped: false,
+        };
+        let (x, y) = quarter.turn(1.0, 0.0);
+        assert!(near(x, 0.0, 1e-12) && near(y, 1.0, 1e-12), "x turns to y");
+        let mirrored = Mount {
+            rotation_deg: 0.0,
+            flipped: true,
+        };
+        assert_eq!(mirrored.turn(2.0, 3.0), (-2.0, 3.0));
+        for mount in [
+            quarter,
+            mirrored,
+            Mount {
+                rotation_deg: -33.3,
+                flipped: true,
+            },
+        ] {
+            let (x, y) = mount.turn(5.0, -7.0);
+            let (u, v) = mount.unturn(x, y);
+            assert!(near(u, 5.0, 1e-12) && near(v, -7.0, 1e-12), "{mount:?}");
+            mount.check().unwrap();
+        }
+        for wrong in [181.0, -200.0, f64::NAN] {
+            let mount = Mount {
+                rotation_deg: wrong,
+                flipped: false,
+            };
+            assert!(mount.check().is_err(), "{wrong}");
+            let glass = Glass::new(GlassConfig::default()).unwrap();
+            let s = scene(&glass, Optics::default(), 0.0);
+            assert!(field(&s, &mounted(framing(64, 64), wrong, false)).is_err());
+        }
+    }
+
+    #[test]
+    fn a_turned_frames_pixels_look_along_its_turned_axes() {
+        let o = Optics::dry(20.0, 0.42);
+        let f = mounted(framing(192, 128), 30.0, false);
+        // The middle still looks at the stage.
+        let (x, y) = f.position(&o, 95.5, 63.5);
+        assert!(near(x, 1_000.0, 1e-9) && near(y, 1_000.0, 1e-9));
+        // A pixel ten columns on looks 1.2 µm along the turned x.
+        let (x, y) = f.position(&o, 105.5, 63.5);
+        let (sin, cos) = 30f64.to_radians().sin_cos();
+        assert!(near(x, 1_000.0 + 1.2 * cos, 1e-9) && near(y, 1_000.0 + 1.2 * sin, 1e-9));
+        let ((ax, ay), (bx, by)) = f.steps(&o);
+        assert!(near(ax, 0.12 * cos, 1e-12) && near(ay, 0.12 * sin, 1e-12));
+        assert!(near(bx, -0.12 * sin, 1e-12) && near(by, 0.12 * cos, 1e-12));
+        assert_eq!(framing(192, 128).steps(&o), ((0.12, 0.0), (0.0, 0.12)));
+        // Each pixel's middle is within the frame, and what lies past its corners isn't.
+        for (col, row) in [(0.0, 0.0), (191.0, 0.0), (37.0, 100.0), (191.0, 127.0)] {
+            let (x, y) = f.position(&o, col, row);
+            assert!(f.holds(&o, x, y), "({col}, {row})");
+        }
+        let (x, y) = f.position(&o, -1.0, 64.0);
+        assert!(!f.holds(&o, x, y));
+        let (x, y) = f.position(&o, 96.0, 128.0);
+        assert!(!f.holds(&o, x, y));
+        // The box it covers holds its corners, and is wider than the upright frame's.
+        let (x0, y0, x1, y1) = f.bounds(&o);
+        let (w, h) = (192.0 * 0.12, 128.0 * 0.12);
+        assert!(near(x1 - x0, w * cos + h * sin, 1e-9) && near(y1 - y0, w * sin + h * cos, 1e-9));
+        // Mirrored, column k looks where the upright frame's last column but k does.
+        let m = mounted(framing(192, 128), 0.0, true);
+        let upright = framing(192, 128);
+        for col in [0.0, 17.0, 191.0] {
+            let (x, y) = m.position(&o, col, 40.0);
+            let (ux, uy) = upright.position(&o, 191.0 - col, 40.0);
+            assert!(near(x, ux, 1e-9) && near(y, uy, 1e-9), "{col}");
+        }
+    }
+
+    /// The centres of the dark runs along `line`, a transmittance a sample, by the centroid of
+    /// their darkness, in samples: each run of samples darker than `below`. A run the line's
+    /// ends cut has none. Tetera's.
+    fn dark_centres(line: &[f32], below: f32) -> Vec<f64> {
+        let mut centres = Vec::new();
+        let mut run: Vec<(usize, f64)> = Vec::new();
+        for (k, &t) in line.iter().enumerate() {
+            if t < below {
+                run.push((k, f64::from(1.0 - t)));
+            } else if !run.is_empty() {
+                if run[0].0 > 0 {
+                    let w: f64 = run.iter().map(|(_, d)| d).sum();
+                    centres.push(run.iter().map(|(k, d)| *k as f64 * d).sum::<f64>() / w);
+                }
+                run.clear();
+            }
+        }
+        centres
+    }
+
+    #[test]
+    fn the_micrometers_lines_fall_where_the_true_pixel_and_the_mounts_turn_put_them() {
+        // Tetera's: 10× at its true magnification, 0.988 of the nominal; the mount at 0.6°;
+        // 400 × 300 sites of 2.4 µm, the middle row and column 5 µm from the lines.
+        use tetera_sim_sample::{Options, Target, TargetConfig, TargetKind};
+        let (w, h) = (400u32, 300u32);
+        let target = [2_000.0, 3_000.0];
+        let micrometer = Target::with(
+            TargetKind::Micrometer,
+            TargetConfig {
+                centre: target,
+                ..TargetConfig::default()
+            },
+            &Options::cpu(),
+        )
+        .unwrap();
+        let o = Optics::dry(10.0 * 0.988, 0.28);
+        let p = o.pixel(2.4);
+        assert!((p - 0.242_915).abs() < 1e-6);
+        let degrees = 0.6;
+        let centre = PointUm::new(target[0] + 5.0, target[1] + 5.0);
+        let f = Framing {
+            mount: Mount {
+                rotation_deg: degrees,
+                flipped: false,
+            },
+            ..Framing::whole(centre, (w, h), 2.4)
+        };
+        let lines = Scene {
+            optics: Optics {
+                vignetting: 0.0,
+                ..o
+            },
+            ..scene(&micrometer, o, 0.25)
+        };
+        let glass = Glass::new(GlassConfig::default()).unwrap();
+        let bare = Scene {
+            specimen: Some(&glass),
+            ..lines
+        };
+        let (lit, clear) = (field(&lines, &f).unwrap(), field(&bare, &f).unwrap());
+        let t = |col: u32, row: u32| {
+            let k = (row * w + col) as usize;
+            lit.rgb[k][1] / clear.rgb[k][1]
+        };
+        let (sin, cos) = f64::to_radians(degrees).sin_cos();
+        let offset = |k: u32, n: u32| (f64::from(k) + 0.5 - f64::from(n) / 2.0) * p;
+        // Along the middle row and 82 pixels, about 20 µm, either side, where the turn moves
+        // each line most of a pixel: the lines x = tx + 10 k, where cx + u cos − v sin falls
+        // on one. A test at the middle alone passed with the turn's sign wrong.
+        for row in [h / 2 - 82, h / 2, h / 2 + 82] {
+            let v = offset(row, h);
+            let along: Vec<f32> = (0..w).map(|c| t(c, row)).collect();
+            let found = dark_centres(&along, 0.9);
+            assert!(found.len() >= 8, "{found:?}");
+            for c in &found {
+                let x = centre.x + offset(c.round() as u32, w) * cos - v * sin;
+                let k = ((x - target[0]) / 10.0).round();
+                let u = (target[0] + 10.0 * k - centre.x + v * sin) / cos;
+                let want = u / p - 0.5 + f64::from(w) / 2.0;
+                assert!(
+                    (c - want).abs() < 0.1,
+                    "row {row}: a line at {c}, not {want}"
+                );
+            }
+        }
+        // Down the middle column and either side: the lines y = ty + 10 k, where
+        // cy + u sin + v cos falls on one.
+        for col in [w / 2 - 82, w / 2, w / 2 + 82] {
+            let u = offset(col, w);
+            let down: Vec<f32> = (0..h).map(|r| t(col, r)).collect();
+            let found = dark_centres(&down, 0.9);
+            assert!(found.len() >= 6, "{found:?}");
+            for r in &found {
+                let y = centre.y + u * sin + offset(r.round() as u32, h) * cos;
+                let k = ((y - target[1]) / 10.0).round();
+                let v = (target[1] + 10.0 * k - centre.y - u * sin) / cos;
+                let want = v / p - 0.5 + f64::from(h) / 2.0;
+                assert!(
+                    (r - want).abs() < 0.1,
+                    "column {col}: a line at {r}, not {want}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_mirrored_frame_is_the_upright_one_mirrored() {
+        let section = tissue(Surface::FLAT);
+        let o = Optics::dry(20.0, 0.42);
+        let f = framing(128, 96);
+        let s = scene(&section, o, 2.0);
+        let upright = field(&s, &f).unwrap();
+        let mirrored = field(&s, &mounted(f, 0.0, true)).unwrap();
+        let (w, h) = (128usize, 96usize);
+        // The light is even and the vignetting the same either side of the sensor's middle:
+        // each pixel sees what the upright frame's pixel across from it sees.
+        for row in 0..h {
+            for col in 0..w {
+                let (a, b) = (
+                    mirrored.rgb[row * w + col],
+                    upright.rgb[row * w + (w - 1 - col)],
+                );
+                for c in 0..3 {
+                    assert!(
+                        (a[c] - b[c]).abs() <= 1e-4 * b[c],
+                        "({col}, {row}): {a:?}, {b:?}"
+                    );
+                }
+            }
+        }
+        assert_ne!(mirrored, upright, "tissue isn't the same mirrored");
+    }
+
+    #[test]
+    fn the_dust_on_the_optics_shades_the_light_where_it_lies_on_the_sensor() {
+        let glass = Glass::new(GlassConfig::default()).unwrap();
+        let f = Framing {
+            first: (32, 16),
+            binning: 2,
+            width: 64,
+            height: 48,
+            ..framing(192, 128)
+        };
+        let specks = [
+            Speck {
+                centre: (80.0, 60.0),
+                radius: 12.0,
+                depth: 0.3,
+            },
+            Speck {
+                centre: (150.0, 40.0),
+                radius: 20.0,
+                depth: 0.1,
+            },
+        ];
+        let clean = scene(&glass, Optics::default(), 0.0);
+        let dusty = Scene {
+            dust: &specks,
+            ..clean
+        };
+        let (a, b) = (field(&clean, &f).unwrap(), field(&dusty, &f).unwrap());
+        for row in 0..48u32 {
+            for col in 0..64u32 {
+                let k = (row * 64 + col) as usize;
+                let shade = dust::shade(&specks, f.site(col, row));
+                for c in 0..3 {
+                    assert!(
+                        (b.rgb[k][c] - a.rgb[k][c] * shade).abs() <= 1e-4 * a.rgb[k][c],
+                        "({col}, {row})"
+                    );
+                }
+            }
+        }
+        // Pixel (24, 22)'s middle, site (81, 61), is a site and a half from the first speck's:
+        // about 30 % darker, and a little more for the second's edge.
+        let k = 22 * 64 + 24;
+        let at = b.rgb[k][1] / a.rgb[k][1];
+        assert!((0.70..0.705).contains(&at), "{at}");
+        // Fixed on the sensor: the same shade wherever the stage is.
+        let moved = Framing {
+            centre: PointUm::new(4_000.0, -2_000.0),
+            ..f
+        };
+        let (a2, b2) = (
+            field(&clean, &moved).unwrap(),
+            field(&dusty, &moved).unwrap(),
+        );
+        assert!((b2.rgb[k][1] / a2.rgb[k][1] - at).abs() < 1e-6);
+        let too_many = vec![specks[0]; 17];
+        let crowded = Scene {
+            dust: &too_many,
+            ..clean
+        };
+        assert!(field(&crowded, &f).is_err());
     }
 }
