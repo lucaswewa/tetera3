@@ -1,6 +1,7 @@
 //! A library's devices, both sides of ABI 1 in the process (P2.25, ADR-0037): the tests'
 //! extension's camera, stage and light, the HAL's fakes, made across the boundary on the
-//! host's clock, through the glue as `export!` makes it; and the crafted library's cameras,
+//! host's clock, through the glue as `export!` makes it, and a stage that doesn't home taken
+//! out of alarm across it (P2.28); and the crafted library's cameras,
 //! each breaking one of ABI 1's rules for devices, for the host to catch. The fixture's
 //! library, and the HAL's suites on its devices, are in `tests/devices.rs`.
 
@@ -22,9 +23,11 @@ use std::time::Duration;
 use tetera_core::{Cancel, Clock, ErrorKind, ManualClock, MonoTime, Result};
 use tetera_ext_api::devices::{DeviceDescriptor, DeviceProvider, Setup};
 use tetera_ext_api::hal::contract::camera::channel_sink;
-use tetera_ext_api::hal::fake::{FakeCamera, FakeIllumination, FakeStage, Pace};
+use tetera_ext_api::hal::contract::stage::a_stage_that_doesnt_home_leaves_alarm_where_it_stands;
+use tetera_ext_api::hal::fake::{FakeCamera, FakeIllumination, FakeStage, Pace, StageFault};
 use tetera_ext_api::hal::{
     Camera, CameraCapabilities, CameraConfig, CameraEvent, Feature, FrameSink, StageEvent,
+    StageState,
 };
 use tetera_ext_api::schemars::JsonSchema;
 use tetera_ext_api::ui::{Settings, Values};
@@ -38,7 +41,8 @@ pub(super) const DEVS: &str = "org.example.devs";
 const NET: Duration = Duration::from_secs(30);
 
 /// The tests' device extension, made in the process: `devs-camera`, `devs-stage` and
-/// `devs-light`, the HAL's fakes; `devs-panics`, a camera whose calls panic, but its
+/// `devs-light`, the HAL's fakes; `devs-unhomed`, the fake stage made without a home, at
+/// once; `devs-panics`, a camera whose calls panic, but its
 /// capabilities and its events; and `devs-narrows`, the fake camera, whose exposures run half
 /// as long once a vendor feature is set.
 pub(super) struct Devs;
@@ -52,6 +56,7 @@ impl Extension for Devs {
         let kinds = [
             ("devs-camera", Role::Camera),
             ("devs-stage", Role::Stage),
+            ("devs-unhomed", Role::Stage),
             ("devs-light", Role::Illumination),
             ("devs-panics", Role::Camera),
             ("devs-narrows", Role::Camera),
@@ -82,6 +87,9 @@ thread_local! {
     /// The clock the tests' providers were lent last on this thread, as a device is made on
     /// the thread that asks for it.
     static LENT: RefCell<Option<Arc<dyn Clock>>> = const { RefCell::new(None) };
+    /// The stage made without a home last on this thread, for a test to put in alarm on the
+    /// library's side.
+    static UNHOMED: RefCell<Option<Arc<FakeStage>>> = const { RefCell::new(None) };
 }
 
 /// A provider of one of the HAL's fakes.
@@ -120,6 +128,11 @@ impl DeviceProvider for Faked {
         Ok(match self.descriptor.kind.as_str() {
             "devs-camera" => Device::Camera(Arc::new(FakeCamera::new(clock, rate.max_fps))),
             "devs-stage" => Device::Stage(Arc::new(FakeStage::new(clock, Pace::Timed))),
+            "devs-unhomed" => {
+                let stage = Arc::new(FakeStage::new(clock, Pace::Instant).without_home());
+                UNHOMED.set(Some(stage.clone()));
+                Device::Stage(stage)
+            }
             "devs-light" => Device::Illumination(Arc::new(FakeIllumination::new(clock))),
             "devs-narrows" => {
                 Device::Camera(Arc::new(Narrows::new(FakeCamera::new(clock, rate.max_fps))))
@@ -410,6 +423,20 @@ fn a_librarys_stage_and_light_answer_across_and_say_their_events() {
     let state = light.state(&channel).unwrap();
     assert_eq!((state.on, state.level), (true, 0.25));
     assert!(light.state("no such channel").is_err());
+}
+
+#[test]
+fn a_librarys_stage_that_doesnt_home_leaves_alarm_where_it_stands_across() {
+    let clock = ManualClock::default();
+    let Device::Stage(stage) = made("devs-unhomed", &clock).unwrap() else {
+        panic!("a stage");
+    };
+    assert_eq!(stage.capabilities().home, None);
+    // In alarm on the library's side: the host is told by its event alone.
+    let fake = UNHOMED.take().expect("the fake the library made");
+    fake.inject(StageFault::Alarm);
+    assert_eq!(stage.reading().unwrap().state, StageState::Alarm);
+    a_stage_that_doesnt_home_leaves_alarm_where_it_stands(stage.as_ref(), NET);
 }
 
 #[test]

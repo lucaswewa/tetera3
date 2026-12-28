@@ -207,7 +207,8 @@ fn a_description_says_each_thing_whole() {
             "devs-light",
             "devs-narrows",
             "devs-panics",
-            "devs-stage"
+            "devs-stage",
+            "devs-unhomed"
         ]
     );
     let camera = registrar.devices().get("devs-camera").unwrap();
