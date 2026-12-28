@@ -2,7 +2,7 @@
 
 Every method of `Stage`, `Illumination` and `ObjectiveTurret` (P0.08b, [ADR-0024](../adr/0024-the-stage-illumination-and-objective-in-the-hal.md)) is mapped here to grblHAL's commands, and to grblHAL's simulator. Each gap is named.
 
-**Status: mapped from the documentation, and checked against P0.06's reading of it.** P0.06's session on grblHAL's simulator waits for the simulator, so this page is written from grblHAL's and grbl 1.1's documentation. On 2026-12-22, P0.14 checked it and the stage against what P0.06 read there (`docs/hardware/grblhal.md` and `docs/notes/P0.06.md`, on `p/0.06-grbl-probe` at `ea08aaf`), amended the HAL where the two differ, and froze the contracts at `1.0.0-alpha.1`. What only the session can show is marked **Check**, and listed in [For P0.14](#for-p014). Its findings come after the freeze, under plan §7.5.
+**Status: mapped from the documentation, checked against P0.06's reading of it, and then on grblHAL's simulator.** This page was written from grblHAL's and grbl 1.1's documentation. On 2026-12-22, P0.14 checked it and the stage against what P0.06 read there (`docs/hardware/grblhal.md` and `docs/notes/P0.06.md`, on `p/0.06-grbl-probe` at `ea08aaf`), amended the HAL where the two differ, and froze the contracts at `1.0.0-alpha.1`. On 2026-12-27, P0.06's session on grblHAL's simulator answered what the documentation left open, and P2.07 made each answer a test of the driver there: the rows they change say so, and [For P0.14](#for-p014) lists what was found. None called for a change to a contract. What only a real stage can show, where homing leaves it and which way its travel runs from there, stays the driver's guess, in the `capabilities` row.
 
 Sources:
 - **grbl 1.1's wiki**, which grblHAL follows unless it says otherwise: [Interface](https://github.com/gnea/grbl/wiki/Grbl-v1.1-Interface), [Commands](https://github.com/gnea/grbl/wiki/Grbl-v1.1-Commands), [Jogging](https://github.com/gnea/grbl/wiki/Grbl-v1.1-Jogging);
@@ -76,15 +76,15 @@ Sources:
 - **The HAL changed in one place.** A homing halted is left in alarm. The trait promised idle after any halt, but grblHAL's reset while homing alarms, `ALARM:6`, and a homing that didn't finish can't vouch for where the stage is. `halt` and `home` say so now, the fake does it, and the suite checks it ([ADR-0024](../adr/0024-the-stage-illumination-and-objective-in-the-hal.md), amended).
 - **The rest held,** and the table above gained what the driver must do: read the answers after an error as one refusal, and clear it with an empty line; read `Run:1` and `Run:2` as moving; not count on a welcome, nor on `?` being answered while it homes; and expect `ALARM:11` only where `$22` asks for homing at start. None of these touches the HAL's traits.
 
-**Waiting for P0.06's session,** on grblHAL's simulator: what the documentation doesn't settle. Its findings come after the contracts' freeze at `1.0.0-alpha.1`, and any change they call for to a contract is a phase of its own, under plan §7.5. From the session, check:
-- the sign of the travel, from `$23` and `$22`, and where homing ends, with `$27`;
-- a long `$J=` jog stopped promptly by `0x85`;
-- `!`, then `0x18` once the report says `Hold:0`: `Idle`, at the same `MPos`, without an alarm;
-- whether the build has backlash settings in `$$`, and that they are zero;
-- the states the reports show during a jog, a move, homing and a hold, against the table above;
-- what reconnecting after a killed process shows: the greeting, and the state;
-- that `MPos` holds still once a report says `Idle` after a hold, as the trait's promise needs;
-- that `0x18` while homing alarms, as `ALARM:6`, as the amended `halt` expects.
+**Answered by P0.06's session** on grblHAL's simulator, on 2026-12-27, what the documentation didn't settle, and each answer made a test of the driver there by P2.07, its eight checks (`crates/tetera-grbl/tests/simulator.rs`, with `TETERA_GRBL_SIM=1`). The findings came after the contracts' freeze at `1.0.0-alpha.1`, and none called for a change to one:
+- **the sign of the travel, from `$23` and `$22`, and where homing ends, with `$27`:** not on this build. It simulates no switches, so every homing fails, `ALARM:9`, and soft limits don't act until an axis is homed. The driver reads the travel's sign from `$23` and `home` from `$22`, ADR-0026's guesses, and the first check tests that it does; only a real stage can show the rest;
+- **a long `$J=` jog stopped promptly by `0x85`:** yes, at one `0x85`, slowing at the axis's acceleration (the second check);
+- **`!`, then `0x18` once the report says `Hold:0`:** `Idle`, at the same `MPos`, without an alarm, and at `Hold:1` too (the third);
+- **backlash settings in `$$`:** none, and none in `$ES`, so the driver's compensation is the only one (the fourth);
+- **the states the reports show:** as the table reads them: `Jog`; `Run`; `Home`, pushed as homing starts from `Idle`; `Hold:1`, then `Hold:0`; `Idle` after each, and `Alarm` after an alarm (the fifth);
+- **reconnecting after a killed process:** the welcome goes only to the first client, and the simulator starts `Idle` at 0, 0, 0, its settings kept, but for one set just before the kill. The driver counts on no welcome, and comes back in alarm, the position read again (the sixth);
+- **`MPos` once a report says `Idle`:** it holds still, after a move, a hold and a jog's cancel, as the trait's promise needs (the seventh);
+- **`0x18` while homing:** `ALARM:6`, and the stage is left in alarm, as the amended `halt` expects (the eighth).
 
 Gaps left for later phases:
 - **one controller behind two traits,** the stage's and the turret's, with Z lowered before a turn (M2's grblHAL driver);
