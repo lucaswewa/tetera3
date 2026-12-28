@@ -2,7 +2,8 @@
 // as it moves, and what it is doing, in a line that is always there; the fields filled in with
 // where it is, and a move to what they say, by Move or Enter, once every field takes what is
 // typed; Move as Stop while a move runs, its cancel no failure; Set home; Move home and homing
-// only once confirmed; the busy instrument and a failed move said; and a stage in alarm.
+// only once confirmed; the busy instrument and a failed move said; and a stage in alarm, homed,
+// or, if it can't home, unlocked where it stands, each once confirmed.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { nextTick } from 'vue'
 import { LONGEST_POLL } from '../../api'
@@ -289,6 +290,59 @@ describe('the stage', () => {
     service.doing('idle')
     await polled()
     await until(() => expect(m.all('.notice')).toEqual([]))
+  })
+
+  it('unlocks a stage in alarm that can’t home, where it stands, once that is confirmed', async () => {
+    const service = new ControlService({ homes: false })
+    const m = await ready(service)
+    await until(() =>
+      expect(service.server.requests('GET /api/v1/stage/capabilities')).toHaveLength(1),
+    )
+    service.doing('alarm')
+    const alarm = await until(() => m.find('.notice.warning'))
+    expect(alarm.textContent).toContain('The stage is in alarm')
+    await until(() => expect(alarm.textContent).toContain('it can’t home'))
+    expect(() => button('Home the stage', alarm)).toThrow()
+    // Asked, and let be: nothing is run.
+    button('Unlock the stage', alarm).click()
+    let dialog = await until(() => m.find('[role="dialog"]'))
+    expect(dialog.textContent).toContain('Unlock the stage?')
+    expect(dialog.textContent).toContain('the position it shows may be off')
+    expect(dialog.textContent).not.toContain('remove your sample')
+    button('Cancel', dialog).click()
+    await until(() => expect(m.all('[role="dialog"]')).toEqual([]))
+    expect(service.runsOf('stage', 'home')).toEqual([])
+    // Confirmed: `home`, which unlocks it.
+    button('Unlock the stage', alarm).click()
+    dialog = await until(() => m.find('[role="dialog"]'))
+    button('Unlock', dialog).click()
+    await until(() => expect(service.runsOf('stage', 'home')).toHaveLength(1))
+    service.runsOf('stage', 'home')[0]?.end('completed', { x: 0, y: 0, z: 0 })
+    service.doing('idle')
+    await polled()
+    await until(() => expect(m.all('.notice')).toEqual([]))
+  })
+
+  it('says why a stage that can’t home didn’t unlock, and is still in alarm', async () => {
+    const service = new ControlService({ homes: false })
+    const m = await ready(service)
+    await until(() =>
+      expect(service.server.requests('GET /api/v1/stage/capabilities')).toHaveLength(1),
+    )
+    service.doing('alarm')
+    const alarm = await until(() => m.find('.notice.warning'))
+    await until(() => expect(alarm.textContent).toContain('it can’t home'))
+    button('Unlock the stage', alarm).click()
+    button('Unlock', await until(() => m.find('[role="dialog"]'))).click()
+    await until(() => expect(service.runsOf('stage', 'home')).toHaveLength(1))
+    service
+      .runsOf('stage', 'home')[0]
+      ?.end('error', null, 'hardware: the stage can’t leave alarm: the controller is in Door')
+    await polled()
+    const failed = await until(() => m.find('.notice.danger'))
+    expect(failed.textContent).toContain('The stage didn’t unlock')
+    expect(failed.textContent).toContain('the controller is in Door')
+    expect(m.find('.notice.warning').textContent).toContain('Unlock the stage')
   })
 
   it('without a stage, says where nothing is and moves nothing', async () => {
