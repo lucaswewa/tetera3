@@ -41,3 +41,4 @@ Only for decisions that are hard to undo (ADR-0001). Each number is assigned to 
 | [0035](0035-the-extension-api-1-0.md) | The extension API 1.0 | P2.23 | Accepted; amended by P2.23, after its merge |
 | 0036 | The Tucsen driver | P2.01 | Not written: P2.01 waits for the MIChrome 20 |
 | [0037](0037-devices-from-libraries.md) | Devices from libraries | P2.25 | Accepted; amended after P2.23 |
+| 0038 | The camera's contract, as a real camera keeps it | P2.27 | To come with P2.27 |
