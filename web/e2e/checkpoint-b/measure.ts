@@ -79,7 +79,9 @@ export async function measure(
   const pageRate = (await page.locator('main .live-image .rate').first().textContent()) ?? ''
   const sample = frames.slice(first, first + count)
   const at = (index: number) => sample[index] as Arrival
-  // The camera's sequence numbers count the frames it would have taken, and those it lost.
+  // The camera's sequence numbers count every frame it made, or would have made and lost: those
+  // the page didn't get were lost by the camera, or replaced in the preview's mailbox before it
+  // took them, which `preview`'s streams count apart.
   const intervals = sample
     .slice(1)
     .map((frame, index) => (frame.exposureEnd - at(index).exposureEnd) / 1e6)
@@ -121,8 +123,11 @@ export function table(measured: readonly Measured[]): string {
     ['Frame rate, as sent', (one: Measured) => `${one.sentRate} fps`],
     ['Latency, exposure’s end to the page’s acknowledgement, ms', (one: Measured) => one.latency],
     ['Exposure’s end to sent, ms', (one: Measured) => one.exposureToSent],
-    ['The camera’s frames, one to the next, ms', (one: Measured) => one.cameraInterval],
-    ['The camera’s frames lost, falling behind', (one: Measured) => one.cameraLost],
+    [
+      'The frames sent, one to the next, by their exposures’ ends, ms',
+      (one: Measured) => one.cameraInterval,
+    ],
+    ['The camera’s frames the page didn’t get', (one: Measured) => one.cameraLost],
     ['The service’s preview rate, previews a second', (one: Measured) => one.service.rate],
     ['The service’s preview, all of it, ms', (one: Measured) => one.service.total],
     ['Its region copied out, ms', (one: Measured) => one.service.convert],

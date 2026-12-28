@@ -73,10 +73,10 @@ One file per phase, `<id>.md`, in the shape [CLAUDE.md](../../CLAUDE.md) gives: 
 | P2.17 | [The app: extensions, a package uploaded, and the live view's node](P2.17.md) |
 | P2.18 | [The app: Power, and the host's health](P2.18.md) |
 | P2.19 | [Checkpoint B](P2.19.md) |
-| P2.20 | grblHAL on the real stage. Waits for the stage to be connected |
+| P2.20 | grblHAL on the real stage. Replaced on 2026-12-27, by the owner's word: its checks run on grblHAL's simulator, in P2.07 |
 | P2.21 | [The lab's network: where the server listens, and a token](P2.21.md) |
 | P2.22 | [The app on the lab's network: the token, and the client's headers](P2.22.md) |
 | P2.23 | [The extension API at 1.0](P2.23.md) |
 | P2.24 | [A node in the live view](P2.24.md) |
 | P2.25 | [Devices from libraries: a camera, a stage and a light across the ABI](P2.25.md) |
-| P2.26 | The Alvium 1800 U-507m, through P2.05's driver. Under way |
+| P2.26 | A real camera: Allied Vision's Alvium 1800 U-507m, on Vimba X. Under way |
