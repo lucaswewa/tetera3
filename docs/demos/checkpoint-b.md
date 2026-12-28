@@ -68,6 +68,8 @@ Get-NetTCPConnection -LocalPort 5000 -State Listen -ErrorAction SilentlyContinue
 
 **Shows** nothing once the port is free.
 
+**The status indicator reads the host too,** in every step: each server checks the data root's disk, the memory and the GPU, as `TETERA_HOST_HEALTH` isn't set (step 6). While the laptop is short of memory, as it is while other work builds, or of disk, the indicator says **Degraded** or **Fault** for the host alone, and its details name the memory or the disk. Where a step says the indicator says **Healthy**, the devices in its details are, and the host is, once the laptop has room.
+
 ## The devices, listed
 
 Each camera driver lists the cameras it finds, and opens none: what a configuration names, the camera's serial number, its class or its Vimba X ID, comes from here (P2.04, P2.05). In the first window, pylon's, with its emulator on, two cameras:
@@ -170,7 +172,7 @@ Start-Process http://127.0.0.1:5000/
 
 **Shows:**
 
-- **View:** pylon's emulated camera live, its test image drawn afresh, and the frame rate in the image's lower left corner, above 0 fps. The status indicator at the foot of the rail says **Healthy**.
+- **View:** pylon's emulated camera live, its test image drawn afresh, and the frame rate in the image's lower left corner, above 0 fps: about 5 on the debug build `cargo run` makes, as the emulator's frames are 4,096 × 4,096 pixels, and about 16 on the release build ([P2.19's baseline](../notes/P2.19.md#the-baseline)). The status indicator at the foot of the rail says **Healthy**, the stage and the camera each **Healthy** in its details.
 - **Control:** the exposure keeps the value typed, as the camera says it took it, and the image goes on live. Each frame says the exposure it was taken at, in its header, which the end-to-end test reads: the frames follow the new exposure within a few frames. The emulator's test image needn't brighten with the exposure, as a real camera's does.
 - **Capture:** the Capture part says `Captured <name> is kept in the Gallery.`
 - **Gallery:** the capture first, its Size the camera's, `<width> × <height> px`, and its Exposure the value typed on Control, in ms. The viewer shows it whole.
@@ -197,7 +199,7 @@ cargo run -p tetera-server -- --config configs/allied-vision-simulated.toml
 
 Then step 1's **By pointer** and **By keyboard** again, from opening the app, `Start-Process http://127.0.0.1:5000/`, in the second window.
 
-**Shows** the same as step 1, on `DEV_Cam1`: its image `656 × 520`, live; the exposure taken, and the frames following it; the capture in the Gallery. The simulator takes its time over a long exposure, so its frames come no faster than the exposure allows. Then **Ctrl+C** in the server's window.
+**Shows** the same as step 1, on `DEV_Cam1`: its image `656 × 520`, live at about 29 frames a second, the most the app asks for; the exposure taken, and the frames following it; the capture in the Gallery. The simulator takes its time over a long exposure, so its frames come no faster than the exposure allows. Then **Ctrl+C** in the server's window.
 
 **The Alvium 1800 U-507m,** with [configs/allied-vision-alvium.toml](../../configs/allied-vision-alvium.toml), and the camera's settings naming the Alvium by the Vimba X ID that [the listing](#the-devices-listed) gave, `DEV_1AB22C00CBC8`, through the transport layers `VmbC.xml` names, `transport_layers` empty. Another camera's ID goes in its place:
 
