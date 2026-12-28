@@ -361,6 +361,12 @@ A probe since deleted streamed at 40 ms on the raw device to see where each chan
 
 - **`UserSetLoad`,** of the default set, returns in 152.6 to 155.0 ms, once the set has loaded: every feature read next is the set's, and `VmbFeatureCommandIsDone`, asked by a probe since deleted, says it is done at its first asking. So the driver's `execute`, which doesn't ask, needs no wait on this camera.
 - **`TimestampLatch`** latches the camera's clock into `TimestampLatchValue`, in nanoseconds.
+- **What it keeps through a power cycle,** by its features' descriptions:
+  - the values `UserSetDefault`, `CorrectionSetDefault` and `DeviceUserID`;
+  - what `UserSetSave`, `LUTSaveAll` and `LensShadingSaveAll` write to its non-volatile memory;
+  - what `FileOperationExecute` writes to, or deletes from, its files, its firmware among them.
+
+  P2.26's notes list each.
 - **`TriggerSoftware` just after the stream starts gives its frame:** the HAL suite's `a_software_trigger_gives_one_frame_each` passed with no wait, where pylon's emulator loses such a trigger (P2.04). `AcquisitionStatusSelector` hasn't `FrameTriggerWait`, though the camera's events and its lines' sources have it.
 
 ### Frames lost
