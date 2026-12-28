@@ -48,10 +48,10 @@ pub struct FakeOptions {
     /// grblHAL does at compatibility level 0.
     pub repeat_errors: bool,
     /// How long a motion planned while it is idle waits before it starts. Meanwhile its
-    /// reports say `Idle`, with the motion counted in `Bf`, as P0.06 saw a report asked for
-    /// just after a motion's `ok` come before the motion started. A `!` holds it there, and
-    /// 0x85 cancels a jog there, as the simulator cancelled one sent with its line. None by
-    /// default.
+    /// reports say `Idle`, with the motion counted in `Bf`, as P0.06 found that a report
+    /// asked for just after a motion's `ok` can come before the motion starts. A `!` holds
+    /// it there, and 0x85 cancels a jog there, as the simulator cancelled one sent with its
+    /// line. None by default.
     pub start_after: Duration,
 }
 
