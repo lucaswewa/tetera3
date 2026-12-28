@@ -410,6 +410,7 @@ The kickoff measured the phases against what M1's landed at ([m2.md's sizes](pha
 | P2.25 | Devices from libraries: a camera, a stage and a light across the ABI | `tetera-ext-abi`, `tetera-ext-sdk` | P2.12 | L | 4 | L |
 | P2.26 | A real camera: Allied Vision's Alvium 1800 U-507m, on Vimba X | `tetera-vimba` (fixes), `docs/hardware/allied-vision.md` | P2.05, and the camera attached | M | 6 | H |
 | P2.27 | The camera's contract, as a real camera keeps it | A contract phase: the HAL's camera, `FrameMeta`, the GenICam core; `docs/adr/0038-*` | P2.26 | S | 6 | L |
+| P2.28 | A way out of alarm for a stage that can't home | A contract phase: the HAL's stage, grblHAL's driver, the API's `home`, the app's alarm notice | P2.07 | S | 6 | L |
 
 ### M3: Calibration and focus
 

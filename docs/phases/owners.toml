@@ -684,3 +684,11 @@ paths = ["crates/tetera-vimba/", "docs/hardware/allied-vision.md"]
 title = "The camera's contract, as a real camera keeps it"
 paths = ["docs/adr/0038-*"]
 contract = true
+
+# A contract phase (plan §7.5), by the owner's word on 2026-12-27, "Change the contract", given
+# to P2.07's question: a stage that can't home leaves alarm through `home`, where it stands. It
+# changes no signature, and has no paths of its own.
+[phases."P2.28"]
+title = "A way out of alarm for a stage that can't home"
+paths = []
+contract = true
