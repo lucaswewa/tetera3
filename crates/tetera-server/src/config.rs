@@ -6,7 +6,7 @@
 //!
 //! ```toml
 //! [server]
-//! port = 5000              # on the address [network] says: 127.0.0.1 until P2.21
+//! port = 5000              # on the address [network] says: 127.0.0.1 by default
 //!
 //! [data]
 //! root = 'C:\ProgramData\Tetera'
@@ -56,7 +56,7 @@ pub const PORT: u16 = 5000;
 #[serde(default, deny_unknown_fields)]
 pub struct Server {
     /// The port, on the address the configuration's `[network]` says, this PC's loopback
-    /// alone until P2.21 (plan Q4): 5000; 0 for one the system picks.
+    /// unless it names another (P2.21, plan Q4): 5000; 0 for one the system picks.
     pub port: u16,
 }
 
@@ -267,6 +267,8 @@ pub struct Folders {
     pub extensions: PathBuf,
     /// The Python extensions' environments: `cache\python` (`tetera-ext-python`).
     pub environments: PathBuf,
+    /// The calibration sets' masters: `calibration` (`tetera-store`'s `calibration`, P3.06).
+    pub calibration: PathBuf,
 }
 
 impl Folders {
@@ -281,6 +283,7 @@ impl Folders {
             kernels: root.join("cache").join("kernels"),
             extensions: root.join("extensions"),
             environments: root.join("cache").join("python"),
+            calibration: root.join("calibration"),
         }
     }
 }
@@ -349,6 +352,10 @@ mod tests {
         assert_eq!(
             c.folders().environments,
             PathBuf::from(r"E:\Tetera\cache\python")
+        );
+        assert_eq!(
+            c.folders().calibration,
+            PathBuf::from(r"E:\Tetera\calibration")
         );
     }
 

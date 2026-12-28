@@ -692,3 +692,182 @@ contract = true
 title = "A way out of alarm for a stage that can't home"
 paths = []
 contract = true
+
+# M3: Calibration and focus (docs/phases/m3.md). Each phase's ADR is its own, as in M0 to M2. A
+# crate M3's phases share is each one's folder within it, as `tetera-imaging`'s `register/` is
+# P3.01's: the kickoff declared each module empty. A file two phases share is theirs one after
+# the other, never at once: `tetera-wf-calibration`'s manifest, P3.04's and then P3.02's;
+# `tetera-nodes-isp`'s, P3.06's and then P3.07's; and the calibration sets, P3.06's and then
+# P3.07's, which adds their colour part.
+
+# The kickoff runs alone, before wave 1, as P1.00 and P2.00 did. Besides its skeletons it puts
+# the ISP's steps into P2.24's live view, gives the kit's seeding binary its `settings`, and
+# places the app's new parts, with the looks of Settings that its new sections change.
+[phases."P3.00"]
+title = "Kickoff: M3's specs, skeletons and entry points"
+paths = [
+    "docs/phases/m3.md",
+    "docs/phases/owners.toml",
+    "docs/adr/0039-*",
+    "docs/adr/0015-*",
+    # The skeletons, each crate's entry point a stub.
+    "crates/tetera-calibration/",
+    "crates/tetera-nodes-isp/",
+    "crates/tetera-wf-autofocus/",
+    "crates/tetera-wf-calibration/",
+    "crates/tetera-wf-stage/",
+    # The modules M3's phases share, declared empty.
+    "crates/tetera-imaging/src/lib.rs",
+    "crates/tetera-imaging/src/register/",
+    "crates/tetera-imaging/src/focus/",
+    "crates/tetera-imaging/src/correct/",
+    "crates/tetera-imaging/src/colour/",
+    "crates/tetera-imaging/src/denoise/",
+    "crates/tetera-compute/src/kernels/mod.rs",
+    "crates/tetera-compute/src/kernels/correct/",
+    "crates/tetera-compute/src/kernels/isp/",
+    "crates/tetera-store/src/lib.rs",
+    "crates/tetera-store/src/calibration/",
+    "crates/tetera-store/Cargo.toml",
+    # The assembly, and the ISP's steps in the live view.
+    "crates/tetera-server/",
+    "crates/tetera-api-media/src/live.rs",
+    "crates/tetera-api-media/Cargo.toml",
+    # The seeding binary's settings, and the data root's calibration folder.
+    "crates/tetera-testkit/src/bin/seed.rs",
+    "crates/tetera-testkit/src/root.rs",
+    "crates/tetera-testkit/tests/seed.rs",
+    "crates/tetera-testkit/Cargo.toml",
+    "Cargo.toml",
+    "crates/tetera-ext-abi/Cargo.toml",
+    "xtask/layers.toml",
+    # The app's placeholders, and the looks of Settings its new sections change.
+    "web/src/app/AppShell.vue",
+    "web/src/features/calibration-wizard/",
+    "web/src/features/calibrations/",
+    "web/src/features/settings/sections.ts",
+    "web/src/features/settings/sections.test.ts",
+    "web/src/features/settings/SettingsPage.vue",
+    "web/src/features/settings/SettingsPage.test.ts",
+    "web/src/features/settings/StageSettings.vue",
+    "web/src/features/settings/CameraSettings.vue",
+    "web/e2e/api/service.ts",
+    "web/e2e/features/calibration-wizard/",
+    "web/e2e/features/calibrations/",
+    "web/e2e/features/settings/settings.spec.ts-snapshots/",
+    "web/e2e/features/extensions/extensions.spec.ts-snapshots/",
+    "web/e2e/checkpoint-b/extensions.spec.ts-snapshots/",
+]
+
+# `tetera-imaging`'s manifest is P3.01's alone in M3, for its tests' dev-dependencies on the
+# simulator: P3.06's and P3.07's modules add none.
+[phases."P3.01"]
+title = "Registration and sharpness"
+paths = [
+    "crates/tetera-imaging/src/register/",
+    "crates/tetera-imaging/src/focus/",
+    "crates/tetera-imaging/tests/register*",
+    "crates/tetera-imaging/tests/focus*",
+    "crates/tetera-imaging/Cargo.toml",
+    "docs/adr/0040-*",
+]
+
+[phases."P3.02"]
+title = "The camera–stage mapping"
+paths = [
+    "crates/tetera-wf-calibration/src/mapping/",
+    "crates/tetera-wf-calibration/tests/mapping*",
+    "crates/tetera-wf-calibration/Cargo.toml",
+    "crates/tetera-calibration/src/mapping/",
+    "docs/adr/0041-*",
+]
+
+[phases."P3.03"]
+title = "Autofocus, and basic and smart z-stacks"
+paths = ["crates/tetera-wf-autofocus/", "docs/adr/0042-*"]
+
+[phases."P3.04"]
+title = "Camera calibration and background detection"
+paths = [
+    "crates/tetera-wf-calibration/src/camera/",
+    "crates/tetera-wf-calibration/src/background/",
+    "crates/tetera-wf-calibration/tests/camera*",
+    "crates/tetera-wf-calibration/tests/background*",
+    "crates/tetera-wf-calibration/Cargo.toml",
+    "crates/tetera-calibration/src/camera/",
+    "crates/tetera-calibration/src/background/",
+    "docs/adr/0043-*",
+]
+
+[phases."P3.05"]
+title = "The stage measured: range of motion, recentring, the z direction, backlash"
+paths = ["crates/tetera-wf-stage/", "crates/tetera-calibration/src/stage/", "docs/adr/0044-*"]
+
+[phases."P3.06"]
+title = "Darks, flats and calibration sets"
+paths = [
+    "crates/tetera-store/src/calibration/",
+    "crates/tetera-store/tests/calibration*",
+    "crates/tetera-store/Cargo.toml",
+    "crates/tetera-imaging/src/correct/",
+    "crates/tetera-compute/src/kernels/correct/",
+    "crates/tetera-nodes-isp/src/dark/",
+    "crates/tetera-nodes-isp/src/flat/",
+    "crates/tetera-nodes-isp/tests/dark*",
+    "crates/tetera-nodes-isp/tests/flat*",
+    "crates/tetera-nodes-isp/Cargo.toml",
+    "docs/adr/0045-*",
+]
+
+# The ISP's crate is P3.07's after P3.06's: all of it but P3.06's `dark` and `flat`, which a
+# path can't say. P3.07 adds the colour part of P3.06's calibration sets.
+[phases."P3.07"]
+title = "The ISP: white balance, colour matrix, denoising"
+paths = [
+    "crates/tetera-nodes-isp/",
+    "crates/tetera-store/src/calibration/",
+    "crates/tetera-imaging/src/colour/",
+    "crates/tetera-imaging/src/denoise/",
+    "crates/tetera-compute/src/kernels/isp/",
+    "docs/adr/0046-*",
+]
+
+[phases."P3.08"]
+title = "The simulator's calibration conditions: tilt, vignetting, dust, drift"
+paths = [
+    "crates/tetera-sim-camera/",
+    "crates/tetera-sim-stage/",
+    "crates/tetera-sim-sample/",
+    "crates/tetera-api-sim/",
+    "crates/tetera-compute/src/kernels/sim/",
+    "docs/adr/0016-*",
+]
+
+[phases."P3.09"]
+title = "The calibration wizard"
+paths = ["web/src/features/calibration-wizard/", "web/e2e/features/calibration-wizard/"]
+
+[phases."P3.10"]
+title = "Control: double-click to move, `a` and `c`"
+paths = ["web/src/features/control/", "web/e2e/features/control/"]
+
+[phases."P3.11"]
+title = "Checkpoint C"
+paths = [
+    "configs/",
+    "web/e2e/checkpoint-c/",
+    "docs/notes/README.md",
+    "docs/adr/README.md",
+    "docs/hardware/README.md",
+    "docs/demos/checkpoint-c.md",
+]
+
+# Settings › Stage's and Settings › Camera's looks change with the parts it mounts there, so
+# P1.28's end-to-end folder is P3.12's in M3, after the kickoff's.
+[phases."P3.12"]
+title = "Settings: the calibrations"
+paths = [
+    "web/src/features/calibrations/",
+    "web/e2e/features/calibrations/",
+    "web/e2e/features/settings/",
+]

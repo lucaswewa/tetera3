@@ -46,6 +46,11 @@ impl DataRoot {
         self.path.join("cache").join("kernels")
     }
 
+    /// The calibration sets' masters: `calibration` (P3.06).
+    pub fn calibration(&self) -> PathBuf {
+        self.path.join("calibration")
+    }
+
     /// The server's log file: `logs\tetera-server.log`.
     pub fn log_file(&self) -> PathBuf {
         self.logs().join("tetera-server.log")
@@ -125,6 +130,7 @@ mod tests {
         assert_eq!(root.settings(), Path::new(r"D:\lab\data\settings"));
         assert_eq!(root.jobs(), Path::new(r"D:\lab\data\jobs"));
         assert_eq!(root.datasets(), Path::new(r"D:\lab\data\datasets"));
+        assert_eq!(root.calibration(), Path::new(r"D:\lab\data\calibration"));
     }
 
     #[test]

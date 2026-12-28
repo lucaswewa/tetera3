@@ -6,7 +6,7 @@
 # A crate may depend only on crates in lower layers, and within its own layer only along
 # the edges under [allow]. Dev-dependencies are exempt: tests may use anything.
 #
-# Rows for every crate the plan names through M2. Each milestone's kickoff adds its own;
+# Rows for every crate the plan names through M3. Each milestone's kickoff adds its own;
 # a crate with no row fails the check, except an extension (below).
 
 # The crates allowed unsafe code (plan §4.6). Only these may set their own `[lints]`
@@ -42,6 +42,8 @@ tetera-acquire = 2
 tetera-shm = 2
 tetera-ext-abi = 2
 tetera-ext-python = 2
+# The calibrations' records, which later milestones' workflows read (ADR-0039, P3.00).
+tetera-calibration = 2
 # Devices.
 tetera-sim-stage = 2
 tetera-sim-sample = 2
@@ -54,7 +56,11 @@ tetera-grbl = 2
 
 # What fills the registries: first-party providers, and the host that loads packages.
 tetera-nodes-stock = 3
+tetera-nodes-isp = 3
 tetera-wf-capture = 3
+tetera-wf-autofocus = 3
+tetera-wf-calibration = 3
+tetera-wf-stage = 3
 tetera-ext-host = 3
 tetera-ext-sdk = 3
 # The extensions, in `extensions/<group>/ext-<name>`, need no row: each depends on
@@ -89,6 +95,8 @@ tetera-sim-camera = ["tetera-sim-sample", "tetera-compute"]
 tetera-pylon = ["tetera-genicam"]
 tetera-vimba = ["tetera-genicam"]
 tetera-ext-python = ["tetera-shm"]
+# The calibration sets keep their index as a calibration's record (ADR-0039, P3.06).
+tetera-store = ["tetera-calibration"]
 tetera-api-devices = ["tetera-api-core"]
 tetera-api-media = ["tetera-api-core"]
 tetera-api-data = ["tetera-api-core"]

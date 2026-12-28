@@ -1,12 +1,15 @@
 //! The assembly (ADR-0015): every crate's entry point, called in order, once, at start.
 //!
-//! 1. A [`Registrar`], with every built-in extension installed: the device providers, the
+//! 1. The settings store, `tetera_api_system::settings`; the calibration sets in the data
+//!    root's `calibration`, `tetera_store::calibration::open`; and the ISP over them,
+//!    `tetera_nodes_isp::Isp` (ADR-0039).
+//! 2. A [`Registrar`], with every built-in extension installed: the device providers, the
 //!    pipeline's glue nodes and the stock nodes, the workflows, and the samples when the
-//!    server is built with `samples`. One that is refused stops the server. Then the packages
-//!    installed in the data root's `extensions`, by `tetera_ext_host::load` (P2.09), Python's
-//!    through a `tetera_ext_python::Python` (P2.11b): one that is refused or fails is kept
-//!    with why, and the server starts all the same.
-//! 2. The settings store, `tetera_api_system::settings`, and the compute backend,
+//!    server is built with `samples`; then the ISP's nodes and workflows, as
+//!    `tetera.nodes-isp`. One that is refused stops the server. Then the packages installed
+//!    in the data root's `extensions`, by `tetera_ext_host::load` (P2.09), Python's through a
+//!    `tetera_ext_python::Python` (P2.11b): one that is refused or fails is kept with why,
+//!    and the server starts all the same. Then the compute backend,
 //!    `tetera_compute::Compute::detect`, or the CPU alone as the OpenAPI document is made
 //!    ([`host_with`]).
 //! 3. The devices the configuration names, in [`Role::ORDER`], each from its provider with
@@ -16,10 +19,10 @@
 //! 5. The pipeline's engine, `tetera_pipeline::Engine::new`, over the nodes registered,
 //!    and the acquisition, `tetera_acquire::Acquisition::start`, on the camera, its
 //!    previews made by the stock nodes' recipe, `tetera_nodes_stock::preview::recipe`
-//!    (ADR-0023).
+//!    (ADR-0023), with the ISP's steps put in by `tetera_nodes_isp::Isp::preview`.
 //! 6. The [`Instrument`] and the [`Host`], with the acquisition, the engine, the backend,
-//!    the [`Logs`], where the server listens, [`Listening`], the packages and Python, and
-//!    the configuration's `[power]`, among its services.
+//!    the [`Logs`], where the server listens, [`Listening`], the packages and Python, the
+//!    configuration's `[power]`, the calibration sets and the ISP, among its services.
 //! 7. Each API crate's `things(&host)`, and a teta-wot server of them all, under
 //!    [`API_PREFIX`], with who may call them as the configuration's `[network]` says
 //!    ([`Network`]): a Thing's name that two crates give is refused, naming both. The app's
@@ -46,6 +49,7 @@ use tetera_ext_api::ui::SettingsStore;
 use tetera_ext_api::workflow::{Device, Devices, Instrument, Role};
 use tetera_ext_api::{About, Registrar, extension};
 use tetera_ext_python::Python;
+use tetera_nodes_isp::Isp;
 use tetera_pipeline::Engine;
 
 /// A crate's entry point: what it registers.
@@ -63,10 +67,11 @@ pub struct Builtin {
 }
 
 /// The extensions built into the server, in the order they are installed: the device
-/// providers, the simulated ones and M2's, which register nothing until their phases; the
-/// pipeline's glue nodes and the stock nodes; then the samples, if it is built with them.
-/// The capture workflow comes after them all, installed by [`host_with`] once the
-/// acquisition it takes its frames through has started.
+/// providers, the simulated ones and M2's; the pipeline's glue nodes and the stock nodes;
+/// M3's workflows, which register nothing until their phases; then the samples, if it is
+/// built with them. The ISP comes after them, installed by [`host_with`] over the
+/// calibration sets, and the capture workflow after it all, once the acquisition it takes
+/// its frames through has started.
 pub fn builtins() -> Vec<Builtin> {
     let first_party = [
         Builtin {
@@ -108,6 +113,21 @@ pub fn builtins() -> Vec<Builtin> {
             id: "tetera.nodes-stock",
             name: "The stock nodes",
             register: tetera_nodes_stock::register,
+        },
+        Builtin {
+            id: tetera_wf_autofocus::EXTENSION,
+            name: "Autofocus and z-stacks",
+            register: tetera_wf_autofocus::register,
+        },
+        Builtin {
+            id: tetera_wf_calibration::EXTENSION,
+            name: "The camera's calibration, the background and the camera–stage mapping",
+            register: tetera_wf_calibration::register,
+        },
+        Builtin {
+            id: tetera_wf_stage::EXTENSION,
+            name: "The stage measured",
+            register: tetera_wf_stage::register,
         },
     ];
     let mut builtins = first_party.to_vec();
@@ -235,7 +255,21 @@ pub fn host_with(
             folders.root.display()
         ))
     })?;
+    let settings = tetera_api_system::settings(&folders.settings)?;
+    // The calibration sets, and the ISP over them, whose nodes and workflows are installed
+    // after the built-in extensions and before the packages, so that the engine has its nodes
+    // (ADR-0039).
+    let calibrations =
+        tetera_store::calibration::open(&folders.calibration, settings.clone(), clock.clone())?;
+    let isp = Arc::new(Isp::new(calibrations.clone()));
     let mut registrar = registrar(&builtins())?;
+    let about = About::new(
+        tetera_nodes_isp::EXTENSION,
+        tetera_nodes_isp::NAME,
+        version(),
+    );
+    let corrections = tetera_nodes_isp::register_with(isp.clone());
+    registrar.install(&extension::from_fn(about, corrections))?;
     // The packages installed, after the built-in extensions, and before the devices are made
     // and the engine takes the nodes (P2.09).
     let python = Arc::new(Python::new(
@@ -249,7 +283,6 @@ pub fn host_with(
         &python,
         &mut registrar,
     )?;
-    let settings = tetera_api_system::settings(&folders.settings)?;
     let compute = Arc::new(compute(&folders.kernels)?);
     tracing::info!(backend = %compute.kind(), why = compute.why(), "the compute backend");
     // Before the devices are made: a simulated camera takes the renderer there is as it is
@@ -267,10 +300,17 @@ pub fn host_with(
     let engine = Arc::new(Engine::new(registrar.nodes().clone(), compute.clone()));
     let camera = made.camera().ok().cloned();
     let acquisition = Arc::new(Acquisition::start(camera, engine.clone(), clock.clone())?);
-    // The stock nodes' recipe, made for each preview's shape: the acquisition, a layer below
-    // them, takes it from here (ADR-0023).
-    acquisition.set_preview_recipe(|shape: &Shape| {
-        tetera_nodes_stock::preview::recipe(shape.format, shape.size, shape.bin, shape.quality)
+    // The stock nodes' recipe, made for each preview's shape, with the ISP's steps in it: the
+    // acquisition, a layer below them, takes it from here (ADR-0023, ADR-0039).
+    let corrected = isp.clone();
+    acquisition.set_preview_recipe(move |shape: &Shape| {
+        let stock = tetera_nodes_stock::preview::recipe(
+            shape.format,
+            shape.size,
+            shape.bin,
+            shape.quality,
+        )?;
+        corrected.preview(stock, shape)
     });
     // The capture workflow takes its frames through the acquisition, so it is installed once
     // the acquisition has started, after the built-in extensions (P0.01's notes, wave 3). It
@@ -306,7 +346,9 @@ pub fn host_with(
         .service(listening)
         .service(extensions)
         .service(python)
-        .service(Arc::new(config.power.clone()));
+        .service(Arc::new(config.power.clone()))
+        .service(calibrations)
+        .service(isp);
     if let Some(frame) = frame {
         host = host.service(frame);
     }
@@ -516,10 +558,13 @@ mod tests {
         )
         .unwrap();
         let registrar = host.registrar();
-        // After every built-in extension, the samples too when the server has them.
-        let last = (registrar.extensions().last()).expect("the extensions installed");
+        // After every built-in extension, the samples too when the server has them, and the
+        // ISP's.
+        let installed = registrar.extensions();
+        let last = installed.last().expect("the extensions installed");
         assert_eq!(last.id, tetera_wf_capture::EXTENSION);
-        assert_eq!(registrar.extensions().len(), builtins().len() + 1);
+        assert_eq!(installed.len(), builtins().len() + 2);
+        assert_eq!(installed[builtins().len()].id, tetera_nodes_isp::EXTENSION);
         let capture = (registrar.workflows().get(tetera_wf_capture::ID))
             .expect("the workflow `capture`, with no camera to capture with");
         assert_eq!(capture.by, tetera_wf_capture::EXTENSION);
@@ -540,7 +585,7 @@ mod tests {
         let named: Vec<_> = builtins.iter().map(|b| b.id.to_owned()).collect();
         assert_eq!(ids, named);
         assert_eq!(
-            &named[..8],
+            &named[..11],
             [
                 "tetera.sim-stage",
                 "tetera.sim-camera",
@@ -550,9 +595,12 @@ mod tests {
                 "tetera.tucsen",
                 "tetera.pipeline",
                 "tetera.nodes-stock",
+                "tetera.wf-autofocus",
+                "tetera.wf-calibration",
+                "tetera.wf-stage",
             ]
         );
-        assert_eq!(named.len(), if cfg!(feature = "samples") { 10 } else { 8 });
+        assert_eq!(named.len(), if cfg!(feature = "samples") { 13 } else { 11 });
     }
 
     /// Runs `check` on the host the server assembles from the configuration `toml`, its data
@@ -576,6 +624,23 @@ mod tests {
         )
         .unwrap();
         check(&host, &config);
+    }
+
+    #[test]
+    fn the_calibration_sets_and_the_isp_over_them_are_among_the_hosts_services() {
+        on_a_host("assembly-isp", "", |host, config| {
+            let services = host.services();
+            let sets = services.get::<tetera_store::calibration::Calibrations>();
+            let sets = sets.expect("the calibration sets");
+            assert_eq!(sets.folder(), config.folders().calibration);
+            let isp = services.get::<Isp>().expect("the ISP");
+            assert!(Arc::ptr_eq(isp.calibrations(), &sets), "over the same sets");
+            let installed = host.registrar().extensions();
+            let at = installed
+                .iter()
+                .position(|a| a.id == tetera_nodes_isp::EXTENSION);
+            assert_eq!(at, Some(builtins().len()), "after the built-in extensions");
+        });
     }
 
     #[test]

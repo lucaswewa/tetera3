@@ -3,7 +3,9 @@
 //! with nothing written; and a server started on a seeded data root showing them. Its
 //! packages (P2.17): made with P2.09's writer, the same files the same bytes, and installed as
 //! an upload is; one it can't make or install refused, with nothing written; and a server
-//! started with a package installed loading it.
+//! started with a package installed loading it. Its settings (P3.00): kept in the settings
+//! store as the server keeps them, and read back through the server's `settings` Thing; one
+//! it can't keep refused, with nothing written.
 //!
 //! The servers' tests run the workspace's server, which must have been built: `cargo test
 //! --workspace` builds it, as the gates run it. The packages hold the numbers fixture's
@@ -321,6 +323,84 @@ async fn seeded(name: &str, seed: &Value) -> (Server, PathBuf) {
         .await
         .unwrap();
     (server, seeds)
+}
+
+/// Settings for two owners: a calibration's record, and the app's own.
+fn settings() -> Value {
+    json!({"settings": [
+        {"owner": "calibration.example", "version": 3,
+         "values": {"made": "2026-12-28T09:00:00Z", "steps_per_px": [1.5, -0.25]}},
+        {"owner": "app.calibration-wizard", "version": 1, "values": {"skipped": true}},
+    ]})
+}
+
+#[test]
+fn keeps_each_setting_as_the_server_keeps_it() {
+    let root = folder("settings");
+    let output = seed(&root, &settings());
+    let said = String::from_utf8_lossy(&output.stdout);
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(
+        said.contains("kept the settings of calibration.example"),
+        "{said}"
+    );
+    let store = tetera_api_system::settings(&DataRoot::new(&root).settings()).unwrap();
+    let owner = tetera_ui_api::OwnerId::new("calibration.example").unwrap();
+    let kept = store.load(&owner).unwrap().expect("kept");
+    assert_eq!(kept.version, 3);
+    assert_eq!(kept.values["steps_per_px"], json!([1.5, -0.25]));
+    assert_eq!(store.owners().unwrap().len(), 2);
+    assert!(
+        !DataRoot::new(&root).datasets().exists(),
+        "no store for no datasets"
+    );
+    std::fs::remove_dir_all(&root).ok();
+}
+
+#[test]
+fn refuses_settings_it_cant_keep_and_writes_nothing() {
+    let refused = |name: &str, seed_json: Value, why: &str| {
+        let root = folder(name);
+        let output = seed(&root, &seed_json);
+        let said = String::from_utf8_lossy(&output.stderr);
+        assert_eq!(output.status.code(), Some(1), "{name}: {said}");
+        assert!(said.contains(why), "{name}: {said}");
+        let root = DataRoot::new(&root);
+        assert!(!root.settings().exists(), "{name}: nothing kept");
+        assert!(!root.datasets().exists(), "{name}: nothing written");
+        std::fs::remove_dir_all(root.path()).ok();
+    };
+    let capture = json!({"at": "2026-12-22T10:00:00Z", "spec": {"name": "A", "kind": "capture",
+                         "shape": {"format": {"kind": "mono8"}, "width": 8, "height": 8}}});
+    let one = |owner: &str, values: Value| json!({"owner": owner, "version": 1, "values": values});
+    let twice = json!({"datasets": [capture], "settings": [
+        one("calibration.stage", json!({})), one("calibration.stage", json!({})),
+    ]});
+    refused("twice", twice, "named twice");
+    let bare = json!({"settings": [one("calibration.stage", json!([1, 2]))]});
+    refused("bare", bare, "should be an object");
+    let unnamed = json!({"settings": [one("Calibration", json!({}))]});
+    refused("unnamed", unnamed, "isn't an owner id");
+    let versionless = json!({"settings": [{"owner": "app", "values": {}}]});
+    refused("versionless", versionless, "version");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_server_started_on_a_seeded_data_root_reads_its_settings() {
+    let (server, seeds) = seeded("seeded-settings", &settings()).await;
+    let thing = server.client().thing("settings").await.unwrap();
+    let read: Value = (thing
+        .run("read", json!({"owner": "calibration.example"}))
+        .await)
+        .unwrap();
+    assert_eq!(read["version"], 3, "{read}");
+    assert_eq!(read["values"]["made"], "2026-12-28T09:00:00Z", "{read}");
+    drop(server);
+    std::fs::remove_dir_all(&seeds).ok();
 }
 
 #[tokio::test(flavor = "multi_thread")]

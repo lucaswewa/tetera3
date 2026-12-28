@@ -45,6 +45,15 @@ pub mod pattern;
 pub mod resize;
 pub mod stats;
 
+// M3's modules, declared here empty by its kickoff, so that each phase owns only its own
+// folder (plan §7.3): [`register`] and [`focus`], P3.01's; [`correct`], P3.06's; [`colour`]
+// and [`denoise`], P3.07's.
+pub mod colour;
+pub mod correct;
+pub mod denoise;
+pub mod focus;
+pub mod register;
+
 pub use bayer::{BayerPlanes, bin, bin_into, split, split_into, superpixel, superpixel_into};
 pub use demosaic::{Demosaic, demosaic, demosaic_into};
 pub use display::{Curve, DisplayTransform, Levels, Stretch, TABLE_SIZE, display, display_into};

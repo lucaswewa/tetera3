@@ -12,6 +12,7 @@
 - **Amended:** 2026-12-24, by P2.00, for M2: M2's entry points, each a stub until its phase fills it ("M2's entry points", below); the `extensions` Thing moved to `tetera-api-ext`; the configuration's tables and the data root's folders for M2's phases; and the extensions' members' pattern, `extensions/*/ext-*`, with no row in the layer table.
 - **Amended:** 2026-12-25, by P0.01, after P2.21. The `[server] port` serves on the address `[network]` gives: loopback unless the configuration names another (ADR-0033).
 - **Amended:** 2026-12-27, by P0.01, after P2.15 (#130): the service's options are `--install` and `--uninstall`, and installing reads the configuration the service will run on ([ADR-0031](0031-the-windows-service.md)); and which of M2's entry points are filled, after their table.
+- **Amended:** 2026-12-28, by P3.00, for M3: M3's entry points, each a stub until its phase fills it ("M3's entry points", below); the settings store opened first, then the calibration sets and the ISP over them, whose nodes and workflows are installed as `tetera.nodes-isp` after the built-in extensions and before the packages; the preview's recipe with the ISP's steps in it; and the data root's `calibration` folder.
 
 ## Context
 
@@ -225,9 +226,23 @@ P2.00 wrote each as a stub, which the server calls from M2's start, so that no M
 
 By 2026-12-27, with P2.15, each phase had filled its entry point but two: P2.07's, which waits for grblHAL's simulator, and P2.01's, Tucsen's, which is skipped for now. `tetera.grbl` and `tetera.tucsen` still register nothing.
 
+### M3's entry points
+
+P3.00 wrote each as a stub, which the server calls from M3's start, so that no M3 phase edits the server ([ADR-0039](0039-calibration-what-is-measured-where-it-is-kept-and-who-reads-it.md)):
+
+| Entry point | Until its phase fills it | Phase |
+|---|---|---|
+| `tetera_wf_autofocus::register`, `tetera_wf_calibration::register`, `tetera_wf_stage::register`, as `tetera.wf-autofocus`, `tetera.wf-calibration` and `tetera.wf-stage`, after the stock nodes | registers nothing; `tetera-wf-calibration`'s calls each of its modules', `camera`, `background` and `mapping` | P3.03; P3.04 and P3.02; P3.05 |
+| `tetera_store::calibration::open(folder, settings, clock) -> Result<Arc<Calibrations>>`, the sets in the data root's `calibration`, among the host's services | holds nothing, and touches no file | P3.06 |
+| `tetera_nodes_isp::Isp::new(calibrations)`, among the host's services | the sets alone | P3.06, P3.07 |
+| `tetera_nodes_isp::register_with(isp) -> impl Fn(&mut Registrar) -> Result<()>`, as `tetera.nodes-isp`, after the built-in extensions and before the packages, so that the engine has its nodes | registers nothing; it calls each of its modules', `dark`, `flat`, `colour` and `denoise` | P3.06, P3.07 |
+| `Isp::preview(recipe, shape) -> Result<Recipe>`, which the server's recipe maker and the `preview` Thing's, with a node in the live view, call on P1.14's recipe | gives the recipe back as it came; it calls each of its modules', `dark`, `flat` and `colour` | P3.06, P3.07 |
+
+The settings store opens first, as the calibration sets keep their index in it. `tetera-calibration` has no entry point the server calls: its records are read and written by the workflows. A phase keeps its entry point's signature, as in M1 and M2; the server, `tetera-api-media`'s `live.rs` for the ISP, and the layer table are P3.00's.
+
 ## Consequences
 
-- **Each M1 phase fills its crate and touches nothing else.** A phase that needs a new entry point, or a new service in the host, asks the orchestrator. The server is P1.00's, and the `Host` is P1.09's from wave 1. P1.09 may add to the host, and keeps what the server calls. In M2 the same holds, the server being P2.00's.
+- **Each M1 phase fills its crate and touches nothing else.** A phase that needs a new entry point, or a new service in the host, asks the orchestrator. The server is P1.00's, and the `Host` is P1.09's from wave 1. P1.09 may add to the host, and keeps what the server calls. In M2 the same holds, the server being P2.00's, and in M3, P3.00's.
 - **M2's built-in device providers are installed before their phases,** registering nothing: the extensions listed include `tetera.grbl`, `tetera.pylon`, `tetera.vimba` and `tetera.tucsen` from M2's start, and a configuration naming `grbl`, `pylon` or `vimba` leaves its role empty, saying no such device is registered, until the phase merges.
 - **The simulated configuration logs two errors at start** until P1.01 and P1.13 register `sim-stage` and `sim-camera`.
 - **`gate pr` builds the server with its `samples` feature,** in a step of its own: clippy, and the server's tests with the samples installed, so a sample can't break the server unseen. `gate quick` and `gate pr`'s other steps build the default features alone.

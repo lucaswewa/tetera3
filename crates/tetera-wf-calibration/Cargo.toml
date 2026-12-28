@@ -1,0 +1,15 @@
+[package]
+name = "tetera-wf-calibration"
+description = "The calibrations' workflows: the camera's calibration and the background (P3.04), and the camera–stage mapping (P3.02)."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+tetera-ext-api.workspace = true
+
+[lints]
+workspace = true
