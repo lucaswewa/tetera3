@@ -702,7 +702,7 @@ impl Thing for StageThing {
             .read_only()
             .doc(
                 "What the stage is doing.\n\nIdle, moving, jogging, homing, or in alarm, \
-                 which only homing leaves: after a homing halted, or a limit, and while the \
+                 which only `home` leaves: after a homing halted, or a limit, and while the \
                  stage is gone, as it is once it is back.",
             );
         let axis_names = device::read_only(|t: &StageThing| {
@@ -745,7 +745,7 @@ impl Thing for StageThing {
         let capabilities = device::read_only(|t: &StageThing| t.caps.clone()).doc(
             "What the stage can do.\n\nIts model, each axis's travel, fastest speed and \
              acceleration, its resolution, and where homing takes it, in its own frame, in \
-             µm.",
+             µm: `home` is null for a stage that doesn't home.",
         );
         let settings_ui = device::settings_ui(|t: &StageThing| &t.affordances, |t| t.panel());
         let move_relative =
@@ -785,11 +785,15 @@ impl Thing for StageThing {
             .doc(
                 "Stops the stage where it is.\n\nWhatever it is doing, and whoever started it: \
                  it takes no lock. It ends once the stage is still, where it stopped. A homing \
-                 halted leaves the stage in alarm until it is homed again.",
+                 halted leaves the stage in alarm until it is homed again. A stage in alarm \
+                 stays in it: only `home` takes it out.",
             );
         let home = Action::new(|t: Arc<StageThing>, ctx, _: NoInput| t.home(ctx)).doc(
-            "Homes the stage.\n\nThe one way out of alarm. It takes the instrument lock, and \
-             ends where the stage stopped; a stage that doesn't home refuses.",
+            "Homes the stage, or unlocks one that doesn't home.\n\nThe one way out of alarm. \
+             It takes the instrument lock, and ends where the stage stopped. A stage that \
+             doesn't home, whose `capabilities` give no `home`, it takes out of alarm where it \
+             stands: idle, at the position it reads, which it can't vouch for, as it may have \
+             moved. Out of alarm, such a stage refuses.",
         );
         let arrived = EventSpec::new(|t: &StageThing| &t.arrived).doc(
             "The stage has come to rest.\n\nWhere it is, as `position` gives it, after each \

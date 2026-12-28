@@ -371,7 +371,7 @@ mod tests {
     use std::sync::mpsc::RecvTimeoutError;
     use tetera_core::{ManualClock, SystemClock};
     use tetera_hal::contract::{WAIT, stage as contract};
-    use tetera_hal::fake::{FakeStage, Pace};
+    use tetera_hal::fake::{FakeStage, Pace, StageFault};
     use tetera_hal::{AxisCapabilities, StageState};
 
     fn at(x: f64, y: f64, z: f64) -> StagePos {
@@ -478,19 +478,47 @@ mod tests {
         FramedStage::new(made)
     }
 
-    #[test]
-    fn a_framed_stage_keeps_the_contract_in_the_stages_own_frame_and_in_another() {
-        let other = Frame {
+    /// A frame other than the stage's own: moved, and two of its axes counted the other way.
+    fn another() -> Frame {
+        Frame {
             origin: at(1000.0, 2000.0, 100.0),
             inverted: AxisInverted {
                 x: true,
                 y: false,
                 z: true,
             },
-        };
+        }
+    }
+
+    #[test]
+    fn a_framed_stage_keeps_the_contract_in_the_stages_own_frame_and_in_another() {
         for pace in [Pace::Instant, Pace::Timed] {
-            for frame in [Frame::default(), other] {
+            for frame in [Frame::default(), another()] {
                 contract::all(&|| Box::new(framed(pace, frame)), WAIT);
+            }
+        }
+    }
+
+    /// A framed fake stage that doesn't home, `pace`d on the host's clock, its frame
+    /// `frame`, and the fake within, to put it in alarm.
+    fn framed_unhomed(pace: Pace, frame: Frame) -> (FramedStage, Arc<FakeStage>) {
+        let clock = Arc::new(SystemClock::new());
+        let stage = Arc::new(FakeStage::new(clock, pace).without_home());
+        let made = Arc::new(StageFrame::new(stage.clone()));
+        *locked(&made.frame) = frame;
+        (FramedStage::new(made), stage)
+    }
+
+    #[test]
+    fn a_framed_stage_that_doesnt_home_passes_home_on_and_leaves_alarm_where_it_stands() {
+        for pace in [Pace::Instant, Pace::Timed] {
+            for frame in [Frame::default(), another()] {
+                contract::all(&|| Box::new(framed_unhomed(pace, frame).0), WAIT);
+                // In the other frame, where it stands reads moved, and two axes the other way.
+                let (framed, stage) = framed_unhomed(pace, frame);
+                stage.inject(StageFault::Alarm);
+                assert_eq!(framed.reading().unwrap().state, StageState::Alarm);
+                contract::a_stage_that_doesnt_home_leaves_alarm_where_it_stands(&framed, WAIT);
             }
         }
     }
