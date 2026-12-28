@@ -1,0 +1,22 @@
+[package]
+name = "tetera-calibration"
+description = "The calibrations' records: what each of M3's calibrations found, kept in the settings store with what it was measured with (ADR-0039, P3.00)."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+tetera-core.workspace = true
+# The camera a record's setup is read from.
+tetera-hal.workspace = true
+# The settings store the records are kept in.
+tetera-ui-api.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tracing.workspace = true
+
+[lints]
+workspace = true

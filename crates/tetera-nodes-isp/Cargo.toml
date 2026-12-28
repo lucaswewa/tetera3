@@ -1,0 +1,23 @@
+[package]
+name = "tetera-nodes-isp"
+description = "The ISP: the current calibration set's corrections in the live view, their nodes and the workflows that measure them (P3.06, P3.07)."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+tetera-ext-api.workspace = true
+# The preview's shape, which the ISP's steps are planned for (ADR-0023).
+tetera-acquire.workspace = true
+# The calibration sets, which its steps read (ADR-0039).
+tetera-store.workspace = true
+
+[dev-dependencies]
+# P1.14's preview recipe, which the ISP's steps go into, as the server makes it.
+tetera-nodes-stock.workspace = true
+
+[lints]
+workspace = true

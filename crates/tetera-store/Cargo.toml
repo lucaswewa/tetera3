@@ -14,6 +14,8 @@ serde.workspace = true
 serde_json.workspace = true
 tetera-core.workspace = true
 tetera-data-api.workspace = true
+# The settings store, which keeps the calibration sets' index (ADR-0039).
+tetera-ui-api.workspace = true
 tracing.workspace = true
 zarrs.workspace = true
 

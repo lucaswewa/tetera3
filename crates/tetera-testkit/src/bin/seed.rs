@@ -1,6 +1,7 @@
 //! `tetera-testkit-seed`: datasets written into a data root before its server starts, for the
-//! tests that need a gallery to show, such as the Gallery tab's end-to-end tests (P1.27); and
-//! packages made, to be uploaded or installed there, for the tests of the extensions (P2.17).
+//! tests that need a gallery to show, such as the Gallery tab's end-to-end tests (P1.27);
+//! packages made, to be uploaded or installed there, for the tests of the extensions (P2.17);
+//! and settings kept there, for the tests of a server calibrated in part or whole (P3.00).
 //!
 //! ```text
 //! tetera-testkit-seed <data root> <seed.json>
@@ -16,8 +17,8 @@
 //! order, so the last is the newest, as the Gallery lists them, and their times never go
 //! back. The whole seed is read and checked before anything is written.
 //!
-//! A seed is `{"datasets": [...], "packages": [...]}`, either list left out if it is empty, and
-//! each dataset:
+//! A seed is `{"datasets": [...], "packages": [...], "settings": [...]}`, any list left out if
+//! it is empty, and each dataset:
 //!
 //! - `at`: when it was begun, in RFC 3339, such as `2026-12-22T10:05:00Z`;
 //! - `spec`: what it holds, as `tetera_data_api::DatasetSpec` reads it: at least its `name`
@@ -54,9 +55,20 @@
 //! an upload is, under every guard; one only written is the test's to give the server, which
 //! may refuse it.
 //!
-//! It says on standard output each dataset it wrote, by its ID, kind and name, and each
-//! package, by where it was written or what was installed, and exits 0; or says on standard
-//! error why it couldn't, and exits 1, or 2 for a command line it can't use.
+//! Each setting is kept in the data root's settings store, `tetera_api_system::settings`, as
+//! the server keeps it ([`DataRoot::settings`]), in place of what was:
+//!
+//! - `owner`: whose settings they are, such as `calibration.camera_stage_mapping`, named once;
+//! - `version`: the version they are in, as the owner's reader knows it;
+//! - `values`: their values, an object: for a calibration, its record (ADR-0039).
+//!
+//! The settings are kept as they are given, unchecked by their owner's schema, so that a test
+//! can keep one its reader refuses.
+//!
+//! It says on standard output each dataset it wrote, by its ID, kind and name, each package,
+//! by where it was written or what was installed, and each owner whose settings it kept, and
+//! exits 0; or says on standard error why it couldn't, and exits 1, or 2 for a command line it
+//! can't use.
 
 use serde::Deserialize;
 use std::io::Cursor;
@@ -72,6 +84,7 @@ use tetera_data_api::{
 };
 use tetera_ext_host::{Extensions, Package, Writer};
 use tetera_testkit::DataRoot;
+use tetera_ui_api::{OwnerId, Stored};
 
 /// The project a dataset is in unless the seed names one.
 const PROJECT: &str = "Slides";
@@ -82,7 +95,8 @@ const THUMBNAIL: (u32, u32) = (160, 120);
 /// How many cells each picture has.
 const CELLS: u64 = 7;
 
-/// A seed: the datasets to write, the oldest first, and the packages to make.
+/// A seed: the datasets to write, the oldest first, the packages to make, and the settings to
+/// keep.
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Seed {
@@ -90,6 +104,17 @@ struct Seed {
     datasets: Vec<Seeded>,
     #[serde(default)]
     packages: Vec<Packaged>,
+    #[serde(default)]
+    settings: Vec<Kept>,
+}
+
+/// Settings to keep for an owner: the version they are in, and their values.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Kept {
+    owner: OwnerId,
+    version: u32,
+    values: serde_json::Value,
 }
 
 /// A package to make, and where it goes: written to a file, installed, or both.
@@ -186,8 +211,8 @@ fn main() {
     }
 }
 
-/// The seed at `seed` written into the data root `root`: its datasets, then its packages, once
-/// all of both are checked.
+/// The seed at `seed` written into the data root `root`: its datasets, then its packages, then
+/// its settings, once all of them are checked.
 fn run(root: &Path, seed: &Path) -> Result<(), String> {
     let text = std::fs::read_to_string(seed)
         .map_err(|e| format!("the seed {} can't be read: {e}", seed.display()))?;
@@ -195,8 +220,44 @@ fn run(root: &Path, seed: &Path) -> Result<(), String> {
         .map_err(|e| format!("the seed {} isn't one: {e}", seed.display()))?;
     let planned = plan(&seed)?;
     let made = pack(&seed.packages)?;
+    let kept = check_settings(&seed.settings)?;
     write_datasets(root, &planned)?;
-    put(root, &made)
+    put(root, &made)?;
+    keep_settings(root, kept)
+}
+
+/// Each of `settings` as the store keeps it, checked: its values an object, and no owner named
+/// twice.
+fn check_settings(settings: &[Kept]) -> Result<Vec<(OwnerId, Stored)>, String> {
+    let mut checked: Vec<(OwnerId, Stored)> = Vec::with_capacity(settings.len());
+    for (n, kept) in settings.iter().enumerate() {
+        let owner = &kept.owner;
+        if checked.iter().any(|(named, _)| named == owner) {
+            return Err(format!("setting {n}: the owner `{owner}` is named twice"));
+        }
+        let stored = Stored::new(kept.version, kept.values.clone())
+            .map_err(|e| format!("setting {n}, `{owner}`: {e}"))?;
+        checked.push((owner.clone(), stored));
+    }
+    Ok(checked)
+}
+
+/// The settings `kept` kept in the data root `root`'s settings store, as the server keeps
+/// them, in place of what was.
+fn keep_settings(root: &Path, kept: Vec<(OwnerId, Stored)>) -> Result<(), String> {
+    if kept.is_empty() {
+        return Ok(());
+    }
+    // The settings' folder, as the kit's `DataRoot` names it, and `Folders::in_root` too.
+    let folder = DataRoot::new(root).settings();
+    let store = tetera_api_system::settings(&folder)
+        .map_err(|e| format!("the settings in {} can't be opened: {e}", folder.display()))?;
+    for (owner, stored) in kept {
+        (store.save(&owner, stored))
+            .map_err(|e| format!("the settings of `{owner}` can't be kept: {e}"))?;
+        println!("tetera-testkit-seed: kept the settings of {owner}");
+    }
+    Ok(())
 }
 
 /// The datasets `planned` written into the data root `root`, in order.

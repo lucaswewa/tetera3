@@ -5,9 +5,12 @@
 //! `const`. A backend loads each module once, and keeps it.
 //!
 //! The modules other phases fill are declared here, empty, so that each phase owns only its
-//! own folder (plan §7.3): [`stock`], P1.14's, and [`sim`], P1.22's.
+//! own folder (plan §7.3): [`stock`], P1.14's, and [`sim`], P1.22's; in M3, [`correct`],
+//! P3.06's, and [`isp`], P3.07's.
 
 mod cache;
+pub mod correct;
+pub mod isp;
 mod nvrtc;
 pub mod sim;
 pub mod stock;

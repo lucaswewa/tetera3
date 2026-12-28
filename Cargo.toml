@@ -67,6 +67,16 @@ tetera-ext-sdk = { path = "crates/tetera-ext-sdk" }
 # their Things, and their kit.
 tetera-api-ext = { path = "crates/tetera-api-ext" }
 tetera-kit = { path = "crates/tetera-kit" }
+# The fixture a test links in, to compare with its library (P2.10b), moved here by M3's
+# kickoff from `tetera-ext-abi`'s dev-dependencies (P0.01's notes).
+ext-fixture-echo = { path = "extensions/fixtures/ext-fixture-echo" }
+# M3's (P3.00): the calibrations' records,
+tetera-calibration = { path = "crates/tetera-calibration" }
+# and what fills the registries: the ISP, autofocus, the calibrations, the stage measured.
+tetera-nodes-isp = { path = "crates/tetera-nodes-isp" }
+tetera-wf-autofocus = { path = "crates/tetera-wf-autofocus" }
+tetera-wf-calibration = { path = "crates/tetera-wf-calibration" }
+tetera-wf-stage = { path = "crates/tetera-wf-stage" }
 
 # Third-party crates for M0 and M1, each at least two weeks old when added and under a
 # licence in deny.toml's list (CLAUDE.md, "Dependencies"). Versions are Tetera's, which
@@ -196,4 +206,14 @@ opt-level = 2
 # before the sink. Unoptimised, it took about 180 ms for the Alvium's full frame in Mono10p
 # and Mono12p, and a debug build lost most of them (P2.26).
 [profile.dev.package.tetera-genicam]
+opt-level = 2
+
+# And the acquisition and the shared memory, whose preview sessions copy each frame's region out
+# of the camera's buffer. Unoptimised, the copy took 166 ms of each preview of pylon's 4,096 ×
+# 4,096 frames on the debug build, where the release build took 40 ms, so the debug build's live
+# view of them ran at 5.5 frames a second, against 18 (P2.19's notes; M3's kickoff).
+[profile.dev.package.tetera-acquire]
+opt-level = 2
+
+[profile.dev.package.tetera-shm]
 opt-level = 2

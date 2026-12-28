@@ -2363,6 +2363,7 @@ dependencies = [
  "tetera-core",
  "tetera-ext-api",
  "tetera-jpeg",
+ "tetera-nodes-isp",
  "tetera-nodes-stock",
  "tetera-pipeline",
  "tetera-testkit",
@@ -2418,6 +2419,18 @@ dependencies = [
  "tracing",
  "tracing-subscriber",
  "uuid",
+]
+
+[[package]]
+name = "tetera-calibration"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "tetera-core",
+ "tetera-hal",
+ "tetera-ui-api",
+ "tracing",
 ]
 
 [[package]]
@@ -2667,6 +2680,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "tetera-nodes-isp"
+version = "0.1.0"
+dependencies = [
+ "tetera-acquire",
+ "tetera-ext-api",
+ "tetera-nodes-stock",
+ "tetera-store",
+]
+
+[[package]]
 name = "tetera-nodes-stock"
 version = "0.1.0"
 dependencies = [
@@ -2732,6 +2755,7 @@ dependencies = [
  "tetera-ext-python",
  "tetera-grbl",
  "tetera-jobs",
+ "tetera-nodes-isp",
  "tetera-nodes-stock",
  "tetera-pipeline",
  "tetera-pylon",
@@ -2740,7 +2764,10 @@ dependencies = [
  "tetera-store",
  "tetera-tucsen",
  "tetera-vimba",
+ "tetera-wf-autofocus",
+ "tetera-wf-calibration",
  "tetera-wf-capture",
+ "tetera-wf-stage",
  "tokio",
  "toml",
  "tracing",
@@ -2808,6 +2835,7 @@ dependencies = [
  "serde_json",
  "tetera-core",
  "tetera-data-api",
+ "tetera-ui-api",
  "tracing",
  "zarrs",
 ]
@@ -2818,11 +2846,13 @@ version = "0.1.0"
 dependencies = [
  "serde",
  "serde_json",
+ "tetera-api-system",
  "tetera-client",
  "tetera-core",
  "tetera-data-api",
  "tetera-ext-host",
  "tetera-store",
+ "tetera-ui-api",
  "tokio",
 ]
 
@@ -2863,6 +2893,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "tetera-wf-autofocus"
+version = "0.1.0"
+dependencies = [
+ "tetera-ext-api",
+]
+
+[[package]]
+name = "tetera-wf-calibration"
+version = "0.1.0"
+dependencies = [
+ "tetera-ext-api",
+]
+
+[[package]]
 name = "tetera-wf-capture"
 version = "0.1.0"
 dependencies = [
@@ -2879,6 +2923,13 @@ dependencies = [
  "tetera-sim-stage",
  "tetera-store",
  "tetera-workflow-api",
+]
+
+[[package]]
+name = "tetera-wf-stage"
+version = "0.1.0"
+dependencies = [
+ "tetera-ext-api",
 ]
 
 [[package]]

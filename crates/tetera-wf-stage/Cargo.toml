@@ -1,0 +1,15 @@
+[package]
+name = "tetera-wf-stage"
+description = "The stage measured by the image: its range of motion, recentring, the z direction and backlash (P3.05)."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+tetera-ext-api.workspace = true
+
+[lints]
+workspace = true

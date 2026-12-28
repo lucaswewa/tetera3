@@ -24,9 +24,8 @@ tracing.workspace = true
 tetera-compute.workspace = true
 tetera-pipeline.workspace = true
 # The echo fixture built in, to compare with its library (P2.10b). One fixture alone may be
-# linked so, as each exports the one symbol. The root has no entry for the fixtures: for the
-# next kickoff to move.
-ext-fixture-echo = { path = "../../extensions/fixtures/ext-fixture-echo" }
+# linked so, as each exports the one symbol.
+ext-fixture-echo.workspace = true
 # A fixture's workflow served as a Thing, run and cancelled from it, as the server serves
 # its own (P2.12): the host's Things, on teta-wot's runtime.
 tetera-api-core.workspace = true

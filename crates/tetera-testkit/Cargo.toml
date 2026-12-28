@@ -12,13 +12,16 @@ publish.workspace = true
 tetera-client.workspace = true
 tetera-core.workspace = true
 tokio.workspace = true
-# For `tetera-testkit-seed`, which writes datasets with the server's store (P1.27), and makes
-# packages with P2.09's writer, installing them as the server does (P2.17).
+# For `tetera-testkit-seed`, which writes datasets with the server's store (P1.27), makes
+# packages with P2.09's writer, installing them as the server does (P2.17), and keeps settings
+# in the server's settings store (P3.00).
 serde.workspace = true
 serde_json.workspace = true
+tetera-api-system.workspace = true
 tetera-data-api.workspace = true
 tetera-ext-host.workspace = true
 tetera-store.workspace = true
+tetera-ui-api.workspace = true
 
 # A stand-in for the server, for the kit's own tests of how a start fails.
 [[bin]]

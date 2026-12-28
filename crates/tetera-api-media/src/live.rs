@@ -2,7 +2,8 @@
 //! takes an image and gives one, run on every preview after the resize and before the
 //! display transform, so that it runs on the small image, live.
 //!
-//! - **The recipe:** P1.14's, for each session's shape, with the node in it as the step
+//! - **The recipe:** P1.14's, for each session's shape, with the ISP's steps put in where
+//!   the host has an ISP, as the server's has them (ADR-0039), and the node in it as the step
 //!   [`LIVE_STEP`]: fed by `fit`'s image, the frame resized to the preview, and feeding
 //!   what `fit` fed, `display`; or `jpeg`, for frames of bytes, which skip the display
 //!   transform. The Thing sets it on the acquisition, in place of the server's, each time
@@ -35,6 +36,7 @@ use tetera_core::{Error, Result, ResultExt};
 use tetera_ext_api::Registrar;
 use tetera_ext_api::node::{Descriptor, NodeUse, PortType, Recipe, Target};
 use tetera_ext_api::ui::{OwnerId, Settings, SettingsStore};
+use tetera_nodes_isp::Isp;
 use tetera_nodes_stock::preview;
 
 /// The live view's node's id among the preview recipe's steps.
@@ -185,10 +187,22 @@ pub(crate) fn with_node(mut recipe: Recipe, chosen: &Chosen) -> Result<Recipe> {
     Ok(recipe)
 }
 
+/// P1.14's preview recipe for `shape`, with `isp`'s steps put in, if there is an ISP: the
+/// recipe the server sets on the acquisition, which the node goes into.
+fn stock(isp: Option<&Isp>, shape: &Shape) -> Result<Recipe> {
+    let recipe = preview::recipe(shape.format, shape.size, shape.bin, shape.quality)?;
+    match isp {
+        Some(isp) => isp.preview(recipe, shape),
+        None => Ok(recipe),
+    }
+}
+
 /// The preview's recipe, as the Thing sets it on the acquisition: P1.14's for each shape,
-/// with the node chosen in it, if one is. Each choice is a maker of its own, of its
-/// generation, so that a failure is told of the choice it was the failure of.
+/// with the ISP's steps and the node chosen in it, if one is. Each choice is a maker of its
+/// own, of its generation, so that a failure is told of the choice it was the failure of.
 struct Maker {
+    /// The ISP, where the host has one.
+    isp: Option<Arc<Isp>>,
     chosen: Option<Chosen>,
     /// The choice's generation, as [`Live`] counts them.
     generation: u64,
@@ -198,7 +212,7 @@ struct Maker {
 
 impl PreviewRecipe for Maker {
     fn recipe(&self, shape: &Shape) -> Result<Recipe> {
-        let recipe = preview::recipe(shape.format, shape.size, shape.bin, shape.quality)?;
+        let recipe = stock(self.isp.as_deref(), shape)?;
         match &self.chosen {
             Some(chosen) => with_node(recipe, chosen),
             None => Ok(recipe),
@@ -206,8 +220,9 @@ impl PreviewRecipe for Maker {
     }
 
     /// A frame failed with the node in the recipe: the node is taken out. P1.14's recipe
-    /// alone plans and runs for every format the preview shows, so a failure with the node
-    /// in it is the node's doing (ADR-0034).
+    /// alone plans and runs for every format the preview shows, and the ISP's steps give a
+    /// frame back as it came where nothing fits it, so a failure with the node in it is the
+    /// node's doing (ADR-0034, ADR-0039).
     fn failed(&self, error: &Error) {
         if self.chosen.is_some()
             && let Some(live) = self.live.upgrade()
@@ -221,6 +236,8 @@ impl PreviewRecipe for Maker {
 /// last was taken out.
 pub(crate) struct Live {
     acquisition: Arc<Acquisition>,
+    /// The ISP among the host's services, whose steps the recipe has, as the server's does.
+    isp: Option<Arc<Isp>>,
     registrar: Arc<Registrar>,
     /// Whether the compute backend has a GPU, for the nodes that run on one alone.
     gpu: bool,
@@ -244,6 +261,7 @@ impl Live {
         let owner = OwnerId::new(OWNER).expect("its owner's id is one");
         let live = Arc::new(Live {
             acquisition,
+            isp: host.services().get::<Isp>(),
             registrar: host.registrar().clone(),
             gpu: host.backend().name == "cuda",
             store: host.settings().clone(),
@@ -370,9 +388,15 @@ impl Live {
     fn check(&self, chosen: &Chosen) -> Result<()> {
         let camera = (self.acquisition.camera())
             .ok_or_else(|| Error::not_found("the instrument has no camera"))?;
-        let format = camera.config().format;
-        let recipe = preview::recipe(format, LORES_SIZE, 1, QUALITY)
-            .context("the live view of the camera's frames")?;
+        let shape = Shape {
+            format: camera.config().format,
+            region: LORES_SIZE,
+            bin: 1,
+            size: LORES_SIZE,
+            quality: QUALITY,
+        };
+        let recipe =
+            stock(self.isp.as_deref(), &shape).context("the live view of the camera's frames")?;
         let recipe = with_node(recipe, chosen)?;
         let target = match self.gpu {
             true => Target::live().with_gpu(),
@@ -402,6 +426,7 @@ impl Live {
     fn apply(self: &Arc<Self>, chosen: &mut (u64, Option<Chosen>)) {
         chosen.0 += 1;
         self.acquisition.set_preview_recipe(Maker {
+            isp: self.isp.clone(),
             chosen: chosen.1.clone(),
             generation: chosen.0,
             live: Arc::downgrade(self),

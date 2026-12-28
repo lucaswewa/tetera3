@@ -1,6 +1,7 @@
 //! Tetera's server, L5 (plan §4.1, ADR-0015): the binary that serves the instrument over
-//! HTTP, on this PC's loopback alone until the lab's network is P2.21's ([`network`], plan
-//! Q4), in the console or as the Windows service ([`service`], P2.15).
+//! HTTP, on this PC's loopback unless its configuration puts it on the lab's network
+//! ([`network`], P2.21, plan Q4), in the console or as the Windows service ([`service`],
+//! P2.15).
 //!
 //! It reads its configuration ([`config`]), with the command line's port over it; starts
 //! logging to standard error and to a file in the data root ([`logging`]); assembles the

@@ -21,7 +21,9 @@ tetera-acquire.workspace = true
 tetera-api-core.workspace = true
 tetera-core.workspace = true
 tetera-ext-api.workspace = true
-# The preview's recipe, which the node in the live view goes into (P2.24).
+# The preview's recipe, which the node in the live view goes into (P2.24), with the ISP's
+# steps in it, as the server's has them (ADR-0039).
+tetera-nodes-isp.workspace = true
 tetera-nodes-stock.workspace = true
 tokio.workspace = true
 tracing.workspace = true

@@ -57,6 +57,9 @@
 //! # Ok::<(), tetera_core::Error>(())
 //! ```
 
+// The calibration sets (ADR-0039), declared here by M3's kickoff for P3.06, whose folder it is.
+pub mod calibration;
+
 mod folder;
 mod image;
 mod index;
