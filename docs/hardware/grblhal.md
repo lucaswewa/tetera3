@@ -190,7 +190,7 @@ The eight checks of [the walk-through](../hal-walkthrough/stage.md#for-p014), as
 | 2. A long `$J=` jog stopped promptly by 0x85 | **Yes:** `Idle` within half a second, about 1 mm on at 250 mm/min, as the acceleration gives. 0x85 sent with the jog's line cancels it before it moves | `stop_jog` during a long jog: `Idle` within a second, and the position then still; `stop_jog` just after `jog`: no motion |
 | 3. `!`, then 0x18 once a report says `Hold:0` | **Yes:** `Idle` at the same `MPos`, without an alarm or `$X`, every time | `halt` during a move: `Idle`, at the position the hold stopped at, and moves taken after it |
 | 4. Backlash settings in `$$` and `$ES` | **None:** no `$160`–`$162`, and no setting named for it | `capabilities` and `backlash` read nothing of grblHAL's own: the driver's compensation is the only one |
-| 5. The states during a jog, a move, homing and a hold | **As the table reads them:** `Jog`; `Run`; `Home`, pushed as homing starts; `Hold:1`, then `Hold:0`, then `Run` after `~`; `Idle` after each, and `Alarm` after an alarm. No `Run:1` or `Run:2` came | `reading`'s state through each, played back from the session |
+| 5. The states during a jog, a move, homing and a hold | **As the table reads them:** `Jog`; `Run`; `Home`, pushed as homing starts from `Idle`; `Hold:1`, then `Hold:0`, then `Run` after `~`; `Idle` after each, and `Alarm` after an alarm. No `Run:1` or `Run:2` came | `reading`'s state through each, played back from the session |
 | 6. Reconnecting after a killed process | The link closes at once. Started again: the welcome a second after the start, to the first client only; `Idle` at 0,0,0, and no alarm; its settings kept, once a report was answered after the last was set | `Disconnected` when the process is killed; `Reconnected` once it runs again, without counting on the welcome; the position read again, not kept |
 | 7. `MPos` still once a report says `Idle` | **Yes,** every time: after 0x85, `~`, and 0x18 at `Hold:0` and `Hold:1` | `wait`'s reading after a jog, a move and a halt, and the readings after it the same |
 | 8. 0x18 while homing alarms, `ALARM:6` | **Yes,** every time: then the welcome, `Alarm`, `MPos` where the cycle had reached from 0, a move refused with `error:9`, and `$X` unlocking it | `halt` while homing: `Alarm`, and `wait` a `Hardware` error; on this build `home` can't bring it out, as homing fails |
@@ -232,6 +232,7 @@ The eight checks of [the walk-through](../hal-walkthrough/stage.md#for-p014), as
 
 ## For P2.06, P2.07 and P2.19
 
+- **The build comes with homing off,** `$22=0`: `capabilities` reads no homing, and `$H` is `error:5`, until `$22=1` is set.
 - **Homing always fails on this build,** after about 40 s at `-t 1`, and leaves the controller in alarm. A stage the HAL puts in alarm can't leave it on the simulator, as the driver never sends `$X`: a test that alarms it starts a fresh simulator after, or sends `$X` itself, as the probe does. `-t 10` makes the failure take 4 s, and a smaller `$132` shortens the search too.
 - **After a reset, wait for the welcome** before asking for a report: a `?` sent just after 0x18 may go unanswered.
 - **The welcome comes about a second after the start,** past P2.06's half-second listen, and only to the first client: the driver's 0x87 and `$I+` don't depend on it.
