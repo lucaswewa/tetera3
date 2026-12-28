@@ -1,6 +1,6 @@
 [package]
 name = "tetera-imaging"
-description = "Imaging algorithms, the CPU's reference of each: demosaicing, binning, the display transform, statistics (P1.04)."
+description = "Imaging algorithms, the CPU's reference of each: demosaicing, binning, the display transform, statistics (P1.04); registration and sharpness (P3.01)."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -11,9 +11,17 @@ publish.workspace = true
 [dependencies]
 tetera-core.workspace = true
 rayon.workspace = true
+# The sharpness measure's name in a workflow's settings (P3.01).
+serde.workspace = true
+schemars.workspace = true
 
 [dev-dependencies]
 proptest.workspace = true
+serde_json.workspace = true
+# Registration and sharpness tested on the simulator's frames, in `tests/` (P3.01).
+tetera-hal.workspace = true
+tetera-sim-camera.workspace = true
+tetera-sim-sample.workspace = true
 
 [lints]
 workspace = true

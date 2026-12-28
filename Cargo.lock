@@ -2614,7 +2614,13 @@ version = "0.1.0"
 dependencies = [
  "proptest",
  "rayon",
+ "schemars",
+ "serde",
+ "serde_json",
  "tetera-core",
+ "tetera-hal",
+ "tetera-sim-camera",
+ "tetera-sim-sample",
 ]
 
 [[package]]
