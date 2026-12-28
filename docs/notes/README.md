@@ -80,4 +80,4 @@ One file per phase, `<id>.md`, in the shape [CLAUDE.md](../../CLAUDE.md) gives: 
 | P2.24 | [A node in the live view](P2.24.md) |
 | P2.25 | [Devices from libraries: a camera, a stage and a light across the ABI](P2.25.md) |
 | P2.26 | [A real camera: Allied Vision's Alvium 1800 U-507m, on Vimba X](P2.26.md) |
-| P2.27 | The camera's contract, as a real camera keeps it. Added on 2026-12-27, from P2.26's findings; to come |
+| P2.27 | [The camera's contract, as a real camera keeps it](P2.27.md). Added on 2026-12-27, from P2.26's findings |

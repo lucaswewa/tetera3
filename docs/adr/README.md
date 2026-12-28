@@ -11,7 +11,7 @@ Only for decisions that are hard to undo (ADR-0001). Each number is assigned to 
 | [0005](0005-units-coordinates-and-the-clock.md) | Units, coordinates and the clock | P0.02 | Accepted |
 | [0006](0006-the-frame-model-and-its-pool.md) | The frame model and its pool | P0.02 | Accepted |
 | [0007](0007-the-app-its-stack-tokens-and-components.md) | The app: its stack, tokens and components | P0.03 | Accepted; amended for P1.10, and after P1.30 |
-| [0008](0008-the-hardware-abstraction-layer-its-shared-rules-and-the-camera.md) | The hardware abstraction layer: its shared rules, and the camera | P0.08 | Accepted; amended after wave 2, and by P0.14 |
+| [0008](0008-the-hardware-abstraction-layer-its-shared-rules-and-the-camera.md) | The hardware abstraction layer: its shared rules, and the camera | P0.08 | Accepted; amended after wave 2, and by P0.14 and P2.27 |
 | [0009](0009-nodes-ports-and-recipes.md) | Nodes, ports and recipes | P0.09 | Accepted; amended by P0.14 |
 | [0010](0010-datasets-and-the-gallerys-model.md) | Datasets and the Gallery's model | P0.10 | Accepted |
 | [0011](0011-server-described-ui-and-settings.md) | Server-described UI and settings | P0.11 | Accepted; amended by P0.14 |
@@ -28,17 +28,17 @@ Only for decisions that are hard to undo (ADR-0001). Each number is assigned to 
 | [0022](0022-the-apps-client-and-its-generated-types.md) | The app's client and its generated types | P1.10 | Accepted |
 | [0023](0023-the-preview-path.md) | The preview path | P1.15 | Accepted; amended after P2.24 |
 | [0024](0024-the-stage-illumination-and-objective-in-the-hal.md) | The stage, illumination and objective in the HAL | P0.08b | Accepted; amended by P0.14 |
-| [0025](0025-genicam-cameras-one-core-over-each-vendors-sdk.md) | GenICam cameras: one core over each vendor's SDK | P2.03 | Accepted; amended after P2.04 and P2.05 |
+| [0025](0025-genicam-cameras-one-core-over-each-vendors-sdk.md) | GenICam cameras: one core over each vendor's SDK | P2.03 | Accepted; amended after P2.04 and P2.05, and by P2.27 |
 | [0026](0026-the-grblhal-driver-its-links-its-protocol-and-its-stand-ins.md) | The grblHAL driver: its links, its protocol and its stand-ins | P2.06 | Accepted; amended by P2.07, after P0.06's session on grblHAL's simulator |
 | [0027](0027-shared-memory-on-windows.md) | Shared memory on Windows | P2.08 | Accepted |
 | [0028](0028-packages-the-tetx-its-manifest-and-installing-one.md) | Packages: the `.tetx`, its manifest, and installing one | P2.09 | Accepted; amended after P2.23 |
-| [0029](0029-the-rust-abi.md) | The Rust ABI | P2.10, with P2.10b and P2.12 | Accepted; amended by P2.10b and P2.12, and after P2.25 and P2.23 |
+| [0029](0029-the-rust-abi.md) | The Rust ABI | P2.10, with P2.10b and P2.12 | Accepted; amended by P2.10b and P2.12, after P2.25 and P2.23, and by P2.27 |
 | [0030](0030-python-extensions-uv-the-worker-and-its-protocol.md) | Python extensions: uv, the worker and its protocol | P2.11, with P2.11b and P2.12b | Accepted; amended after P2.23 |
 | [0031](0031-the-windows-service.md) | The Windows service | P2.15 | Accepted |
 | [0032](0032-power-and-the-hosts-health-on-windows.md) | Power and the host's health on Windows | P2.16 | Accepted |
 | [0033](0033-the-labs-network.md) | The lab's network | P2.21 | Accepted |
 | [0034](0034-a-node-in-the-live-view.md) | A node in the live view | P2.24 | Accepted |
-| [0035](0035-the-extension-api-1-0.md) | The extension API 1.0 | P2.23 | Accepted; amended by P2.23, after its merge |
+| [0035](0035-the-extension-api-1-0.md) | The extension API 1.0 | P2.23 | Accepted; amended by P2.23, after its merge, and by P2.27 |
 | 0036 | The Tucsen driver | P2.01 | Not written: P2.01 waits for the MIChrome 20 |
-| [0037](0037-devices-from-libraries.md) | Devices from libraries | P2.25 | Accepted; amended after P2.23 |
-| 0038 | The camera's contract, as a real camera keeps it | P2.27 | To come with P2.27 |
+| [0037](0037-devices-from-libraries.md) | Devices from libraries | P2.25 | Accepted; amended after P2.23, and by P2.27 |
+| [0038](0038-the-cameras-contract-as-a-real-camera-keeps-it.md) | The camera's contract, as a real camera keeps it | P2.27 | Accepted |
