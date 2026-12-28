@@ -191,3 +191,9 @@ opt-level = 2
 
 [profile.dev.package.tetera-imaging]
 opt-level = 2
+
+# And the GenICam core, which unpacks each frame a real camera sends, on the SDK's own thread,
+# before the sink. Unoptimised, it took about 180 ms for the Alvium's full frame in Mono10p
+# and Mono12p, and a debug build lost most of them (P2.26).
+[profile.dev.package.tetera-genicam]
+opt-level = 2
