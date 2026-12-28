@@ -1,7 +1,8 @@
 //! The fake stage: three axes that move at once or in time, on straight lines through the
 //! points of each move's path at each axis's speed; that jog, home, compensate for backlash,
-//! and fail when asked. It stands in for a stage in tests and examples; the virtual stage
-//! (M1) adds acceleration and grblHAL's ways.
+//! and fail when asked. Made without a home, it leaves alarm where it stands, as a stage that
+//! doesn't home does. It stands in for a stage in tests and examples; the virtual stage (M1)
+//! adds acceleration and grblHAL's ways.
 //!
 //! All its time is its clock's. Where it is comes from the clock whenever it is read, and a
 //! motion whose time is up ends then, so a test on a [`ManualClock`](tetera_core::ManualClock)
@@ -33,11 +34,12 @@ pub enum Pace {
 /// A fault the fake stage shows when asked.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum StageFault {
-    /// The next move, jog or homing is refused, as a hardware error.
+    /// The next move, jog or homing, or way out of alarm, is refused, as a hardware error.
     FailMove,
     /// The next move stalls halfway: an error, and the stage stops there in alarm.
     Stall,
-    /// Into alarm now, as at a limit switch: stopped, and refusing to move until homed.
+    /// Into alarm now, as at a limit switch: stopped, and refusing to move until
+    /// [`Stage::home`] takes it out.
     Alarm,
     /// The next backlash it is set to is refused, as a hardware error.
     RefuseSetting,
@@ -203,7 +205,7 @@ impl Shared {
 
 /// A fake stage: 100 × 75 mm of travel in x and y at 10 mm/s, 10 mm in z at 2 mm/s, homing to
 /// the origin, where it starts, idle, with no backlash compensation. Its readings are
-/// timestamped by its clock.
+/// timestamped by its clock. [`FakeStage::without_home`] makes one that doesn't home.
 pub struct FakeStage {
     capabilities: StageCapabilities,
     pace: Pace,
@@ -257,6 +259,13 @@ impl FakeStage {
                 events: Events::default(),
             }),
         }
+    }
+
+    /// The same stage, but one that doesn't home, as grblHAL's with homing off: its
+    /// capabilities give no home, and [`Stage::home`] takes it out of alarm where it stands.
+    pub fn without_home(mut self) -> Self {
+        self.capabilities.home = None;
+        self
     }
 
     /// Shows `fault`.
@@ -372,6 +381,25 @@ impl FakeStage {
             at,
         }
     }
+
+    /// Out of alarm where it stands, for a stage made without a home: idle, and saying so.
+    /// Out of alarm, whatever it is doing, it refuses, as it has no home.
+    fn unlock(&self) -> Result<()> {
+        let (mut s, now) = self.now();
+        s.connected()?;
+        if s.state != StageState::Alarm {
+            return Err(Error::invalid_argument(
+                "the stage doesn't home: home takes it out of alarm, and it isn't in alarm",
+            ));
+        }
+        if std::mem::take(&mut s.fail_move) {
+            return Err(Error::hardware("the stage refused to leave alarm"));
+        }
+        s.state = StageState::Idle;
+        let here = s.path.at(now);
+        self.shared.said(&mut s, here);
+        Ok(())
+    }
 }
 
 impl Stage for FakeStage {
@@ -446,11 +474,11 @@ impl Stage for FakeStage {
         Ok(())
     }
 
+    /// Homing, to its home; or, made without one, out of alarm where it stands.
     fn home(&self) -> Result<()> {
-        let home = self
-            .capabilities
-            .home
-            .ok_or_else(|| Error::invalid_argument("the stage doesn't home"))?;
+        let Some(home) = self.capabilities.home else {
+            return self.unlock();
+        };
         let (mut s, now) = self.now();
         s.ready(true)?;
         let takes = self.duration(&s.path.at(now), &home, None);
@@ -555,6 +583,87 @@ mod tests {
                 WAIT,
             );
         }
+    }
+
+    #[test]
+    fn without_a_home_it_keeps_the_contract_and_leaves_each_alarm_where_it_stands() {
+        for pace in [Pace::Instant, Pace::Timed] {
+            let make = || FakeStage::new(Arc::new(SystemClock::new()), pace).without_home();
+            contract::all(&|| Box::new(make()), WAIT);
+            let ways: [&dyn Fn(&FakeStage); 3] = [
+                &|stage| stage.inject(StageFault::Alarm),
+                &|stage| {
+                    stage.inject(StageFault::Stall);
+                    stage.move_to(at(2_000.0, 1_000.0, 0.0), None).unwrap();
+                    let e = stage.wait(WAIT, &Cancel::new()).unwrap_err();
+                    assert_eq!(e.kind(), ErrorKind::Hardware, "stalled, in alarm");
+                },
+                &|stage| {
+                    stage.inject(StageFault::Disconnect);
+                    stage.inject(StageFault::Reconnect);
+                },
+            ];
+            for into_alarm in ways {
+                let stage = make();
+                stage.move_to(at(500.0, 500.0, 500.0), None).unwrap();
+                stage.wait(WAIT, &Cancel::new()).unwrap();
+                into_alarm(&stage);
+                contract::a_stage_that_doesnt_home_leaves_alarm_where_it_stands(&stage, WAIT);
+            }
+        }
+    }
+
+    #[test]
+    fn without_a_home_home_takes_it_out_of_alarm_where_it_stands_and_only_then() {
+        let clock = ManualClock::default();
+        let stage = FakeStage::new(Arc::new(clock.clone()), Pace::Timed).without_home();
+        assert_eq!(stage.capabilities().home, None);
+        let refused = |stage: &FakeStage, when: &str| {
+            let e = stage.home().unwrap_err();
+            assert_eq!(e.kind(), ErrorKind::InvalidArgument, "{when}: {e}");
+            assert!(e.message().contains("doesn't home"), "{when}: {e}");
+        };
+        refused(&stage, "idle");
+        stage.move_to(at(1_000.0, 0.0, 0.0), None).unwrap();
+        refused(&stage, "moving");
+        clock.advance(ms(50));
+        stage.inject(StageFault::Alarm);
+        let events = stage.subscribe();
+        stage.inject(StageFault::FailMove);
+        let e = stage.home().unwrap_err();
+        assert_eq!(e.kind(), ErrorKind::Hardware, "a failure of its own: {e}");
+        assert_eq!(
+            stage.reading().unwrap().state,
+            StageState::Alarm,
+            "still in alarm"
+        );
+        stage.home().unwrap();
+        let out = stage.wait(Duration::ZERO, &Cancel::new()).unwrap();
+        assert_eq!(
+            (out.position, out.state),
+            (at(500.0, 0.0, 0.0), StageState::Idle),
+            "idle at once, where the alarm stopped it, halfway"
+        );
+        assert_eq!(
+            events.try_iter().collect::<Vec<_>>(),
+            [StageEvent::State {
+                state: StageState::Idle,
+                position: at(500.0, 0.0, 0.0)
+            }]
+        );
+        refused(&stage, "out of alarm");
+        stage.inject(StageFault::Disconnect);
+        assert_eq!(
+            stage.home().unwrap_err().message(),
+            "the stage is disconnected"
+        );
+        stage.inject(StageFault::Reconnect);
+        stage.home().unwrap();
+        assert_eq!(
+            stage.reading().unwrap().state,
+            StageState::Idle,
+            "back, and out"
+        );
     }
 
     #[test]

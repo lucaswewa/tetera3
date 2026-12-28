@@ -120,7 +120,8 @@ pub struct StageCapabilities {
     pub axes: Vec<AxisCapabilities>,
     /// Its smallest step, in µm: a move ends within this of its target.
     pub resolution: Um,
-    /// Where homing takes it, if it homes.
+    /// Where homing takes it, if it homes. A stage that doesn't home leaves alarm through
+    /// [`Stage::home`] where it stands.
     pub home: Option<StagePos>,
 }
 
@@ -323,8 +324,9 @@ pub enum StageState {
     Jogging,
     /// Homing.
     Homing,
-    /// Still, after a fault or a limit, or back from a disconnection: it must be homed
-    /// before it moves again.
+    /// Still, after a fault or a limit, or back from a disconnection, as it can't vouch for
+    /// where it is: it moves again once [`Stage::home`] takes it out, homing it, or, on a
+    /// stage that doesn't home, where it stands.
     Alarm,
 }
 
@@ -406,7 +408,7 @@ pub enum StageEvent {
         message: String,
     },
     /// The stage is back, in alarm, as it can't vouch for where it is: a `State` event says
-    /// so next.
+    /// so next. [`Stage::home`] takes it out, as from any alarm.
     Reconnected {
         /// When, on the stage's clock.
         at: Timestamp,
@@ -432,8 +434,9 @@ pub enum StageEvent {
 /// and nowhere after a pause.
 ///
 /// Errors: a target, speed, velocity or backlash the capabilities refuse is
-/// [`ErrorKind::InvalidArgument`], whatever the stage is doing; a motion while another is
-/// under way is [`ErrorKind::Busy`]; a motion other than homing, in alarm, and a fault, are
+/// [`ErrorKind::InvalidArgument`], whatever the stage is doing, and so is `home` out of
+/// alarm on a stage that doesn't home; a motion while another is under way is
+/// [`ErrorKind::Busy`]; a motion other than homing, in alarm, and a fault, are
 /// [`ErrorKind::Hardware`]; while the stage is gone, every call that needs it is `Hardware`,
 /// and `capabilities` and `backlash` still answer. A refused call changes nothing, and
 /// sends no event.
@@ -466,13 +469,22 @@ pub trait Stage: Send + Sync {
     fn stop_jog(&self) -> Result<()>;
 
     /// Starts whatever it is doing stopping: [`Stage::wait`] then gives its reading, idle,
-    /// where it stopped. Nothing, if it is still already. A homing halted is left in alarm,
-    /// as grblHAL's reset leaves it: it didn't finish, so the stage can't vouch for where it
-    /// is, and `wait` says so as a `Hardware` error.
+    /// where it stopped. Nothing, if it is still already, in alarm too: only
+    /// [`Stage::home`] takes it out. A homing halted is left in alarm, as grblHAL's reset
+    /// leaves it: it didn't finish, so the stage can't vouch for where it is, and `wait` says
+    /// so as a `Hardware` error until it is homed again.
     fn halt(&self) -> Result<()>;
 
-    /// Starts homing, the one way out of alarm; halted, it leaves the stage in alarm. A
-    /// stage that doesn't home refuses.
+    /// The way out of alarm.
+    ///
+    /// On a stage that homes, it starts homing, from idle or from alarm; halted, the homing
+    /// leaves the stage in alarm.
+    ///
+    /// On a stage that doesn't home, whose capabilities give no home, it takes the stage out
+    /// of alarm where it stands, before it returns. The stage is then idle, at the position
+    /// it reads, which it can't vouch for, and a `State` event says so; [`Stage::wait`]
+    /// gives that reading at once. Out of alarm, such a stage refuses `home`, as
+    /// [`ErrorKind::InvalidArgument`], whatever it is doing.
     fn home(&self) -> Result<()>;
 
     /// Waits until it is still, and gives its reading then; at once if it is. In alarm, it
