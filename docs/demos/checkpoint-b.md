@@ -231,7 +231,7 @@ cargo run -p tetera-vimba --example measure -- DEV_1AB22C00CBC8 1
 
 ## 3. The stage on grblHAL's simulator
 
-The stage `grbl` on grblHAL's own simulator, as built, homing off: it jogs by the arrow keys and the D-pad, and halts; then an alarm the simulator raises shows on the status indicator, and Home clears it where the stage stands, as the simulator can't home: it has no switches. The simulator runs in a third PowerShell window, opened in the checkout, in a folder of its own, as it writes its settings' file where it runs, on a TCP port of the manual checks', 5009:
+The stage `grbl` on grblHAL's own simulator, as built, homing off: it jogs by the arrow keys and the D-pad, and halts; then an alarm the simulator raises shows on the status indicator, and **Unlock the stage** clears it where the stage stands, as the simulator can't home: it has no switches. The simulator runs in a third PowerShell window, opened in the checkout, in a folder of its own, as it writes its settings' file where it runs, on a TCP port of the manual checks', 5009:
 
 ```powershell
 New-Item -ItemType Directory -Force target\grblhal-simulated\simulator | Out-Null; Set-Location target\grblhal-simulated\simulator
@@ -269,7 +269,7 @@ $link = [Net.Sockets.TcpClient]::new('127.0.0.1', 5009); $io = $link.GetStream()
 2. Click the D-pad's **Move left**, then **Move up**: one step each, towards the travel's room, as it runs from 0 towards minus, 200 mm along each axis.
 3. In **Move to**, type `-199000` in `x`, a millimetre short of the travel's far end, and click **Move**: about 24 s at the stage's fastest, 500 mm/min. Once the stage is moving, click **Stop**.
 4. Press **Ctrl+C** in the server's window, run **the alarm**'s line in the second window, start the server again with the same command, and reload the app, **F5**. Click the status indicator, read its details, and close them.
-5. Click the button in Control's notice that clears the alarm where the stage stands, and confirm.
+5. Once Control's notice offers **Unlock the stage**, click it, then **Unlock** in its confirmation, **Unlock the stage?** Until the app has read what the stage can do, the notice offers **Home the stage**, as for a stage that homes.
 
 **By keyboard:**
 
@@ -277,15 +277,15 @@ $link = [Net.Sockets.TcpClient]::new('127.0.0.1', 5009); $io = $link.GetStream()
 2. Press **Tab** until the D-pad's **Move left** has the focus, then **Enter**. Then press **←**, and **↑**: one step each.
 3. **Tab** to **Move to**'s `x`, **Ctrl+A**, type `-199000`, and **Tab** to **Move**, then **Enter**. Once the stage is moving, press **Enter** again: **Move** is **Stop** while it moves, and keeps the focus.
 4. The alarm again, as in the pointer's step 4, and **F5**. Press **Tab** until the status indicator has the focus, then **Enter**; read its details, and press **Escape**.
-5. Press **Tab** until the notice's button has the focus, then **Enter**, and confirm with the keyboard.
+5. Once the notice offers **Unlock the stage**, press **Tab** until it has the focus, then **Enter**; **Tab** to **Unlock**, then **Enter**.
 
 **Shows:**
 
 - **Healthy:** the indicator says **Healthy**; its details, **The microscope’s status**, say the stage `grbl` is Healthy.
 - **Jogged:** each press moves the stage one step along its axis, 100 µm as the D-pad's steps are set, and the position under the image follows.
 - **Halted:** **Stop** stops the stage at once, short of its target, still, and not in alarm; **Stop** is **Move** again.
-- **The alarm:** the indicator says **Fault**, and its details say the stage `grbl` is at Fault, in alarm. Control shows a warning that the stage is in alarm and can't home, with a button that clears the alarm where the stage stands. The position under the image is 5 mm further along y towards minus than before the alarm's line.
-- **Cleared where it stands:** the warning goes, and the indicator says **Healthy**. The stage doesn't move: the position under the image is the alarm's.
+- **The alarm:** the indicator says **Fault**. Its details, **The microscope’s status**, say the stage `grbl` is at Fault: `in alarm: home it to clear it`. Control shows a warning, **The stage is in alarm**: “It may have lost its place, and it can’t home: unlock it to move it again from where it stands.”, with **Unlock the stage** in it. The position under the image is 5 mm further along y towards minus than before the alarm's line.
+- **Unlocked where it stands:** the confirmation says “It stays where it is, but the position it shows may be off: it can’t home to find its place again.” After **Unlock**, the warning goes, and the indicator says **Healthy**. The stage doesn't move: the position under the image is the alarm's. Had it not unlocked, a notice would say **The stage didn’t unlock**.
 
 Then **Ctrl+C** in the server's window, and in the simulator's, and close the simulator's window.
 
