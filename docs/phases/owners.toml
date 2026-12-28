@@ -675,3 +675,10 @@ paths = [
 [phases."P2.26"]
 title = "A real camera: Allied Vision's Alvium 1800 U-507m, on Vimba X"
 paths = ["crates/tetera-vimba/", "docs/hardware/allied-vision.md"]
+
+# A contract phase (plan §7.5), from P2.26's findings on the Alvium, 2026-12-27: the camera's
+# contract as a real camera keeps it, before the freeze closes. It changes no signature.
+[phases."P2.27"]
+title = "The camera's contract, as a real camera keeps it"
+paths = ["docs/adr/0038-*"]
+contract = true
