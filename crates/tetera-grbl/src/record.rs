@@ -18,7 +18,11 @@
 //! Ported from P0.06's spike, `spikes/grbl-probe/src/record.rs`, whose sessions this reads
 //! as they are. Its times come from a [`Clock`] here, the header's date from the clock's
 //! UTC, and a recorder may write each entry as it comes, keeping only the last in memory.
+//!
+//! **grblHAL's own words are left out,** as the spike left them out (P2.07): each line
+//! received is kept as [`clean`] keeps it, and every header says so, with [`CLEANED`].
 
+use std::borrow::Cow;
 use std::collections::VecDeque;
 use std::fmt::{self, Write as _};
 use std::io::{self, Write};
@@ -161,6 +165,77 @@ fn started_line(utc: UtcTime) -> String {
     format!("tetera-grbl's session, started {utc}")
 }
 
+/// The lines grblHAL answers `$ES`, `$EA` and `$EE` with, listing its settings, alarms and
+/// errors in its own words.
+const TABLES: [&[u8]; 3] = [b"[SETTING:", b"[ALARMCODE:", b"[ERRORCODE:"];
+
+/// A setting's unit, such as `mm/min`: the field of a `[SETTING:…]` line, from 0, that keeps
+/// its letters.
+const UNIT: usize = 3;
+
+/// The header's line for what [`clean`] does, in every session written.
+pub const CLEANED: &str = "~ is grblHAL's own words, left out: the names, descriptions and \
+     option labels on its [SETTING:], [ALARMCODE:] and [ERRORCODE:] lines (record::clean)";
+
+/// A received line as a session keeps it.
+///
+/// grblHAL answers `$ES`, `$EA` and `$EE` with `[SETTING:…]`, `[ALARMCODE:…]` and
+/// `[ERRORCODE:…]` lines: an id or code, then fields split by `|`. Their names, descriptions
+/// and option labels are grblHAL's own text, GPL-3.0-or-later, so Tetera3 keeps them out as
+/// it keeps out grblHAL's code. On those lines every field with a letter in it, or a byte
+/// past ASCII, is written `~`, but a setting's unit, its fourth field. What a parser needs
+/// stays: the ids and codes, the groups, the units, the types, the numeric formats such as
+/// `###0.000`, the limits and the flags, and each line's count of fields. Any other line is
+/// kept as it came.
+pub fn clean(line: &[u8]) -> Cow<'_, [u8]> {
+    let Some(tag) = TABLES.iter().find(|t| line.starts_with(t)) else {
+        return Cow::Borrowed(line);
+    };
+    let rest = &line[tag.len()..];
+    let (inner, end) = rest
+        .strip_suffix(b"]")
+        .map_or((rest, &b""[..]), |inner| (inner, &b"]"[..]));
+    let setting = *tag == b"[SETTING:";
+    let mut out = tag.to_vec();
+    for (i, field) in inner.split(|&b| b == b'|').enumerate() {
+        if i > 0 {
+            out.push(b'|');
+        }
+        let words = field
+            .iter()
+            .any(|b| b.is_ascii_alphabetic() || !b.is_ascii());
+        if words && !(setting && i == UNIT) {
+            out.push(b'~');
+        } else {
+            out.extend_from_slice(field);
+        }
+    }
+    out.extend_from_slice(end);
+    Cow::Owned(out)
+}
+
+/// A session's text, cleaned: each line it received as [`clean`] keeps it, every other line
+/// as it was, and [`CLEANED`] added to the end of the header, if it isn't there yet. A clean
+/// session comes back as it was.
+pub fn clean_session(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut noted = text.lines().any(|l| l.strip_prefix("# ") == Some(CLEANED));
+    for line in text.lines() {
+        let entry = Entry::parse(line);
+        if !noted && entry.is_some() {
+            writeln!(out, "# {CLEANED}").unwrap_or_default();
+            noted = true;
+        }
+        let cleaned = entry.filter(|e| e.mark == Mark::Received).and_then(|e| {
+            let bytes = unescape(&e.text)?;
+            let text = escape(&clean(&bytes));
+            (text != e.text).then(|| Entry { text, ..e }.to_string())
+        });
+        writeln!(out, "{}", cleaned.as_deref().unwrap_or(line)).unwrap_or_default();
+    }
+    out
+}
+
 /// The session being recorded, shared by a link's reader and its writers.
 pub struct Recorder {
     clock: Arc<dyn Clock>,
@@ -270,25 +345,30 @@ impl Recorder {
         self.start
     }
 
-    /// Its header: the line saying when it began, then `lines`.
+    /// Its header: the line saying when it began, [`CLEANED`], then `lines`.
     pub fn header(&self, lines: &[String]) -> Vec<String> {
-        let mut all = vec![started_line(self.utc)];
+        let mut all = vec![started_line(self.utc), CLEANED.to_string()];
         all.extend(lines.iter().cloned());
         all
     }
 
-    /// Records `bytes` on `link` at the time now, and gives that time. The time is read under
-    /// the lock, so entries are in the order of their times.
+    /// Records `bytes` on `link` at the time now, and gives that time; a line received, as
+    /// [`clean`] keeps it. The time is read under the lock, so entries are in the order of
+    /// their times.
     pub fn add(&self, link: char, mark: Mark, bytes: &[u8]) -> MonoTime {
         let mut inner = lock(&self.inner);
         let now = self.clock.now();
         let since = now.saturating_since(self.start);
         let micros = u64::try_from(since.as_micros()).unwrap_or(u64::MAX);
+        let kept = match mark {
+            Mark::Received => clean(bytes),
+            _ => Cow::Borrowed(bytes),
+        };
         let entry = Entry {
             at: Duration::from_micros(micros),
             link,
             mark,
-            text: escape(bytes),
+            text: escape(&kept),
         };
         if let Some(out) = inner.out.as_mut() {
             let written = writeln!(out, "{entry}").and_then(|()| out.flush());
@@ -454,14 +534,15 @@ mod tests {
             lines[0],
             "# tetera-grbl's session, started 2026-12-25T09:00:07Z"
         );
-        assert_eq!(lines[1], "# grbl-probe");
+        assert_eq!(lines[1], format!("# {CLEANED}"));
+        assert_eq!(lines[2], "# grbl-probe");
         assert_eq!(
-            lines[2],
+            lines[3],
             "     0.012345 a < GrblHAL 1.1f ['$' or '$HELP' for help]"
         );
-        assert_eq!(lines[3], "     0.020001 a >");
-        assert_eq!(lines[4], "     1.250000 b * \\x85");
-        assert_eq!(lines[5], "123456.789012 a # jog: 0x85 sent\\x0aagain");
+        assert_eq!(lines[4], "     0.020001 a >");
+        assert_eq!(lines[5], "     1.250000 b * \\x85");
+        assert_eq!(lines[6], "123456.789012 a # jog: 0x85 sent\\x0aagain");
         let back: Vec<Entry> = lines.iter().filter_map(|l| Entry::parse(l)).collect();
         assert_eq!(back, rec.entries());
         assert_eq!(Entry::parse("     1.25 a < x"), None);
@@ -472,6 +553,7 @@ mod tests {
             session.header,
             [
                 "tetera-grbl's session, started 2026-12-25T09:00:07Z",
+                CLEANED,
                 "grbl-probe"
             ]
         );
@@ -542,7 +624,9 @@ mod tests {
         let written = || String::from_utf8(lock(&out.0).0.clone()).unwrap();
         assert_eq!(
             written(),
-            "# tetera-grbl's session, started 2026-12-25T09:00:00Z\n# the fake\n"
+            format!(
+                "# tetera-grbl's session, started 2026-12-25T09:00:00Z\n# {CLEANED}\n# the fake\n"
+            )
         );
         for text in ["one", "two", "three"] {
             clock.advance(Duration::from_millis(1));
@@ -568,5 +652,83 @@ mod tests {
         let none = Recorder::keeping(Arc::new(clock), 0);
         none.add('a', Mark::Sent, b"gone");
         assert!(none.entries().is_empty());
+    }
+
+    // The words in these lines are the tests' own, not grblHAL's.
+    #[test]
+    fn grblhals_words_are_left_out_of_its_tables_lines() {
+        let clean = |l: &str| String::from_utf8(clean(l.as_bytes()).into_owned()).unwrap();
+        assert_eq!(
+            clean("[SETTING:10|1|Which reports||1|Here,There,Nowhere|||0|1]"),
+            "[SETTING:10|1|~||1|~|||0|1]"
+        );
+        assert_eq!(
+            clean("[SETTING:110|21|A fast rate|mm/min|6|#####0.000|-1.5|100|1|0]"),
+            "[SETTING:110|21|~|mm/min|6|#####0.000|-1.5|100|1|0]"
+        );
+        assert_eq!(
+            clean("[ALARMCODE:9||Words. More words.]"),
+            "[ALARMCODE:9||~]"
+        );
+        assert_eq!(
+            clean("[ERRORCODE:15|Short|Long words]"),
+            "[ERRORCODE:15|~|~]"
+        );
+        // Past ASCII is words too, and a line cut short is cleaned as far as it goes.
+        assert_eq!(clean("[ERRORCODE:2||\u{b5}]"), "[ERRORCODE:2||~]");
+        assert_eq!(clean("[SETTING:1|2|Cut sh"), "[SETTING:1|2|~");
+        for kept in [
+            "[MSG:A message]",
+            "[VER:1.1f.20261215:]",
+            "[SETTING:]",
+            "$10=511",
+            "ok",
+            "",
+        ] {
+            assert_eq!(clean(kept), kept);
+        }
+    }
+
+    #[test]
+    fn only_a_line_received_is_cleaned_as_it_is_recorded() {
+        let rec = Recorder::new(Arc::new(ManualClock::new(origin())));
+        let line = "[ALARMCODE:1||Words of an alarm]";
+        rec.add('a', Mark::Received, line.as_bytes());
+        rec.add('a', Mark::Sent, line.as_bytes());
+        rec.note('a', line);
+        let texts: Vec<String> = rec.entries().into_iter().map(|e| e.text).collect();
+        assert_eq!(texts, ["[ALARMCODE:1||~]", line, line]);
+    }
+
+    #[test]
+    fn a_session_written_before_is_cleaned_and_noted() {
+        let old = [
+            "# a header",
+            "#   and more",
+            "     0.000100 a < [SETTING:1|2|A name|ms|0|###0|||0|1]",
+            "     0.000200 a > $ES",
+            "     0.000300 a < [ERRORCODE:3||\\xb5s]",
+            "     0.000400 a # found: [ERRORCODE:3||the probe's own]",
+            "     0.000500 a < [MSG:Kept]",
+            "",
+        ]
+        .join("\n");
+        let new = clean_session(&old);
+        let cleaned = format!("# {CLEANED}");
+        assert_eq!(
+            new.lines().collect::<Vec<_>>(),
+            [
+                "# a header",
+                "#   and more",
+                cleaned.as_str(),
+                "     0.000100 a < [SETTING:1|2|~|ms|0|###0|||0|1]",
+                "     0.000200 a > $ES",
+                "     0.000300 a < [ERRORCODE:3||~]",
+                "     0.000400 a # found: [ERRORCODE:3||the probe's own]",
+                "     0.000500 a < [MSG:Kept]",
+            ]
+        );
+        assert!(new.ends_with("[MSG:Kept]\n"));
+        assert_eq!(clean_session(&new), new);
     }
 }

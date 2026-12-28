@@ -6,13 +6,18 @@
 //! its process ID, and its port confirms it has ended. Without the variable, each test says
 //! it skipped. Where a check bounds a motion, it bounds the distance, which the controller's
 //! acceleration sets, never the time it took.
+//!
+//! With `TETERA_GRBL_RECORD=1` as well, the suite's sessions are recorded again, one for each
+//! of its checks, for `tests/recorded.rs` to play back without the simulator.
 
 mod common;
 
+use common::sessions::{self, CHECKS, RECORD};
 use common::sim::{self, Sim};
 use common::{ANSWER, NET, until};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::Receiver;
 use std::time::Duration;
 use tetera_core::{Cancel, Clock, ErrorKind, StagePos, SystemClock, Um};
@@ -136,10 +141,29 @@ fn x_of(r: &Report) -> f64 {
 }
 
 /// A stage on a simulator of its own, as the suite takes one for each of its checks: the
-/// stage closes first, then the simulator is stopped.
+/// stage closes first, then the simulator is stopped. Where it is to be kept, the session
+/// for the suite's check `keep` is written first, once the check has passed.
 struct OnSim {
     stage: GrblStage,
     _sim: Sim,
+    keep: Option<usize>,
+}
+
+impl Drop for OnSim {
+    fn drop(&mut self) {
+        let Some(i) = self.keep else {
+            return;
+        };
+        if std::thread::panicking() {
+            return;
+        }
+        let mut text = Vec::new();
+        let header = sessions::header(i);
+        let written = self.stage.recorder().write(&mut text, &header);
+        written.expect("the session, written");
+        let path = sessions::path(i);
+        std::fs::write(&path, text).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+    }
 }
 
 impl Stage for OnSim {
@@ -208,9 +232,47 @@ fn the_hals_stage_suite_passes_on_the_simulator() {
     let make = || -> Box<dyn Stage> {
         let sim = Sim::new("suite", 1);
         let stage = open(&sim);
-        Box::new(OnSim { stage, _sim: sim })
+        Box::new(OnSim {
+            stage,
+            _sim: sim,
+            keep: None,
+        })
     };
     contract::stage::all(&make, NET);
+}
+
+#[test]
+fn the_hals_stage_suite_is_recorded_on_the_simulator_for_its_play_back() {
+    if !sim::wanted("recording the HAL's stage suite on the simulator") {
+        return;
+    }
+    if std::env::var(RECORD).as_deref() != Ok("1") {
+        eprintln!("skipped recording the suite's sessions: set {RECORD}=1 too to record them");
+        return;
+    }
+    let _one = sim::one_at_a_time();
+    std::fs::create_dir_all(sessions::folder()).expect("the sessions' folder");
+    let made = AtomicUsize::new(0);
+    let make = || -> Box<dyn Stage> {
+        let i = made.fetch_add(1, Ordering::SeqCst);
+        assert!(
+            i < CHECKS.len(),
+            "the suite has a check that CHECKS doesn't name"
+        );
+        let sim = Sim::new(&format!("record-{:02}", i + 1), 1);
+        let stage = open(&sim);
+        Box::new(OnSim {
+            stage,
+            _sim: sim,
+            keep: Some(i),
+        })
+    };
+    contract::stage::all(&make, NET);
+    assert_eq!(
+        made.into_inner(),
+        CHECKS.len(),
+        "a check CHECKS names wasn't run"
+    );
 }
 
 #[test]

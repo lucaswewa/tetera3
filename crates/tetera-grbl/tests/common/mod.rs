@@ -7,6 +7,8 @@
 
 #![allow(dead_code)]
 
+pub mod rig;
+pub mod sessions;
 pub mod sim;
 
 use std::sync::Arc;

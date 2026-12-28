@@ -3,7 +3,7 @@
 - **Status:** Accepted
 - **Date:** 2026-12-25
 - **Phase:** P2.06
-- **Amended:** 2026-12-27, by P2.07, after P0.06's session on grblHAL's simulator. The fake follows the session where guesses 5, 6 and 7 were wrong, and where soft limits wait for homing; the guesses the simulator couldn't show stay ([What the session settled](#what-the-session-settled)). And P2.07's HAL stage on the controller, and its provider ([The stage](#the-stage-grblstage)).
+- **Amended:** 2026-12-27, by P2.07, after P0.06's session on grblHAL's simulator. The fake follows the session where guesses 5, 6 and 7 were wrong, and where soft limits wait for homing; the guesses the simulator couldn't show stay ([What the session settled](#what-the-session-settled)). And P2.07's HAL stage on the controller, and its provider ([The stage](#the-stage-grblstage)); the recorder leaving grblHAL's words out, and the player's lenient play, for the suite played back on sessions recorded on the simulator ([The recorder and its player](#the-recorder-and-its-player)).
 
 ## Context
 
@@ -60,7 +60,9 @@ P0.06's spike read the lines (`parse`), recorded the session (`record`), and tal
 ### The recorder and its player
 
 - **`Recorder`:** every byte sent and line received, with its time to the µs on the clock, a letter for each link, and notes. It keeps them all or the last few, and writes them as they come, to a file or any writer, as plain text in P0.06's format.
+  - **grblHAL's own words are left out** (P2.07), as P0.06's recorder leaves them out: on its `[SETTING:…]`, `[ALARMCODE:…]` and `[ERRORCODE:…]` lines, each field with a letter or a byte past ASCII is written `~`, but a setting's unit, and every header says so. The ids, codes, units, formats and limits stay, and every other line, the protocol's own, is kept as it came (`record::clean`, ported from the spike).
 - **`Player`:** one link of a session, played back as a `Port`, for P2.20 and the tests. Each write must be the session's next send. What the session received after it is given back at once, or as long after as it came then, on the player's clock. A send that comes early gives back the answers before it at once. A write that isn't the next send fails, naming the entry it expected, and so the link is lost.
+  - **A lenient play** (P2.07), for a controller that asks for reports at its own pace, as the stage's does: the session's `?`s are passed over, and each other send must be the next. What the session received comes back at once and in order, but each report comes only for a `?` or 0x87 written, as grblHAL answers each with one. Reports before a send that nobody asked for are passed over, and a `?` with none left before the next send gets the last report again. It can't tell a report pushed from one asked for, and it doesn't check when a send came among the reports.
 
 ### The fake
 
@@ -106,7 +108,7 @@ P2.07 builds the HAL's `Stage` on a `Controller`, from the walk-through ([docs/h
 - **A motion's `ok` means it is queued,** not done. It is over at the first report after its `ok`s that says `Idle` with the planner empty, by `Bf`: as many blocks free as `$I` says, or the most a report has shown. Without `Bf`, it is over once a report has shown it moving or away from where it started, or at the fifth `Idle`, as P0.06's probe waited. `MPos` is still once a report says `Idle`.
 - **A halt, by the controller's real-time bytes:**
   - a jog is stopped with one 0x85, which P0.06 found cancels a jog even sent with its line;
-  - a move is held with `!`, then reset with 0x18 once a report says `Hold:0`, or `Idle` with blocks queued, which empties the planner and keeps the position with no alarm, as P0.06 found. The first report after the welcome gives where it stopped. A report that says it still runs gets `!` again, as one sent before its line came is lost;
+  - a move is held with `!`, then reset with 0x18 once a report says `Hold:0`, or `Idle` with blocks queued, which empties the planner and keeps the position with no alarm, as P0.06 found. The first report after the welcome gives where it stopped. A report that says it still runs gets `!` again, as one sent before its line came is lost. The hold counts from the report after the answer to a `?` the `!` overtook, as grblHAL may have made that answer before the hold: a report made before it says nothing of it (P2.07, found by the suite played back);
   - homing is reset with 0x18 alone. That alarms, `ALARM:6`, and leaves the stage in alarm with no error event: a halt asked for is no fault.
 
   A halt that hasn't ended within twice the longest an axis takes to slow from its fastest, and 10 s, closes the link.
@@ -117,6 +119,8 @@ P2.07 builds the HAL's `Stage` on a `Controller`, from the walk-through ([docs/h
 - **A thread of its own,** the supervisor, watches the controller: it reads each report, ends each motion, holds each alarm and connects again. Each wait is on the clock, so the tests drive it on a `ManualClock`.
 - **The provider `grbl`:** a serial port by its name and baud rate, or, with no port named, TCP to a host and port, `127.0.0.1:23` unless set. It opens the stage on the instrument's clock, its session kept in memory, the last 20,000 entries.
 - **Tested on both stand-ins.** The HAL's stage suite runs on the fake, on a `ManualClock`, and on grblHAL's simulator with `TETERA_GRBL_SIM=1`, on the system's clock, as do the walk-through's eight checks and the server's jog. Each simulator runs on a port the system picks, in a fresh folder of its own, one at a time. Its launcher takes its welcome as its first client, as only the first gets one, and lets go, so the stage connects as the next. It is stopped by its process ID, and its port confirms it has ended.
+
+  And the suite is played back without the simulator, on sessions recorded on it with `TETERA_GRBL_RECORD=1`, one for each of the suite's checks, kept with the crate's tests (`tests/fixtures/simulator/`) and cleaned of grblHAL's words. Each line and real-time byte the stage writes must be what it sent on the simulator, its `?`s aside, so the gates check the driver against grblHAL's own text (`tests/recorded.rs`).
 
 ## Consequences
 
