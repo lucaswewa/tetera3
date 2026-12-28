@@ -12,7 +12,7 @@
 //! |---|---|---|
 //! | The configuration names it, but it wasn't made | Degraded | the server is restarted |
 //! | It disconnected | Degraded | it says it is back |
-//! | A stage in alarm | Fault | it says another state, once it is homed |
+//! | A stage in alarm | Fault | it says another state, once it is homed, or unlocked where it stands if it doesn't home |
 //! | It said it failed (its `Error` event) | Degraded | it shows it works again: a camera that streams, is configured or is back; a stage that moves or stops; a light that is set; a turret in place |
 //!
 //! A device whose events say none of these is Healthy. A device the configuration doesn't
@@ -303,6 +303,9 @@ pub(crate) struct Tracker {
     disconnected: Option<String>,
     /// Whether it is a stage in alarm.
     alarm: bool,
+    /// Whether it is a stage that doesn't home, whose capabilities give no home: `home`
+    /// unlocks it out of alarm where it stands.
+    unhomed: bool,
     /// How it last failed, until it shows it works again.
     failed: Option<String>,
     /// Its level when it was last settled, and since when.
@@ -325,12 +328,20 @@ impl Tracker {
             missing,
             disconnected: None,
             alarm: false,
+            unhomed: false,
             failed: None,
             level: Level::Healthy,
             since: at,
         };
         tracker.level = tracker.judged().0;
         tracker
+    }
+
+    /// The same, for a stage that doesn't home: in alarm, it says to unlock it, not to home
+    /// it.
+    pub(crate) fn without_home(mut self) -> Self {
+        self.unhomed = true;
+        self
     }
 
     /// What its camera said.
@@ -411,7 +422,12 @@ impl Tracker {
             said.push((Level::Degraded, format!("it wasn't made: {why}")));
         }
         if self.alarm {
-            said.push((Level::Fault, "in alarm: home it to clear it".to_owned()));
+            let why = if self.unhomed {
+                "in alarm: unlock it to clear it"
+            } else {
+                "in alarm: home it to clear it"
+            };
+            said.push((Level::Fault, why.to_owned()));
         }
         if let Some(how) = &self.disconnected {
             said.push((Level::Degraded, format!("disconnected: {how}")));
@@ -556,7 +572,18 @@ impl StatusThing {
                     None if !made => Some("no device fills it".to_owned()),
                     None => None,
                 };
-                Some(Tracker::new(role, kind, missing, at))
+                let tracker = Tracker::new(role, kind, missing, at);
+                // Read once, as the stage's Thing reads its capabilities: a stage keeps them
+                // while it is open.
+                let unhomed = matches!(
+                    devices.get(role),
+                    Some(Device::Stage(stage)) if stage.capabilities().home.is_none()
+                );
+                Some(if unhomed {
+                    tracker.without_home()
+                } else {
+                    tracker
+                })
             })
             .collect();
         let cuda = host.backend().name == "cuda";
@@ -1075,6 +1102,31 @@ mod tests {
         });
         assert_eq!(judged(&mut stage, 2).0, Level::Fault, "back, but in alarm");
         stage.stage(&state(StageState::Homing));
+        assert_eq!(judged(&mut stage, 3), (Level::Healthy, vec![], at(3)));
+    }
+
+    #[test]
+    fn a_stage_that_doesnt_home_in_alarm_says_to_unlock_it_until_it_says_another_state() {
+        let mut stage = Tracker::new(Role::Stage, None, None, at(0)).without_home();
+        let state = |state| StageEvent::State {
+            state,
+            position: StagePos::default(),
+        };
+        stage.stage(&state(StageState::Alarm));
+        assert_eq!(
+            judged(&mut stage, 1),
+            (
+                Level::Fault,
+                vec!["in alarm: unlock it to clear it".into()],
+                at(1)
+            )
+        );
+        stage.stage(&StageEvent::Reconnected {
+            at: Timestamp::default(),
+        });
+        assert_eq!(judged(&mut stage, 2).0, Level::Fault, "still in alarm");
+        // Unlocked where it stands: idle at once, with no homing between.
+        stage.stage(&state(StageState::Idle));
         assert_eq!(judged(&mut stage, 3), (Level::Healthy, vec![], at(3)));
     }
 

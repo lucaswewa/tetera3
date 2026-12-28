@@ -26,7 +26,7 @@ use tetera_ext_api::Registrar;
 use tetera_ext_api::core::{Cancel, Clock, Result, UtcTime};
 use tetera_ext_api::extension::{self, About};
 use tetera_ext_api::hal::Stage;
-use tetera_ext_api::hal::fake::{CameraFault, StageFault};
+use tetera_ext_api::hal::fake::{CameraFault, FakeStage, Pace, StageFault};
 use tetera_ext_api::job::{
     Claim, FakeJobService, JobContext, JobResult, JobService, JobSpec, LockUse,
 };
@@ -495,6 +495,33 @@ async fn a_stage_in_alarm_is_a_fault_until_it_is_homed() {
             "it failed: hardware: the stage hit a limit"
         ])
     );
+    bench.fakes.stage.home().unwrap();
+    let healthy = changed.until(|s| s["level"] == "healthy").await;
+    assert_eq!(device(&healthy, "stage")["reasons"], json!([]));
+    bench.stop().await;
+}
+
+#[tokio::test]
+async fn a_stage_that_doesnt_home_in_alarm_is_a_fault_until_it_is_unlocked() {
+    let mut fakes = FakeInstrument::new();
+    let clock: Arc<dyn Clock> = Arc::new(fakes.clock.clone());
+    fakes.stage = Arc::new(FakeStage::new(clock, Pace::Instant).without_home());
+    let bench = Bench::with(Given {
+        fakes: Some(fakes),
+        ..Given::default()
+    })
+    .await;
+    let mut changed = Sse::open(bench.at, "/status/changed").await;
+    bench.fakes.stage.inject(StageFault::Alarm);
+    let fault = changed.until(|s| s["level"] == "fault").await;
+    assert_eq!(
+        device(&fault, "stage")["reasons"],
+        json!([
+            "in alarm: unlock it to clear it",
+            "it failed: hardware: the stage hit a limit"
+        ])
+    );
+    // `home` unlocks it where it stands.
     bench.fakes.stage.home().unwrap();
     let healthy = changed.until(|s| s["level"] == "healthy").await;
     assert_eq!(device(&healthy, "stage")["reasons"], json!([]));
