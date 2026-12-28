@@ -235,7 +235,7 @@ The eight checks of [the walk-through](../hal-walkthrough/stage.md#for-p014), as
 ## For P2.06, P2.07 and P2.19
 
 - **The build comes with homing off,** `$22=0`: `capabilities` reads no homing, and `$H` is `error:5`, until `$22=1` is set.
-- **Homing always fails on this build,** after about 40 s at `-t 1`, and leaves the controller in alarm. A stage the HAL puts in alarm can't leave it on the simulator, as the driver never sends `$X`: a test that alarms it starts a fresh simulator after, or sends `$X` itself, as the probe does. `-t 10` makes the failure take 4 s, and a smaller `$132` shortens the search too.
+- **Homing always fails on this build,** after about 40 s at `-t 1`, and leaves the controller in alarm. So with homing on, a stage the HAL puts in alarm can't leave it on the simulator, as the driver sends `$X` only for a stage that doesn't home: a test that alarms it starts a fresh simulator after, or sends `$X` itself, as the probe does. With homing off, `$22=0`, the stage doesn't home, and `home` unlocks it where it stands, sending `$X` where the controller is in alarm (P2.28). `-t 10` makes the failure take 4 s, and a smaller `$132` shortens the search too.
 - **After a reset, wait for the welcome** before asking for a report: a `?` sent just after 0x18 may go unanswered.
 - **The welcome comes about a second after the start,** past P2.06's half-second listen, and only to the first client: the driver's 0x87 and `$I+` don't depend on it.
 - **Each simulator keeps its settings** in `EEPROM.DAT` in the folder it runs in: a test that wants the build's defaults starts in a fresh folder, and gets `error:7` before the welcome.
