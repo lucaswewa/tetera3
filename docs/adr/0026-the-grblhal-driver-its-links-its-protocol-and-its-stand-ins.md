@@ -3,6 +3,7 @@
 - **Status:** Accepted
 - **Date:** 2026-12-25
 - **Phase:** P2.06
+- **Amended:** 2026-12-27, by P2.07, after P0.06's session on grblHAL's simulator. The fake follows the session where guesses 5, 6 and 7 were wrong, and where soft limits wait for homing; the guesses the simulator couldn't show stay ([What the session settled](#what-the-session-settled)).
 
 ## Context
 
@@ -76,6 +77,18 @@ P0.06's spike read the lines (`parse`), recorded the session (`record`), and tal
   6. the `?`s asked while it homes get one report once it ends;
   7. a block moves at its speed from start to end, slowing at the acceleration only for a hold or a jog's cancel;
   8. grbl 1.1 refuses `$I+` with `error:3`.
+
+### What the session settled
+
+P0.06's session on grblHAL's simulator ([docs/hardware/grblhal.md](../hardware/grblhal.md#adr-0026s-guesses)) found three of the guesses wrong, and the fake follows it:
+
+- **5. A reset in a hold** leaves it `Idle`, with no alarm, where the axis had slowed to, in `Hold:1` as in `Hold:0`. The fake, as grblHAL, alarms at no reset in a hold. As grbl 1.1, it still alarms at one in `Hold:1`, as grbl 1.1's wiki says: a guess, which no session has checked.
+- **6. While it homes,** no `?` is answered and none is queued, unless `$10`'s bit 12 asks for reports while homing. A report saying `Home` is pushed as homing starts from `Idle`, and none as it starts from `Alarm`.
+- **7. Each block speeds up from rest and slows to rest** at the acceleration of its slowest axis, reaching its feed only if the block is long enough: the simulator's 1 mm at 250 mm/min, at 10 mm/s², never passed about 180 mm/min and took 0.63 s. The fake joins no blocks, as the simulator moved each alone.
+
+It found guess 3 right: a homing that fails alarms, then restarts with its welcome, and `$H` gets no answer. And something no guess named: **soft limits don't act until it has homed,** and the fake's don't either.
+
+The simulator couldn't show the rest. It simulates no limit switches, so every homing fails (`ALARM:9`), and nothing it does is past the soft limits, which leaves guesses 1, 2 and 4; and it is grblHAL, which takes `$I+`, which leaves guess 8. They stay as guessed until a real stage, or grbl 1.1, shows them.
 
 ## Consequences
 

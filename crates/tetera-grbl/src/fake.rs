@@ -3,10 +3,12 @@
 //! ADR-0026), on a [`Clock`], so a test on a [`ManualClock`](tetera_core::ManualClock)
 //! drives it, and no simulator is started.
 //!
-//! It is no simulator. Motions run at a constant speed, starting at once, and slow at the
-//! axes' acceleration only for a hold or a jog cancel; every axis has its own soft limits,
-//! from `$130`; there are no work offsets, no spindle and no probe. What the documentation
-//! doesn't say, it guesses, and ADR-0026 lists each guess for P0.06's session to settle.
+//! It is no simulator. Each motion sets off from rest and comes to rest at its end, speeding
+//! up and slowing at the slowest axis's acceleration, as P0.06 found grblHAL's simulator move
+//! a block alone; the planner joins no blocks. A hold or a jog cancel slows it at the same
+//! acceleration. Every axis has its own soft limits, from `$130`, once homed; there are no
+//! work offsets, no spindle and no probe. What the documentation doesn't say, it guesses:
+//! ADR-0026 lists each guess, and what P0.06's session on the simulator settled.
 //!
 //! Ported from P0.06's spike, `spikes/grbl-probe/src/fake.rs`, which answered over pipes and
 //! moved at once.
@@ -443,8 +445,76 @@ fn secs(d: Duration) -> f64 {
     d.as_secs_f64()
 }
 
+/// `seconds` after `t`; never, if that is past any time a clock gives.
 fn after(t: MonoTime, seconds: f64) -> MonoTime {
-    t.saturating_add(Duration::from_secs_f64(seconds.max(0.0)))
+    Duration::try_from_secs_f64(seconds.max(0.0)).map_or(MonoTime::MAX, |d| t.saturating_add(d))
+}
+
+/// A block's run from rest to rest: speeding up at `a` mm/s² to its speed, or as near it as
+/// its length lets it, keeping to it, and slowing to a stop at its end.
+#[derive(Debug, Clone, Copy)]
+struct Profile {
+    /// In mm.
+    len: f64,
+    /// The fastest it goes, in mm/s.
+    peak: f64,
+    a: f64,
+}
+
+impl Profile {
+    fn new(len: f64, speed: f64, a: f64) -> Self {
+        Self {
+            len,
+            peak: speed.min((a * len).sqrt()),
+            a,
+        }
+    }
+
+    /// The seconds it takes to speed up, and to slow down.
+    fn ramp(&self) -> f64 {
+        self.peak / self.a
+    }
+
+    /// Its seconds, from rest to rest.
+    fn time(&self) -> f64 {
+        if self.len <= 0.0 {
+            return 0.0;
+        }
+        let ramp = self.ramp();
+        let cruise = (self.len - self.peak * ramp) / self.peak;
+        2.0 * ramp + cruise.max(0.0)
+    }
+
+    /// How far along it is, `tau` seconds after it set off.
+    fn along(&self, tau: f64) -> f64 {
+        let (a, v, ramp, total) = (self.a, self.peak, self.ramp(), self.time());
+        if tau <= 0.0 {
+            0.0
+        } else if tau >= total {
+            self.len
+        } else if tau < ramp {
+            a * tau * tau / 2.0
+        } else if tau < total - ramp {
+            v * ramp / 2.0 + v * (tau - ramp)
+        } else {
+            let rest = total - tau;
+            self.len - a * rest * rest / 2.0
+        }
+    }
+
+    /// Its speed, `tau` seconds after it set off.
+    fn speed(&self, tau: f64) -> f64 {
+        let (a, v, ramp, total) = (self.a, self.peak, self.ramp(), self.time());
+        if tau <= 0.0 || tau >= total {
+            0.0
+        } else if tau < ramp {
+            a * tau
+        } else if tau < total - ramp {
+            v
+        } else {
+            a * (total - tau)
+        }
+    }
 }
 
 fn distance(a: &[f64], b: &[f64]) -> f64 {
@@ -460,19 +530,28 @@ impl Motion {
         distance(&self.from, &self.to)
     }
 
-    /// How far along it is at `t`, slowing at `a` mm/s².
+    fn profile(&self, a: f64) -> Profile {
+        Profile::new(self.length(), self.speed, a)
+    }
+
+    /// How far along, and how fast, it was when it began to slow, if it has.
+    fn slowed_from(&self, a: f64) -> Option<(MonoTime, f64, f64)> {
+        let (started, (at, _)) = (self.started?, self.slowing?);
+        let (p, tau) = (self.profile(a), secs(at.saturating_since(started)));
+        Some((at, p.along(tau), p.speed(tau)))
+    }
+
+    /// How far along it is at `t`, at `a` mm/s².
     fn along(&self, t: MonoTime, a: f64) -> f64 {
-        let len = self.length();
         let Some(started) = self.started else {
             return 0.0;
         };
-        let run = |t: MonoTime| secs(t.saturating_since(started)) * self.speed;
-        match self.slowing {
-            None => run(t).min(len),
-            Some((at, _)) => {
-                let s0 = run(at).min(len);
-                let tau = secs(t.saturating_since(at)).min(self.speed / a);
-                (s0 + self.speed * tau - a * tau * tau / 2.0).min(len)
+        let p = self.profile(a);
+        match self.slowed_from(a) {
+            None => p.along(secs(t.saturating_since(started))),
+            Some((at, s0, v0)) => {
+                let tau = secs(t.saturating_since(at)).min(v0 / a);
+                (s0 + v0 * tau - a * tau * tau / 2.0).min(p.len)
             }
         }
     }
@@ -480,16 +559,17 @@ impl Motion {
     /// When it ends, or stops slowing; None while a hold keeps it.
     fn end(&self, a: f64) -> Option<MonoTime> {
         let started = self.started?;
-        let (len, v) = (self.length(), self.speed);
-        match self.slowing {
-            None => Some(after(started, len / v)),
-            Some((at, _)) => {
-                let s0 = (secs(at.saturating_since(started)) * v).min(len);
-                let rest = len - s0;
-                let tau = if rest <= v * v / (2.0 * a) {
-                    (v - (v * v - 2.0 * a * rest).max(0.0).sqrt()) / a
+        let p = self.profile(a);
+        match self.slowed_from(a) {
+            None => Some(after(started, p.time())),
+            Some((at, s0, v0)) => {
+                // It stops within the distance it takes to slow, or reaches its end first,
+                // as it does when it was slowing to its end already.
+                let rest = p.len - s0;
+                let tau = if rest < v0 * v0 / (2.0 * a) {
+                    (v0 - (v0 * v0 - 2.0 * a * rest).max(0.0).sqrt()) / a
                 } else {
-                    v / a
+                    v0 / a
                 };
                 Some(after(at, tau))
             }
@@ -511,12 +591,12 @@ impl Motion {
 
     /// Its speed at `t`, in mm/s.
     fn speed_at(&self, t: MonoTime, a: f64) -> f64 {
-        if self.started.is_none() {
+        let Some(started) = self.started else {
             return 0.0;
-        }
-        match self.slowing {
-            None => self.speed,
-            Some((at, _)) => (self.speed - a * secs(t.saturating_since(at))).max(0.0),
+        };
+        match self.slowed_from(a) {
+            None => self.profile(a).speed(secs(t.saturating_since(started))),
+            Some((at, _, v0)) => (v0 - a * secs(t.saturating_since(at))).max(0.0),
         }
     }
 }
@@ -599,8 +679,6 @@ struct Machine {
     dwell: Option<(f64, Option<MonoTime>)>,
     /// After alarm 1, 2 or 10: only reports are answered until reset.
     critical: bool,
-    /// A `?` came while homing: answered once it ends.
-    queued_report: bool,
     reports: u64,
     homed: bool,
     outcomes: VecDeque<Homing>,
@@ -645,7 +723,6 @@ impl Machine {
             error: None,
             dwell: None,
             critical: false,
-            queued_report: false,
             reports: 0,
             homed: false,
             outcomes: VecDeque::new(),
@@ -858,10 +935,6 @@ impl Machine {
                     self.homed = true;
                     self.mode = Mode::Idle;
                     self.say("ok");
-                    if std::mem::take(&mut self.queued_report) {
-                        let r = self.report(t, false);
-                        self.say(&r);
-                    }
                 }
             }
             return;
@@ -915,7 +988,6 @@ impl Machine {
         self.dwell = None;
         self.error = None;
         self.modal = Modal::default();
-        self.queued_report = false;
         self.critical = false;
     }
 
@@ -981,17 +1053,13 @@ impl Machine {
     fn real_time_byte(&mut self, b: u8, now: MonoTime) {
         match b {
             b'?' | 0x80 => {
-                if matches!(self.mode, Mode::Home(..)) {
-                    self.queued_report = true;
-                } else {
+                if self.answers_reports() {
                     let r = self.report(now, false);
                     self.say(&r);
                 }
             }
             0x87 if self.options.extended => {
-                if matches!(self.mode, Mode::Home(..)) {
-                    self.queued_report = true;
-                } else {
+                if self.answers_reports() {
                     let r = self.report(now, true);
                     self.say(&r);
                 }
@@ -1026,6 +1094,12 @@ impl Machine {
         }
     }
 
+    /// Whether it answers a `?` now: not while it homes, as grblHAL's simulator didn't, unless
+    /// `$10`'s bit 12 asks for reports then. One asked meanwhile is never answered.
+    fn answers_reports(&self) -> bool {
+        !matches!(self.mode, Mode::Home(..)) || self.mask(10) & (1 << 12) != 0
+    }
+
     fn cancel_jog(&mut self, now: MonoTime) {
         self.queue.clear();
         if let Some(m) = &mut self.motion
@@ -1036,12 +1110,14 @@ impl Machine {
     }
 
     /// A soft reset: an alarm if it was moving or homing; its welcome; and, in alarm, how to
-    /// unlock it.
+    /// unlock it. grblHAL's simulator alarmed at no reset in a hold, slowing or stopped, so
+    /// grblHAL's flavour doesn't; grbl 1.1's wiki has one in `Hold:1` alarm, and grbl 1.1's
+    /// flavour keeps that, a guess.
     fn reset(&mut self, now: MonoTime) {
         let slowing = self.motion.as_ref().is_some_and(|m| m.slowing.is_some());
         let alarm = match self.mode {
             Mode::Cycle => Some(3),
-            Mode::Hold if slowing => Some(3),
+            Mode::Hold if slowing && !self.options.extended => Some(3),
             Mode::Home(..) => Some(6),
             _ => None,
         };
@@ -1152,9 +1228,12 @@ impl Machine {
                     Homing::Endless => None,
                     _ => Some(now.saturating_add(self.options.homing)),
                 };
+                // A report saying `Home` is pushed as a cycle starts from `Idle`, as the
+                // simulator's was, and from `Alarm` none.
+                let pushed = self.mode == Mode::Idle;
                 self.mode = Mode::Home(until, outcome);
                 let r = self.report(now, false);
-                Step::Taken(vec![r])
+                Step::Taken(if pushed { vec![r] } else { Vec::new() })
             }
             _ => {
                 let set = text[1..]
@@ -1221,6 +1300,12 @@ impl Machine {
             Some(m) => m.to.clone(),
             None => self.pos.clone(),
         }
+    }
+
+    /// Whether soft limits act: `$20`'s bit 0, once homed, as the simulator's acted on
+    /// nothing before an axis was homed.
+    fn soft_limits(&self) -> bool {
+        self.mask(20) & 1 != 0 && self.homed
     }
 
     /// Whether `target` is within every axis's soft limits: from its home switch, at 0, along
@@ -1296,7 +1381,7 @@ impl Machine {
         let scale = if inches { 25.4 } else { 1.0 };
         let base = self.planned_end();
         let target = self.target(&base, &axes, absolute || machine, scale);
-        if self.mask(20) & 1 != 0 && !self.within_limits(&target) {
+        if self.soft_limits() && !self.within_limits(&target) {
             return answer("error:15");
         }
         if distance(&base, &target) > 0.0 {
@@ -1387,7 +1472,7 @@ impl Machine {
             f.min(fastest)
         };
         self.modal = modal;
-        if self.mask(20) & 1 != 0 && !self.within_limits(&target) {
+        if self.soft_limits() && !self.within_limits(&target) {
             // A target past the soft limits holds the feed and alarms, the position kept, as
             // a limit's alarm: the line gets no answer before a reset.
             self.raise(2, now);
@@ -1465,7 +1550,9 @@ mod tests {
     }
 
     #[test]
-    fn a_motion_runs_at_its_speed_and_slows_to_a_stop_at_the_acceleration() {
+    fn a_motion_speeds_up_keeps_its_speed_and_slows_to_its_end() {
+        // 10 mm at 5 mm/s and 10 mm/s²: 0.5 s and 1.25 mm to speed up, and as much to slow
+        // down, with 7.5 mm at speed between, 1.5 s.
         let m = Motion {
             from: vec![0.0, 0.0],
             to: vec![10.0, 0.0],
@@ -1474,25 +1561,48 @@ mod tests {
             started: Some(at(1.0)),
             slowing: None,
         };
-        assert_eq!(m.end(10.0), Some(at(3.0)));
-        assert_eq!(m.at(at(2.0), 10.0), [5.0, 0.0]);
+        assert_eq!(m.end(10.0), Some(at(3.5)));
+        assert!((m.along(at(1.25), 10.0) - 0.3125).abs() < 1e-9);
+        assert_eq!(m.at(at(2.0), 10.0), [3.75, 0.0]);
+        assert_eq!(m.speed_at(at(2.0), 10.0), 5.0);
+        assert!((m.speed_at(at(3.25), 10.0) - 2.5).abs() < 1e-9);
         assert_eq!(m.at(at(9.0), 10.0), [10.0, 0.0]);
-        // Held at 2 s, at 5 mm/s and 10 mm/s²: it stops 0.5 s later, 1.25 mm on.
+        // Held at 2 s, at speed: it stops 0.5 s later, 1.25 mm on.
         let held = Motion {
             slowing: Some((at(2.0), false)),
             ..m.clone()
         };
         assert_eq!(held.end(10.0), Some(at(2.5)));
-        assert!((held.along(at(2.5), 10.0) - 6.25).abs() < 1e-9);
+        assert!((held.along(at(2.5), 10.0) - 5.0).abs() < 1e-9);
         assert_eq!(held.speed_at(at(2.25), 10.0), 2.5);
-        // Held 0.1 mm from its end, it reaches its end still slowing, a little later than
-        // it would have at speed.
+        // Held as it slows to its end, it comes to rest there, when it would have.
         let late = Motion {
-            slowing: Some((at(2.98), false)),
+            slowing: Some((at(3.4), false)),
             ..m
         };
         let end = late.end(10.0).unwrap();
-        assert!(end > at(3.0) && end < at(3.001), "{end:?}");
+        let off = secs(end.saturating_since(at(3.5))) + secs(at(3.5).saturating_since(end));
+        assert!(off < 1e-6, "{end:?}");
         assert!((late.along(end, 10.0) - 10.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn a_short_block_never_reaches_its_speed() {
+        // P0.06's session: 1 mm at 250 mm/min, at 10 mm/s², peaked at 180 mm/min in the
+        // simulator's reports. Here it peaks at the square root of 10 mm/s, 190 mm/min, half
+        // way, 0.32 s after it sets off.
+        let m = Motion {
+            from: vec![0.0],
+            to: vec![1.0],
+            speed: 250.0 / 60.0,
+            jog: false,
+            started: Some(at(0.0)),
+            slowing: None,
+        };
+        let peak = m.speed_at(at(0.1f64.sqrt()), 10.0);
+        assert!((peak - 10f64.sqrt()).abs() < 1e-6, "{peak}");
+        assert!((m.along(at(0.1f64.sqrt()), 10.0) - 0.5).abs() < 1e-6);
+        let end = secs(m.end(10.0).unwrap().saturating_since(at(0.0)));
+        assert!((end - 2.0 * 0.1f64.sqrt()).abs() < 1e-6, "{end}");
     }
 }

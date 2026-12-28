@@ -408,11 +408,18 @@ fn a_limit_alarm_is_handed_on_and_only_reports_are_answered_until_a_reset() {
 }
 
 #[test]
-fn soft_limits_refuse_a_jog_past_the_travel_and_alarm_on_a_move() {
+fn soft_limits_once_homed_refuse_a_jog_past_the_travel_and_alarm_on_a_move() {
     let bench = Bench::defaults();
     bench.fake.set(20, "1");
     bench.greet();
     let c = &bench.controller;
+    // Before homing they don't act, as the simulator's didn't: the jog is taken.
+    let unhomed = bench.drive(|c| c.command("$J=G53 X5 F600", ANSWER, &no()).unwrap());
+    assert_eq!(unhomed.reply, Reply::Ok);
+    c.real_time(RealTime::JogCancel).unwrap();
+    bench.run_until("still", || (bench.fake.state() == "Idle").then_some(()));
+    let homed = bench.drive(|c| c.command("$H", ANSWER, &no()).unwrap());
+    assert_eq!(homed.reply, Reply::Ok);
     let jog = bench.drive(|c| c.command("$J=G53 X5 F600", ANSWER, &no()).unwrap());
     assert_eq!(jog.reply, Reply::Error(15));
     let line = c.send("G53 G0 X5", ANSWER, &no()).unwrap();
