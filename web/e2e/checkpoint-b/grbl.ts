@@ -5,9 +5,10 @@
 // output goes, its stdin kept open, as it reads hardware events there; its welcome taken as its
 // first client, as P2.07's launcher takes it, so that the server's stage connects as the next. As
 // built, homing off, it starts still. The test talks to it straight only before the server
-// connects, to set it up as a stage that needs homing at its start, as grblHAL's `$22` asks, for
-// the step's alarm, which waits on the owner (grbl.spec.ts). P2.07 starts its own the same way,
-// and names the device's settings that say where it is.
+// connects, to put it in alarm for the step's alarm, as the script's step 3 does: a probe that
+// never touches, as nothing closes the simulator's probe input, then a reset, which keeps the alarm
+// (grbl.spec.ts). P2.07 starts its own the same way, and names the device's settings that say where
+// it is.
 import { spawn, type ChildProcess } from 'node:child_process'
 import { createWriteStream, existsSync, readdirSync } from 'node:fs'
 import { mkdir } from 'node:fs/promises'
@@ -207,60 +208,6 @@ export class Simulator {
       .poll(() => listening(this.port), { ...CHANGE, message: `${this.port} let go` })
       .toBe(false)
   }
-
-  /** `lines` asked of it, as `askOn` asks them: only while no server is connected. */
-  ask(lines: readonly string[]): Promise<Asked> {
-    return askOn(this.port, lines)
-  }
-}
-
-/** What the simulator answered: each line's `ok` or `error:N`, and every line heard, in order. */
-export interface Asked {
-  readonly answers: readonly string[]
-  readonly heard: readonly string[]
-}
-
-/**
- * `lines` sent one by one to the simulator at `port`, on a connection of the test's own, each
- * answered `ok` or `error:N` before the next. Only while no server is connected, as the
- * simulator serves one client at a time (P0.06).
- *
- * - **A report first.** To its first client, whenever that connects, the simulator says what it
- *   says as it starts: in a fresh folder, `error:7` before its welcome, as it has no settings
- *   yet. `Simulator.start` takes that, but a client of the owner's may be first, as in the
- *   script's step 3. Bytes sent before it has started are answered after its welcome, so a `?`
- *   sent at once is answered by a report after all of that, and no answer is counted before it.
- * - **A report after the last answer,** to a `?` sent after it. A setting reaches the
- *   simulator's file only after its `ok`, and a kill within a millisecond of the `ok` can lose it
- *   or break the file (P0.06), so the simulator may be stopped once this returns.
- */
-export async function askOn(port: number, lines: readonly string[]): Promise<Asked> {
-  const talk = await Talk.to(port)
-  const reports = () => talk.heard.filter((line) => line.startsWith('<')).length
-  const answers = () => {
-    const first = talk.heard.findIndex((line) => line.startsWith('<'))
-    if (first < 0) return []
-    return talk.heard.slice(first + 1).filter((line) => line === 'ok' || line.startsWith('error:'))
-  }
-  /** One `?` sent, and a report heard after it. */
-  const reported = async (why: string): Promise<void> => {
-    const before = reports()
-    talk.send('?')
-    await expect.poll(reports, { ...CHANGE, message: why }).toBeGreaterThan(before)
-  }
-  try {
-    await reported('a report, after what the simulator says as it starts')
-    for (const [at, line] of lines.entries()) {
-      talk.send(`${line}\n`)
-      await expect
-        .poll(() => answers().length, { ...CHANGE, message: `an answer to ${line}` })
-        .toBeGreaterThan(at)
-    }
-    await reported('a report after the last answer, once its setting is kept')
-  } finally {
-    talk.end()
-  }
-  return { answers: answers(), heard: [...talk.heard] }
 }
 
 /**
@@ -271,23 +218,92 @@ export function asBuilt(folder: string): Promise<Simulator> {
   return Simulator.start(simulator(), folder)
 }
 
+/** The probe that puts the simulator in alarm: 5 mm towards minus along y, from where it stands. */
+export const PROBE = 'G91 G38.2 Y-5 F500'
+
+/** The reset after it, a byte of its own, which no `ok` answers. */
+const RESET = '\x18'
+
+/** What the simulator said as it went into alarm: the probe's answer, every line, the last report. */
+export interface Alarmed {
+  readonly answer: string
+  readonly heard: readonly string[]
+  readonly report: string
+}
+
 /**
- * The simulator, set up as a stage that homes and needs homing at its start, `$22=5` (homing
- * on, bit 0; homing needed at the start, bit 2), then started again, in alarm, as a controller
- * that has lost its place is; on a port of its own each time, which `settings` then name.
+ * The simulator at `port` put in alarm, on a connection of the test's own, as the script's step 3
+ * puts it: only while no server is connected, as the simulator serves one client at a time
+ * (P0.06).
+ *
+ * - **A report first.** To its first client, whenever that connects, the simulator says what it
+ *   says as it starts: in a fresh folder, `error:7` before its welcome, as it has no settings yet.
+ *   `Simulator.start` takes that, but a client of the owner's may be first. Bytes sent before it has
+ *   started are answered after its welcome, so a `?` sent at once is answered by a report after
+ *   all of that, and nothing before that report is counted.
+ * - **The probe,** `PROBE`, which never touches, as nothing closes the simulator's probe input: at
+ *   its end, 5 mm on, `ALARM:5`, then the line's `ok`. A reset while the stage moves alarms only
+ *   sometimes on the simulator (P0.06), so the probe's answer is waited for first.
+ * - **A reset** after it: the alarm and the position kept, and the modes the probe's line set,
+ *   `G91` and `G38.2`, back to those the simulator starts with, so that the server meets it as
+ *   built, but in alarm. Then its welcome, and a report after that.
  */
-export async function inAlarmAtItsStart(folder: string): Promise<Simulator> {
-  const exe = simulator()
-  const first = await Simulator.start(exe, folder)
-  try {
-    // Answered, and a report after it: so the setting is kept when the simulator stops.
-    const { answers, heard } = await first.ask(['$22=5'])
-    expect(answers, `the simulator takes $22=5: ${heard.join(' | ')}`).toEqual(['ok'])
-  } finally {
-    await first.stop()
+export async function alarmOn(port: number): Promise<Alarmed> {
+  const talk = await Talk.to(port)
+  const reports = () => talk.heard.filter((line) => line.startsWith('<'))
+  /** What it has said since its first report: none of what it says as it starts. */
+  const since = () => {
+    const first = talk.heard.findIndex((line) => line.startsWith('<'))
+    return first < 0 ? [] : talk.heard.slice(first + 1)
   }
-  // Started again in the same folder, where it keeps its settings, as a power cycle would.
-  return Simulator.start(exe, folder)
+  const answers = () => since().filter((line) => line === 'ok' || line.startsWith('error:'))
+  /** One `?` sent, and a report heard after it: the latest. */
+  const reported = async (why: string): Promise<string> => {
+    const before = reports().length
+    talk.send('?')
+    await expect.poll(() => reports().length, { ...CHANGE, message: why }).toBeGreaterThan(before)
+    return reports().at(-1) ?? ''
+  }
+  try {
+    await reported('a report, after what the simulator says as it starts')
+    talk.send(`${PROBE}\n`)
+    await expect
+      .poll(() => answers().length, { ...CHANGE, message: `an answer to ${PROBE}, at its end` })
+      .toBeGreaterThan(0)
+    talk.send(RESET)
+    await expect
+      .poll(() => since().filter((line) => WELCOME.test(line)).length, {
+        ...CHANGE,
+        message: 'the welcome after the reset',
+      })
+      .toBeGreaterThan(0)
+    const report = await reported('a report after the reset')
+    return { answer: answers()[0] ?? '', heard: [...talk.heard], report }
+  } finally {
+    talk.end()
+  }
+}
+
+/**
+ * The simulator as built, started in `folder`, then put in alarm by `alarmOn`: `ALARM:5`, at 0,
+ * −5, 0 mm, its homing still off, as the script's step 3 leaves it for the server. Stopped if it
+ * isn't, so that a failed setup leaves no simulator running.
+ */
+export async function inAlarm(folder: string): Promise<Simulator> {
+  const sim = await asBuilt(folder)
+  try {
+    const { answer, heard, report } = await alarmOn(sim.port)
+    const said = heard.join(' | ')
+    expect(answer, `the probe's answer: ${said}`).toBe('ok')
+    expect(heard, `the probe's alarm: ${said}`).toContain('ALARM:5')
+    expect(report, `in alarm after the reset: ${said}`).toMatch(
+      /^<Alarm\|MPos:0\.000,-5\.000,0\.000\|/,
+    )
+  } catch (error) {
+    await sim.stop()
+    throw error
+  }
+  return sim
 }
 
 /**

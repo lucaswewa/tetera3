@@ -231,7 +231,7 @@ cargo run -p tetera-vimba --example measure -- DEV_1AB22C00CBC8 1
 
 ## 3. The stage on grblHAL's simulator
 
-The stage `grbl` on grblHAL's own simulator, set up to need homing as it starts, as a controller that has lost its place does: the alarm it raises shows on the status indicator, and homing from Control clears it. The simulator runs in a third PowerShell window, opened in the checkout, in a folder of its own, where it keeps its settings, on a TCP port of the manual checks', 5009:
+The stage `grbl` on grblHAL's own simulator, as built, homing off: it jogs by the arrow keys and the D-pad, and halts; then an alarm the simulator raises shows on the status indicator, and Home clears it where the stage stands, as the simulator can't home: it has no switches. The simulator runs in a third PowerShell window, opened in the checkout, in a folder of its own, as it writes its settings' file where it runs, on a TCP port of the manual checks', 5009:
 
 ```powershell
 New-Item -ItemType Directory -Force target\grblhal-simulated\simulator | Out-Null; Set-Location target\grblhal-simulated\simulator
@@ -240,14 +240,6 @@ New-Item -ItemType Directory -Force target\grblhal-simulated\simulator | Out-Nul
 ```powershell
 D:\repos\tetera3\spikes\grbl-probe\sim\grblHAL_sim.exe -p 5009
 ```
-
-In the second window, its homing set to be needed at its start, `$22=5`, sent as grblHAL's own line over its port:
-
-```powershell
-$link = [Net.Sockets.TcpClient]::new('127.0.0.1', 5009); $io = $link.GetStream(); $send = [IO.StreamWriter]::new($io); $read = [IO.StreamReader]::new($io); $ask = { param($what, $until) $send.Write($what); $send.Flush(); do { $line = $read.ReadLine(); $line } until ($line -match $until) }; & $ask '?' '^<'; & $ask "`$22=5`n" '^(ok|error)'; & $ask '?' '^<'; $link.Close()
-```
-
-**Shows** what grblHAL says, a line at a time: as it starts in a fresh folder, `error:7`, as it has no settings yet, and its welcome, `GrblHAL 1.1f ['$' or '$HELP' for help]`; a report, `<Idle|MPos:0.000,0.000,0.000|…>`, asked first, so that what it says as it starts isn't taken for the setting's answer; `ok`, the setting's; and a report again, asked after the `ok`, by when the simulator has kept the setting in its folder: P0.06 found that stopping it within a millisecond of the `ok` can lose it ([grblhal.md](../hardware/grblhal.md#running-it-on-windows)). Then stop the simulator, **Ctrl+C** in its window, and start it again with the same command, as a power cycle would: it starts in alarm, needing homing.
 
 In the first window, the stage's settings naming the simulator's port, then the server with [configs/grblhal-simulated.toml](../../configs/grblhal-simulated.toml):
 
@@ -263,26 +255,37 @@ Set-Content -Encoding ascii target\grblhal-simulated\settings\device.grbl.json '
 cargo run -p tetera-server -- --config configs/grblhal-simulated.toml
 ```
 
+**The alarm** comes from grblHAL's own lines, sent over its port from the second window while no server is connected, as the simulator serves one client at a time: a probe 5 mm along y towards minus, from where the stage stands, which never touches, as nothing closes the simulator's probe input, so it ends in alarm; then a reset, which keeps the alarm and the position:
+
+```powershell
+$link = [Net.Sockets.TcpClient]::new('127.0.0.1', 5009); $io = $link.GetStream(); $send = [IO.StreamWriter]::new($io); $read = [IO.StreamReader]::new($io); $ask = { param($what, $until) $send.Write($what); $send.Flush(); do { $line = $read.ReadLine(); $line } until ($line -match $until) }; & $ask '?' '^<'; & $ask "G91 G38.2 Y-5 F500`n" '^(ok|error)'; & $ask ([string][char]0x18) '^Grbl'; & $ask '?' '^<'; $link.Close()
+```
+
+**Shows** what grblHAL says, a line at a time: a report, `<Idle|MPos:…>`, where the stage stands, asked first, so that what the simulator says to its first client as it starts, `error:7` in a fresh folder and its welcome, isn't taken for the probe's answer; at the probe's end, `ALARM:5`, the probe's place, `[PRB:…:0]`, its last field 0 as nothing touched, and `ok`; after the reset, its welcome, `GrblHAL 1.1f ['$' or '$HELP' for help]`, and `[MSG:'$H'|'$X' to unlock]`; and a report, `<Alarm|MPos:…>`, its y 5 mm less than the first's. The reset waits for the probe's `ok`: a reset while the stage moves alarms only sometimes on the simulator ([grblhal.md](../hardware/grblhal.md#where-the-simulator-differs-from-the-documentation)). It also puts back the modes the probe's line set, as the simulator starts with them.
+
 **By pointer:**
 
 1. Open the app, `Start-Process http://127.0.0.1:5000/`, and click **Control**. Click the status indicator at the foot of the rail, read its details, and close them.
-2. Click **Home the stage** in Control's notice, then **Home** in its confirmation, **Home the stage?**
-3. Click the D-pad's **Move left**, then **Move up**: one step each, towards the travel's room, as it runs from 0 towards minus, 200 mm along each axis.
-4. In **Move to**, type `-199000` in `x`, a millimetre short of the travel's far end, and click **Move**: about 24 s at the stage's fastest, 500 mm/min. Once the stage is moving, click **Stop**.
+2. Click the D-pad's **Move left**, then **Move up**: one step each, towards the travel's room, as it runs from 0 towards minus, 200 mm along each axis.
+3. In **Move to**, type `-199000` in `x`, a millimetre short of the travel's far end, and click **Move**: about 24 s at the stage's fastest, 500 mm/min. Once the stage is moving, click **Stop**.
+4. Press **Ctrl+C** in the server's window, run **the alarm**'s line in the second window, start the server again with the same command, and reload the app, **F5**. Click the status indicator, read its details, and close them.
+5. Click the button in Control's notice that clears the alarm where the stage stands, and confirm.
 
 **By keyboard:**
 
 1. Press **Shift+↓**, from View to Control. Press **Tab** until the status indicator has the focus, then **Enter**; read its details, and press **Escape**.
-2. Press **Tab** until **Home the stage** has the focus, then **Enter**; **Tab** to **Home**, then **Enter**.
-3. Press **Tab** until the D-pad's **Move left** has the focus, then **Enter**. Then press **←**, and **↑**: one step each.
-4. **Tab** to **Move to**'s `x`, **Ctrl+A**, type `-199000`, and **Tab** to **Move**, then **Enter**. Once the stage is moving, press **Enter** again: **Move** is **Stop** while it moves, and keeps the focus.
+2. Press **Tab** until the D-pad's **Move left** has the focus, then **Enter**. Then press **←**, and **↑**: one step each.
+3. **Tab** to **Move to**'s `x`, **Ctrl+A**, type `-199000`, and **Tab** to **Move**, then **Enter**. Once the stage is moving, press **Enter** again: **Move** is **Stop** while it moves, and keeps the focus.
+4. The alarm again, as in the pointer's step 4, and **F5**. Press **Tab** until the status indicator has the focus, then **Enter**; read its details, and press **Escape**.
+5. Press **Tab** until the notice's button has the focus, then **Enter**, and confirm with the keyboard.
 
 **Shows:**
 
-- **The alarm:** the indicator says **Fault**. Its details, **The microscope’s status**, say the stage `grbl` is at Fault: `in alarm: home it to clear it`. Control shows a warning, **The stage is in alarm**, with **Home the stage** in it.
-- **Homed:** the stage travels to its switches and back, the warning goes, and the indicator says **Healthy**.
+- **Healthy:** the indicator says **Healthy**; its details, **The microscope’s status**, say the stage `grbl` is Healthy.
 - **Jogged:** each press moves the stage one step along its axis, 100 µm as the D-pad's steps are set, and the position under the image follows.
 - **Halted:** **Stop** stops the stage at once, short of its target, still, and not in alarm; **Stop** is **Move** again.
+- **The alarm:** the indicator says **Fault**, and its details say the stage `grbl` is at Fault, in alarm. Control shows a warning that the stage is in alarm and can't home, with a button that clears the alarm where the stage stands. The position under the image is 5 mm further along y towards minus than before the alarm's line.
+- **Cleared where it stands:** the warning goes, and the indicator says **Healthy**. The stage doesn't move: the position under the image is the alarm's.
 
 Then **Ctrl+C** in the server's window, and in the simulator's, and close the simulator's window.
 
