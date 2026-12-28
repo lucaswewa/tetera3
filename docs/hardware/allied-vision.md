@@ -369,6 +369,29 @@ A probe since deleted streamed at 40 ms on the raw device to see where each chan
   P2.26's notes list each.
 - **`TriggerSoftware` just after the stream starts gives its frame:** the HAL suite's `a_software_trigger_gives_one_frame_each` passed with no wait, where pylon's emulator loses such a trigger (P2.04). `AcquisitionStatusSelector` hasn't `FrameTriggerWait`, though the camera's events and its lines' sources have it.
 
+### Its frames' timing
+
+`measure`, built for release as the server ships, ran on a quiet machine at 17:28 on 2026-12-27, 15 s for each stream, as P0.14 asked:
+
+| Stream | Frames | Rate (fps) | The camera's most (fps) | Interval: median, p99, most (ms) | Lost | Arrival less `exposure_start` (ms) | Jitter: σ, p99, most (ms) | Drift (ppm) |
+|---|---|---|---|---|---|---|---|---|
+| Mono8 at its least exposure | 526 | 34.940 | 34.937 | 28.662, 31.314, 32.522 | 0 | 28.818 | 0.807, 2.437, 3.415 | −37.00 |
+| Mono16 of 10 bits, as Mono10p, at its least | 460 | 30.589 | 30.576 | 32.705, 45.719, 48.365 | 0 | 42.785 | 3.834, 14.164, 21.136 | 26.17 |
+| Mono16 of 12 bits, as Mono12p, at its least | 385 | 25.538 | 25.538 | 39.193, 53.490, 76.608 | 0 | 49.482 | 4.311, 14.436, 35.878 | −46.07 |
+| The default configuration, Mono8 at 10.000037 ms | 526 | 34.939 | 34.937 | 28.683, 30.960, 32.833 | 0 | 39.452 | 0.828, 2.351, 4.789 | −46.71 |
+
+- **Every format ran at the camera's rate,** none lost; the intervals' median is its frame's time.
+- **Arrival less `exposure_start` isn't a latency the camera gives.**
+  - The core anchors `exposure_start` at a stream's first frame: its arrival, less its exposure and the fastest frame's time, 28.6, 32.7 and 39.2 ms in the three formats. From there it keeps the camera's spacing.
+  - So the column is the exposure and that time, plus how much later than the first frame the rest came: 0.2 ms in Mono8 at its least exposure, 0.8 ms at 10 ms, and about 10 ms in each 16-bit format.
+  - In the 16-bit formats, then, the first frame came about 10 ms sooner after its exposure than the rest did. Why is untried; telling which is nearer the truth would take the camera's clock, latched.
+- **The jitter** is the arrival's spread about a line fitted through the run: σ of 0.8 ms in Mono8, and 3.8 to 4.3 ms in the 16-bit formats, whose frames are larger and unpacked.
+- **The drift.** The camera's stamps, as the core maps them, gain about 40 µs a second on the laptop's clock: −37.0 and −46.7 ppm in Mono8's two runs, each about ±8 ppm from its jitter. The 16-bit runs' +26 and −46 are within their ±41 and ±51. The core maps the ticks once, at a stream's first frame, keeping the camera's spacing, as `Stamps::Camera` says. So a stream's `exposure_start` drifts from the laptop's clock by about 2.4 ms a minute, 144 ms an hour.
+- **On a software trigger,** at the default configuration, 100 frames:
+  - each came 39.4 to 44.0 ms after `trigger` was called, median 40.3: its exposure and a readout;
+  - the core put each exposure's start 0.48 to 1.24 ms after the call, median 0.70, as anchored at the first frame: a spread of 0.76 ms in the command's way to the camera and the laptop's timing.
+- **A dev build keeps up in Mono8 alone.** A first run, a dev build, ran Mono10p and Mono12p at 5.1 fps, losing 361 and 288 of the camera's frames in 15 s. `tetera-genicam` isn't optimised there, and its unpacking held VmbC's thread for about 180 ms a frame (P2.26's notes). Its Mono8 and its trigger agreed with release: 34.940 and 34.936 fps, and the exposure's start 0.87 to 1.45 ms after the trigger.
+
 ### Frames lost
 
 - **A sink that holds VmbC's thread loses the camera's frames.** The core calls a sink on the SDK's thread, and VmbC's buffer goes back once the call returns. In two runs, a sink held for 16 and for 20 exposures, past the 8 buffers the core queues, lost 8 and 12 frames as gaps in the frame IDs, `Missed`, and one more each that came incomplete, `Broken`. The core counted every one, and the stream went on.
