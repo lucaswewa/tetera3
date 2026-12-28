@@ -1,5 +1,6 @@
 // The Settings tab's sections: each in its group, this browser's first; the one the address names,
-// or Display; and Simulation and Extensions each listed only while the service serves it.
+// or Display; Simulation and Extensions each listed only while the service serves it, and M3's two
+// always.
 import { describe, expect, it } from 'vitest'
 import { FIRST, GROUPS, SECTIONS, groupOf, listed, sectionNamed } from './sections'
 
@@ -11,7 +12,18 @@ describe('the sections', () => {
   it('are this browser’s, then the microscope’s, each once', () => {
     expect(GROUPS.map((group) => [group.title, group.sections.map((s) => s.title)])).toEqual([
       ['This browser', ['Display', 'Stage control']],
-      ['The microscope', ['Stage', 'Camera', 'Simulation', 'Extensions', 'System']],
+      [
+        'The microscope',
+        [
+          'Stage',
+          'Camera',
+          'Camera–stage mapping',
+          'Calibration',
+          'Simulation',
+          'Extensions',
+          'System',
+        ],
+      ],
     ])
     expect(new Set(SECTIONS.map((section) => section.id)).size).toBe(SECTIONS.length)
     for (const section of SECTIONS) expect(groupOf(section).sections).toContain(section)
@@ -34,6 +46,8 @@ describe('the sections', () => {
       'Stage control',
       'Stage',
       'Camera',
+      'Camera–stage mapping',
+      'Calibration',
       'Simulation',
       'System',
     ])
@@ -47,10 +61,22 @@ describe('the sections', () => {
       'Stage control',
       'Stage',
       'Camera',
+      'Camera–stage mapping',
+      'Calibration',
       'Simulation',
       'Extensions',
       'System',
     ])
+  })
+
+  it('list M3’s two whatever the service serves', () => {
+    for (const served of [undefined, new Set<string>()]) {
+      expect(titles(served)).toEqual(
+        expect.arrayContaining(['Camera–stage mapping', 'Calibration']),
+      )
+    }
+    expect(sectionNamed('camera-stage-mapping').title).toBe('Camera–stage mapping')
+    expect(sectionNamed('calibration').title).toBe('Calibration')
   })
 
   it('say whose their settings are', () => {

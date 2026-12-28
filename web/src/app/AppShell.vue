@@ -4,9 +4,11 @@
 // microscope doesn't answer. The shortcuts' registry is made here, for the rail, the `?` dialog
 // and every tab to add to. The window is named after the tab. After a change of tab, the focus
 // follows it if it was on the rail's tab, and goes to the new tab if it went with the old one; a
-// button, first for Tab, skips the rail.
+// button, first for Tab, skips the rail. The calibration wizard is mounted here once, over every
+// tab (P3.09).
 import { computed, inject, ref, watch, watchEffect } from 'vue'
 import { RouterView, useRoute } from 'vue-router'
+import { CalibrationWizard } from '../features/calibration-wizard'
 import Notice from '../ui/Notice.vue'
 import AppRail from './AppRail.vue'
 import ConnectionBanner from './ConnectionBanner.vue'
@@ -51,6 +53,7 @@ watch(
       <AppRail :current="tab?.id" :status="status" />
     </div>
     <ShortcutsDialog v-model:open="help" />
+    <CalibrationWizard />
     <main ref="main" class="main" tabindex="-1" :aria-label="tab?.label">
       <div class="narrow" role="note">
         <Notice tone="warning" title="This window is too narrow">

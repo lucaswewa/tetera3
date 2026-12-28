@@ -13,6 +13,7 @@ import { useConnectionStore, useThingsStore } from '../../api'
 import { PanelView, readPanel } from '../../server-ui'
 import Button from '../../ui/Button.vue'
 import Notice from '../../ui/Notice.vue'
+import { CameraCalibration } from '../calibrations'
 import { LiveImage } from '../live-image'
 import BusyNotice from './BusyNotice.vue'
 
@@ -87,6 +88,7 @@ const shown = computed(() => {
       <Notice v-else tone="danger" title="The camera’s settings can’t be drawn">
         What the camera serves isn’t a panel this app can read.
       </Notice>
+      <CameraCalibration />
     </template>
   </div>
 </template>

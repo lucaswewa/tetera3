@@ -13,6 +13,11 @@
 // service on the lab's network does (ADR-0033): `[network] token = true`. The service makes the
 // token in its data root as it first starts, keeps it there across restarts, and the test reads it
 // there, as an administrator does.
+//
+// Every service starts with nothing calibrated, where the calibration wizard (P3.09) would open
+// by itself over the test's page: the test's pages are kept from that unless the test says
+// otherwise, by this browser's `tetera.calibration-wizard` set to `off` before each loads, if it
+// isn't set already (web/src/features/calibration-wizard/wizard.ts).
 import { test as base, type BrowserContext } from '@playwright/test'
 import { spawn, type ChildProcess } from 'node:child_process'
 import { existsSync } from 'node:fs'
@@ -35,6 +40,24 @@ interface Server {
   readonly name: string
   readonly path: string
   readonly made: string
+}
+
+/**
+ * The key and value that keep the calibration wizard from opening by itself, as the app's
+ * `OPENS_BY_ITSELF` and `OFF` are (web/src/features/calibration-wizard/wizard.ts).
+ */
+const WIZARD = ['tetera.calibration-wizard', 'off'] as const
+
+/**
+ * Keeps the wizard from opening by itself on the page, unless the page's storage says already
+ * whether it may: run before each document loads, where a blank one has no storage to keep it in.
+ */
+function putOffTheWizard([key, off]: readonly [string, string]): void {
+  try {
+    if (localStorage.getItem(key) === null) localStorage.setItem(key, off)
+  } catch {
+    // A document with no storage of its own, as `about:blank`, opens no wizard.
+  }
 }
 
 /** The server: TETERA_SERVER, or the one `npm run gen` and `cargo build` make. */
@@ -183,6 +206,7 @@ export class Service {
       ].join('\n'),
     )
     const service = new Service(server, folder, config, context, baseURL, token)
+    await context.addInitScript(putOffTheWizard, WIZARD)
     await service.restart()
     return service
   }

@@ -11,6 +11,7 @@ import Button from '../../ui/Button.vue'
 import Field from '../../ui/Field.vue'
 import Notice from '../../ui/Notice.vue'
 import Switch from '../../ui/Switch.vue'
+import { StageMeasurements } from '../calibrations'
 import { AXES, type Axis } from '../control'
 
 /** The stage's Thing. */
@@ -108,6 +109,7 @@ async function turn(axis: Axis, on: boolean): Promise<void> {
         </p>
         <div class="panel-column"><ThingPanel :thing="STAGE" :level="4" /></div>
       </section>
+      <StageMeasurements />
     </template>
   </div>
 </template>

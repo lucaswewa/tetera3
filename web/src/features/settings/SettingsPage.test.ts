@@ -54,7 +54,10 @@ describe('the Settings tab', () => {
     await until(() =>
       expect(pane(m)).toEqual([
         { title: 'This browser', links: ['Display', 'Stage control'] },
-        { title: 'The microscope', links: ['Stage', 'Camera', 'Simulation', 'System'] },
+        {
+          title: 'The microscope',
+          links: ['Stage', 'Camera', 'Camera–stage mapping', 'Calibration', 'Simulation', 'System'],
+        },
       ]),
     )
     const title = m.find('h1')
@@ -94,7 +97,15 @@ describe('the Settings tab', () => {
 
   it('lists Simulation only while the service serves it', async () => {
     const m = await open(new SettingsService({ simulation: false }))
-    await until(() => expect(pane(m)[1]?.links).toEqual(['Stage', 'Camera', 'System']))
+    await until(() =>
+      expect(pane(m)[1]?.links).toEqual([
+        'Stage',
+        'Camera',
+        'Camera–stage mapping',
+        'Calibration',
+        'System',
+      ]),
+    )
     expect(pane(m)[0]?.links).toEqual(['Display', 'Stage control'])
   })
 
