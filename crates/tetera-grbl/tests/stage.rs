@@ -1,6 +1,7 @@
 //! The HAL's stage on P2.06's fake controller, both on a manual clock: the HAL's suite, on
 //! the fake's defaults and on others, and the stage's own paths: its capabilities, halts,
-//! alarms, homing that fails or never ends, a restart, and the link lost and found again.
+//! alarms, homing that fails or never ends, a restart, the link lost and found again, and a
+//! stage that doesn't home unlocked out of each alarm where it stands (P2.28).
 //!
 //! The rig, `common::rig`, moves the clock on a step at a time, and only once both ends have
 //! settled, so the controller's waits never run out while the far end is still answering.
@@ -421,6 +422,118 @@ fn a_wait_runs_out_on_the_stages_clock_and_a_cancel_ends_it() {
     assert!(rig.clock.now().saturating_since(start) >= Duration::from_secs(1));
     rig.halt().unwrap();
     assert_eq!(still(&rig).state, StageState::Idle);
+}
+
+/// A stage that doesn't home: `$22=0`, as grblHAL's simulator comes.
+fn unhomed() -> Rig {
+    Rig::new(
+        FakeOptions::default(),
+        &[(22, "0")],
+        StageOptions::default(),
+    )
+}
+
+/// A stage that doesn't home, still away from its origin, put in alarm by `into`, then taken
+/// through the suite's check: the lines and real-time bytes the fake received from the
+/// alarm on.
+fn unlocked(into: impl Fn(&Rig)) -> (Vec<String>, Vec<u8>) {
+    let rig = unhomed();
+    rig.move_to(at(-1000.0, -500.0, -200.0), None).unwrap();
+    still(&rig);
+    let (lines, bytes) = (rig.fake().lines().len(), rig.fake().real_time().len());
+    into(&rig);
+    rig.reading_until("the alarm", |r| r.state == StageState::Alarm);
+    contract::stage::a_stage_that_doesnt_home_leaves_alarm_where_it_stands(&rig, WAIT);
+    let fake = rig.fake();
+    (
+        fake.lines()[lines..].to_vec(),
+        fake.real_time()[bytes..].to_vec(),
+    )
+}
+
+#[test]
+fn a_stage_that_doesnt_home_is_unlocked_out_of_each_alarm_where_it_stands() {
+    let unlock = "$X".to_string();
+    // A hard limit's, which answers only reports until a reset: the reset, then `$X`.
+    let (lines, bytes) = unlocked(|rig| rig.fake().alarm(1));
+    assert!(bytes.contains(&0x18), "a reset first: {bytes:?}");
+    assert!(lines.contains(&unlock), "then $X: {lines:?}");
+    // A probe's, which doesn't: `$X` alone.
+    let (lines, bytes) = unlocked(|rig| rig.fake().alarm(5));
+    assert!(!bytes.contains(&0x18), "no reset: {bytes:?}");
+    assert!(lines.contains(&unlock), "$X: {lines:?}");
+    // The stage's own, the controller idle: the position read again, and nothing more.
+    for (what, (lines, bytes)) in [
+        ("a restart", unlocked(|rig| rig.fake().reboot())),
+        ("a reconnection", unlocked(|rig| rig.fake().close())),
+    ] {
+        assert!(!bytes.contains(&0x18), "{what}: no reset: {bytes:?}");
+        assert!(!lines.contains(&unlock), "{what}: no $X: {lines:?}");
+    }
+}
+
+#[test]
+fn out_of_alarm_a_stage_that_doesnt_home_refuses_home_and_sends_nothing() {
+    let rig = unhomed();
+    let before = rig.fake().lines().len();
+    let refused = |doing: &str| {
+        let e = rig.home().unwrap_err();
+        assert_eq!(e.kind(), ErrorKind::InvalidArgument, "{doing}: {e}");
+        assert!(e.to_string().contains("doesn't home"), "{doing}: {e}");
+    };
+    refused("idle");
+    rig.move_to(at(-50_000.0, 0.0, 0.0), Some(2000.0)).unwrap();
+    rig.reading_until("the move under way", |r| r.state == StageState::Moving);
+    refused("moving");
+    rig.halt().unwrap();
+    assert_eq!(still(&rig).state, StageState::Idle);
+    let lines = rig.fake().lines()[before..].to_vec();
+    assert!(
+        !lines.iter().any(|l| l == "$X" || l == "$H"),
+        "nothing sent for home: {lines:?}"
+    );
+}
+
+#[test]
+fn an_unlock_the_controller_doesnt_answer_fails_and_leaves_it_in_alarm_until_one_does() {
+    let rig = unhomed();
+    let events = rig.subscribe();
+    rig.fake().alarm(5);
+    rig.reading_until("the alarm", |r| r.state == StageState::Alarm);
+    // In alarm, a motion and a wait say how to leave it.
+    let e = rig.move_to(at(-1000.0, 0.0, 0.0), None).unwrap_err();
+    assert_eq!(e.kind(), ErrorKind::Hardware, "{e}");
+    assert!(e.to_string().ends_with("; unlock it first"), "{e}");
+    let e = rig.wait(WAIT, &Cancel::new()).unwrap_err();
+    assert!(e.to_string().ends_with("; unlock it"), "{e}");
+    rig.fake().silent(true);
+    assert!(
+        rig.home().is_err(),
+        "a controller that doesn't answer isn't unlocked"
+    );
+    rig.fake().silent(false);
+    let mut said = Vec::new();
+    until("back", || {
+        said.extend(seen(&events));
+        said.iter()
+            .any(|e| matches!(e, StageEvent::Reconnected { .. }))
+            .then_some(())
+    });
+    assert!(
+        !said.iter().any(|e| matches!(
+            e,
+            StageEvent::State {
+                state: StageState::Idle,
+                ..
+            }
+        )),
+        "never idle meanwhile: {said:?}"
+    );
+    assert_eq!(rig.reading().unwrap().state, StageState::Alarm);
+    // Back, its controller still in alarm 5: `$X` takes it out.
+    rig.home().unwrap();
+    assert_eq!(still(&rig).state, StageState::Idle);
+    assert_eq!(rig.fake().lines().last().map(String::as_str), Some("$X"));
 }
 
 #[test]
