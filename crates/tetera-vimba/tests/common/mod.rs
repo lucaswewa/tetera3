@@ -1,23 +1,108 @@
-//! What the tests on Vimba X's Camera Simulator TL share: whether they run, Vimba X started
-//! with the simulator's transport layer alone, so that it can list no other camera, and an
-//! image of our own as a BMP the simulator reads (P0.05's spike, `probe.rs` and
-//! `measure.rs`).
+//! What the tests through Vimba X share: whether they run, and Vimba X started for them.
 //!
-//! Each test file holds one test, and so runs alone in its process, as the simulator is
-//! shared by nothing and Vimba X starts once a process (plan §7.4).
+//! - **On the Camera Simulator TL** (P2.05): with `TETERA_VIMBA=1`, Vimba X started with the
+//!   simulator's transport layer alone, so that it can list no other camera, and an image of
+//!   our own as a BMP the simulator reads (P0.05's spike, `probe.rs` and `measure.rs`).
+//! - **On a real camera** (P2.26): with `TETERA_VIMBA_CAMERA` set to Vimba X's ID for it,
+//!   Vimba X started with the transport layers `VmbC.xml` names, as the server starts it,
+//!   and that camera chosen among all it finds, the simulator's beside it; no simulated
+//!   camera is opened.
+//!
+//! Each test file holds one test, and so runs alone in its process, as a camera is opened
+//! by one test at a time and Vimba X starts once a process (plan §7.4).
 
 #![allow(dead_code)]
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::time::Duration;
+use tetera_core::{Frame, PixelFormat};
+use tetera_genicam::CameraInfo;
 use tetera_vimba::{Session, VimbaX};
 
 /// The variable that turns the tests on the simulator on.
 pub const VARIABLE: &str = "TETERA_VIMBA";
 
+/// The variable that names the real camera the tests on one run on: Vimba X's ID for it,
+/// such as `DEV_1AB22C00CBC8`, or its serial number.
+pub const CAMERA: &str = "TETERA_VIMBA_CAMERA";
+
 /// How long a check waits for the simulator, at most: a safety net, not a measure. Its
 /// largest camera sends 15 MB frames six times a second, and the machine may be busy.
-pub const NET: std::time::Duration = std::time::Duration::from_secs(30);
+pub const NET: Duration = Duration::from_secs(30);
+
+/// How long a check waits for a real camera, at most: a safety net, not a measure. A run of
+/// its automatic exposure in the dark may reach `ExposureAutoMax`, 9 s on the Alvium 1800
+/// U-507m, before the core turns it off.
+pub const CAMERA_NET: Duration = Duration::from_secs(60);
+
+/// The real camera a test runs on, as `TETERA_VIMBA_CAMERA` names it; none, and the test
+/// says it was skipped, if the variable isn't set.
+pub fn camera(test: &str) -> Option<String> {
+    let named = std::env::var(CAMERA).ok();
+    let named = named.map(|v| v.trim().to_owned()).filter(|v| !v.is_empty());
+    if named.is_none() {
+        eprintln!(
+            "skipped {test}: set {CAMERA} to Vimba X's ID for an Allied Vision camera, such \
+             as DEV_1AB22C00CBC8, to run it on that camera"
+        );
+    }
+    named
+}
+
+/// Vimba X started with the transport layers `VmbC.xml` names, as the server starts it when
+/// its settings name none, and the camera `id` names among all it finds, by its ID or its
+/// serial number. One that isn't there, or is simulated, fails the test before anything
+/// is opened; the simulator's cameras beside it are listed, and left closed.
+pub fn start_for(id: &str) -> (Arc<Session>, CameraInfo) {
+    let vimba = VimbaX::load().unwrap_or_else(|e| panic!("Vimba X: {e}"));
+    let session = (vimba.start(None)).unwrap_or_else(|e| panic!("Vimba X starts: {e}"));
+    let cameras = session.cameras().expect("its cameras");
+    let found = (cameras.iter())
+        .find(|c| c.id == id || c.serial == id)
+        .unwrap_or_else(|| panic!("Vimba X finds no camera {id}: it finds {cameras:?}"))
+        .clone();
+    assert!(
+        !found.transport.contains("Simulator"),
+        "{CAMERA} names a simulated camera, {found:?}: the tests on a camera want a real one"
+    );
+    let beside: Vec<&str> = (cameras.iter())
+        .filter(|c| c.id != found.id)
+        .map(|c| c.id.as_str())
+        .collect();
+    eprintln!(
+        "{}: {}, serial number {}, through {}; beside it, left closed: {beside:?}",
+        found.id, found.model, found.serial, found.transport
+    );
+    (session, found)
+}
+
+/// The value of a mono frame's pixel `x` across and `y` down, of 8 bits or 16.
+pub fn pixel(frame: &Frame, x: u32, y: u32) -> u32 {
+    let layout = frame.layout();
+    let row = y as usize * layout.stride;
+    match layout.format {
+        PixelFormat::Mono8 => u32::from(frame.data()[row + x as usize]),
+        PixelFormat::Mono16 { .. } => {
+            let at = row + 2 * x as usize;
+            u32::from(u16::from_le_bytes([frame.data()[at], frame.data()[at + 1]]))
+        }
+        other => panic!("the tests on a camera read mono frames, not {other:?}"),
+    }
+}
+
+/// The mean of a mono frame's pixels, every `every`th across and down.
+pub fn mean(frame: &Frame, every: u32) -> f64 {
+    let layout = frame.layout();
+    let (mut sum, mut n) = (0u64, 0u64);
+    for y in (0..layout.height).step_by(every as usize) {
+        for x in (0..layout.width).step_by(every as usize) {
+            sum += u64::from(pixel(frame, x, y));
+            n += 1;
+        }
+    }
+    sum as f64 / n.max(1) as f64
+}
 
 /// Whether the tests on the simulator run: only with `TETERA_VIMBA=1`.
 pub fn on(test: &str) -> bool {
