@@ -2573,6 +2573,8 @@ dependencies = [
 name = "tetera-grbl"
 version = "0.1.0"
 dependencies = [
+ "schemars",
+ "serde",
  "serial2",
  "tetera-core",
  "tetera-ext-api",

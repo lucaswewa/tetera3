@@ -47,6 +47,12 @@ pub struct FakeOptions {
     /// Whether the lines after an error get it too, until an empty line or a `$` command, as
     /// grblHAL does at compatibility level 0.
     pub repeat_errors: bool,
+    /// How long a motion planned while it is idle waits before it starts. Meanwhile its
+    /// reports say `Idle`, with the motion counted in `Bf`, as P0.06 saw a report asked for
+    /// just after a motion's `ok` come before the motion started. A `!` holds it there, and
+    /// 0x85 cancels a jog there, as the simulator cancelled one sent with its line. None by
+    /// default.
+    pub start_after: Duration,
 }
 
 impl Default for FakeOptions {
@@ -62,6 +68,7 @@ impl Default for FakeOptions {
             welcome_on_connect: false,
             extended: true,
             repeat_errors: true,
+            start_after: Duration::ZERO,
         }
     }
 }
@@ -130,10 +137,6 @@ const AXIS_SETTINGS: [(u16, &str); 4] = [
 
 /// The axes' letters, in order.
 const AXES: &str = "XYZABC";
-
-/// The alarms after which it answers only reports until reset: a hard limit, a soft limit,
-/// and grblHAL's emergency stop.
-const CRITICAL: [u16; 3] = [1, 2, 10];
 
 /// A fake grblHAL controller on a clock: [`FakeController::connect`] gives a [`Port`] to it.
 /// It keeps running across connections, as a controller does; one connection is open at a
@@ -314,6 +317,20 @@ impl FakeController {
         self.with(|m| m.pushed)
     }
 
+    /// Whether whoever reads the connection open has read all it was sent and come back for
+    /// more, or it is closed: with a reader that hands each line on before it reads again, as
+    /// a link's does, that every line has been handled, whatever reads it.
+    pub fn all_read(&self) -> bool {
+        let m = lock(&self.shared.machine);
+        m.out.is_empty() && (m.closed || m.reading.get(&m.conn).is_some_and(|n| *n > 0))
+    }
+
+    /// Whether a connection is open.
+    pub fn connected(&self) -> bool {
+        let m = lock(&self.shared.machine);
+        m.conn > 0 && !m.closed
+    }
+
     /// Whether something is due that its timer hasn't done yet: a test lets it settle before
     /// it moves the clock again.
     pub fn due(&self) -> bool {
@@ -380,11 +397,18 @@ impl Port for FakePort {
                 }
                 return Ok(n);
             }
+            *m.reading.entry(self.id).or_default() += 1;
             m = self
                 .shared
                 .readable
                 .wait(m)
                 .unwrap_or_else(|e| e.into_inner());
+            if let Some(n) = m.reading.get_mut(&self.id) {
+                *n -= 1;
+                if *n == 0 {
+                    m.reading.remove(&self.id);
+                }
+            }
         }
     }
 
@@ -657,6 +681,10 @@ struct Machine {
     write_fails: Option<String>,
     silent: bool,
     pushed: u64,
+    /// The reads waiting for bytes, by their connection.
+    reading: BTreeMap<u64, usize>,
+    /// When the motion planned while it was idle starts, if one waits to.
+    starting: Option<MonoTime>,
     /// Whole lines waiting to be acted on, and the line coming in.
     waiting: VecDeque<String>,
     partial: Vec<u8>,
@@ -707,6 +735,8 @@ impl Machine {
             write_fails: None,
             silent: false,
             pushed: 0,
+            reading: BTreeMap::new(),
+            starting: None,
             waiting: VecDeque::new(),
             partial: Vec::new(),
             after_cr: false,
@@ -800,6 +830,11 @@ impl Machine {
         self.mode == Mode::Cycle && self.motion.as_ref().is_some_and(|m| m.jog)
     }
 
+    /// Whether a jog waits to start, planned while it was idle.
+    fn jog_waiting(&self) -> bool {
+        self.starting.is_some() && self.queue.front().is_some_and(|b| b.jog)
+    }
+
     fn state_text(&self, full: bool) -> String {
         match self.mode {
             Mode::Idle => "Idle".into(),
@@ -862,7 +897,10 @@ impl Machine {
             _ => None,
         };
         let dwell = self.dwell.and_then(|(_, until)| until);
-        [motion, home, dwell].into_iter().flatten().min()
+        [motion, home, dwell, self.starting]
+            .into_iter()
+            .flatten()
+            .min()
     }
 
     /// Does what is due by `now`, in order, acting on the lines each lets through.
@@ -881,6 +919,13 @@ impl Machine {
 
     /// The first thing due at `t`.
     fn happen(&mut self, t: MonoTime) {
+        if self.starting == Some(t) {
+            self.starting = None;
+            if self.mode == Mode::Idle {
+                self.start_next(t);
+            }
+            return;
+        }
         let a = self.acceleration();
         let ends = self.motion.as_ref().and_then(|m| m.end(a));
         if ends == Some(t)
@@ -976,12 +1021,14 @@ impl Machine {
         self.pos = self.position(now);
         self.motion = None;
         self.queue.clear();
+        self.starting = None;
     }
 
     /// Forgets what it was doing, as a reset does: its buffer, its motions, its modes.
     fn restart(&mut self) {
         self.motion = None;
         self.queue.clear();
+        self.starting = None;
         self.waiting.clear();
         self.partial.clear();
         self.buffered = 0;
@@ -1065,8 +1112,11 @@ impl Machine {
                 }
             }
             b'!' | 0x82 => {
-                if self.jogging() {
+                if self.jogging() || self.jog_waiting() {
                     self.cancel_jog(now);
+                } else if self.starting.take().is_some() {
+                    // Held before it starts: `Hold:0`, the motion still queued.
+                    self.mode = Mode::Hold;
                 } else if self.mode == Mode::Cycle
                     && let Some(m) = &mut self.motion
                 {
@@ -1085,7 +1135,7 @@ impl Machine {
                 }
             }
             0x85 => {
-                if self.jogging() {
+                if self.jogging() || self.jog_waiting() {
                     self.cancel_jog(now);
                 }
             }
@@ -1102,6 +1152,7 @@ impl Machine {
 
     fn cancel_jog(&mut self, now: MonoTime) {
         self.queue.clear();
+        self.starting = None;
         if let Some(m) = &mut self.motion
             && m.slowing.is_none()
         {
@@ -1146,7 +1197,7 @@ impl Machine {
         self.dwell = None;
         self.mode = Mode::Alarm(code);
         self.say(&format!("ALARM:{code}"));
-        if CRITICAL.contains(&code) {
+        if crate::codes::needs_reset(code) {
             self.critical = true;
             self.say("[MSG:Reset to continue]");
         }
@@ -1340,10 +1391,15 @@ impl Machine {
     }
 
     fn plan(&mut self, block: Block, now: MonoTime) {
-        let idle = self.mode == Mode::Idle && self.motion.is_none();
+        let idle = self.mode == Mode::Idle && self.motion.is_none() && self.starting.is_none();
         self.queue.push_back(block);
         if idle {
-            self.start_next(now);
+            let wait = self.options.start_after;
+            if wait.is_zero() {
+                self.start_next(now);
+            } else {
+                self.starting = Some(now.saturating_add(wait));
+            }
         }
     }
 

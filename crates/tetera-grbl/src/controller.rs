@@ -229,6 +229,24 @@ pub struct Greeting {
     pub settings: Settings,
 }
 
+/// What [`crate::stage`] reads of the controller in one look, under its lock: counts, so
+/// that nothing that came between two looks goes unseen.
+#[derive(Debug, Clone)]
+pub(crate) struct Snapshot {
+    /// How many reports have come, and the last, with when it came.
+    pub(crate) reports: u64,
+    pub(crate) latest: Option<(MonoTime, Report)>,
+    /// The last work offset a report gave.
+    pub(crate) wco: Option<Vec<f64>>,
+    /// How many `ALARM:N` lines have come, and the last one's number.
+    pub(crate) alarms: u64,
+    pub(crate) alarmed: Option<u16>,
+    /// How many welcomes have come.
+    pub(crate) welcomes: u64,
+    /// The link's loss, once it is lost.
+    pub(crate) lost: Option<Lost>,
+}
+
 /// grbl's receive buffer, less one: the room for lines until `$I` gives the controller's.
 const GRBL_BUFFER: usize = 127;
 /// The most answers kept for callers that haven't taken them.
@@ -286,6 +304,9 @@ struct Book {
     /// Whether the last report's `Home`, if it says so, is from a homing since ended.
     home_stale: bool,
     alarm: Option<u16>,
+    /// How many `ALARM:N` lines have come, and the last one's number.
+    alarms: u64,
+    alarmed: Option<u16>,
     welcomes: u64,
     welcome: Option<Welcome>,
     /// When 0x18 was sent, until the welcome after it.
@@ -319,6 +340,8 @@ impl Book {
             homing_ended: None,
             home_stale: false,
             alarm: None,
+            alarms: 0,
+            alarmed: None,
             welcomes: 0,
             welcome: None,
             resetting: None,
@@ -529,6 +552,8 @@ impl Core {
             Line::Alarm(code) => {
                 b.attach(at, text);
                 b.alarm = Some(code);
+                b.alarms += 1;
+                b.alarmed = Some(code);
                 if b.homing() {
                     b.end_homing(at);
                     b.asked = None;
@@ -1141,6 +1166,53 @@ impl Controller {
     /// what came before it moves the clock on.
     pub fn woken(&self) -> usize {
         self.core.wakes.woken()
+    }
+
+    /// What it knows, in one look.
+    pub(crate) fn snapshot(&self) -> Snapshot {
+        let b = lock(&self.core.book);
+        Snapshot {
+            reports: b.reports,
+            latest: b.latest.clone(),
+            wco: b.wco.clone(),
+            alarms: b.alarms,
+            alarmed: b.alarmed,
+            welcomes: b.welcomes,
+            lost: b.lost.clone(),
+        }
+    }
+
+    /// What its waits wake for: each line received, each written, and the link's loss.
+    pub(crate) fn wakes(&self) -> &Wakes {
+        &self.core.wakes
+    }
+
+    /// `ticket`'s answer, taken, if it has come or won't: None while it is awaited.
+    pub(crate) fn try_answer(&self, ticket: Ticket) -> Option<Result<Answer>> {
+        let mut b = lock(&self.core.book);
+        if let Some(i) = b.answers.iter().position(|(id, _)| *id == ticket.0)
+            && let Some((_, done)) = b.answers.remove(i)
+        {
+            return Some(done.map_err(|(kind, why)| Error::new(kind, why)));
+        }
+        if b.pending.iter().any(|p| p.id == ticket.0) {
+            return None;
+        }
+        let why = format!("no answer is kept for line {}", ticket.0);
+        Some(Err(Error::not_found(why)))
+    }
+
+    /// Asks for a report with `?`, unless one is asked for already, without waiting for it.
+    pub(crate) fn poke(&self) -> Result<()> {
+        let mut b = lock(&self.core.book);
+        if let Some(lost) = &b.lost {
+            return Err(self.core.lost(lost));
+        }
+        if b.asked.is_none() {
+            let at = self.link.send_byte(b'?')?;
+            b.asked(at);
+        }
+        Ok(())
     }
 
     /// Closes its link, saying `why`: every wait ends, and what is pending fails.

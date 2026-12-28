@@ -3,7 +3,7 @@
 - **Status:** Accepted
 - **Date:** 2026-12-25
 - **Phase:** P2.06
-- **Amended:** 2026-12-27, by P2.07, after P0.06's session on grblHAL's simulator. The fake follows the session where guesses 5, 6 and 7 were wrong, and where soft limits wait for homing; the guesses the simulator couldn't show stay ([What the session settled](#what-the-session-settled)).
+- **Amended:** 2026-12-27, by P2.07, after P0.06's session on grblHAL's simulator. The fake follows the session where guesses 5, 6 and 7 were wrong, and where soft limits wait for homing; the guesses the simulator couldn't show stay ([What the session settled](#what-the-session-settled)). And P2.07's HAL stage on the controller, and its provider ([The stage](#the-stage-grblstage)).
 
 ## Context
 
@@ -90,9 +90,39 @@ It found guess 3 right: a homing that fails alarms, then restarts with its welco
 
 The simulator couldn't show the rest. It simulates no limit switches, so every homing fails (`ALARM:9`), and nothing it does is past the soft limits, which leaves guesses 1, 2 and 4; and it is grblHAL, which takes `$I+`, which leaves guess 8. They stay as guessed until a real stage, or grbl 1.1, shows them.
 
+### The stage: `GrblStage`
+
+P2.07 builds the HAL's `Stage` on a `Controller`, from the walk-through ([docs/hal-walkthrough/stage.md](../hal-walkthrough/stage.md)) and P0.06's session.
+
+- **Its capabilities are the controller's settings,** read from `$$` and `$I` as it connects:
+  - each axis's travel runs from 0 towards minus, by `$130` and on, or towards plus where its bit in `$23` is set (guess 2);
+  - its fastest speed is `$110` and on, and its acceleration `$120` and on;
+  - its resolution is the coarsest axis's step, by `$100` and on, and at least the µm a report gives;
+  - it homes, to 0, if `$22`'s bit 0 says so (guess 1), and else refuses `home`;
+  - its model is `$I`'s firmware, version, date and driver.
+
+  A controller with fewer than three axes is refused. Settings changed while the link was lost are said with an error event; the stage keeps the ones it read first until it is opened again.
+- **Its lines carry their own modes:** a move is `G21 G90 G53 G1 X… Y… Z… F…`, in mm and mm/min, or `G0` with no speed asked, through a point past the target first where the backlash asks for one. A jog is `$J=G53 G21 G90 … F…`, to where the velocity meets the end of the travel, each axis kept to its fastest. A modal state left by another sender changes nothing.
+- **A motion's `ok` means it is queued,** not done. It is over at the first report after its `ok`s that says `Idle` with the planner empty, by `Bf`: as many blocks free as `$I` says, or the most a report has shown. Without `Bf`, it is over once a report has shown it moving or away from where it started, or at the fifth `Idle`, as P0.06's probe waited. `MPos` is still once a report says `Idle`.
+- **A halt, by the controller's real-time bytes:**
+  - a jog is stopped with one 0x85, which P0.06 found cancels a jog even sent with its line;
+  - a move is held with `!`, then reset with 0x18 once a report says `Hold:0`, or `Idle` with blocks queued, which empties the planner and keeps the position with no alarm, as P0.06 found. The first report after the welcome gives where it stopped. A report that says it still runs gets `!` again, as one sent before its line came is lost;
+  - homing is reset with 0x18 alone. That alarms, `ALARM:6`, and leaves the stage in alarm with no error event: a halt asked for is no fault.
+
+  A halt that hasn't ended within twice the longest an axis takes to slow from its fastest, and 10 s, closes the link.
+- **Homing** is `$H`, from `Idle` or alarm. As no `?` is answered while it homes, it ends by `$H`'s `ok`, the first report after which gives where it is; or by an alarm, after which it stays homing until the controller's restart, `$H`'s answer or a deadline, as P0.06 saw the simulator restart itself after `ALARM:9`; or by a welcome. One that hasn't ended within twice its search, 1.5 times each axis's travel at `$25` or its fastest, and 10 s, closes the link. In a limit's alarm or the emergency stop's, which answer only reports until a reset, it resets the controller first.
+- **Alarms are held until it is homed:** `ALARM:N`, a report's `Alarm`, `Door`, `Sleep`, `Check` or `Tool`, and a restart that no reset asked for, each with an error event naming it. It never sends `$X`: unlocked, the stage would vouch for a position it can't.
+- **The link lost,** by a read or a write, the far end, 2 s of silence or a deadline, is said with `Disconnected`, at the loss's time. Then it connects again: at once, then after half a second, doubling to 10 s, each try greeted afresh, until it is back or dropped. Back, it says `Reconnected`, then that it is in alarm at the position read again, as it can't vouch for where it is. While it is gone, every call that needs the controller is `Hardware`.
+- **The HAL's backlash is the stage's own,** taken by approaching from one side. It is refused on an axis where grblHAL compensates itself, by `$160` and on, so that the two never add up. It writes none of the controller's settings: they are the stage's builder's.
+- **A thread of its own,** the supervisor, watches the controller: it reads each report, ends each motion, holds each alarm and connects again. Each wait is on the clock, so the tests drive it on a `ManualClock`.
+- **The provider `grbl`:** a serial port by its name and baud rate, or, with no port named, TCP to a host and port, `127.0.0.1:23` unless set. It opens the stage on the instrument's clock, its session kept in memory, the last 20,000 entries.
+
 ## Consequences
 
 - **P2.07 builds the HAL's `Stage` on `Controller`:** moves, jogs, homing, halts, alarms and reconnecting, and runs the HAL's stage suite on the fake on a `ManualClock`.
+- **A stage that doesn't home stays in alarm** once it is in one, until it is opened again, as the HAL's `home` is its one way out of alarm. The simulator as built is one, and its homing always fails.
+- **A move's end waits for a report:** up to 200 ms, the pace's, after the controller has stopped.
+- **The supervisor is a thread for each stage,** and the link's reader and the pace's two more.
 - **P2.20 records a session on the real stage,** and the player plays it back.
 - **The fake's guesses may be wrong.** A test parses every line of P0.06's session once it is recorded, and the fake follows where the session differs.
 - **Streaming trusts the buffer `$I` says.** One said bigger than it is overflows, and the controller can't see it; the fake counts what it lost, and a test does it on purpose.
@@ -110,3 +140,7 @@ The simulator couldn't show the rest. It simulates no limit switches, so every h
 - **The `serialport` crate:** M2's kickoff chose `serial2`, which added no crate to the lock but itself.
 - **A session as JSON:** P0.06's plain text reads as it is, diffs in git, and needs no serde.
 - **The simulator for the tests:** it isn't built, and a fake on a `ManualClock` reaches every path, the faults among them, to the step.
+- **`$X` out of an alarm:** it clears the alarm without homing, so the stage would claim a position it can't vouch for.
+- **A reset alone to halt a move:** one while moving alarms only sometimes, P0.06 found, and stops the axes at once, so the position may be lost. The hold slows it to a stop first, and the reset then keeps the position.
+- **A motion over at its `ok`:** grblHAL answers a motion once it is queued.
+- **Writing `$160` and on to 0** to make way for the HAL's backlash: the controller's settings are its builder's, and a driver that writes them changes the machine for every sender.

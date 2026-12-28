@@ -14,12 +14,17 @@
 //!   errors.
 //! - [`record`] and [`player`]: a session's recorder, as P0.06's spike wrote them, and its
 //!   player, for P2.20.
-//! - [`fake`]: a fake controller after grblHAL's documentation, on a clock, for the tests
-//!   here and P2.07's.
+//! - [`fake`]: a fake controller after grblHAL's documentation and P0.06's session on
+//!   grblHAL's simulator, on a clock, for the tests.
 //!
-//! [`register`] registers nothing yet: P2.07 adds the device provider. The server installs
-//! this crate as the extension `tetera.grbl` (ADR-0015), so the provider `grbl` is there once
-//! P2.07 fills it in, with no change to the server.
+//! P2.07's part, on the controller (ADR-0026):
+//!
+//! - [`stage`]: [`GrblStage`], the HAL's `Stage`: moves and jogs in µm, homing, halts, alarms
+//!   held until it is homed, and reconnecting once the link is lost.
+//! - [`provider`]: the device provider [`KIND`], where the controller is, and its panel.
+//!
+//! The server installs this crate as the extension `tetera.grbl` (ADR-0015), so [`register`]
+//! gives it the provider `grbl`.
 
 pub mod codes;
 pub mod controller;
@@ -27,7 +32,9 @@ pub mod fake;
 pub mod link;
 pub mod parse;
 pub mod player;
+pub mod provider;
 pub mod record;
+pub mod stage;
 mod watch;
 
 pub use controller::{Answer, Controller, Event, Greeting, Options, Pace, RealTime, Reply, Ticket};
@@ -35,8 +42,11 @@ pub use fake::{FakeController, FakeOptions, Homing};
 pub use link::{Address, Got, Link, Lost, Port, SerialPort, TcpPort};
 pub use parse::{BuildInfo, Report, Settings, State, Welcome};
 pub use player::{Player, Timing};
+pub use provider::{GrblSettings, GrblStages, VERSION};
 pub use record::{Recorder, Session};
+pub use stage::{GrblStage, StageOptions};
 
+use std::sync::Arc;
 use tetera_ext_api::Registrar;
 use tetera_ext_api::core::Result;
 
@@ -44,9 +54,9 @@ use tetera_ext_api::core::Result;
 pub const KIND: &str = "grbl";
 
 /// Registers what this crate provides, as the server installs it, as the extension
-/// `tetera.grbl`: nothing until P2.07, then the device provider [`KIND`].
-pub fn register(_r: &mut Registrar) -> Result<()> {
-    Ok(())
+/// `tetera.grbl`: the device provider [`KIND`].
+pub fn register(r: &mut Registrar) -> Result<()> {
+    r.device(Arc::new(GrblStages::new()?))
 }
 
 #[cfg(test)]

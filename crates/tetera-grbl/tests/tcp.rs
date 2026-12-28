@@ -1,6 +1,7 @@
 //! The TCP link: a controller over a loopback connection, on a port the system picks, to the
 //! fake behind a bridge. The clock moves only past the greeting's listening, and then stays:
-//! every wait after it ends by what it waits for.
+//! every wait after it ends by what it waits for. And the provider `grbl`'s stage over it, on
+//! the system's clock, as the server makes it.
 
 mod common;
 
@@ -10,10 +11,14 @@ use std::net::{Shutdown, TcpListener};
 use std::sync::Arc;
 use std::thread::JoinHandle;
 use std::time::Duration;
-use tetera_core::{Cancel, Clock, ErrorKind};
+use tetera_core::{Cancel, Clock, ErrorKind, SystemClock};
+use tetera_ext_api::prelude::{Device, DeviceProvider, Devices, Setup, Values};
+use tetera_ext_api::serde_json::{Value, json};
 use tetera_grbl::{
-    Address, Controller, FakeController, FakeOptions, Options, Recorder, Reply, State, TcpPort,
+    Address, Controller, FakeController, FakeOptions, GrblStages, Options, Recorder, Reply, State,
+    TcpPort,
 };
+use tetera_hal::stage::StageState;
 
 /// A TCP server on a port the system picks, bridging its one connection to the fake: what
 /// comes in goes to the fake, and what the fake says goes back. The connection is shut once
@@ -147,6 +152,52 @@ fn connecting_where_nothing_listens_fails_saying_where() {
         listener.local_addr().expect("its address").port()
     };
     let err = TcpPort::connect("127.0.0.1", port, Duration::from_secs(10)).unwrap_err();
+    assert_eq!(err.kind(), ErrorKind::Hardware);
+    let start = format!("couldn't connect to 127.0.0.1:{port}: ");
+    assert!(err.to_string().starts_with(&start), "{err}");
+}
+
+/// The provider `grbl`'s settings for TCP to `port` on this computer, as a store gives them.
+fn to_port(port: u16) -> Values {
+    match json!({"host": "127.0.0.1", "port": port}) {
+        Value::Object(values) => values,
+        _ => unreachable!(),
+    }
+}
+
+#[test]
+fn the_provider_opens_a_stage_over_tcp_on_the_instruments_clock() {
+    // The system's clock, as the server's: the greeting listens for half a second.
+    let clock: Arc<dyn Clock> = Arc::new(SystemClock::new());
+    let fake = FakeController::new(clock.clone(), FakeOptions::default());
+    let (port, bridge) = bridge(&fake);
+    let provider = GrblStages::new().expect("the provider");
+    let devices = Devices::new();
+    let setup = Setup::new(clock, to_port(port), &devices);
+    let device = provider.create(&setup).unwrap_or_else(|e| panic!("{e}"));
+    let Device::Stage(stage) = device else {
+        panic!("not a stage");
+    };
+    let caps = stage.capabilities();
+    assert_eq!(caps.model, "grblHAL 1.1f.20261215, tetera-grbl's fake");
+    assert_eq!(stage.reading().expect("a reading").state, StageState::Idle);
+    drop(stage);
+    bridge.join().expect("the bridge ends with the stage");
+}
+
+#[test]
+fn the_provider_fails_where_nothing_listens_saying_where() {
+    let port = {
+        let listener = TcpListener::bind("127.0.0.1:0").expect("a port");
+        listener.local_addr().expect("its address").port()
+    };
+    let clock: Arc<dyn Clock> = Arc::new(SystemClock::new());
+    let provider = GrblStages::new().expect("the provider");
+    let devices = Devices::new();
+    let setup = Setup::new(clock, to_port(port), &devices);
+    let Err(err) = provider.create(&setup) else {
+        panic!("a stage where nothing listens");
+    };
     assert_eq!(err.kind(), ErrorKind::Hardware);
     let start = format!("couldn't connect to 127.0.0.1:{port}: ");
     assert!(err.to_string().starts_with(&start), "{err}");
