@@ -453,7 +453,9 @@ paths = ["crates/tetera-grbl/", "docs/adr/0026-*"]
 
 [phases."P2.07"]
 title = "grblHAL II: moves, jogs, homing, halts, alarms and reconnecting, on grblHAL's simulator"
-paths = ["crates/tetera-grbl/", "docs/adr/0026-*"]
+# And the stage's walk-through, for the rows P0.06's run on the simulator changes, which its
+# notes hand to P2.07 (2026-12-27). P0.08b and P0.14, who own it too, have merged.
+paths = ["crates/tetera-grbl/", "docs/adr/0026-*", "docs/hal-walkthrough/stage.md"]
 
 [phases."P2.08"]
 title = "Shared memory on Windows"
