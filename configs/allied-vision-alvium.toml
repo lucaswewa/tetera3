@@ -1,0 +1,32 @@
+# Allied Vision's Alvium 1800 U-507m on USB, through Vimba X (P2.05, P2.26), with the simulated
+# stage: the real camera in Checkpoint B's second step, after Vimba X's simulated one (P2.19,
+# docs/demos/checkpoint-b.md). Run it as
+#
+#   cargo run -p tetera-server -- --config configs/allied-vision-alvium.toml
+#
+# Which camera is the device's setting, in the settings store under `device.vimba`, not here:
+# the Alvium's ID as Vimba X lists it (`cargo run -p tetera-vimba --example list`), with
+# `transport_layers` empty, so that Vimba X starts with the transport layers VmbC.xml names,
+# its USB one among them. The script writes it before the first start; Settings > Camera shows
+# it, and a change there is taken at the next start. This configuration differs from
+# allied-vision-simulated.toml in its data root alone: each keeps its own `device.vimba`, so
+# that the simulated step never opens the Alvium, nor this one the simulator. Every key the
+# server reads is in crates/tetera-server/src/config.rs, with its default.
+
+[server]
+port = 5000
+
+[data]
+# A folder of its own, from this file's folder: its settings name the Alvium, and
+# C:\ProgramData\Tetera is left alone.
+root = '..\target\allied-vision-alvium'
+
+[log]
+filter = "info"
+
+[devices]
+stage = "sim-stage"
+camera = "vimba"
+
+[web]
+root = '..\web\dist'

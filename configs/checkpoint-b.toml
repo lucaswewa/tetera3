@@ -1,0 +1,40 @@
+# Checkpoint B's instrument for its extensions (P2.19, docs/demos/checkpoint-b.md, step 4): the
+# simulated stage, and as its camera the device library's, `example-camera`, which P2.25's
+# fixture, extensions\fixtures\ext-fixture-devices, registers. Until that library's package is
+# installed, no extension registers the camera, so its role is empty and the status says why;
+# once Settings > Extensions has installed it, the camera is made at the next start. It keeps its
+# data, settings, log, jobs and packages in a folder of its own, target\checkpoint-b, as
+# checkpoint-a.toml does, so that the step starts with nothing installed each time that folder
+# is removed, and leaves C:\ProgramData\Tetera alone. Run it as
+#
+#   cargo run -p tetera-server -- --config configs/checkpoint-b.toml
+#
+# and open http://127.0.0.1:5000/ once `npm run build` in web/ has built the app. Every key the
+# server reads is in crates/tetera-server/src/config.rs, with its default.
+
+[server]
+# On 127.0.0.1 alone: configs/lab.toml is the one on the lab's network.
+port = 5000
+
+[data]
+# From this file's folder, as every relative path here is.
+root = '..\target\checkpoint-b'
+
+[log]
+# Info, so that Logging shows what the checkpoint did; and to logs\ in the data root.
+filter = "info"
+file = true
+
+[devices]
+stage = "sim-stage"
+# The device library's camera: registered only once its package is installed.
+camera = "example-camera"
+
+[web]
+root = '..\web\dist'
+
+[power]
+# Every power action a dry run, whatever is asked (P2.16), as step 6 asks for them here: the
+# script never restarts, reboots or shuts the laptop down from this server. The service's own
+# configuration acts, in step 7.
+dry_run = true
