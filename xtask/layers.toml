@@ -91,7 +91,9 @@ tetera-ext-api = ["tetera-hal", "tetera-node-api", "tetera-data-api", "tetera-ui
 tetera-pipeline = ["tetera-compute"]
 tetera-acquire = ["tetera-pipeline", "tetera-compute", "tetera-imaging"]
 tetera-sim-sample = ["tetera-compute"]
-tetera-sim-camera = ["tetera-sim-sample", "tetera-compute"]
+# The camera images the simulated stage's truth, where the stage is the simulated one
+# (ADR-0016's decision 26, P3.08).
+tetera-sim-camera = ["tetera-sim-sample", "tetera-compute", "tetera-sim-stage"]
 tetera-pylon = ["tetera-genicam"]
 tetera-vimba = ["tetera-genicam"]
 tetera-ext-python = ["tetera-shm"]
