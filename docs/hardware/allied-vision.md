@@ -1,6 +1,6 @@
 # Allied Vision cameras, through Vimba X
 
-What Vimba X and its Camera Simulator were measured to do on the laptop, by P0.05's spike, [`spikes/genicam-probe`](../../spikes/genicam-probe/README.md), on 2026-12-21. No Allied Vision camera was attached: every figure is the simulator's. The spike's notes are [notes/P0.05.md](../notes/P0.05.md); [basler.md](basler.md) is the same for pylon.
+What Vimba X and its Camera Simulator were measured to do on the laptop, by P0.05's spike, [`spikes/genicam-probe`](../../spikes/genicam-probe/README.md), on 2026-12-21. No Allied Vision camera was attached then, and every figure is the simulator's but those under [The Alvium 1800 U-507m](#the-alvium-1800-u-507m): a real camera, attached from 2026-12-27 and measured by P2.26, with what differs from the simulator. The spike's notes are [notes/P0.05.md](../notes/P0.05.md), and P2.26's [notes/P2.26.md](../notes/P2.26.md); [basler.md](basler.md) is the same for pylon.
 
 ## The SDK on the laptop
 
@@ -250,6 +250,118 @@ Every format carries our image the right way up and round: RGB8 and BGR8 exactly
 - **Another process opened it,** and grabbed 23 frames a second while this one grabbed from it, and the first's grab went on. It opened it too after this one closed it, and after a process holding it was killed; and this one opened it while another held it.
 - So **`SynchronizeOpenState` didn't keep two processes apart,** though the configuration's own comment says that with it, only one of a user's processes can access a camera; these were all one user's. Tests mustn't count on it to.
 - **Two cameras at once,** `DEV_Cam1` and `DEV_Cam2`, opened in one process.
+
+## The Alvium 1800 U-507m
+
+From 2026-12-27 an Allied Vision Alvium 1800 U-507m is attached to the laptop over USB, in the MIChrome 20's place by the owner's word. What follows is its own, measured through VmbC 1.3.2 and the AVT USB Transport Layer 1.7.1.0 by `tetera-vimba`'s tests on a camera, with `TETERA_VIMBA_CAMERA=DEV_1AB22C00CBC8`, and its examples `features` and `measure` (P2.26). The camera moves nothing, and was left as its default user set has it.
+
+### The camera
+
+| | |
+|---|---|
+| Windows' device | `USB\VID_1AB2&PID_0001\01494` |
+| VmbC's ID | `DEV_1AB22C00CBC8` |
+| Model, serial number | `1800 U-507m`, of the `ALVIUM` family; 01494 |
+| Firmware | `DeviceFirmwareVersion` 14.3.4646D35D; `DeviceVersion` 14634 |
+| Sensor | 2464 × 2056, mono, a global shutter (`SensorShutterMode`), 12 bits (`SensorBitDepth` `Bpp12`, or `Adaptive`) |
+| Link | `DeviceLinkSpeed` 450,000,000 bytes a second; `DeviceLinkThroughputLimitMode` `On`, at 200,000,000 |
+| Features | 299, where each simulated camera has 68: `cargo run -p tetera-vimba --example features -- DEV_1AB22C00CBC8` lists them, with their values and ranges |
+| Temperature | `DeviceTemperature` of the mainboard, 44.5 to 45.7 °C |
+
+**VmbC lists it first,** started from `VmbC.xml`, before the simulator's `DEV_Cam1` to `DEV_Cam3`. So the provider `vimba` with its `serial` empty opens the Alvium. A configuration meant for the simulator has to name its camera, or start Vimba X with the simulator's transport layer alone, as P2.05's tests do both; `configs/allied-vision-simulated.toml` does neither (P2.26's notes).
+
+### Beside the simulator
+
+The walk-through's names, as the Alvium has them, beside `DEV_Cam1`, the simulator's mono camera:
+
+| Where in the walk-through | Name | `DEV_Cam1` | The Alvium 1800 U-507m |
+|---|---|---|---|
+| `model`, `serial` | `DeviceModelName`, `DeviceSerialNumber` | `Camera Simulator (G1-030_VSWIR)`, `0D512` | `1800 U-507m`, `01494` |
+| `modes` | `WidthMax` × `HeightMax` | 656 × 520 | 2464 × 2056 |
+| `formats` | `PixelFormat`'s choices | Mono8, Mono10, Mono12, Mono10p, Mono12p | The same five; Mono8 by default |
+| `max_fps` | `AcquisitionFrameRate`'s most | 23.40 at 40 ms: the exposure, then the transfer | 34.937 in Mono8, read-only while `AcquisitionFrameRateEnable` is false: each format's below |
+| `pixel_um` | `SensorPixelWidth` | Absent | Absent, though the data sheet gives 3.45 µm |
+| `binnings` | `BinningHorizontal`, `BinningVertical` | Absent | 1 to 8 each way, `BinningSelector` `Digital` alone |
+| Binning's modes | `BinningHorizontalMode`, `BinningVerticalMode` | Absent | `Sum`, the default, and `Average` |
+| `roi` | `Width`, `Height`, `OffsetX`, `OffsetY` | Steps of 1 | `Width` from 8 in steps of 8, `Height` from 8 in steps of 2, the offsets in steps of 4 |
+| `exposure_ms` | `ExposureTime` in µs | 1 to 10,000,000, in steps of 1 | In Mono8, 27.232 to 10,000,000.727, in steps of 13.495, 4,993.374 by default; each format's below |
+| `exposure_auto` | `ExposureAuto` | Absent | `Off`, `Once`, `Continuous` |
+| `gain` | `Gain` in dB | Absent | 0 to 48, a step of 0.1 given; `GainSelector` `All` alone; `GainAuto` `Off`, `Once`, `Continuous` |
+| `white_balance` | `BalanceRatioSelector`, `BalanceRatio` | Absent | Absent |
+| `white_balance.auto` | `BalanceWhiteAuto` | Absent | Not among its features, and VmbC says `NotImplemented` (-17) of it, as of `BalanceRatioSelector` and `BalanceRatio`: features its description has and this mono model doesn't implement. Of a name its description hasn't, such as `SensorPixelWidth`, VmbC says `NotFound` (-3) |
+| `frame_rate` | `AcquisitionFrameRateEnable`, `AcquisitionFrameRate` | Off by default; from 0.1 to the most once on | Off by default; from 0.0000104 to the most once on |
+| `triggers` | `TriggerSelector`, `TriggerSource`, `TriggerSoftware` | `FrameStart` alone; `Software` alone | Seven selectors, `FrameStart` among them; `Software`, `Line0` to `Line3`, the timers, the counters and two software signals; a `TriggerDelay` |
+| `wait` | The automatic settings reading `Off` | Nothing to wait for | `ExposureAuto` reads `Off` again once a run `Once` has settled |
+| Timestamps | VmbC's frame's | Nanoseconds | Nanoseconds; `TimestampLatch` latches the camera's clock into `TimestampLatchValue` |
+| Dropped frames | VmbC's frame ID | Never a gap | A gap for each frame VmbC had no buffer for: [Frames lost](#frames-lost) |
+| A firmware version | `DeviceFirmwareVersion` | Absent | A vendor feature, read-only |
+| User sets | `UserSetSelector`, `UserSetLoad` | `Default`, `UserSet0`, `UserSet1` | `Default`, `UserSet1` to `UserSet4`; `UserSetDefault` `Default`; `UserSetSave` unavailable, with `Default` selected |
+| Test patterns | `TestPattern` | `Off`, `GreyVerticalRamp`, `GreyVerticalRampMoving`, `ColorVerticalBar`, `ColorHorizontalBar`, `ColorVerticalBarMoving` | `Off`, `ColorHorizontalBar`, `ColorVerticalBar`, `GreyAlternatingStripe`, `GreyAlternatingPixel`, `GreyVerticalBar1`, `GreyVerticalBar2`, `GreyHorizontalRamp`, made by the sensor (`TestPatternGeneratorSelector` `Sensor`) |
+
+Its other features include `Gamma` (0.4 to 2.4, 1 by default), `BlackLevel`, `ContrastEnable`, the intensity controller its automatic exposure aims with, four counters, two timers, a sequencer, file access, and the chunks `ExposureTime`, `Gain`, `Timestamp`, the size and the offsets, `LineStatusAll` and `SequencerSetActive`.
+
+### What the core makes of it
+
+`tests/camera.rs` runs the HAL's camera suite on it and prints its capabilities, and `tests/camera_features.rs` checks them against the camera's own features:
+
+| HAL format | The camera's | Exposure (ms) | Its step (ms) | Most (fps) |
+|---|---|---|---|---|
+| Mono8 | Mono8 | 0.027232 to 10,000.000727 | 0.013495 | 34.937 |
+| Mono16, 10 bits | Mono10p | 0.029172 to 10,000.002020 | 0.015434 | 30.576 |
+| Mono16, 12 bits | Mono12p | 0.032242 to 10,000.013495 | 0.018505 | 25.538 |
+
+- **Each format has its own exposures,** as P0.14 asked. Mono10 and Mono12, in 16 bits, are slower again: from 0.038384 ms, in steps of 0.024646, at 19.211 fps. So the packed formats the core chooses are the faster, as on the simulator.
+- **The step is a line's time,** and the least exposure a line's and 13.737 µs, in every format. In Mono10p, Mono12p and the 16-bit formats a line is what the link's limit takes for its bytes: 3,080, 3,696 and 4,928 bytes at 200,000,000 a second are 15.40, 18.48 and 24.64 µs. Mono8's 2,464 bytes would take 12.32 µs, and its line is the sensor's 13.495 µs. A frame at the least exposure takes 2,112 to 2,121 lines: its 2,056 rows and some 60 more. These are worked from the figures above.
+- **Binned 2 × 2,** Mono8 takes the same exposures as unbinned: the HAL's one range for a mode and a format holds.
+- **Binning** is 1, 2 or 4 each way, but not 1 × 1. The core offers the factors up to 4 by which the whole sensor, binned, is a size the camera takes: by 3, its 2464 × 2056 would be 821 × 685, and its widths go in steps of 8 and its heights in steps of 2. Its modes are `Sum` and `Average`.
+- **The gain** is a factor of 1 to 251.19, 0 to 48 dB, without a step: the camera takes any value in dB, to a float's precision, though it gives a step of 0.1. A factor of 4, 12.0412 dB, reads back 12.0412.
+- **No pixel size and no white balance;** the `FreeRun` and `Software` triggers; stamps from the camera's ticks.
+- **The default configuration** is Mono8, unbinned, at 10.000037 ms, the step nearest 10 ms, with a gain of 1.
+- **A vendor feature can change what the core read** when it opened the camera: `DeviceLinkThroughputLimit` at 100,000,000, where it is 200,000,000 by default, makes Mono8's exposures 0.038384 ms up, in steps of 0.024646, at 19.211 fps, and the capabilities still say 0.027232, 0.013495 and 34.937. `SensorBitDepth` `Adaptive` changed none of Mono8's. Left for the core, in P2.26's notes.
+
+### Binning, on its test pattern
+
+`GreyHorizontalRamp`, the sensor's own, rises across the frame and is the same down it: in Mono12 by about 4 a pixel, over the 12 bits in 1024 pixels, then from 0 again. On it, in Mono12, every pixel of each binning the core offers, in each mode, is what the unbinned frame bins to: the sum of its sites, at most 4095, or their mean, rounded half up. **The camera bins at 12 bits,** and each shallower format carries the deepest's top bits, binned or not: Mono8 is Mono12 less its 4 lowest bits. So a sum binned in Mono8 is the 12-bit sum's top bits, not the sum of Mono8's pixels.
+
+### Automatic exposure
+
+- **It aims at `IntensityControllerTarget`,** 50 % of the scale by default, within `IntensityControllerTolerance`, 5 %: a mean of 127.5 ± 12.75 in 8 bits, over the whole frame (`IntensityControllerRegion` `FullImage`). `ExposureAutoMin` is the least exposure and `ExposureAutoMax` 9 s by default; `IntensityAutoPrecedence` is `MinimizeNoise`.
+- **Once,** in two runs: from 1 ms, it settled at 88.6 ms after 309 ms and 5 frames; from the default 10 ms, at 169.1 ms after 717 ms and 7 frames. Its frames' mean was 125.2 both times. `ExposureAuto` reads `Off` once it has settled, and the core, reading it back every 100 ms, says so; the HAL suite's `automatic_settings_settle_once` passed.
+- **Continuously,** from an eighth of what `Once` chose, 21.1 ms: its frames were as bright as it aims after 6 frames, at 158.8 ms. The core's configuration and the frames' labels follow the camera's exposure, read back every 100 ms; turned off, the exposure stays where it was.
+- **`GainAuto` is the core's,** and off: the HAL has no automatic gain.
+
+### Changes while streaming
+
+From a quarter of 169.1 ms to 169.1 ms, and from a gain of 1 to 4 at the quarter, each while streaming:
+
+- **A new exposure reached the frames one frame late:** the first frame after the change came at the old exposure. The core labels it with the new one, as it labels each frame from the configuration it last wrote. Left for the core and the HAL, in P2.26's notes.
+- **A new gain reached the next frame.**
+- **Neither restarted the stream:** the frames came one after another, none lost.
+
+### Commands
+
+- **`UserSetLoad`,** of the default set, returns in 152.6 to 155.0 ms, once the set has loaded: every feature read next is the set's, and `VmbFeatureCommandIsDone` says it is done at its first asking. So the driver's `execute`, which doesn't ask, needs no wait on this camera.
+- **`TimestampLatch`** latches the camera's clock into `TimestampLatchValue`, in nanoseconds.
+- **`TriggerSoftware` just after the stream starts gives its frame:** the HAL suite's `a_software_trigger_gives_one_frame_each` passed with no wait, where pylon's emulator loses such a trigger (P2.04). `AcquisitionStatusSelector` hasn't `FrameTriggerWait`, though the camera's events and its lines' sources have it.
+
+### Frames lost
+
+- **A sink that holds VmbC's thread loses the camera's frames.** The core calls a sink on the SDK's thread, and VmbC's buffer goes back once the call returns. In two runs, a sink held for 16 and for 20 exposures, past the 8 buffers the core queues, lost 8 and 12 frames as gaps in the frame IDs, `Missed`, and one more each that came incomplete, `Broken`. The core counted every one, and the stream went on.
+- **The camera's counter agrees:** counter 0, counting `ExposureActive` from the stream's start, counted one exposure more than the stream numbered, the frames delivered and lost together, in both runs: 34 to 33, and 44 to 43.
+- **The counters keep their counts** from one stream to the next, and through a close, until `CounterValue` is set.
+
+### Sharing
+
+**Another process is refused the camera this one holds:** it lists it, but `VmbCameraOpen` gives `InUse` (-27), which the driver and the core say as `Busy`, and the first process's stream goes on, frame after frame. The simulator let another process open its camera (above).
+
+### What differs from the simulator
+
+- **Its description has features the model doesn't implement,** the white balance's, and VmbC says `NotImplemented` of them, where it says `NotFound` of a name the description hasn't, as of every name the simulator lacks. The driver takes both as absent (P2.26): without that, the core couldn't open the camera, as it reads `BalanceWhiteAuto`.
+- **299 features to 68:** gain, automatic exposure and gain, binning, a firmware version, line triggers, counters, timers and a sequencer. No pixel size, as on the simulator.
+- **The link's limit is on,** at 200,000,000 bytes a second of its 450,000,000, where the simulator's is off. It sets the rate and the exposures' step of every format but Mono8.
+- **Frames are lost and broken** when VmbC has no buffer for them; the simulator's never are.
+- **Another process can't open it** while this one holds it.
+- **Its test patterns are the sensor's:** binning and each format's depth act on them, so a test can check the pixels.
 
 ## What the simulator can't show (for P2.05)
 
