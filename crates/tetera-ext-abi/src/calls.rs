@@ -178,6 +178,10 @@ pub(crate) enum Request {
         /// To what.
         backlash: Backlash,
     },
+    /// What the camera can do now, which setting a vendor feature can change (ADR-0038). It
+    /// needs no permission, as what each device can do is lent at the run's start without one.
+    #[serde(rename = "camera.capabilities")]
+    CameraCapabilities,
     /// How the camera is configured.
     #[serde(rename = "camera.config")]
     CameraConfig,
