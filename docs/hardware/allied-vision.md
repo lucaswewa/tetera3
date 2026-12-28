@@ -287,7 +287,7 @@ The walk-through's names, as the Alvium has them, beside `DEV_Cam1`, the simulat
 | `exposure_ms` | `ExposureTime` in µs | 1 to 10,000,000, in steps of 1 | In Mono8, 27.232 to 10,000,000.727, in steps of 13.495, 4,993.374 by default; each format's below |
 | `exposure_auto` | `ExposureAuto` | Absent | `Off`, `Once`, `Continuous` |
 | `gain` | `Gain` in dB | Absent | 0 to 48, a step of 0.1 given; `GainSelector` `All` alone; `GainAuto` `Off`, `Once`, `Continuous` |
-| `white_balance` | `BalanceRatioSelector`, `BalanceRatio` | Absent | Absent |
+| `white_balance` | `BalanceRatioSelector`, `BalanceRatio` | Absent | Not among its features, and `NotImplemented`, as the next row says |
 | `white_balance.auto` | `BalanceWhiteAuto` | Absent | Not among its features, and VmbC says `NotImplemented` (-17) of it, as of `BalanceRatioSelector` and `BalanceRatio`: features its description has and this mono model doesn't implement. Of a name its description hasn't, such as `SensorPixelWidth`, VmbC says `NotFound` (-3) |
 | `frame_rate` | `AcquisitionFrameRateEnable`, `AcquisitionFrameRate` | Off by default; from 0.1 to the most once on | Off by default; from 0.0000104 to the most once on |
 | `triggers` | `TriggerSelector`, `TriggerSource`, `TriggerSoftware` | `FrameStart` alone; `Software` alone | Seven selectors, `FrameStart` among them; `Software`, `Line0` to `Line3`, the timers, the counters and two software signals; a `TriggerDelay` |
@@ -340,7 +340,7 @@ From a quarter of 169.1 ms to 169.1 ms, and from a gain of 1 to 4 at the quarter
 
 ### Commands
 
-- **`UserSetLoad`,** of the default set, returns in 152.6 to 155.0 ms, once the set has loaded: every feature read next is the set's, and `VmbFeatureCommandIsDone` says it is done at its first asking. So the driver's `execute`, which doesn't ask, needs no wait on this camera.
+- **`UserSetLoad`,** of the default set, returns in 152.6 to 155.0 ms, once the set has loaded: every feature read next is the set's, and `VmbFeatureCommandIsDone`, asked by a probe since deleted, says it is done at its first asking. So the driver's `execute`, which doesn't ask, needs no wait on this camera.
 - **`TimestampLatch`** latches the camera's clock into `TimestampLatchValue`, in nanoseconds.
 - **`TriggerSoftware` just after the stream starts gives its frame:** the HAL suite's `a_software_trigger_gives_one_frame_each` passed with no wait, where pylon's emulator loses such a trigger (P2.04). `AcquisitionStatusSelector` hasn't `FrameTriggerWait`, though the camera's events and its lines' sources have it.
 
@@ -356,7 +356,7 @@ From a quarter of 169.1 ms to 169.1 ms, and from a gain of 1 to 4 at the quarter
 
 ### What differs from the simulator
 
-- **Its description has features the model doesn't implement,** the white balance's, and VmbC says `NotImplemented` of them, where it says `NotFound` of a name the description hasn't, as of every name the simulator lacks. The driver takes both as absent (P2.26): without that, the core couldn't open the camera, as it reads `BalanceWhiteAuto`.
+- **Its description has features the model doesn't implement,** the white balance's, and VmbC says `NotImplemented` of them, where it says `NotFound` of a name the description hasn't, as the simulator does of each name the core asks for and it lacks. The driver takes both as absent (P2.26): without that, the core couldn't open the camera, as it reads `BalanceWhiteAuto`.
 - **299 features to 68:** gain, automatic exposure and gain, binning, a firmware version, line triggers, counters, timers and a sequencer. No pixel size, as on the simulator.
 - **The link's limit is on,** at 200,000,000 bytes a second of its 450,000,000, where the simulator's is off. It sets the rate and the exposures' step of every format but Mono8.
 - **Frames are lost and broken** when VmbC has no buffer for them; the simulator's never are.
