@@ -48,7 +48,7 @@ One entry a line: the seconds since the start, to the µs; the link, `a` (`b` is
 
 A byte outside printable ASCII is written `\xHH`, and a backslash `\\`. The lines starting `#` with no time are the header. `record::Entry::parse` and `record::unescape` read it back.
 
-**grblHAL's own words are left out.** grblHAL answers `$ES`, `$EA` and `$EE` with `[SETTING:…]`, `[ALARMCODE:…]` and `[ERRORCODE:…]` lines, whose names, descriptions and option labels are its text, GPL-3.0-or-later. On those lines every field with a letter in it, or a byte past ASCII, is written `~`, but a setting's unit, its fourth field. The ids, codes, groups, units, types, numeric formats, limits and flags stay, and so does each line's count of fields, so the lines still parse. The recorder does this to every line it receives (`record::clean`), and the header says so. A session written before the rule is cleaned in place, changing nothing else:
+**grblHAL's own words are left out.** grblHAL answers `$ES`, `$EA` and `$EE` with `[SETTING:…]`, `[ALARMCODE:…]` and `[ERRORCODE:…]` lines, whose names, descriptions and option labels are its text, GPL-3.0-or-later. On those lines every field with a letter in it, or a byte past ASCII, is written `~`, but a setting's unit, its fourth field. The ids, codes, groups, units, types, numeric formats, limits and flags stay, and so does each line's count of fields, so the lines still parse. The recorder does this to every line it receives (`record::clean`), and the header says so. A session written before the rule is cleaned in place, changing nothing else but a line of the header that says so:
 
 ```powershell
 cargo run -- --clean session.txt
