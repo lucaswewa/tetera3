@@ -224,7 +224,9 @@ export const PROBE = 'G91 G38.2 Y-5 F500'
 /** The reset after it, a byte of its own, which no `ok` answers. */
 const RESET = '\x18'
 
-/** What the simulator said as it went into alarm: the probe's answer, every line, the last report. */
+/**
+ * What the simulator said as it went into alarm: the probe's answer, every line, its last report.
+ */
 export interface Alarmed {
   readonly answer: string
   readonly heard: readonly string[]
@@ -238,9 +240,9 @@ export interface Alarmed {
  *
  * - **A report first.** To its first client, whenever that connects, the simulator says what it
  *   says as it starts: in a fresh folder, `error:7` before its welcome, as it has no settings yet.
- *   `Simulator.start` takes that, but a client of the owner's may be first. Bytes sent before it has
- *   started are answered after its welcome, so a `?` sent at once is answered by a report after
- *   all of that, and nothing before that report is counted.
+ *   `Simulator.start` takes that, but a client of the owner's may be first. Bytes sent before it
+ *   has started are answered after its welcome, so a `?` sent at once is answered by a report
+ *   after all of that, and nothing before that report is counted.
  * - **The probe,** `PROBE`, which never touches, as nothing closes the simulator's probe input: at
  *   its end, 5 mm on, `ALARM:5`, then the line's `ok`. A reset while the stage moves alarms only
  *   sometimes on the simulator (P0.06), so the probe's answer is waited for first.

@@ -4,10 +4,11 @@
 // On the simulator as built, homing off, the stage starts still and healthy: it jogs by the D-pad
 // and by the arrow keys, and a long move halts when Stop is pressed, short of its target; by
 // pointer, by keyboard alone, and its look in both themes, on Control and in the status's details.
-// The step's alarm is apart: the simulator put in alarm before the server connects, by a probe that
-// never touches (grbl.ts), the alarm shown on the status indicator, and Home clearing it where the
-// stage stands, as the simulator can't home: it has no switches (P2.07). P2.28 gives the HAL's
-// `home` that, and the app its words, so the alarm's tests are marked to be fixed until it lands.
+// The step's alarm is apart: the simulator put in alarm before the server connects, by a probe
+// that never touches (grbl.ts), the alarm shown on the status indicator, and Unlock the stage
+// clearing it where the stage stands, as the simulator can't home: it has no switches (P2.07).
+// P2.28 gives the HAL's `home` that, and Control the button, so the alarm's tests are marked to be
+// fixed until it lands.
 // Only with TETERA_GRBL_SIM=1, as P2.07's tests on the simulator run, one at a time. Each wait is
 // for what the page shows, or for what the service says, never for a time.
 import { join } from 'node:path'
@@ -68,21 +69,48 @@ async function capabilities(service: Service): Promise<Capabilities> {
 }
 
 /*
- * What the status and Control say of the alarm, and what clears it: P2.07's words, for a stage
- * that homes. P2.28 words them for a stage that can't, as the simulator can't, and they follow its
- * words once it lands.
+ * What the status and Control say of the alarm of a stage that can't home, as the simulator can't,
+ * and what clears it: P2.28's words. The status's reason is the same for a stage that homes.
  */
 /** The reason the stage's line in the status gives. */
 const ALARM = 'in alarm: home it to clear it'
-/** Control's notice, after the word its tone says. */
+/**
+ * Control's notice, after the word its tone says, and what it says once the app has read that the
+ * stage can't home.
+ */
 const NOTICE = /^Warning: The stage is in alarm$/
-/** The notice's button, the dialog it asks in, and the dialog's button that clears it. */
-const CLEAR = 'Home the stage'
-const ASKED = 'Home the stage?'
-const CONFIRM = 'Home'
+const CANT_HOME =
+  'It may have lost its place, and it can’t home: unlock it to move it again from where it stands.'
+/** The notice's button, the dialog it asks in and what that says, and the dialog's button. */
+const CLEAR = 'Unlock the stage'
+const ASKED = 'Unlock the stage?'
+const STAYS =
+  'It stays where it is, but the position it shows may be off: it can’t home to find its place again.'
+const CONFIRM = 'Unlock'
+/** The notice Control shows if the stage doesn't unlock. */
+const FAILED = 'The stage didn’t unlock'
 
 /** The notice Control shows while the stage is in alarm. */
 const alarmNotice = (page: Page) => part(page, 'Stage').getByText(NOTICE)
+
+/**
+ * Control's notice as it reads once the app has read the stage's capabilities: until then it takes
+ * the stage to home, and offers Home the stage.
+ */
+async function cantHomeShown(page: Page): Promise<void> {
+  const stage = part(page, 'Stage')
+  await expect(alarmNotice(page)).toBeVisible(FIRST_LOAD)
+  await expect(stage.getByText(CANT_HOME)).toBeVisible(CHANGE)
+  await expect(button(stage, CLEAR)).toBeVisible()
+}
+
+/** The dialog that asks before the stage is unlocked, open, saying what unlocking leaves. */
+async function askedShown(page: Page): Promise<Locator> {
+  const asked = page.getByRole('dialog', { name: ASKED })
+  await expect(asked).toBeVisible()
+  await expect(asked.getByText(STAYS)).toBeVisible()
+  return asked
+}
 
 /** Where the probe leaves the stage, µm: 5 mm towards minus along y, from 0, 0, 0. */
 const PROBED: Record<Axis, number> = { x: 0, y: -5_000, z: 0 }
@@ -141,6 +169,7 @@ async function alarmShown(details: Locator): Promise<void> {
 async function cleared(page: Page, service: Service): Promise<void> {
   await expect(indicator(page)).toHaveAttribute('data-level', 'healthy', CHANGE)
   await expect(alarmNotice(page)).toBeHidden()
+  await expect(page.getByText(FAILED)).toHaveCount(0)
   await still(page, service)
   expect(await read(service, 'stage', 'state')).not.toBe('alarm')
   await standsAt(service, PROBED)
@@ -356,14 +385,15 @@ test.describe('step 3, the stage on grblHAL’s simulator', () => {
   }
 })
 
-test.describe('step 3, the alarm the simulator raises, and Home clearing it where the stage stands', () => {
+test.describe('step 3, the alarm the simulator raises, and Unlock the stage clearing it where it stands', () => {
   test.skip(
     process.env.TETERA_GRBL_SIM !== '1',
     'grblHAL’s simulator is started only with TETERA_GRBL_SIM=1, as P2.07’s tests start it',
   )
   // A stage that can't home holds an alarm until it is opened again, as P2.07's contract has it:
-  // the owner chose that Home clears it where the stage stands, which P2.28 brings.
-  test.fixme(true, 'Home clears an alarm where a stage that can’t home stands once P2.28 lands')
+  // the owner chose that it be unlocked where it stands, through the HAL's `home`, and Control's
+  // Unlock the stage, which P2.28 brings.
+  test.fixme(true, 'Unlock the stage, for a stage that can’t home, comes with P2.28')
   test.use({ ...USE, serviceDevices: OTHERS })
   test.afterEach(async () => {
     await sim?.stop()
@@ -387,14 +417,13 @@ test.describe('step 3, the alarm the simulator raises, and Home clearing it wher
       await axe(page, '[role="dialog"]')
       await button(statusDetails(page), 'Close').click()
       await expect(statusDetails(page)).toBeHidden()
-      await expect(alarmNotice(page)).toBeVisible()
+      await cantHomeShown(page)
       await axe(page)
     })
 
-    await test.step('3. Home clears the alarm where the stage stands', async () => {
+    await test.step('3. Unlock the stage clears the alarm where the stage stands', async () => {
       await button(part(page, 'Stage'), CLEAR).click()
-      const asked = page.getByRole('dialog', { name: ASKED })
-      await expect(asked).toBeVisible()
+      const asked = await askedShown(page)
       await axe(page, '[role="dialog"]')
       await button(asked, CONFIRM).click()
       await cleared(page, service)
@@ -422,11 +451,11 @@ test.describe('step 3, the alarm the simulator raises, and Home clearing it wher
       await expect(indicator(page)).toBeFocused()
     })
 
-    await test.step('3. Home clears the alarm where the stage stands', async () => {
+    await test.step('3. Unlock the stage clears the alarm where the stage stands', async () => {
+      await cantHomeShown(page)
       await tabTo(page, button(part(page, 'Stage'), CLEAR))
       await page.keyboard.press('Enter')
-      const asked = page.getByRole('dialog', { name: ASKED })
-      await expect(asked).toBeVisible()
+      const asked = await askedShown(page)
       await tabTo(page, button(asked, CONFIRM))
       await page.keyboard.press('Enter')
       await cleared(page, service)
@@ -442,7 +471,7 @@ test.describe('step 3, the alarm the simulator raises, and Home clearing it wher
       await inTheme(page, theme)
       await page.goto('/#/control')
       await shown(page, 'Control', FIRST_LOAD)
-      await expect(alarmNotice(page)).toBeVisible(FIRST_LOAD)
+      await cantHomeShown(page)
       await away(page)
       await expect(view(page)).toHaveScreenshot(`control-grbl-alarm-${theme}.png`, {
         mask: [page.locator('.live-image')],
