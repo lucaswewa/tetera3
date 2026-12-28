@@ -23,6 +23,13 @@ pub fn alarm(code: u16) -> Option<&'static str> {
     })
 }
 
+/// Whether alarm `code` leaves the controller answering only reports until it is reset, as
+/// it says with `[MSG:Reset to continue]`: a hard limit, a soft limit, and grblHAL's
+/// emergency stop.
+pub fn needs_reset(code: u16) -> bool {
+    matches!(code, 1 | 2 | 10)
+}
+
 /// What `error:<code>` means, if the documentation names it: grbl 1.1's 1 to 38, which
 /// grblHAL keeps.
 pub fn error(code: u16) -> Option<&'static str> {

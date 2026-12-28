@@ -433,6 +433,44 @@ fn soft_limits_once_homed_refuse_a_jog_past_the_travel_and_alarm_on_a_move() {
 }
 
 #[test]
+fn a_motion_can_wait_to_start_idle_meanwhile_and_held_or_cancelled_there() {
+    let fake = FakeOptions {
+        start_after: ms(300),
+        ..FakeOptions::default()
+    };
+    let bench = Bench::new(fake, Options::default());
+    bench.greet();
+    let c = &bench.controller;
+    let ask = || bench.drive(|c| c.ask(ANSWER, &no()).unwrap());
+    // A move, answered at once: idle until it starts, its block counted in `Bf`.
+    let ok = bench.drive(|c| c.command("G53 G0 X-1", ANSWER, &no()).unwrap());
+    assert_eq!(ok.reply, Reply::Ok);
+    let r = ask();
+    assert_eq!((r.state, r.pos[0]), (State::Idle, 0.0), "{r:?}");
+    assert_eq!(r.buffer.map(|bf| bf.blocks), Some(34), "{r:?}");
+    bench.run_for(ms(300));
+    assert_eq!(ask().state, State::Run);
+    bench.run_until("still", || (bench.fake.state() == "Idle").then_some(()));
+    // A jog waiting to start is cancelled by 0x85, and never moves.
+    let jog = bench.drive(|c| c.command("$J=G53 X-5 F600", ANSWER, &no()).unwrap());
+    assert_eq!(jog.reply, Reply::Ok);
+    c.real_time(RealTime::JogCancel).unwrap();
+    bench.run_for(ms(600));
+    let r = ask();
+    assert_eq!((r.state, r.pos[0]), (State::Idle, -1.0), "{r:?}");
+    // A move waiting to start is held there, at `Hold:0`, and resumes.
+    let back = bench.drive(|c| c.command("G53 G0 X0", ANSWER, &no()).unwrap());
+    assert_eq!(back.reply, Reply::Ok);
+    c.real_time(RealTime::Hold).unwrap();
+    bench.run_for(ms(600));
+    let r = ask();
+    assert!(r.is(State::Hold, Some(0)), "{r:?}");
+    assert_eq!(r.pos[0], -1.0);
+    c.real_time(RealTime::Resume).unwrap();
+    bench.run_until("back", || (bench.fake.position()[0] == 0.0).then_some(()));
+}
+
+#[test]
 fn a_jog_is_cancelled_and_a_hold_stops_a_move_that_resumes() {
     let bench = Bench::defaults();
     bench.greet();
