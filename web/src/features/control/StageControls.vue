@@ -4,8 +4,10 @@
 // send it somewhere, filled in with where it is once that is known and after each move or home
 // set; Move, which becomes Stop while a move runs; Set home, which makes where it is the origin;
 // and Move home, once the reader confirms it. A stage in alarm says so, and homes once the reader
-// confirms that too. What failed is said in a notice: a jog's until the next runs, a move's until
-// the next is asked for.
+// confirms that too; one whose capabilities say it can't home is unlocked where it stands instead,
+// through the same `home`, once the reader has confirmed that its position may be off (P2.28).
+// What failed is said in a notice: a jog's until the next runs, a move's until the next is asked
+// for.
 import { computed, nextTick, reactive, ref, shallowRef, useTemplateRef, watch } from 'vue'
 import {
   ApiError,
@@ -39,6 +41,12 @@ const QUESTIONS = {
     description: 'It travels to its limits to find where it is: remove your sample first.',
     confirm: 'Home',
   },
+  unlock: {
+    title: 'Unlock the stage?',
+    description:
+      'It stays where it is, but the position it shows may be off: it can’t home to find its place again.',
+    confirm: 'Unlock',
+  },
 } as const
 
 const stage = useThing('stage')
@@ -52,6 +60,24 @@ const position = computed(() => {
   return state?.known === true && isPosition(state.value) ? state.value : undefined
 })
 const stageState = computed(() => followedState.state.value?.value as StageState | undefined)
+
+// What the stage can do, read once it is known: whether it homes.
+watch(
+  live,
+  (found) => {
+    if (found?.readable('capabilities') === true) void found.read('capabilities')
+  },
+  { immediate: true },
+)
+/**
+ * Whether the stage homes: unless its capabilities, once read, give no home. Until then it is
+ * taken to, as one that does travels, and its confirmation says to remove the sample first.
+ */
+const homes = computed(() => {
+  const capabilities = live.value?.properties.capabilities?.value
+  const told = typeof capabilities === 'object' && capabilities !== null && 'home' in capabilities
+  return !(told && capabilities.home === null)
+})
 // A jog on its way, a stop too, is the stage moving yet, though it is still for a moment.
 const status = computed(() =>
   doing(stageState.value, props.jog.holding.value || props.jog.sending.value),
@@ -192,6 +218,9 @@ function confirmed(): void {
     void follow('The stage didn’t move home', () => stage.value?.invoke('move_to_origin'))
   } else if (asked === 'home') {
     void follow('The stage didn’t home', () => stage.value?.invoke('home'))
+  } else if (asked === 'unlock') {
+    // A stage that can't home leaves alarm through `home` too, where it stands.
+    void follow('The stage didn’t unlock', () => stage.value?.invoke('home'))
   }
 }
 </script>
@@ -213,13 +242,27 @@ function confirmed(): void {
     </div>
 
     <Notice v-if="stageState === 'alarm'" tone="warning" title="The stage is in alarm">
-      <p>It may have lost its place: home it before moving it again.</p>
-      <Button
-        class="home"
-        label="Home the stage"
-        :disabled="!stage || busy"
-        @click="asking = 'home'"
-      />
+      <template v-if="homes">
+        <p>It may have lost its place: home it before moving it again.</p>
+        <Button
+          class="way-out"
+          label="Home the stage"
+          :disabled="!stage || busy"
+          @click="asking = 'home'"
+        />
+      </template>
+      <template v-else>
+        <p>
+          It may have lost its place, and it can’t home: unlock it to move it again from where it
+          stands.
+        </p>
+        <Button
+          class="way-out"
+          label="Unlock the stage"
+          :disabled="!stage || busy"
+          @click="asking = 'unlock'"
+        />
+      </template>
     </Notice>
 
     <DirectionPad class="pad" :disabled="!stage" @press="jog.press" @release="jog.release" />
@@ -308,7 +351,7 @@ function confirmed(): void {
   color: var(--accent-text);
 }
 
-.home {
+.way-out {
   margin-block-start: var(--space-2);
 }
 

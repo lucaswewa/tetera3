@@ -1,7 +1,7 @@
 // The Control tab in a unit test (P1.26): the fake service of P1.12's panels' tests
 // (src/server-ui/testing.ts), with the instrument's Things as P1.17, P1.24 and P1.19 serve them,
 // in the parts the tab uses: the stage, whose jogs end as they are asked unless a test holds
-// them; the camera and its panel, as the simulated camera serves it; the light, if asked for; the
+// them, and which homes unless told; the camera and its panel, as the simulated camera serves it; the light, if asked for; the
 // capture workflow, whose runs a test ends; and the Gallery's details, answered at once. Each
 // Thing's stream of events, which a test writes to; and the tab mounted as the app has it, with
 // Pinia, the fake service's client and the shell's shortcuts.
@@ -68,10 +68,17 @@ export function lightCapabilities(dimmable = true): unknown {
   return { model: 'A light', channels: [{ name: 'transmitted', dimmable }] }
 }
 
+/** The stage's capabilities: homing to its origin, or, if it doesn't home, no home. */
+export function stageCapabilities(homes = true): unknown {
+  return { model: 'A stage', home: homes ? { x: 0, y: 0, z: 0 } : null }
+}
+
 /** What the fake instrument has. */
 export interface ControlParts {
   /** The stage: there unless told. */
   readonly stage?: boolean
+  /** Whether the stage homes, as its capabilities say: unless told. */
+  readonly homes?: boolean
   /** The camera, with its panel: there unless told. */
   readonly camera?: boolean
   /** The light, dimming or not: none unless told. */
@@ -93,6 +100,7 @@ function things(parts: ControlParts): Record<string, ServedThing> {
         position: { ...object, observable: true, readOnly: true },
         moving: { type: 'boolean', observable: true, readOnly: true },
         state: { type: 'string', observable: true, readOnly: true },
+        capabilities: { ...object, readOnly: true },
       },
       actions: {
         jog: { input: object, output: object },
@@ -103,7 +111,12 @@ function things(parts: ControlParts): Record<string, ServedThing> {
         halt: { output: object },
       },
       events: { arrived: { data: object } },
-      values: { position: { x: 0, y: 0, z: 0 }, moving: false, state: 'idle' },
+      values: {
+        position: { x: 0, y: 0, z: 0 },
+        moving: false,
+        state: 'idle',
+        capabilities: stageCapabilities(parts.homes !== false),
+      },
     }
   }
   if (parts.camera !== false) {

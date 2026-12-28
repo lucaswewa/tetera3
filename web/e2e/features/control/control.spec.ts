@@ -6,8 +6,10 @@
 // asked. Home is set where it is. The camera's exposure and gain are written as they are typed;
 // a capture is kept, and its picture offered. The tab's keys are listed in the `?` dialog, and
 // move nothing while it is open. Then its look in both themes, the live image masked, and its
-// confirmation, with axe finding nothing in either. Each wait is for what the page shows, or for
-// what the service says, never for a time.
+// confirmation, with axe finding nothing in either; and so for the alarm of a stage that can't
+// home, the simulated stage's capabilities read as one's, and its confirmation to unlock it,
+// which runs `home` (P2.28). Each wait is for what the page shows, or for what the service says,
+// never for a time.
 import { fileURLToPath } from 'node:url'
 import AxeBuilder from '@axe-core/playwright'
 import type { Locator, Page } from '@playwright/test'
@@ -80,6 +82,16 @@ async function shownAt(page: Page, name: Axis): Promise<number> {
 async function read(service: Service, thing: string, property: string): Promise<unknown> {
   const answer = await fetch(`${service.url}${API_PREFIX}/${thing}/${property}`)
   return answer.json()
+}
+
+/** Puts the stage in alarm, as a hard limit does, by the simulation's fault. */
+async function hardLimit(service: Service) {
+  const started = await fetch(`${service.url}${API_PREFIX}/simulation/inject`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ fault: 'stage_hard_limit' }),
+  })
+  expect(started.status, await started.clone().text()).toBe(201)
 }
 
 /** `um` as the line shows it, with a hyphen for a minus: to a tenth, and never −0.0. */
@@ -309,6 +321,39 @@ for (const theme of ['light', 'dark'] as const) {
       await page.mouse.move(0, 0)
       await expect(asked).toHaveScreenshot(`move-home-${theme}.png`, { stylePath: NO_LIVE_IMAGE })
       await axe(page, '[role="dialog"]')
+    })
+
+    test('a stage that can’t home: its alarm and its unlock look as their baselines, and axe finds nothing', async ({
+      page,
+      service,
+    }) => {
+      // The simulated stage homes: its capabilities read here as a stage's that doesn't.
+      await page.route(`**${API_PREFIX}/stage/capabilities`, async (route) => {
+        const served = await route.fetch()
+        const capabilities = (await served.json()) as Record<string, unknown>
+        await route.fulfill({ response: served, json: { ...capabilities, home: null } })
+      })
+      await open(page, service, theme)
+      await hardLimit(service)
+      const stage = part(page, 'Stage')
+      const alarm = stage.locator('.notice.warning')
+      await expect(alarm).toContainText('it can’t home', FIRST_LOAD)
+      await expect(button(stage, 'Home the stage')).toHaveCount(0)
+      await page.mouse.move(0, 0)
+      await expect(alarm).toHaveScreenshot(`unlock-alarm-${theme}.png`)
+      await axe(page)
+      await button(alarm, 'Unlock the stage').click()
+      const asked = page.getByRole('dialog', { name: 'Unlock the stage?' })
+      await expect(asked).toContainText('the position it shows may be off')
+      await expect(button(asked, 'Unlock')).toBeVisible()
+      await page.mouse.move(0, 0)
+      await expect(asked).toHaveScreenshot(`unlock-${theme}.png`, { stylePath: NO_LIVE_IMAGE })
+      await axe(page, '[role="dialog"]')
+      // Confirmed, it runs the stage's `home`, which ends the alarm.
+      await button(asked, 'Unlock').click()
+      await expect(asked).toBeHidden()
+      await expect(alarm).toBeHidden(FIRST_LOAD)
+      await expect.poll(() => read(service, 'stage', 'state')).toBe('idle')
     })
   })
 }
