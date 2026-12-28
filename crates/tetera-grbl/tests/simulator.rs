@@ -1,6 +1,7 @@
 //! The HAL's stage on grblHAL's simulator, with `TETERA_GRBL_SIM=1`: the HAL's suite, each
-//! of its checks on a simulator of its own, and the walk-through's eight checks, each a test
-//! of what P0.06's session found, the link lost and found again among them. Each simulator
+//! of its checks on a simulator of its own; the walk-through's eight checks, each a test of
+//! what P0.06's session found, the link lost and found again among them; and a stage that
+//! doesn't home unlocked out of a probe's alarm where it stands (P2.28). Each simulator
 //! runs on a port the system picks, in a fresh folder of its own under the target folder,
 //! one at a time, the stage on the system's clock, as the server's is; each is stopped by
 //! its process ID, and its port confirms it has ended. Without the variable, each test says
@@ -8,11 +9,12 @@
 //! acceleration sets, never the time it took.
 //!
 //! With `TETERA_GRBL_RECORD=1` as well, the suite's sessions are recorded again, one for each
-//! of its checks, for `tests/recorded.rs` to play back without the simulator.
+//! of its checks, and the unlock's, for `tests/recorded.rs` to play back without the
+//! simulator.
 
 mod common;
 
-use common::sessions::{self, CHECKS, RECORD};
+use common::sessions::{self, CHECKS, RECORD, UNLOCKED};
 use common::sim::{self, Sim};
 use common::{ANSWER, NET, until};
 use std::path::{Path, PathBuf};
@@ -67,6 +69,28 @@ fn set(sim: &Sim, settings: &[(u16, &str)]) {
     }
     c.ask(ANSWER, &Cancel::new())
         .expect("a report after the settings");
+}
+
+/// Leaves `sim` in a probe's alarm, through a controller of its own: a probe towards minus on
+/// z touches nothing, as the simulator has no probe, and alarms 5 at the end of its travel.
+fn probe_alarms(sim: &Sim) {
+    let recorder = Recorder::new(clock());
+    let options = Options::default();
+    let (c, _) = Controller::connect(&address(sim), recorder, 'a', options, &Cancel::new())
+        .unwrap_or_else(|e| panic!("a controller on the simulator: {e}"));
+    let probed = c.command("G38.2 Z-1 F100", ANSWER, &Cancel::new());
+    probed.unwrap_or_else(|e| panic!("the probe: {e}"));
+    assert_eq!(c.alarm(), Some(5), "the probe's alarm");
+    let r = c.ask(ANSWER, &Cancel::new()).expect("a report in alarm");
+    assert_eq!(r.state, State::Alarm, "{r:?}");
+}
+
+/// Whether `stage` sent `$X`.
+fn unlocked(stage: &GrblStage) -> bool {
+    let entries = stage.recorder().entries();
+    entries
+        .iter()
+        .any(|e| e.mark == Mark::Sent && e.text == "$X")
 }
 
 /// The events come so far.
@@ -510,10 +534,35 @@ fn check_6_a_killed_simulator_is_lost_and_found_again_in_alarm() {
     assert!(stage.links() >= 2);
     let e = stage.wait(NET, &Cancel::new()).unwrap_err();
     assert!(e.to_string().contains("reconnected"), "{e}");
-    // As built, it doesn't home, so it is in alarm until it is opened again.
-    assert_eq!(stage.home().unwrap_err().kind(), ErrorKind::InvalidArgument);
-    drop(stage);
-    assert_eq!(open(&sim).reading().unwrap().state, StageState::Idle);
+    // As built, it doesn't home: `home` takes it out of alarm where it stands, and needs no
+    // `$X`, as the controller started again idle.
+    contract::stage::a_stage_that_doesnt_home_leaves_alarm_where_it_stands(&stage, NET);
+    assert!(!unlocked(&stage), "no $X out of the stage's own alarm");
+}
+
+#[test]
+fn a_stage_that_doesnt_home_is_unlocked_out_of_a_probes_alarm_where_it_stands() {
+    if !sim::wanted("unlocking a stage that doesn't home out of a probe's alarm") {
+        return;
+    }
+    let record = std::env::var(RECORD).as_deref() == Ok("1");
+    let _one = sim::one_at_a_time();
+    let sim = Sim::new("unlock", 1);
+    probe_alarms(&sim);
+    // As built, it doesn't home; it opens in the alarm the probe left, as its next client.
+    let stage = open(&sim);
+    assert_eq!(stage.capabilities().home, None);
+    assert_eq!(stage.reading().unwrap().state, StageState::Alarm);
+    if record {
+        std::fs::create_dir_all(sessions::folder()).expect("the sessions' folder");
+    }
+    let on = OnSim {
+        stage,
+        _sim: sim,
+        keep: record.then_some(UNLOCKED),
+    };
+    contract::stage::a_stage_that_doesnt_home_leaves_alarm_where_it_stands(&on, NET);
+    assert!(unlocked(&on.stage), "$X, as the controller was in alarm");
 }
 
 #[test]
