@@ -244,10 +244,10 @@ D:\repos\tetera3\spikes\grbl-probe\sim\grblHAL_sim.exe -p 5009
 In the second window, its homing set to be needed at its start, `$22=5`, sent as grblHAL's own line over its port:
 
 ```powershell
-$link = [Net.Sockets.TcpClient]::new('127.0.0.1', 5009); $io = $link.GetStream(); $send = [IO.StreamWriter]::new($io); $read = [IO.StreamReader]::new($io); $send.Write("`$22=5`n"); $send.Flush(); do { $line = $read.ReadLine(); $line } until ($line -match '^(ok|error)'); $link.Close()
+$link = [Net.Sockets.TcpClient]::new('127.0.0.1', 5009); $io = $link.GetStream(); $send = [IO.StreamWriter]::new($io); $read = [IO.StreamReader]::new($io); $ask = { param($what, $until) $send.Write($what); $send.Flush(); do { $line = $read.ReadLine(); $line } until ($line -match $until) }; & $ask '?' '^<'; & $ask "`$22=5`n" '^(ok|error)'; & $ask '?' '^<'; $link.Close()
 ```
 
-**Shows** what grblHAL answers, ending `ok`. Then stop the simulator, **Ctrl+C** in its window, and start it again with the same command, as a power cycle would: it starts in alarm, needing homing.
+**Shows** what grblHAL says, a line at a time: as it starts in a fresh folder, `error:7`, as it has no settings yet, and its welcome, `GrblHAL 1.1f ['$' or '$HELP' for help]`; a report, `<Idle|MPos:0.000,0.000,0.000|…>`, asked first, so that what it says as it starts isn't taken for the setting's answer; `ok`, the setting's; and a report again, asked after the `ok`, by when the simulator has kept the setting in its folder: P0.06 found that stopping it within a millisecond of the `ok` can lose it ([grblhal.md](../hardware/grblhal.md#running-it-on-windows)). Then stop the simulator, **Ctrl+C** in its window, and start it again with the same command, as a power cycle would: it starts in alarm, needing homing.
 
 In the first window, the stage's settings naming the simulator's port, then the server with [configs/grblhal-simulated.toml](../../configs/grblhal-simulated.toml):
 
