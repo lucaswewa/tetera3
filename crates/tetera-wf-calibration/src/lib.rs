@@ -7,10 +7,10 @@
 //! | [`background`] | `background_detection` | `calibration.background` | P3.04 |
 //! | [`mapping`] | `camera_stage_mapping` | `calibration.camera_stage_mapping` | P3.02 |
 //!
-//! A skeleton until P3.04 and P3.02 (docs/phases/m3.md): [`register`] calls each module's,
-//! which registers nothing yet. The server installs it as the extension [`EXTENSION`]
-//! (ADR-0015), so each workflow is there once its phase fills its module in, with no change
-//! to the server or to this file.
+//! [`register`] calls each module's in turn (docs/phases/m3.md): P3.04's two are there, and
+//! `camera_stage_mapping` once P3.02 fills its module in. The server installs it as the
+//! extension [`EXTENSION`] (ADR-0015), so each workflow is there with no change to the
+//! server.
 
 // Declared here by M3's kickoff, so that each phase owns only its own folder (plan §7.3).
 pub mod background;
@@ -37,15 +37,26 @@ mod tests {
     use tetera_ext_api::extension::{self, About};
     use tetera_ext_api::version;
 
+    /// The workflows the crate may register, each its module's: P3.04's, and P3.02's
+    /// `camera_stage_mapping`, which may be there or not yet.
+    const OURS: [&str; 3] = [camera::ID, background::ID, "camera_stage_mapping"];
+
     #[test]
-    fn it_installs_as_an_extension_registering_nothing_yet() {
+    fn it_installs_as_an_extension_registering_the_calibrations_and_no_node() {
         let mut registrar = Registrar::new();
         let about = About::new(EXTENSION, "tetera-wf-calibration", version::version());
         registrar
             .install(&extension::from_fn(about, register))
             .unwrap();
         assert_eq!(registrar.extensions().len(), 1);
-        assert!(registrar.workflows().is_empty());
+        let ids = registrar.workflows().ids();
+        assert!(ids.iter().all(|id| OURS.contains(id)), "{ids:?}");
+        for id in [camera::ID, background::ID] {
+            assert!(ids.contains(&id), "`{id}` isn't registered: {ids:?}");
+        }
+        for (id, registered) in registrar.workflows().iter() {
+            assert_eq!(registered.by, EXTENSION, "{id}");
+        }
         assert!(registrar.nodes().is_empty());
     }
 }

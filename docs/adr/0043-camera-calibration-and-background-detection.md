@@ -69,6 +69,7 @@
 - **The camera's exposure and gain aren't kept across a restart.** The camera Thing keeps no settings of them, and a workflow writes no other owner's (ADR-0039, 10). `calibration.camera` holds what was settled on, for the app to set again, with the user's word.
 - **A step's outcome is judged by `Context::run`'s words** for one case alone, a step not registered. If a 1.x changes those words, the test with no steps registered fails, and the match moves with it.
 - **The background is of raw frames,** and so is every field a scan captures, so the two compare as they are kept. The live view's corrections don't enter it.
+- **The background's check of itself finds a view that is partly sample, not one that is all sample.** By its texture, the default, a view tested against itself shows sample where the sample covers more than the detection's 25 % of its cells and less than about half of them. Past half, the cells' median spread is the sample's own, and the view measures as its own background. By its colour, the check is weaker still, as a sample in the view widens the spread its colours are measured against. So the app asks for an empty view (P3.09), as OpenFlexure's does.
 
 ## Alternatives considered
 

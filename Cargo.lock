@@ -2927,7 +2927,21 @@ dependencies = [
 name = "tetera-wf-calibration"
 version = "0.1.0"
 dependencies = [
+ "schemars",
+ "serde",
+ "serde_json",
+ "tetera-acquire",
+ "tetera-calibration",
+ "tetera-client",
+ "tetera-compute",
  "tetera-ext-api",
+ "tetera-pipeline",
+ "tetera-sim-camera",
+ "tetera-sim-sample",
+ "tetera-sim-stage",
+ "tetera-testkit",
+ "tetera-vimba",
+ "tokio",
 ]
 
 [[package]]
