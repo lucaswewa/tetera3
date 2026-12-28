@@ -35,8 +35,9 @@ fn the_hals_stage_suite_passes_on_the_fake_on_its_defaults() {
     contract::stage::all(&|| Box::new(Rig::defaults()), WAIT);
 }
 
-/// A fake whose motions start a moment after they are planned, as P0.06 saw a report asked
-/// for just after a motion's `ok` come before it started: reports say `Idle` meanwhile.
+/// A fake whose motions start a moment after they are planned, as P0.06 found a report
+/// asked for just after a motion's `ok` can come before it starts: reports say `Idle`
+/// meanwhile.
 fn late(fake: FakeOptions) -> FakeOptions {
     FakeOptions {
         start_after: Duration::from_millis(300),

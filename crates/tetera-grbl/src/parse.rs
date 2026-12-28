@@ -864,6 +864,7 @@ mod tests {
         let moving = [
             "<Run|MPos:0,0,0>",
             "<Run:1|MPos:0,0,0>",
+            "<Run:2|MPos:0,0,0>",
             "<Jog|MPos:0,0,0>",
             "<Home|MPos:0,0,0>",
             "<Hold:1|MPos:0,0,0>",
