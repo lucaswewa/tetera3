@@ -1,16 +1,18 @@
 // Checkpoint B's third step (P2.19): the stage on grblHAL's simulator, with
 // configs/grblhal-simulated.toml's devices: the simulated camera, and the stage `grbl` on the
 // simulator, started on a port the system picks and named in the device's settings (grbl.ts).
-// The simulator is set up to need homing at its start, as a controller that has lost its place
-// does: the alarm it raises as it starts shows on the status indicator, and why; the stage homes
-// from Control, which clears it; it jogs by the D-pad and by the arrow keys; and a long move halts
-// when Stop is pressed, short of its target. By pointer, by keyboard alone, and the alarm's look in
-// both themes, on Control and in the status's details. Only with TETERA_GRBL_SIM=1, as P2.07's
-// tests on the simulator run, one at a time: P2.07 makes the stage `grbl` on it. Each wait is for
-// what the page shows, or for what the service says, never for a time.
+// On the simulator as built, homing off, the stage starts still and healthy: it jogs by the D-pad
+// and by the arrow keys, and a long move halts when Stop is pressed, short of its target; by
+// pointer, by keyboard alone, and its look in both themes, on Control and in the status's details.
+// The step's alarm is apart: the simulator set up to need homing at its start, as a controller
+// that has lost its place does, the alarm it raises shown on the status indicator, and homing from
+// Control clearing it. Homing always fails on this build, as the simulator has no switches
+// (P2.07), so how the step leaves the alarm waits on the owner, and the alarm's tests are marked to
+// be fixed until then. Only with TETERA_GRBL_SIM=1, as P2.07's tests on the simulator run, one at
+// a time. Each wait is for what the page shows, or for what the service says, never for a time.
 import { join } from 'node:path'
 import type { Locator, Page } from '@playwright/test'
-import { inAlarmAtItsStart, simulatorSettings, type Simulator } from './grbl.js'
+import { asBuilt, inAlarmAtItsStart, simulatorSettings, type Simulator } from './grbl.js'
 import {
   CHANGE,
   FIRST_LOAD,
@@ -72,6 +74,23 @@ const alarmNotice = (page: Page) =>
 /** The simulator of the test running, stopped after it, before its folder goes. */
 let sim: Simulator | undefined
 
+/** The stage's line in what the service says of its status. */
+async function stageStatus(service: Service): Promise<object | string> {
+  const said = (await read(service, 'status', 'status')) as {
+    devices: { role: string; kind: string; level: string; reasons: string[] }[]
+  }
+  return said.devices.find((one) => one.role === 'stage') ?? 'no stage'
+}
+
+/** The service given the stage on the simulator as built: healthy, as the server connects. */
+async function asBuiltOn(service: Service): Promise<void> {
+  sim = await asBuilt(join(service.folder, 'simulator'))
+  await fitted(service, 'stage', KIND, simulatorSettings(sim))
+  await expect
+    .poll(() => stageStatus(service), FIRST_LOAD)
+    .toMatchObject({ kind: KIND, level: 'healthy' })
+}
+
 /**
  * The service given the stage on the simulator, which is in alarm at its start: the status says
  * so, as the server connects to it.
@@ -80,13 +99,16 @@ async function onTheSimulator(service: Service): Promise<void> {
   sim = await inAlarmAtItsStart(join(service.folder, 'simulator'))
   await fitted(service, 'stage', KIND, simulatorSettings(sim))
   await expect
-    .poll(async () => {
-      const said = (await read(service, 'status', 'status')) as {
-        devices: { role: string; kind: string; level: string; reasons: string[] }[]
-      }
-      return said.devices.find((one) => one.role === 'stage') ?? 'no stage'
-    }, FIRST_LOAD)
+    .poll(() => stageStatus(service), FIRST_LOAD)
     .toMatchObject({ kind: KIND, level: 'fault', reasons: expect.arrayContaining([ALARM]) })
+}
+
+/** The status's details, open: the stage healthy, as the camera is. */
+async function healthyShown(details: Locator): Promise<void> {
+  const stage = deviceLine(details, 'stage')
+  await expect(stage.locator('.kind')).toHaveText(KIND)
+  await expect(stage.locator('.level')).toHaveText('Healthy')
+  await expect(deviceLine(details, 'camera').locator('.level')).toHaveText('Healthy')
 }
 
 /** The status's details, open: the stage in alarm, at Fault, saying why. */
@@ -183,34 +205,23 @@ test.describe('step 3, the stage on grblHAL’s simulator', () => {
     sim = undefined
   })
 
-  test('by pointer: in alarm as it starts, homed, jogged by the D-pad, and halted', async ({
+  test('by pointer: healthy as it starts, jogged by the D-pad, and halted', async ({
     page,
     service,
   }) => {
     test.setTimeout(RUN)
-    await onTheSimulator(service)
+    await asBuiltOn(service)
 
-    await test.step('3. The alarm the simulator raises shows on the status indicator', async () => {
+    await test.step('3. The stage on the simulator, healthy on the status indicator', async () => {
       await page.goto('/#/control')
       await shown(page, 'Control', FIRST_LOAD)
-      await expect(indicator(page)).toHaveAttribute('data-level', 'fault', FIRST_LOAD)
-      await expect(indicator(page)).toHaveAccessibleName('Status: Fault')
+      await expect(indicator(page)).toHaveAttribute('data-level', 'healthy', FIRST_LOAD)
       await indicator(page).click()
-      await alarmShown(statusDetails(page))
+      await healthyShown(statusDetails(page))
       await axe(page, '[role="dialog"]')
       await button(statusDetails(page), 'Close').click()
       await expect(statusDetails(page)).toBeHidden()
-      await expect(alarmNotice(page)).toBeVisible()
       await axe(page)
-    })
-
-    await test.step('3. The stage homes, and homing clears the alarm', async () => {
-      await button(part(page, 'Stage'), 'Home the stage').click()
-      const asked = page.getByRole('dialog', { name: 'Home the stage?' })
-      await expect(asked).toBeVisible()
-      await axe(page, '[role="dialog"]')
-      await button(asked, 'Home').click()
-      await homed(page, service)
     })
 
     await test.step('3. It jogs by the D-pad, a step for each press', async () => {
@@ -236,35 +247,25 @@ test.describe('step 3, the stage on grblHAL’s simulator', () => {
     })
   })
 
-  test('by keyboard alone: in alarm as it starts, homed, jogged by the arrows and the D-pad, and halted', async ({
+  test('by keyboard alone: healthy as it starts, jogged by the arrows and the D-pad, and halted', async ({
     page,
     service,
   }) => {
     test.setTimeout(RUN)
-    await onTheSimulator(service)
+    await asBuiltOn(service)
 
-    await test.step('3. The alarm the simulator raises shows on the status indicator', async () => {
+    await test.step('3. The stage on the simulator, healthy on the status indicator', async () => {
       await page.goto('/')
       await shown(page, 'View', FIRST_LOAD)
       await tabs(page, 1)
       await shown(page, 'Control')
-      await expect(indicator(page)).toHaveAttribute('data-level', 'fault', FIRST_LOAD)
+      await expect(indicator(page)).toHaveAttribute('data-level', 'healthy', FIRST_LOAD)
       await tabTo(page, indicator(page))
       await page.keyboard.press('Enter')
-      await alarmShown(statusDetails(page))
+      await healthyShown(statusDetails(page))
       await page.keyboard.press('Escape')
       await expect(statusDetails(page)).toBeHidden()
       await expect(indicator(page)).toBeFocused()
-    })
-
-    await test.step('3. The stage homes, and homing clears the alarm', async () => {
-      await tabTo(page, button(part(page, 'Stage'), 'Home the stage'))
-      await page.keyboard.press('Enter')
-      const asked = page.getByRole('dialog', { name: 'Home the stage?' })
-      await expect(asked).toBeVisible()
-      await tabTo(page, button(asked, 'Home'))
-      await page.keyboard.press('Enter')
-      await homed(page, service)
     })
 
     await test.step('3. It jogs by the arrow keys and by the D-pad', async () => {
@@ -296,6 +297,103 @@ test.describe('step 3, the stage on grblHAL’s simulator', () => {
       await expect.poll(async () => (await at(service)).x !== from, CHANGE).toBe(true)
       await page.keyboard.press('Enter')
       await halted(page, service, from, target)
+    })
+  })
+
+  for (const theme of THEMES) {
+    test(`the stage looks as its baselines in the ${theme} theme, on Control and in the status`, async ({
+      page,
+      service,
+    }) => {
+      await asBuiltOn(service)
+      await inTheme(page, theme)
+      await page.goto('/#/control')
+      await shown(page, 'Control', FIRST_LOAD)
+      await expect(indicator(page)).toHaveAttribute('data-level', 'healthy', FIRST_LOAD)
+      await away(page)
+      await expect(view(page)).toHaveScreenshot(`control-grbl-${theme}.png`, {
+        mask: [page.locator('.live-image')],
+      })
+      await indicator(page).click()
+      const details = statusDetails(page)
+      await healthyShown(details)
+      await away(page)
+      await expect(details).toHaveScreenshot(`status-grbl-${theme}.png`, {
+        mask: [details.locator('.when')],
+      })
+      await axe(page, '[role="dialog"]')
+    })
+  }
+})
+
+test.describe('step 3, the alarm the simulator raises, and homing clearing it', () => {
+  test.skip(
+    process.env.TETERA_GRBL_SIM !== '1',
+    'grblHAL’s simulator is started only with TETERA_GRBL_SIM=1, as P2.07’s tests start it',
+  )
+  // Homing always fails on this build, ALARM:9 as the simulator has no switches, and a stage in
+  // alarm stays so until it is opened again (P2.07): the owner chooses how the step leaves it.
+  test.fixme(true, 'how step 3 leaves the alarm waits on the owner, as homing fails on this build')
+  test.use({ ...USE, serviceDevices: OTHERS })
+  test.afterEach(async () => {
+    await sim?.stop()
+    sim = undefined
+  })
+
+  test('by pointer: in alarm as it starts, and homed', async ({ page, service }) => {
+    test.setTimeout(RUN)
+    await onTheSimulator(service)
+
+    await test.step('3. The alarm the simulator raises shows on the status indicator', async () => {
+      await page.goto('/#/control')
+      await shown(page, 'Control', FIRST_LOAD)
+      await expect(indicator(page)).toHaveAttribute('data-level', 'fault', FIRST_LOAD)
+      await expect(indicator(page)).toHaveAccessibleName('Status: Fault')
+      await indicator(page).click()
+      await alarmShown(statusDetails(page))
+      await axe(page, '[role="dialog"]')
+      await button(statusDetails(page), 'Close').click()
+      await expect(statusDetails(page)).toBeHidden()
+      await expect(alarmNotice(page)).toBeVisible()
+      await axe(page)
+    })
+
+    await test.step('3. The stage homes, and homing clears the alarm', async () => {
+      await button(part(page, 'Stage'), 'Home the stage').click()
+      const asked = page.getByRole('dialog', { name: 'Home the stage?' })
+      await expect(asked).toBeVisible()
+      await axe(page, '[role="dialog"]')
+      await button(asked, 'Home').click()
+      await homed(page, service)
+    })
+  })
+
+  test('by keyboard alone: in alarm as it starts, and homed', async ({ page, service }) => {
+    test.setTimeout(RUN)
+    await onTheSimulator(service)
+
+    await test.step('3. The alarm the simulator raises shows on the status indicator', async () => {
+      await page.goto('/')
+      await shown(page, 'View', FIRST_LOAD)
+      await tabs(page, 1)
+      await shown(page, 'Control')
+      await expect(indicator(page)).toHaveAttribute('data-level', 'fault', FIRST_LOAD)
+      await tabTo(page, indicator(page))
+      await page.keyboard.press('Enter')
+      await alarmShown(statusDetails(page))
+      await page.keyboard.press('Escape')
+      await expect(statusDetails(page)).toBeHidden()
+      await expect(indicator(page)).toBeFocused()
+    })
+
+    await test.step('3. The stage homes, and homing clears the alarm', async () => {
+      await tabTo(page, button(part(page, 'Stage'), 'Home the stage'))
+      await page.keyboard.press('Enter')
+      const asked = page.getByRole('dialog', { name: 'Home the stage?' })
+      await expect(asked).toBeVisible()
+      await tabTo(page, button(asked, 'Home'))
+      await page.keyboard.press('Enter')
+      await homed(page, service)
     })
   })
 

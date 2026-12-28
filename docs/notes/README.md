@@ -57,7 +57,7 @@ One file per phase, `<id>.md`, in the shape [CLAUDE.md](../../CLAUDE.md) gives: 
 | P2.04 | [Basler cameras through pylon, on its emulator](P2.04.md) |
 | P2.05 | [Allied Vision cameras through Vimba X, on its simulator](P2.05.md) |
 | P2.06 | [grblHAL I: serial and TCP links, the protocol, status reports](P2.06.md) |
-| P2.07 | grblHAL II: moves, jogs, homing, halts, alarms and reconnecting, on grblHAL's simulator. Under way |
+| P2.07 | [grblHAL II: moves, jogs, homing, halts, alarms and reconnecting, on grblHAL's simulator](P2.07.md) |
 | P2.08 | [Shared memory on Windows](P2.08.md) |
 | P2.09 | [Packages and installing them](P2.09.md) |
 | P2.10 | [The Rust ABI and SDK: libraries loaded, and their nodes](P2.10.md) |
