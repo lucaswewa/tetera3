@@ -266,7 +266,7 @@ From 2026-12-27 an Allied Vision Alvium 1800 U-507m is attached to the laptop ov
 | Sensor | 2464 × 2056, mono, a global shutter (`SensorShutterMode`), 12 bits (`SensorBitDepth` `Bpp12`, or `Adaptive`) |
 | Link | `DeviceLinkSpeed` 450,000,000 bytes a second; `DeviceLinkThroughputLimitMode` `On`, at 200,000,000 |
 | Features | 299, where each simulated camera has 68: `cargo run -p tetera-vimba --example features -- DEV_1AB22C00CBC8` lists them, with their values and ranges |
-| Temperature | `DeviceTemperature` of the mainboard, 44.5 to 45.7 °C |
+| Temperature | `DeviceTemperature` of the mainboard, 44.5 to 46.5 °C |
 
 **VmbC lists it first,** started from `VmbC.xml`, before the simulator's `DEV_Cam1` to `DEV_Cam3`. So the provider `vimba` with its `serial` empty opens the Alvium. A configuration meant for the simulator has to name its camera, or start Vimba X with the simulator's transport layer alone, as P2.05's tests do both; `configs/allied-vision-simulated.toml` does neither (P2.26's notes).
 
@@ -317,7 +317,11 @@ Its other features include `Gamma` (0.4 to 2.4, 1 by default), `BlackLevel`, `Co
 - **The gain** is a factor of 1 to 251.19, 0 to 48 dB, without a step: the camera takes any value in dB, to a float's precision, though it gives a step of 0.1. A factor of 4, 12.0412 dB, reads back 12.0412.
 - **No pixel size and no white balance;** the `FreeRun` and `Software` triggers; stamps from the camera's ticks.
 - **The default configuration** is Mono8, unbinned, at 10.000037 ms, the step nearest 10 ms, with a gain of 1.
-- **A vendor feature can change what the core read** when it opened the camera: `DeviceLinkThroughputLimit` at 100,000,000, where it is 200,000,000 by default, makes Mono8's exposures 0.038384 ms up, in steps of 0.024646, at 19.211 fps, and the capabilities still say 0.027232, 0.013495 and 34.937. `SensorBitDepth` `Adaptive` changed none of Mono8's. Left for the core, in P2.26's notes.
+- **The link's limit can change what the core read** when it opened the camera.
+  - `DeviceLinkThroughputLimit` at 100,000,000, where it is 200,000,000 by default, slows every format. Mono8's exposures start at 0.038384 ms, in steps of 0.024646, at 19.211 fps, and the capabilities still say 0.027232, 0.013495 and 34.937.
+  - With `DeviceLinkThroughputLimitMode` `Off`, every format takes Mono8's figures, the sensor's line.
+  - The camera takes neither while it streams. Of the other vendor features tried, none changed a figure: `SensorBitDepth` `Adaptive`, several regions, the sharpening and noise filters, the defect pixels' correction off, lens shading, the LUT, contrast and the chunks.
+  - Left for the core, in P2.26's notes, with the figures for each format.
 
 ### Binning, on its test pattern
 
@@ -337,6 +341,21 @@ From a quarter of 169.1 ms to 169.1 ms, and from a gain of 1 to 4 at the quarter
 - **A new exposure reached the frames one frame late:** the first frame after the change came at the old exposure. The core labels it with the new one, as it labels each frame from the configuration it last wrote. Left for the core and the HAL, in P2.26's notes.
 - **A new gain reached the next frame.**
 - **Neither restarted the stream:** the frames came one after another, none lost.
+
+A probe since deleted streamed at 40 ms on the raw device to see where each change lands. It had the camera's chunks on, counter 0 counting the exposures begun, and the camera's clock latched around each write (P2.26's notes, with the frames):
+
+- **A frame's stamp is when its exposure began:** a frame at a new 160 ms is stamped 8.8 ms after the write that set it.
+- **A new exposure reaches the next exposure the camera begins.** The frame being exposed as the write lands keeps the old one: one frame each time, at 40 ms and at 160 ms, by the counter.
+- **A new gain reaches every frame read out after it lands,** the one still being exposed among them. So a gain's change reaches the frames a frame sooner than an exposure's, unless the write falls between two exposures.
+- **Its chunks:**
+  - `ChunkExposureTime` was each frame's exposure, every time.
+  - `ChunkGain` is the gain as the exposure began, so a frame read out at a new gain can carry the old one.
+  - `ChunkEnable` takes a write only while `ChunkModeActive` is off, and `ChunkModeActive` only while stopped.
+  - The exposure's and the gain's chunks add 32 bytes to a frame's `PayloadSize` of 5,065,984, and change none of the figures above.
+- **A frame's period changes a frame late.** After 160 ms became 40 ms, the next frame began 280.4 ms after the last: the old 160.4 ms period, plus the 120 ms the exposure lost, as if the camera kept that frame's end where the old period put it. Then frames began every 40.4 ms.
+- **What it takes while streaming:**
+  - It takes `ExposureTime`, `Gain`, `Gamma` and `DevicePowerSavingMode`.
+  - It doesn't take `PixelFormat`, `Width`, the binning, `SensorBitDepth`, the link's limit or its mode, `TestPattern`, `BlackLevel`, `ConvolutionMode` or `ChunkModeActive`. VmbC reads them as not writable then, and a write fails with `InvalidAccess`.
 
 ### Commands
 
