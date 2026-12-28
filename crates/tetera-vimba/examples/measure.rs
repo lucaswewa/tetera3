@@ -10,15 +10,16 @@
 //! ```
 //!
 //! It opens the camera named, by Vimba X's ID or its serial number, through the transport
-//! layers `VmbC.xml` names, runs each stream for `seconds` (15 unless given), prints a
-//! markdown table of each, and leaves the camera as its default configuration has it. It
-//! writes nothing. Run it on a quiet machine: what else runs shows in the intervals.
+//! layers `VmbC.xml` names, runs each stream for `seconds` (15 unless given), and prints a
+//! markdown table of each. It writes only the working settings the core drives, and loads
+//! the camera's default user set as it ends, leaving the camera as it powers up. Run it on
+//! a quiet machine: what else runs shows in the intervals.
 
 use std::sync::Arc;
 use std::sync::mpsc::channel;
 use std::time::Duration;
 use tetera_core::{Clock, Frame, MonoTime, SystemClock};
-use tetera_genicam::{GenicamCamera, GenicamSdk};
+use tetera_genicam::{FeatureValue, GenicamCamera, GenicamSdk, Lost};
 use tetera_hal::{Camera, CameraConfig, Trigger};
 use tetera_vimba::{Vimba, VimbaX};
 
@@ -43,7 +44,7 @@ fn main() {
         .expect("it starts");
     let sdk: Arc<dyn GenicamSdk> = Arc::new(Vimba::new(session));
     let clock: Arc<dyn Clock> = Arc::new(SystemClock::new());
-    let camera = GenicamCamera::open(sdk, Some(&id), clock.clone()).expect("it opens");
+    let camera = GenicamCamera::open(sdk.clone(), Some(&id), clock.clone()).expect("it opens");
     let caps = camera.capabilities();
     let base = caps.default_config();
     println!("# {} {:?}\n", caps.model, caps.serial);
@@ -75,6 +76,14 @@ fn main() {
     }
     triggered(&camera, &base, &*clock);
     camera.configure(&base).expect("the default configuration");
+    drop(camera);
+    let info = (sdk.cameras().expect("the cameras").into_iter())
+        .find(|c| c.id == id || c.serial == id)
+        .expect("the camera, listed again");
+    let dev = (sdk.open(&info, Lost::new(|_| {}))).expect("it opens again");
+    let default = FeatureValue::Enumeration("Default".into());
+    (dev.set("UserSetSelector", &default)).expect("the default set chosen");
+    dev.execute("UserSetLoad").expect("the default set loads");
 }
 
 /// Free-running at `config` for `run`: each frame as it came.
