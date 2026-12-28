@@ -219,6 +219,16 @@ Point the Alvium at the lit room. Then step 1's **By pointer** and **By keyboard
 
 **Shows** the room live, as the Alvium sees it, at its full size. Its exposure taken, the image follows: brighter for a longer exposure, darker for a shorter one, within a frame or two, and the frame rate falls if the exposure is longer than a frame's time. The capture in the Gallery has the Alvium's size and the exposure typed. Then **Ctrl+C** in the server's window.
 
+**The room must be lit.** In the evening light of 2026-12-27, the Alvium's image at its opening 10 ms was nearly black, a mean of about 3 of 255, at the edge of what the end-to-end test takes ([P2.19's notes](../notes/P2.19.md#checkpoint-b)).
+
+Then leave the camera as it powers up, as P2.26 did: the exposure and the rest the server wrote stay in the camera until it powers down. P2.26's `measure` example streams each format for the seconds given, prints what it measured, and loads the camera's default user set as it ends:
+
+```powershell
+cargo run -p tetera-vimba --example measure -- DEV_1AB22C00CBC8 1
+```
+
+**Shows** the camera, `# 1800 U-507m Some("01494")`, a table of its streams, and a line on its software trigger, then ends, leaving the camera as its default user set has it.
+
 ## 3. The stage on grblHAL's simulator
 
 The stage `grbl` on grblHAL's own simulator, set up to need homing as it starts, as a controller that has lost its place does: the alarm it raises shows on the status indicator, and homing from Control clears it. The simulator runs in a third PowerShell window, opened in the checkout, in a folder of its own, where it keeps its settings, on a TCP port of the manual checks', 5009:
@@ -513,7 +523,7 @@ $env:TETERA_VIMBA = '1'; $env:TETERA_VIMBA_CAMERA = 'DEV_1AB22C00CBC8'; npx play
 $env:TETERA_GRBL_SIM = '1'; npx playwright test e2e/checkpoint-b/grbl.spec.ts --reporter=list; Remove-Item Env:TETERA_GRBL_SIM
 ```
 
-**Shows** for each, its runs by pointer and by keyboard and its looks passed. The Alvium's runs need the lit room, unsaturated, as step 2.
+**Shows** for each, its runs by pointer and by keyboard and its looks passed. The Alvium's runs need the lit room, unsaturated, as step 2; after them, step 2's `measure` command leaves it as it powers up.
 
 ## The baseline
 
@@ -542,6 +552,8 @@ $env:TETERA_SERVER = (Resolve-Path ..\target\release\tetera-server.exe).Path; np
 ```powershell
 Remove-Item Env:TETERA_SERVER, Env:TETERA_BASELINE, Env:TETERA_PYLON, Env:TETERA_VIMBA, Env:TETERA_VIMBA_CAMERA
 ```
+
+Then step 2's `measure` command, from the checkout, as each server set the Alvium up as it opened it.
 
 ```powershell
 Set-Location ..
