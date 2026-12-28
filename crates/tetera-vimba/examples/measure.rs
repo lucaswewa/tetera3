@@ -6,8 +6,12 @@
 //! comes, and where the core places its `exposure_start`.
 //!
 //! ```text
-//! cargo run -p tetera-vimba --example measure -- DEV_1AB22C00CBC8 [seconds]
+//! cargo run --release -p tetera-vimba --example measure -- DEV_1AB22C00CBC8 [seconds]
 //! ```
+//!
+//! Built for release, as the server ships: in a dev build `tetera-genicam` isn't optimised,
+//! and its unpacking of a full frame in a packed format holds VmbC's thread long enough
+//! to lose most of the camera's frames.
 //!
 //! It opens the camera named, by Vimba X's ID or its serial number, through the transport
 //! layers `VmbC.xml` names, runs each stream for `seconds` (15 unless given), and prints a
@@ -71,10 +75,10 @@ fn main() {
     let first = caps.modes[0].formats[0].max_fps;
     runs.push(("the default configuration".into(), base.clone(), first));
     for (name, config, most) in &runs {
-        let came = free_run(&camera, config, Duration::from_secs(seconds));
+        let came = free_run(&camera, config, Duration::from_secs(seconds), &clock);
         println!("{}", row(name, &came, *most));
     }
-    triggered(&camera, &base, &*clock);
+    triggered(&camera, &base, &clock);
     camera.configure(&base).expect("the default configuration");
     drop(camera);
     let info = (sdk.cameras().expect("the cameras").into_iter())
@@ -86,11 +90,17 @@ fn main() {
     dev.execute("UserSetLoad").expect("the default set loads");
 }
 
-/// Free-running at `config` for `run`: each frame as it came.
-fn free_run(camera: &GenicamCamera, config: &CameraConfig, run: Duration) -> Vec<Came> {
+/// Free-running at `config` for `run`: each frame as it came, by `clock`, the core's, on
+/// which it gives `exposure_start`: a [`SystemClock`]'s time starts as it is made.
+fn free_run(
+    camera: &GenicamCamera,
+    config: &CameraConfig,
+    run: Duration,
+    clock: &Arc<dyn Clock>,
+) -> Vec<Came> {
     camera.configure(config).expect("configured");
     let (send, frames) = channel();
-    let stamp = SystemClock::new();
+    let stamp = Arc::clone(clock);
     let sink = move |frame: Frame| {
         let arrival = stamp.now();
         let meta = frame.meta();
@@ -168,14 +178,14 @@ fn row(name: &str, came: &[Came], most: f64) -> String {
 
 /// On a software trigger, at `base`: how long after each trigger its frame comes, and where
 /// the core places its exposure's start, from the trigger.
-fn triggered(camera: &GenicamCamera, base: &CameraConfig, clock: &dyn Clock) {
+fn triggered(camera: &GenicamCamera, base: &CameraConfig, clock: &Arc<dyn Clock>) {
     let config = CameraConfig {
         trigger: Trigger::Software,
         ..base.clone()
     };
     camera.configure(&config).expect("on a software trigger");
     let (send, frames) = channel();
-    let stamp = SystemClock::new();
+    let stamp = Arc::clone(clock);
     let sink = move |frame: Frame| {
         let _ = send.send((stamp.now(), frame.meta().exposure_start.mono));
     };
