@@ -757,6 +757,8 @@ paths = [
     "web/e2e/features/settings/settings.spec.ts-snapshots/",
     "web/e2e/features/extensions/extensions.spec.ts-snapshots/",
     "web/e2e/checkpoint-b/extensions.spec.ts-snapshots/",
+    # And P2.17's unit test, which lists the pane's links.
+    "web/src/features/extensions/ExtensionsSettings.test.ts",
 ]
 
 # `tetera-imaging`'s manifest is P3.01's alone in M3, for its tests' dev-dependencies on the
