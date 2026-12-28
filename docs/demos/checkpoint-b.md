@@ -96,7 +96,13 @@ Vimba X's, through the transport layers its `VmbC.xml` names, which find the Alv
 cargo run -p tetera-vimba --example list
 ```
 
-**Shows** Vimba X's version, `1.3.2` and its build, its transport layers as `VmbC.xml` names them, each with its version, its maker and its file, then each camera: its Vimba X ID, its model, its serial number, its name, and the transport layer that found it. The Alvium is the one whose model is `1800 U-507m` and whose serial number is `01494`, through the USB transport layer; the simulator's three are `DEV_Cam1` to `DEV_Cam3`. **Note the Alvium's Vimba X ID,** the text before its colon: step 2 names it.
+**Shows** Vimba X's version, `1.3.2` and its build, its transport layers as `VmbC.xml` names them, each with its version, its maker and its file, then each camera: its Vimba X ID, its model, its serial number, its name, and the transport layer that found it. The Alvium is the one whose model is `1800 U-507m` and whose serial number is `01494`, through the USB transport layer, listed before the simulator's three, `DEV_Cam1` to `DEV_Cam3`:
+
+```text
+DEV_1AB22C00CBC8: 1800 U-507m, serial number 01494, Allied Vision 1800 U-507m, through AVT USB Transport Layer
+```
+
+**Its Vimba X ID,** the text before its colon, `DEV_1AB22C00CBC8` on this laptop, is what step 2 names. As Vimba X lists the Alvium first, a camera's settings that name none open it: so each of step 2's cameras is named.
 
 The same, given the simulator's own transport layer alone:
 
@@ -122,14 +128,14 @@ Get-Content configs\lab.toml | Select-String -Pattern '^\[|^[a-z]'
 
 ## 1. Basler's emulated camera, live
 
-The server with [configs/basler-emulated.toml](../../configs/basler-emulated.toml), and the camera's settings naming the emulator's class, `BaslerCamEmu`, so that a Basler camera attached is never opened in its place. The settings go in before the first start, as Settings › Camera would write them:
+The server with [configs/basler-emulated.toml](../../configs/basler-emulated.toml), and the camera's settings naming the emulator's first camera, `0815-0000`, of its class, `BaslerCamEmu`, so that no other camera pylon lists is opened in its place: a Basler camera attached, or a camera through another GenTL producer. The settings go in before the first start, as Settings › Camera would write them:
 
 ```powershell
 New-Item -ItemType Directory -Force target\basler-emulated\settings | Out-Null
 ```
 
 ```powershell
-Set-Content -Encoding ascii target\basler-emulated\settings\device.pylon.json '{"version":1,"values":{"serial":"","device_class":"BaslerCamEmu"}}'
+Set-Content -Encoding ascii target\basler-emulated\settings\device.pylon.json '{"version":1,"values":{"serial":"0815-0000","device_class":"BaslerCamEmu"}}'
 ```
 
 ```powershell
@@ -193,14 +199,14 @@ Then step 1's **By pointer** and **By keyboard** again, from opening the app, `S
 
 **Shows** the same as step 1, on `DEV_Cam1`: its image `656 × 520`, live; the exposure taken, and the frames following it; the capture in the Gallery. The simulator takes its time over a long exposure, so its frames come no faster than the exposure allows. Then **Ctrl+C** in the server's window.
 
-**The Alvium 1800 U-507m,** with [configs/allied-vision-alvium.toml](../../configs/allied-vision-alvium.toml), and the camera's settings naming the Alvium by the Vimba X ID that [the listing](#the-devices-listed) gave, through the transport layers `VmbC.xml` names, `transport_layers` empty. Put the Alvium's ID in place of `<the Alvium's ID>`:
+**The Alvium 1800 U-507m,** with [configs/allied-vision-alvium.toml](../../configs/allied-vision-alvium.toml), and the camera's settings naming the Alvium by the Vimba X ID that [the listing](#the-devices-listed) gave, `DEV_1AB22C00CBC8`, through the transport layers `VmbC.xml` names, `transport_layers` empty. Another camera's ID goes in its place:
 
 ```powershell
 New-Item -ItemType Directory -Force target\allied-vision-alvium\settings | Out-Null
 ```
 
 ```powershell
-Set-Content -Encoding ascii target\allied-vision-alvium\settings\device.vimba.json '{"version":1,"values":{"serial":"<the Alvium''s ID>","transport_layers":""}}'
+Set-Content -Encoding ascii target\allied-vision-alvium\settings\device.vimba.json '{"version":1,"values":{"serial":"DEV_1AB22C00CBC8","transport_layers":""}}'
 ```
 
 ```powershell
@@ -498,7 +504,7 @@ $env:TETERA_PYLON = '1'; npx playwright test e2e/checkpoint-b/basler.spec.ts --r
 ```
 
 ```powershell
-$env:TETERA_VIMBA = '1'; $env:TETERA_VIMBA_CAMERA = '<the Alvium''s ID>'; npx playwright test e2e/checkpoint-b/vimba.spec.ts --reporter=list; Remove-Item Env:TETERA_VIMBA, Env:TETERA_VIMBA_CAMERA
+$env:TETERA_VIMBA = '1'; $env:TETERA_VIMBA_CAMERA = 'DEV_1AB22C00CBC8'; npx playwright test e2e/checkpoint-b/vimba.spec.ts --reporter=list; Remove-Item Env:TETERA_VIMBA, Env:TETERA_VIMBA_CAMERA
 ```
 
 ```powershell
@@ -512,7 +518,7 @@ $env:TETERA_GRBL_SIM = '1'; npx playwright test e2e/checkpoint-b/grbl.spec.ts --
 Each camera's frame rate and the preview's latency on it, against a server of its own serving the app built above: recorded, not asserted, as budgets come with `cargo xtask perf`. Each camera with its variable, as its step's tests, and the device library's camera, which needs none. About a minute a camera, on the debug build first:
 
 ```powershell
-$env:TETERA_BASELINE = '1'; $env:TETERA_PYLON = '1'; $env:TETERA_VIMBA = '1'; $env:TETERA_VIMBA_CAMERA = '<the Alvium''s ID>'
+$env:TETERA_BASELINE = '1'; $env:TETERA_PYLON = '1'; $env:TETERA_VIMBA = '1'; $env:TETERA_VIMBA_CAMERA = 'DEV_1AB22C00CBC8'
 ```
 
 ```powershell
@@ -521,10 +527,10 @@ npx playwright test e2e/checkpoint-b/baseline.spec.ts --workers=1 --reporter=lis
 
 **Shows** a table for each camera, then `4 passed`: its preview's size, the camera's exposure, the frame rate as the page shows it and as sent, the latency from the exposure's end to the page's acknowledgement, the camera's frames one to the next and those it lost, and the service's own time for each preview, on the GPU. [P2.19's notes](../notes/P2.19.md#the-baseline) hold the laptop's figures.
 
-Then the release build, measured the same:
+Then the release build, measured the same, with the device library's release build too:
 
 ```powershell
-cargo build --release -p tetera-server
+cargo build --release -p tetera-server -p ext-fixture-devices
 ```
 
 ```powershell

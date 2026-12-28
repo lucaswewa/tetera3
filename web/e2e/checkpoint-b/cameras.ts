@@ -11,8 +11,10 @@ export const BASLER: Camera = {
   name: 'Basler’s emulated camera',
   slug: 'basler',
   config: 'basler-emulated.toml',
-  // The emulator's kind of camera, so that a Basler camera attached is never opened in its place.
-  settings: { values: { serial: '', device_class: 'BaslerCamEmu' } },
+  // The emulator's first camera, by its serial and its kind, as P2.04's server test names it: so
+  // that no other camera pylon lists, a Basler camera attached or one through another GenTL
+  // producer, is opened in its place.
+  settings: { values: { serial: '0815-0000', device_class: 'BaslerCamEmu' } },
   // Its test pattern is the same at any exposure: halved, or doubled from a short one.
   next: (exposure) => (exposure >= 20 ? exposure / 2 : exposure * 2),
   brightens: false,

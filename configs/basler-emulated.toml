@@ -8,8 +8,8 @@
 # The camera's own settings, such as which camera, are the device's, in the settings store
 # under `device.pylon` (P2.04), not here; Settings > Camera shows them, and a change there is
 # taken at the next start. By default the camera is the first pylon finds, of any kind: the
-# script names the emulator's kind, `BaslerCamEmu`, before the first start, so that a Basler
-# camera attached is never opened in its place. Every key the server reads is in
+# script names the emulator's first camera, `0815-0000` of the kind `BaslerCamEmu`, before the
+# first start, so that no other camera pylon lists is opened in its place. Every key the server reads is in
 # crates/tetera-server/src/config.rs, with its default.
 
 [server]
