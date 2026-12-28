@@ -386,7 +386,7 @@ The kickoff measured the phases against what M1's landed at ([m2.md's sizes](pha
 | P2.04 | Basler cameras through pylon, on its emulator | `tetera-pylon` | P2.03 | L | 2 | L |
 | P2.05 | Allied Vision cameras through Vimba X, on its simulator | `tetera-vimba` | P2.03 | L | 2 | L |
 | P2.06 | grblHAL I: serial and TCP links, the protocol, status reports | `tetera-grbl` | P2.00 | L | 1 | L |
-| P2.07 | grblHAL II: moves, jogs, homing, halts, alarms, reconnecting, on grblHAL's simulator | `tetera-grbl` | P2.06, and P0.06's run on the simulator | L | 2 | L |
+| P2.07 | grblHAL II: moves, jogs, homing, halts, alarms, reconnecting, on grblHAL's simulator | `tetera-grbl`, `docs/hal-walkthrough/stage.md` | P2.06, and P0.06's run on the simulator | L | 2 | L |
 | P2.08 | Shared memory on Windows, and the workers' job object | `tetera-shm` | P2.00 | M | 1 | L |
 | P2.09 | Packages and installing them | `tetera-ext-host` | P2.00 | L | 1 | L |
 | P2.10 | The Rust ABI and SDK: libraries loaded, and their nodes | `tetera-ext-abi`, `tetera-ext-sdk` | P2.00 | L | 1 | L |
