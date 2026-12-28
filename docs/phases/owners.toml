@@ -796,6 +796,9 @@ paths = [
     "crates/tetera-wf-calibration/tests/camera*",
     "crates/tetera-wf-calibration/tests/background*",
     "crates/tetera-wf-calibration/Cargo.toml",
+    # The crate's test of what it registers, which P3.00's said was nothing (P0.01's notes,
+    # "P3.04's row").
+    "crates/tetera-wf-calibration/src/lib.rs",
     "crates/tetera-calibration/src/camera/",
     "crates/tetera-calibration/src/background/",
     "docs/adr/0043-*",
