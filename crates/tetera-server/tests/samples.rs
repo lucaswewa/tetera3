@@ -52,15 +52,21 @@ fn with_the_samples_the_node_is_registered_and_the_spiral_scan_runs_on_the_simul
     let mut server = Run::spawn(with_the_samples(&["--config", config.to_str().unwrap()]));
     let address = server.address().expect("it serves");
 
-    // The samples are installed after the built-ins, and the capture workflow after them all.
+    // The samples are installed after the other built-ins, the ISP's nodes after them all
+    // (ADR-0039), and the capture workflow last.
     let installed = read(&address, "/api/v1/extensions/extensions");
     let ids: Vec<&str> = (installed.as_array().expect("a list").iter())
         .map(|e| e["id"].as_str().expect("an ID"))
         .collect();
-    assert!(ids.len() > 3, "{ids:?}");
+    assert!(ids.len() > 4, "{ids:?}");
     assert_eq!(
-        ids[ids.len() - 3..],
-        [SAMPLES[0], SAMPLES[1], "tetera.wf-capture"]
+        ids[ids.len() - 4..],
+        [
+            SAMPLES[0],
+            SAMPLES[1],
+            tetera_nodes_isp::EXTENSION,
+            "tetera.wf-capture"
+        ]
     );
 
     // What the registries hold, each by the extension that registered it.

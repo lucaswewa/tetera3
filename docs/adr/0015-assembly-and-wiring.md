@@ -36,7 +36,7 @@ Each crate has one entry point of a fixed signature. P1.00 wrote each as a stub,
   - The server installs each as an extension: `extension::from_fn(About::new(id, name, version), register)`.
   - Its ID is `tetera.<crate>` without the crate's `tetera-`, as `tetera.sim-camera`. The samples' are `org.tetera.samples.invert` and `org.tetera.samples.spiral-scan`, as Tetera's were.
   - Its version is the server's.
-  - The order is the device providers, the nodes, then the samples. The capture workflow comes after them all, once the acquisition has started (below).
+  - The order is the device providers, the nodes, then the samples; from M3, the workflows' providers come before the samples, and the ISP's nodes after them, given the ISP ("M3's entry points", below). The capture workflow comes after them all, once the acquisition has started (below).
   - One that is refused stops the server, naming it.
 - **An API crate serves:** `pub fn things(host: &Host) -> ThingSet`. These are `tetera-api-core`, `-devices`, `-media`, `-data`, `-system`, `-ext` and `-sim`. `tetera-api-ext` joined at M2's kickoff, with M1's `extensions` Thing moved into it from `-system`, as it was.
 - **A service opens, once, at start.** The server calls each:

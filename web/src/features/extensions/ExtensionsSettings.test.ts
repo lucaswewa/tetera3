@@ -103,7 +103,16 @@ describe('the section', () => {
     const m = await open(serving(), '/settings')
     const links = () => m.all('.pane a').map((a) => a.textContent?.trim())
     await until(() => expect(links()).toContain('Extensions'))
-    expect(links()).toEqual(['Display', 'Stage control', 'Stage', 'Camera', 'Extensions', 'System'])
+    expect(links()).toEqual([
+      'Display',
+      'Stage control',
+      'Stage',
+      'Camera',
+      'Camera–stage mapping',
+      'Calibration',
+      'Extensions',
+      'System',
+    ])
     await m.router.push('/settings/extensions')
     await until(() => expect(m.find('#settings-section-title').textContent).toBe('Extensions'))
     expect(m.find('.kept').textContent).toBe('Kept by the microscope, for everyone who uses it.')
