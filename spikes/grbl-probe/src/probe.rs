@@ -37,7 +37,7 @@ const PACE: Duration = Duration::from_millis(50);
 const FINE: Duration = Duration::from_millis(10);
 /// How often while it homes, with `$10` as built: grblHAL answers no `?` then.
 const SLOW: Duration = Duration::from_millis(250);
-/// `$10`'s bit 12, which `$ES` names "Enable when homing": reports while it homes.
+/// `$10`'s bit 12, which `$ES` lists as asking for reports while it homes.
 const HOMING_REPORTS: u32 = 1 << 12;
 
 /// The loopback address of `port`.
@@ -816,7 +816,7 @@ impl Probe {
     }
 
     /// A soft reset partway through `$H`, which grblHAL's documentation says alarms,
-    /// `ALARM:6`. With `$10`'s bit 12, which `$ES` names "Enable when homing", reports come
+    /// `ALARM:6`. With `$10`'s bit 12, which `$ES` lists as asking for them, reports come
     /// while it homes, so the reset waits for one that shows it 1 mm along ([`Homing`]).
     /// Then the alarm, the state and position the reports give after it, and whether a move
     /// needs `$X` or a new `$H`. `$10` is put back after.

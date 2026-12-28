@@ -34,7 +34,7 @@ struct Fake {
     state: &'static str,
     x: f64,
     z: f64,
-    /// Whether `$10`'s bit 12, "Enable when homing", is set: reports while it homes.
+    /// Whether `$10`'s bit 12 is set, which asks for reports while it homes.
     homing_reports: bool,
     /// Whether each `$H` to come ends at once, the next last.
     ends: Vec<bool>,

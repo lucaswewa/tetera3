@@ -2,11 +2,15 @@
 //!
 //! ```text
 //! grbl-probe [--sim <folder>] [--port <port>] [--out <file>]
+//! grbl-probe --clean <file>
 //! ```
 //!
 //! The simulator is the first `.exe` in `--sim`, or where the owner unpacks it. It runs on
 //! `--port`, or on a port the system picks, and a second one on another the system picks.
 //! The session goes to `--out`, the spike's `session.txt` unless given.
+//!
+//! `--clean` starts no simulator: it rewrites a session written before
+//! [`record::clean`], in place, as [`record::clean_session`] cleans it.
 
 use grbl_probe::probe::Probe;
 use grbl_probe::record::{self, Recorder, SystemClock};
@@ -20,6 +24,17 @@ fn main() -> ExitCode {
     let args: Vec<String> = env::args().skip(1).collect();
     let opt = |name: &str| Some(args.get(args.iter().position(|a| a == name)? + 1)?.clone());
     let spike = Path::new(env!("CARGO_MANIFEST_DIR"));
+    if let Some(file) = opt("--clean") {
+        let cleaned = fs::read_to_string(&file)
+            .and_then(|text| fs::write(&file, record::clean_session(&text)));
+        return match cleaned {
+            Ok(()) => {
+                println!("cleaned: {file}");
+                ExitCode::SUCCESS
+            }
+            Err(why) => fail(&format!("couldn't clean {file}: {why}")),
+        };
+    }
     let dirs = opt("--sim").map_or_else(|| sim::folders(spike), |d| vec![PathBuf::from(d)]);
     let port = match opt("--port") {
         Some(p) => p
@@ -52,6 +67,7 @@ fn main() -> ExitCode {
     header.push(
         "> a line sent, * a real-time byte sent, < a line received, # a note; the text".into(),
     );
+    header.push(record::CLEANED.into());
     // The folders the simulators ran in last time are the probe's own.
     let work = spike.join("target").join("sim-run");
     let _ = fs::remove_dir_all(&work);
