@@ -1,11 +1,61 @@
 //! The session P0.06 recorded on grblHAL's simulator, `session.txt`: every line it received,
-//! on every link, parses, and each kind of line the parser knows is among them.
+//! on every link, parses, and each kind of line the parser knows is among them; and grblHAL's
+//! own words are left out of it.
 
 use grbl_probe::parse::{self, Line};
-use grbl_probe::record::{Entry, Mark, unescape};
+use grbl_probe::record::{CLEANED, Entry, Mark, unescape};
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::Path;
+
+/// The session's text.
+fn session() -> String {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("session.txt");
+    fs::read_to_string(&path).expect("session.txt, which `cargo run` writes")
+}
+
+/// grblHAL's `$ES`, `$EA` and `$EE` lines are all there, each with as many fields as it came
+/// with, but none of grblHAL's words: no field has a letter in it, or a byte past ASCII, but
+/// a setting's unit, its fourth. The header says what the `~` in their place is.
+#[test]
+fn the_session_keeps_none_of_grblhals_words() {
+    let text = session();
+    let note = format!("# {CLEANED}");
+    assert!(text.lines().any(|l| l == note), "no header line for ~");
+    // Each kind's tag, its count of fields, and how many of its lines the session holds.
+    let mut tables = [
+        ("[SETTING:", 10, 0),
+        ("[ALARMCODE:", 3, 0),
+        ("[ERRORCODE:", 3, 0),
+    ];
+    let received = text.lines().filter_map(Entry::parse);
+    for e in received.filter(|e| e.mark == Mark::Received) {
+        let bytes = unescape(&e.text).unwrap_or_else(|| panic!("{e}: a broken escape"));
+        let line = String::from_utf8_lossy(&bytes);
+        let Some((tag, count, seen)) = tables.iter_mut().find(|(t, ..)| line.starts_with(*t))
+        else {
+            continue;
+        };
+        let inner = line[tag.len()..].strip_suffix(']');
+        let fields: Vec<&str> = inner
+            .unwrap_or_else(|| panic!("{e}: no ]"))
+            .split('|')
+            .collect();
+        assert_eq!(fields.len(), *count, "{e}: its fields");
+        for (i, field) in fields.iter().enumerate() {
+            let unit = *tag == "[SETTING:" && i == 3;
+            let words = field
+                .bytes()
+                .any(|b| b.is_ascii_alphabetic() || !b.is_ascii());
+            assert!(
+                unit || !words,
+                "{e}: grblHAL's words in field {i}, {field:?}"
+            );
+        }
+        *seen += 1;
+    }
+    assert_eq!(tables.map(|(_, _, seen)| seen), [84, 22, 68]);
+}
 
 /// A line's kind, by the parser's name for it.
 fn kind(line: &Line) -> &'static str {
@@ -23,8 +73,7 @@ fn kind(line: &Line) -> &'static str {
 
 #[test]
 fn every_line_the_session_received_parses() {
-    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("session.txt");
-    let text = fs::read_to_string(&path).expect("session.txt, which `cargo run` writes");
+    let text = session();
     let entries: Vec<Entry> = text.lines().filter_map(Entry::parse).collect();
     let received: Vec<&Entry> = entries
         .iter()
