@@ -5,8 +5,8 @@
 //! ```
 //!
 //! The simulator is the first `.exe` in `--sim`, or where the owner unpacks it. It runs on
-//! `--port`, 5006 unless given, and a second one on the port after. The session goes to
-//! `--out`, the spike's `session.txt` unless given.
+//! `--port`, or on a port the system picks, and a second one on another the system picks.
+//! The session goes to `--out`, the spike's `session.txt` unless given.
 
 use grbl_probe::probe::Probe;
 use grbl_probe::record::{self, Recorder, SystemClock};
@@ -21,22 +21,23 @@ fn main() -> ExitCode {
     let opt = |name: &str| Some(args.get(args.iter().position(|a| a == name)? + 1)?.clone());
     let spike = Path::new(env!("CARGO_MANIFEST_DIR"));
     let dirs = opt("--sim").map_or_else(|| sim::folders(spike), |d| vec![PathBuf::from(d)]);
-    let (exe, port) = match (
-        sim::find(&dirs),
-        opt("--port").map_or(Ok(5006), |p| p.parse()),
-    ) {
+    let port = match opt("--port") {
+        Some(p) => p
+            .parse()
+            .map_err(|_| "--port takes a number, such as 5006".to_string()),
+        None => sim::free_port().map_err(|e| format!("no port to be had: {e}")),
+    };
+    let (exe, port) = match (sim::find(&dirs), port) {
         (Ok(exe), Ok(port)) => (exe, port),
-        (Err(why), _) => return fail(&why),
-        (_, Err(_)) => return fail("--port takes a number, such as 5006"),
+        (Err(why), _) | (_, Err(why)) => return fail(&why),
     };
     let out = opt("--out").map_or_else(|| spike.join("session.txt"), PathBuf::from);
     let mut header = vec![
         "grbl-probe: P0.06's session with grblHAL's simulator, over TCP".to_string(),
         format!("started {}", record::utc_now()),
         format!(
-            "simulator {}, on port {port}, and a second on {}",
-            exe.display(),
-            port + 1
+            "simulator {}, on port {port}, and a second on a port the system picks",
+            exe.display()
         ),
     ];
     let folder = exe.parent().unwrap_or(spike);

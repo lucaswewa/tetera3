@@ -1,34 +1,99 @@
 # grblHAL, on its simulator
 
-**Status: Waiting.** grblHAL's simulator isn't unpacked yet, so this page holds what grblHAL's and grbl 1.1's documentation say, for P2.06's protocol and fake. The probe (`spikes/grbl-probe/`, P0.06) is written and tested against these formats. Its session on the simulator, and the differences it finds, come on a later branch once the owner has built the simulator. P0.14 went ahead without them, saying so, and P0.06 merged on 2026-12-25 as its fallback leaves it (`docs/phases/m0.md`).
+**Status: recorded on the simulator,** on 2026-12-27. The orchestrator built grblHAL's simulator for Windows, on the owner's word, and P0.06's probe (`spikes/grbl-probe/`) recorded a session on it, [session.txt](../../spikes/grbl-probe/session.txt), with what it found as `found:` lines. This page gives what grblHAL's and grbl 1.1's documentation say, the build, how it runs on Windows, what the session found, and where the simulator differs from the documentation: for P2.06's protocol and fake, P2.07's stage, and the walk-through's checks. P0.14 went ahead without the session, and P0.06 merged on 2026-12-25 as its fallback left it; this is its second branch, `p/0.06-on-the-simulator`.
 
-Sources, read 2026-12-21:
+Sources:
 
-- **grbl 1.1's wiki**, which grblHAL follows unless it says otherwise: [Interface](https://github.com/gnea/grbl/wiki/Grbl-v1.1-Interface), [Commands](https://github.com/gnea/grbl/wiki/Grbl-v1.1-Commands), [Jogging](https://github.com/gnea/grbl/wiki/Grbl-v1.1-Jogging);
-- **grblHAL's core wiki:** [Report extensions](https://github.com/grblHAL/core/wiki/Report-extensions), [Compatibility level](https://github.com/grblHAL/core/wiki/Compatibility-level), [Additional or extended settings](https://github.com/grblHAL/core/wiki/Additional-or-extended-settings), [For sender developers](https://github.com/grblHAL/core/wiki/For-sender-developers), [Changes from grbl 1.1](https://github.com/grblHAL/core/wiki/Changes-from-grbl-1.1);
-- **grblHAL's simulator:** its [README](https://github.com/grblHAL/Simulator).
+- **grbl 1.1's wiki**, which grblHAL follows unless it says otherwise: [Interface](https://github.com/gnea/grbl/wiki/Grbl-v1.1-Interface), [Commands](https://github.com/gnea/grbl/wiki/Grbl-v1.1-Commands), [Jogging](https://github.com/gnea/grbl/wiki/Grbl-v1.1-Jogging), read 2026-12-21;
+- **grblHAL's core wiki:** [Report extensions](https://github.com/grblHAL/core/wiki/Report-extensions), [Compatibility level](https://github.com/grblHAL/core/wiki/Compatibility-level), [Additional or extended settings](https://github.com/grblHAL/core/wiki/Additional-or-extended-settings), [For sender developers](https://github.com/grblHAL/core/wiki/For-sender-developers), [Changes from grbl 1.1](https://github.com/grblHAL/core/wiki/Changes-from-grbl-1.1), read 2026-12-21, and on 2026-12-27 for what `NEWOPT`'s `TC` and `HOME` and a report's `H` mean;
+- **grblHAL's simulator:** its [README](https://github.com/grblHAL/Simulator), read 2026-12-21, and its programs' own `-h` and `-v`, run 2026-12-27.
 
-Each is described here in our own words. The simulator's and grblHAL's source code wasn't opened.
+Each is described here in our own words. The simulator's and grblHAL's source code wasn't opened: the programs were run, and their documentation and output read.
 
 **Licences.** grblHAL's core and its simulator are both GPL-3.0-or-later, by the `COPYING` file in each repository. Tetera3 runs the simulator as a program of its own, over TCP, and copies none of its code, as it does with the OpenFlexure Microscope's.
 
 ## The build
 
-*Waiting for the owner:* the zip's name, the `.exe` files' names and sizes, the Web Builder's settings, and `$I`'s version and options.
+The orchestrator built it on 2026-12-27, in the owner's place and on their word ([P0.01's notes](../notes/P0.01.md)), with grblHAL's Web Builder, v1.0.1, at `https://svn.io-engineering.com:8443/?driver=Simulator`, which said it was "Updated to grblHAL build/patch 20261215". The driver is *Simulator* and the board *Windows*, with everything else at its default. The browser pane couldn't save the download, so the orchestrator sent the page's request again with curl: `POST /builder` with the driver `Simulator`, the URL `https://github.com/grblHAL/Simulator`, the board `WIN64`, and four symbols, `PROBE_ENABLE=1`, `ACCELERATION_TICKS_PER_SECOND=100`, `CONTROL_ENABLE=70` and `SPINDLE_ENABLE=0`.
 
-## Running the simulator
+**The zip** came back as `application/x-zip-compressed`, with no file name: 678,762 bytes, SHA-256 `1776890de61db074eb9b73ad760d49d3ac9b7b8070d210b75e79751f24ffd481`. It holds two programs, both 64-bit Windows console programs dated 2026-12-27 04:50, unpacked into `spikes\grbl-probe\sim\` in the main checkout, which git ignores:
 
-The README documents little:
+| File | Bytes | SHA-256 |
+|---|---|---|
+| `grblHAL_sim.exe` | 1,079,306 | `6915b21d…74e` |
+| `grblHAL_validator.exe` | 964,569 | `5b9b09af…206` |
 
-- **Two programs.** `grblHAL_sim` is the simulator. `grblHAL_validator <file>` checks that grblHAL parses a G-code file.
-- **`-p <port>`** makes the simulator a raw telnet server on that port, instead of talking on its stdin and stdout. Its stdin is then free for hardware events: a feed hold, a cycle start, a limit switch set or cleared. The keys aren't documented.
-- **`-n`, `-s <file>`, `-b <file>`** appear in its example without a word on what they do: the file names suggest the step pulses and the planned blocks.
-- **`-d <folder>`** mounts a folder as its SD card. It is new, and lightly tested on Linux.
-- **Its time:** it runs in approximate real time, with its peripherals on a thread of their own. There is no documented option to run faster.
-- **Its caveats:** it calls itself experimental, a proof of concept under heavy development, so things may not work, or may act unexpectedly (plan R14).
-- **Undocumented:** how many clients it takes on TCP, whether it greets on connecting, which address it listens on, where it keeps its settings, and whether it simulates limit switches for homing. The session finds out.
+A later build from the same page may differ, so these hashes name this one. `grblHAL_sim -v` says: build type *None*, compiler GNU 13.0.0, target Windows, built Dec 27 2026 13:50:34, the builder's time.
+
+**`$I`,** and **`$I+`, which gives the same ten lines,** though grblHAL's wiki says `$I+` adds some:
+
+```text
+[VER:1.1f.20261215:]
+[OPT:VNML+,100,1024,3,0]
+[AXS:3:XYZ]
+[NEWOPT:ENUMS,RT+,TC,SED]
+[FIRMWARE:grblHAL]
+[SIGNALS:D]
+[NVS STORAGE:*EEPROM]
+[DRIVER:Simulator]
+[DRIVER VERSION:261212]
+ok
+```
+
+grbl 1.1's protocol at grblHAL's patch of 2026-12-15, with no name. The options built in: `V` a variable spindle, `N` line numbers, `M` mist, `L` an alarm at power-up while homing is on, and `+`, which none of the pages read names. 100 planner blocks, a receive buffer of 1,024 bytes, 3 axes and no tools. `NEWOPT`'s `TC` is a manual tool change; `HOME`, which grblHAL's wiki says comes with homing, isn't among them, as `$22` was 0 when `$I` was read. `[NVS STORAGE:*EEPROM]` is on none of the pages read.
+
+**`$$`:** 84 settings, as the build left them:
+
+```text
+$0=5.0 $1=25 $2=0 $3=0 $4=7 $5=0 $6=0 $9=1 $10=511 $11=0.010 $12=0.002 $13=0 $14=0
+$15=0 $17=0 $18=0 $19=0 $20=0 $21=0 $22=0 $23=0 $24=25.0 $25=500.0 $26=250 $27=1.000
+$28=0.100 $29=0.0 $30=1000.000 $31=0.000 $32=0 $33=5000.0 $34=0.0 $35=0.0 $36=100.0
+$37=0 $39=1 $40=0 $41=0 $42=2 $43=1 $44=4 $45=3 $46=0 $56=5.0 $57=100.0 $58=-5.0
+$59=500.0 $60=2 $61=0 $62=0 $63=3 $64=0 $65=0 $100=250.00000 $101=250.00000
+$102=250.00000 $110=500.000 $111=500.000 $112=500.000 $120=10.000 $121=10.000
+$122=10.000 $130=200.000 $131=200.000 $132=200.000 $341=0 $342=30.0 $343=25.0
+$344=200.0 $345=200.0 $346=1 $384=0 $392=4.0 $393=1.0 $394=0.0 $398=100 $481=0
+$485=0 $486=0 $539=0.0 $673=0.0 $676=15 $680=0 $703=0
+```
+
+Each axis: 250 steps a mm, 500 mm/min at most, 10 mm/s², and 200 mm of travel. Homing is off (`$22=0`), and so are soft limits (`$20=0`) and hard limits (`$21=0`). Every axis homes towards positive (`$23=0`): Z first (`$44=4`), then X and Y (`$45=3`), seeking at 500 mm/min (`$25`), locating at 25 (`$24`), and pulling off 1 mm (`$27`).
+
+**`$ES`** names each setting in 85 lines, `[SETTING:<id>|<group>|<name>|<unit>|<type>|<format>|<min>|<max>|…]`. Among them:
+
+- **`$10`, *Status report options*,** by bit: the position in machine coordinates, the buffers' state, line numbers, feed and speed, the pins, the work offset, the overrides, the probe's coordinates, a sync on a change of offset, the parser state, the alarm's substate, the run's, **reports while homing (bit 12, *Enable when homing*)**, the distance to go, and extended reports.
+- **`$22`, *Homing cycle*,** by bit: on, single-axis commands, homing needed at start, the machine's origin at 0, two switches on one input, homing by hand allowed, overriding the locks, two unused, a feed for each axis, and the start's scripts run only once homed.
+- **`$481`** the interval of automatic reports, 100 to 1,000 ms; **`$676`** what a reset clears (the homed state if the position was lost, the offsets but G92, the rapid override, the feed override); **`$64`** an alarm forced at start; **`$39`** the printable real-time bytes; **`$398`** the planner's blocks; **`$40`** jogs kept within the travel; `$43` to `$46`, homing's passes.
+- **No backlash:** no setting's name has the word, and `$$` has no `$160` to `$162`.
+
+**`$EA`** lists the 22 alarms, each as `[ALARMCODE:<n>||<text>]`, and **`$EE`** 68 errors, as `[ERRORCODE:<n>||<text>]`. Among the alarms: 3, a reset or an e-stop while moving; 6, a homing cycle reset; 9, a limit switch not found within the search; 11, homing needed; 12, a limit switch engaged. Among the errors: 5, homing not configured by the settings; 7, a settings read failed, restored to their defaults; 9, G-code locked out during an alarm or a jog; 15, a jog past the travel; 46, home the machine to continue.
+
+## Running it on Windows
+
+**What its README and `-h` say.** Two programs: `grblHAL_sim` is the simulator, and `grblHAL_validator <file>` checks that grblHAL parses a G-code file. The README calls the simulator experimental, a proof of concept under heavy development (plan R14). `grblHAL_sim -h` documents its options: `[options] [time_step] [block_file]`, with
+
+- **`-p <port>`:** a raw telnet server on that port, instead of its stdin and stdout, which are then free for hardware events;
+- **`-t <factor>`:** its time, 1.0 by default, and 0 as fast as it can (the README says nothing of it);
+- `-r <time>` between reports; `-g <file>` for its responses; `-b <file>` for the blocks, stdout by default; `-s <file>` for the steps, stderr by default; `-e <file>` for its settings, `EEPROM.DAT` by default; `-d <folder>` as its SD card; `-c<char>` a comment's character; `-n`; `-v`; and `-h`;
+- and Ctrl-F to shut down cleanly.
+
+**What running it showed,** each started by the probe or a check by hand, in a folder of its own under the spike's `target\`, on a port the system picked, and stopped by its process ID:
+
+- **It listens on every interface,** `0.0.0.0`, not loopback alone.
+- **Windows' firewall asked about it.** On its first start with `-p`, at 15:03 on 2026-12-27, the firewall service added two inbound rules, *Block*, named `grblhal_sim`, for TCP and UDP, for the Public profile, which the laptop's Wi-Fi network has: what Windows adds while it asks whether to allow a program (Event 2097 in the firewall's log). The prompt is the owner's to answer, and nothing was changed. Loopback works with the rules in place.
+- **Its files:** it keeps its settings in `EEPROM.DAT`, 4,096 bytes, in the folder it runs in, and they outlast its process: `$22=1` was still set after a kill and a restart. In a folder without one it sends `error:7` before its welcome, a settings read failed and restored to defaults, and writes one. With `-p`, it writes nothing on stdout or stderr.
+- **A setting reaches the file just after its `ok`,** not before it. *By hand:* killed within 0.2 ms of `$22=1`'s `ok`, it started again with `$22=0` four times of five; killed 7 ms after, or a second after, or once a `?` sent after the `ok` was answered, it kept `$22=1`, ten times of ten. In the probe's fourth run, killed 1.7 ms after `$20=0`'s `ok`, the file was left broken: the next start sent `error:7`, then every setting, at its default, then the welcome.
+- **Its stdin:** none of the bytes 0x01 to 0x7e, alone or followed by a newline, changed its reports, and Ctrl-F through a pipe didn't end it within 5 s. The hardware events may want a console's keys; none was tried.
+- **Its start:** Windows took from 10 ms to 0.4 s to make its process. A connection tried at once took half a second more, as Windows tries a refused connection again itself, within one try. Its welcome came about a second after the process started.
+- **Its welcome goes to the first client alone,** whenever it connects: what it says at start is kept until then. A later client gets none. Bytes sent before it has started are kept and answered after the welcome, in order.
+- **One client at a time.** A second connects at once, but waits: nothing it sends is answered until the first closes, and then its `?` is answered at once.
+- **Two simulators run at once,** each on its own port in its own folder.
+- **Restarting** on the same port, after a kill, works. The link closes within a millisecond of the kill, with Windows' error 10054.
+- **`-t 10`** runs ten times faster: the welcome after 96 ms, a 10 mm move at 600 mm/min in 261 ms against 2,072 ms at `-t 1`, and a homing that fails in 3.7 s against 36.8 s.
+- **It answers every 20 ms or so:** a line sent just as it reads is answered within a millisecond, and one sent just after, 20 ms later. Lines come back ending in CR LF, and an empty line comes before each welcome.
 
 ## How grblHAL talks
+
+This section and the four after it give what the documentation says. Where the simulator differs, [a later section](#where-the-simulator-differs-from-the-documentation) says so.
 
 **Lines and answers.** Each line sent ends with a newline, and gets exactly one answer: `ok` if it was taken, or `error:N` if not. Everything else that comes is pushed: the welcome, `ALARM:N`, status reports, and bracketed lines such as `[MSG:…]`. A motion's `ok` means it was queued, not that it has finished.
 
@@ -98,15 +163,88 @@ grblHAL lists every setting it has with `$ES`, the alarms with `$EA` and the err
 
 ## The session
 
-*Waiting for the simulator.* The probe records, for P0.14's list in [the walk-through](../hal-walkthrough/stage.md#for-p014): the sign of the travel and where homing ends; a long jog stopped by 0x85; `!`, then 0x18 at `Hold:0`; backlash settings in `$$` and `$ES`; the states during a jog, a move, homing and a hold; reconnecting after the process is killed; whether `MPos` holds still once a report says `Idle`; and that 0x18 while homing alarms, as `ALARM:6`, with what a move then needs. [P0.06's notes](../notes/P0.06.md#for-p014) give each check, what the documentation says of it, and the `found:` line that will answer it.
+[session.txt](../../spikes/grbl-probe/session.txt) is the probe's fifth run, of 2026-12-27, at `-t 1`, in a fresh folder: 75 s and 1,959 lines, every line received parsed by the probe's parsers and by P2.06's. Each of the four runs before it called for fixes to the probe. Runs 2 to 5 found the same, but for the resets while moving, which vary, and for the fourth run's restart, in 13 below; their timings differ by a few tens of ms, and the figures here are their range. Checks by hand, in PowerShell scripts on the same build, repeated what varied and tried what the probe doesn't: they are marked *by hand*.
 
-It also answers plan §7.4's two questions for the stand-ins: whether two simulators run at once, on different ports, and whether a second client can connect to one.
+1. **The welcome.** On connecting to a simulator just started, `error:7`, an empty line, and `GrblHAL 1.1f ['$' or '$HELP' for help]`, about a second after the start. After 0x18 while idle, an empty line and the welcome, 20 ms later.
+2. **The build:** `$I` and `$I+`, as [The build](#the-build) gives them.
+3. **The settings:** `$$`, `$ES`, `$EA` and `$EE`, as [The build](#the-build) gives them. No backlash settings.
+4. **The reports.** `?` gives `<Idle|MPos:0.000,0.000,0.000|Bf:100,1023|FS:0,0|Ov:100,100,100|A:|Sc:|TLR:0>`, `A` and `Sc` empty; `Ov` and `WCO` come again every ten reports or so. 0x87 adds `WCO`, `WCS:G54`, `MPG:0`, `H:0`, `T:0`, `P:0` and `FW:grblHAL`. `$G` gives `[GC:G0 G54 G17 G21 G90 G94 G40 G49 G98 G50 M5 M9 T0 F0 S0.]`, and `$#` the offsets of `G54` to `G59.3`, `G28`, `G30` and `G92`, then `[TLO:…]` and `[PRB:…]`.
+5. **Errors repeat.** `X` is `error:2`; the `G4 P0` after it is `error:2` too; an empty line is `ok`; and `G4 P0` again is `ok`.
+6. **A move.** `G53 G1 X-1.000 F250`: `ok` in 20 ms; `Run`, then `Idle` 0.7 s later. The feed rises to 180 mm/min and falls to 0 at `$120`'s 10 mm/s², never reaching 250: a 1 mm move at 250 mm/min with that acceleration takes 0.63 s. `FS` reads 0 while the last 0.06 mm are still to go. `Bf`'s first number, the planner's free blocks, is 100 still and 99 with the move queued. `G53 G0` back: the same, at the fastest rate.
+7. **Jogs.** A 1 mm `$J=G53 G21 X… F250`: `Jog`, then `Idle` 0.7 s later. A 20 mm jog with 0x85 once 1 mm along: `Idle` 0.44 to 0.49 s after, about 1 mm on, about the 0.42 s and 0.87 mm that slowing from 250 mm/min at 10 mm/s² takes; the five reports after the same. A 20 mm jog with 0x85 sent within a millisecond of its line: `ok`, and no motion at all, three times of three.
+8. **Feed holds.** `!` 1 mm along a 20 mm `G1` at 250 mm/min: `Hold:1`, then `Hold:0` 0.50 to 0.55 s later, 1.27 to 1.31 mm on. Then `~`: an empty `[MSG:]`, `Run`, and `Idle` at the target, with no alarm. 0x18 at `Hold:0`: the welcome 20 ms later, and `Idle` at the same `MPos`, with no alarm. 0x18 while a report still says `Hold:1`: `Idle`, no alarm, where the axis had slowed to. After each, the five reports after `Idle` the same. *By hand:* 0x18 at `Hold:0`, ten times of ten, and at `Hold:1`, five of five, the same.
+9. **An alarm.** 0x18 once 1 mm along a `G1` or a jog stops it at once, but alarms only sometimes: `ALARM:3`, then `[MSG:'$H'|'$X' to unlock]` and `Alarm`. In runs 2 to 5, three of 40: one of 24 during a `G1`, and two of 16 during a jog. *By hand*, with the reset at no set point of the simulator's 20 ms turn, about half of 15. The probe resets just as a report comes, so at much the same point of its turn each time. `$X` gives `[MSG:Caution: Unlocked]` and `ok`.
+10. **Homing.** `$H` with `$22=0` is `error:5`; `$22=1` is `ok`, and kept. Then `$H`: a report saying `Home` pushed within 42 ms; the first `?` answered; then no answer to any of about 150 more, one every 250 ms, nor after. After 37 to 42 s, `ALARM:9`: Z found no switch within 1.5 times `$132`, at `MPos` Z 300, having homed towards positive as `$23=0` says. About 110 ms later the controller resets itself: an empty line, the welcome, and `[MSG:'$H'|'$X' to unlock]`, in `Alarm`. `$H` gets no `ok` or error. **This build simulates no limit switches,** so every homing fails: where homing ends can't be seen.
+11. **A reset while homing.** With `$10`'s bit 12 set, `?` is answered while it homes, every 60 ms or so. `$H` from `Alarm` at Z 300: no report pushed this time; then Z counts up from 0, at the seek rate, so the cycle sets the axis it homes to 0 as it starts. 0x18 once Z is 1 mm along: `ALARM:6`, then the welcome 0.11 to 0.12 s later and `[MSG:'$H'|'$X' to unlock]`; `Alarm`, at `MPos` where the cycle had reached, the five reports after the same. A move then is `error:9`; after `$X`, it is taken. *By hand:* five of five the same.
+12. **Soft limits.** `$20=1` is `ok` with homing on. Then, with no axis homed, a jog to X 1, past 0, and one to X −201, past −200, were both taken, and a `G1` to X 1 moved there: soft limits don't act until an axis is homed, so which way the travel runs can't be seen either.
+13. **Reconnecting.** Once a report is answered after the last setting's `ok`, the probe kills the process: the link closes within 2 ms, Windows' error 10054. Started again on the same port and in the same folder: connected half a second later, the welcome about a second after the start, `Idle` at `MPos` 0,0,0, and `$22=1` kept. Homing on doesn't make it start in alarm: `$22`'s bit 2, homing needed at start, is off. The fourth run killed it without waiting, 1.7 ms after `$20=0`'s `ok`, and lost every setting ([Its files](#running-it-on-windows)).
+14. **Sharing.** A second client, `b`, connects while `a` is served, hears nothing, and its `?` goes unanswered. Once `a`'s connection closes, `b`'s `?` from before is answered within 25 ms, with no welcome. `a`, connecting again meanwhile, is served once `b` closes, again with no welcome. A second simulator, `c`, on a port of its own and in a folder of its own, runs beside the first: its welcome a second after its start, and both answer.
+
+## The walk-through's checks
+
+The eight checks of [the walk-through](../hal-walkthrough/stage.md#for-p014), as P0.14's notes number them, each answered where the session can, with a test P2.07 can make of it.
+
+| Check | What the simulator showed | A test for P2.07 |
+|---|---|---|
+| 1. The sign of the travel, and where homing ends, with `$27` | **Not on this build.** It simulates no limit switches, so every `$H` fails, `ALARM:9`, after about 40 s; and soft limits don't act until an axis is homed. All it shows: with `$23=0`, homing goes towards positive `MPos`, and it sets the axis it homes to 0 as it starts | On the simulator, `home` ends in `Alarm`, with `ALARM:9`'s text; the travel's sign and `home`'s point stay with the fake, as ADR-0026 guesses them, until a real stage |
+| 2. A long `$J=` jog stopped promptly by 0x85 | **Yes:** `Idle` within half a second, about 1 mm on at 250 mm/min, as the acceleration gives. 0x85 sent with the jog's line cancels it before it moves | `stop_jog` during a long jog: `Idle` within a second, and the position then still; `stop_jog` just after `jog`: no motion |
+| 3. `!`, then 0x18 once a report says `Hold:0` | **Yes:** `Idle` at the same `MPos`, without an alarm or `$X`, every time | `halt` during a move: `Idle`, at the position the hold stopped at, and moves taken after it |
+| 4. Backlash settings in `$$` and `$ES` | **None:** no `$160`–`$162`, and no setting named for it | `capabilities` and `backlash` read nothing of grblHAL's own: the driver's compensation is the only one |
+| 5. The states during a jog, a move, homing and a hold | **As the table reads them:** `Jog`; `Run`; `Home`, pushed as homing starts; `Hold:1`, then `Hold:0`, then `Run` after `~`; `Idle` after each, and `Alarm` after an alarm. No `Run:1` or `Run:2` came | `reading`'s state through each, played back from the session |
+| 6. Reconnecting after a killed process | The link closes at once. Started again: the welcome a second after the start, to the first client only; `Idle` at 0,0,0, and no alarm; its settings kept, once a report was answered after the last was set | `Disconnected` when the process is killed; `Reconnected` once it runs again, without counting on the welcome; the position read again, not kept |
+| 7. `MPos` still once a report says `Idle` | **Yes,** every time: after 0x85, `~`, and 0x18 at `Hold:0` and `Hold:1` | `wait`'s reading after a jog, a move and a halt, and the readings after it the same |
+| 8. 0x18 while homing alarms, `ALARM:6` | **Yes,** every time: then the welcome, `Alarm`, `MPos` where the cycle had reached from 0, a move refused with `error:9`, and `$X` unlocking it | `halt` while homing: `Alarm`, and `wait` a `Hardware` error; on this build `home` can't bring it out, as homing fails |
+
+**None of these needs the HAL to change.** The amended `halt` holds: a reset while homing alarms, and the position after it is no position the HAL could vouch for. `halt`'s order, a hold until `Hold:0` and then a reset, never alarms. A reset while moving alarms only sometimes, and the HAL never sends one.
+
+## Where the simulator differs from the documentation
+
+- **`$I+` gives the same lines as `$I`;** the wiki says it adds some.
+- **No `?` is answered while it homes, and none is queued:** none of about 150 after the first was answered, during the cycle or after it. The wiki says they are queued. With `$10`'s bit 12, which `$ES` names and the pages read don't, they are answered.
+- **A homing that fails resets the controller,** after its `ALARM:9`, and its `$H` gets no answer.
+- **A reset in `Hold:1` doesn't alarm;** grbl 1.1's wiki says it does.
+- **A reset while moving alarms only sometimes,** depending on when in the simulator's turn it comes; the wiki says it always does, `ALARM:3`.
+- **0x85 sent with a jog's line cancels the jog before it moves;** the wiki says it is ignored unless the state is `Jog`. The simulator reads the line and the byte in the same turn.
+- **Soft limits don't act until an axis is homed;** the pages read don't say so.
+- **The welcome goes to the first client alone,** whenever it connects, as grblHAL's wiki warns: senders shouldn't count on it.
+- **The report's `T` and `P` fields,** and `[NVS STORAGE:…]` in `$I`, are on none of the pages read.
+- **An empty `[MSG:]`** comes on resuming a hold with `~`.
+
+## ADR-0026's guesses
+
+[ADR-0026](../adr/0026-the-grblhal-driver-its-links-its-protocol-and-its-stand-ins.md)'s fake guesses eight things until this session settles them:
+
+| Guess | The session |
+|---|---|
+| 1. Homing leaves `MPos` at a home the test names, 0 by default | **Not seen:** no switches. A cycle sets the axis it homes to 0 as it starts |
+| 2. Each axis's travel runs from 0 towards minus, or plus where its bit in `$23` is set, for the soft limits | **Not seen:** soft limits don't act until an axis is homed |
+| 3. A homing that fails alarms, then restarts with its welcome, and `$H` gets no answer | **Right:** `ALARM:9`, then an empty line, the welcome and `[MSG:'$H'|'$X' to unlock]` about 110 ms later, in `Alarm`; no answer to `$H` |
+| 4. A target past the soft limits alarms, `ALARM:2` and `[MSG:Reset to continue]`, with no answer before a reset | **Not seen,** for the same reason as 2: the target was taken |
+| 5. A reset in `Hold:1` alarms, `ALARM:3` | **Wrong:** `Idle`, no alarm, where the axis had slowed to |
+| 6. The `?`s asked while it homes get one report once it ends | **Wrong:** none, unless `$10`'s bit 12 asks for reports while homing |
+| 7. A block moves at its speed from start to end, slowing only for a hold or a jog's cancel | **Wrong:** a block speeds up and slows down at `$120` at its ends: a 1 mm move at 250 mm/min peaks at 180 mm/min |
+| 8. grbl 1.1 refuses `$I+` with `error:3` | **Not seen:** the simulator is grblHAL, and takes `$I+` |
+
+## Plan §7.4's questions
+
+- **Two simulators run at once,** each on its own port and in its own folder, so the tests that start one can run at once.
+- **A simulator serves one client at a time.** A second connects, but waits until the first closes, so each test gives its simulator one client, and closes it before another connects.
+
+## For P2.06, P2.07 and P2.19
+
+- **Homing always fails on this build,** after about 40 s at `-t 1`, and leaves the controller in alarm. A stage the HAL puts in alarm can't leave it on the simulator, as the driver never sends `$X`: a test that alarms it starts a fresh simulator after, or sends `$X` itself, as the probe does. `-t 10` makes the failure take 4 s, and a smaller `$132` shortens the search too.
+- **After a reset, wait for the welcome** before asking for a report: a `?` sent just after 0x18 may go unanswered.
+- **The welcome comes about a second after the start,** past P2.06's half-second listen, and only to the first client: the driver's 0x87 and `$I+` don't depend on it.
+- **Each simulator keeps its settings** in `EEPROM.DAT` in the folder it runs in: a test that wants the build's defaults starts in a fresh folder, and gets `error:7` before the welcome.
+- **Before killing a simulator,** wait for a report answered after the last setting's `ok`: a kill before then can lose the setting, or break the file, and the next start comes up with the defaults.
+- **Its first start may bring Windows' firewall prompt,** which is the owner's to answer; loopback works either way.
 
 ## What the simulator can't show
 
-For P2.06, P2.07 and P2.20, which test these against a fake, or on the stage:
+For P2.06 and P2.07, which test these against a fake, and for the stage, once there is one:
 
 - **A serial port's timing:** its baud rate, the receive buffer filling, and characters lost. TCP on loopback delivers at once and in order.
 - **The controller's USB serial dropping out,** and coming back with the controller still powered, its position kept.
 - **A real stage's limits and stalls:** switches that bounce, a stall the steppers can't detect, the stage's own backlash.
+- **Homing that succeeds,** and so where homing ends, which way the travel runs, and soft limits acting: this build simulates no limit switches.
 - **Real time:** the simulator keeps approximate time on a loaded laptop, so its timings are no controller's.
