@@ -5,8 +5,8 @@
 #![allow(unsafe_code)]
 
 use crate::api::{
-    self, BOOL, COMMAND, ENUM, FLOAT, FeatureInfoRaw, Functions, Handle, INT, NONE, NOT_FOUND, RAW,
-    STRING, SUCCESS, c, check, list,
+    self, BOOL, COMMAND, ENUM, FLOAT, FeatureInfoRaw, Functions, Handle, INT, NONE, NOT_FOUND,
+    NOT_IMPLEMENTED, RAW, STRING, SUCCESS, c, check, list,
 };
 use crate::grab;
 use crate::vimba::{Listener, Session};
@@ -129,7 +129,10 @@ impl VimbaDevice {
         self.handle.raw
     }
 
-    /// What VmbC says of the feature `name`, or `None` if the camera hasn't it.
+    /// What VmbC says of the feature `name`, or `None` if the camera hasn't it: VmbC's
+    /// `NotFound` for a name its description lacks, and its `NotImplemented` for one it
+    /// declares and doesn't implement, as a real camera's description does a feature its
+    /// model lacks (P2.26: the Alvium 1800 U-507m's `BalanceWhiteAuto`).
     fn describe(&self, name: &str) -> Result<Option<Described>> {
         // SAFETY: a FeatureInfoRaw is plain data, pointers and numbers; zero is a valid
         // value of each.
@@ -137,7 +140,7 @@ impl VimbaDevice {
         let (c_name, size) = (c(name), size_of::<FeatureInfoRaw>() as u32);
         // SAFETY: the camera is open, `c_name` a C string, `raw` a struct of `size` bytes.
         let code = unsafe { (self.f().feature_info)(self.raw(), c_name.as_ptr(), &mut raw, size) };
-        if code == NOT_FOUND {
+        if code == NOT_FOUND || code == NOT_IMPLEMENTED {
             return Ok(None);
         }
         check("VmbFeatureInfoQuery", code)?;

@@ -40,6 +40,10 @@ pub(crate) const WRONG_TYPE: i32 = -10;
 /// `VmbErrorInvalidValue`.
 #[cfg(test)]
 pub(crate) const INVALID_VALUE: i32 = -11;
+/// `VmbErrorNotImplemented`: what VmbC gives for a feature a camera's description declares
+/// but doesn't implement, as the Alvium 1800 U-507m, a mono camera, does its
+/// `BalanceWhiteAuto` (P2.26).
+pub(crate) const NOT_IMPLEMENTED: i32 = -17;
 /// `VmbErrorInUse`.
 pub(crate) const IN_USE: i32 = -27;
 

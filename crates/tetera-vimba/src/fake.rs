@@ -111,6 +111,9 @@ struct State {
     calls: Vec<String>,
     /// What VmbShutdown waits for, once, if a test holds it.
     hold: Option<Receiver<()>>,
+    /// The code VmbC gives for a feature the camera hasn't: `NotFound`, as on the
+    /// simulator, or `NotImplemented`, as on a real camera whose description declares it.
+    absent: i32,
 }
 
 impl State {
@@ -131,6 +134,7 @@ impl State {
             fail: Vec::new(),
             calls: Vec::new(),
             hold: None,
+            absent: NOT_FOUND,
         }
     }
 
@@ -294,7 +298,7 @@ unsafe fn feature(camera: Handle, name: *const c_char) -> Result<FeatureInfo, i3
     let found = lock(&device).feature(&name);
     match found {
         Ok(Some(info)) => Ok(info),
-        Ok(None) => Err(NOT_FOUND),
+        Ok(None) => Err(state().absent),
         Err(e) => Err(code(&e)),
     }
 }
@@ -1274,6 +1278,12 @@ impl Rig {
     /// Makes `function`'s next call fail with `code`.
     pub(crate) fn fail(&self, function: &'static str, code: i32) {
         state().fail.push((function, code));
+    }
+
+    /// Makes VmbC give `code` for a feature a camera hasn't, as a real camera's description
+    /// gives `NotImplemented` for one it declares and its model lacks.
+    pub(crate) fn absent_as(&self, code: i32) {
+        state().absent = code;
     }
 
     /// Holds VmbC's next shutdown until the sender this gives is sent to, or dropped.

@@ -4,6 +4,7 @@
 //! each opened again; frames lost; the session; the discovery event's listeners; the
 //! features by their types; and a grab's frames, as VmbC takes and gives them back.
 
+use crate::api::{NOT_FOUND, NOT_IMPLEMENTED};
 use crate::fake::{IO, OTHER, Rig};
 use crate::{NANOSECONDS, VimbaX};
 use std::path::{Path, PathBuf};
@@ -23,7 +24,14 @@ use tetera_hal::{Camera, CameraEvent, DropReason};
 use tetera_testkit::wait::until_blocking;
 
 fn suite(shape: Shape) {
+    suite_with(shape, NOT_FOUND);
+}
+
+/// The HAL's suite on a fake camera of `shape`, VmbC giving `absent` for the features it
+/// hasn't.
+fn suite_with(shape: Shape, absent: i32) {
     let rig = Rig::new();
+    rig.absent_as(absent);
     let clock: Arc<dyn Clock> = Arc::new(SystemClock::new());
     let make = || -> Box<dyn Camera> {
         let fake = FakeSdk::new(clock.clone(), shape);
@@ -47,6 +55,26 @@ fn a_camera_with_gain_binning_and_automatic_settings_is_a_camera_through_vmbc() 
 #[test]
 fn an_older_gige_vision_camera_is_a_camera_through_vmbc() {
     suite(Shape::Old);
+}
+
+/// A real camera's description declares features its model lacks, and VmbC gives
+/// `NotImplemented` for each, where the simulator gives `NotFound` for a name it hasn't:
+/// the Alvium 1800 U-507m, a mono camera, did for its `BalanceWhiteAuto` (P2.26).
+#[test]
+fn a_feature_vmbc_says_isnt_implemented_is_one_the_camera_hasnt() {
+    suite_with(Shape::Vimba, NOT_IMPLEMENTED);
+    let rig = Rig::new();
+    rig.absent_as(NOT_IMPLEMENTED);
+    let clock: Arc<dyn Clock> = Arc::new(ManualClock::default());
+    let fake = FakeSdk::new(clock.clone(), Shape::Vimba);
+    rig.plug(&fake);
+    let info = (rig.sdk().cameras().unwrap().into_iter())
+        .find(|c| c.serial == fake.serial())
+        .expect("listed");
+    let device = rig.sdk().open(&info, Lost::new(|_| {})).expect("it opens");
+    assert_eq!(device.feature("BalanceWhiteAuto").unwrap(), None);
+    let read = device.get("BalanceWhiteAuto").unwrap_err();
+    assert_eq!(read.kind(), ErrorKind::NotFound, "{read}");
 }
 
 /// A fake camera through VmbC, opened by the core, on a clock the test moves.
