@@ -7,7 +7,8 @@
 //!   the settings of the owner `device.<kind>`. `create` checks them across, then makes the
 //!   device across, lending it the host's clock and the device's context, a [`Side`].
 //! - **A device's calls** are one `call` of JSON each, from any of the host's threads at
-//!   once, each numbered. Its capabilities are asked once, as it is made.
+//!   once, each numbered. Its capabilities are asked as it is made, and a camera's again
+//!   each time they are wanted, as setting a vendor feature can change them (ADR-0038).
 //! - **A snap, and a device's wait,** run on a thread of their own, waited for for their
 //!   timeout and [`GRACE`], on the system's clock. Their caller's cancel aborts them in the
 //!   library. One that outlasts its timeout by the grace is abandoned: its caller is
@@ -470,7 +471,8 @@ fn abort(shared: &Shared, handle: u64, number: u64) {
 /// A library's camera.
 struct LibraryCamera {
     linked: Arc<Linked>,
-    capabilities: CameraCapabilities,
+    /// What it can do, as it said last.
+    capabilities: Mutex<CameraCapabilities>,
     /// The configuration it gave last.
     config: Mutex<CameraConfig>,
     /// The features it gave last.
@@ -486,7 +488,7 @@ impl LibraryCamera {
         let config = Mutex::new(capabilities.default_config());
         Ok(Self {
             linked,
-            capabilities,
+            capabilities: Mutex::new(capabilities),
             config,
             features: Mutex::new(Vec::new()),
         })
@@ -494,8 +496,10 @@ impl LibraryCamera {
 }
 
 impl Camera for LibraryCamera {
+    /// What it can do now, asked each time, as a vendor feature can change it.
     fn capabilities(&self) -> CameraCapabilities {
-        self.capabilities.clone()
+        self.linked
+            .lasting(Ask::CameraCapabilities, &self.capabilities)
     }
 
     fn config(&self) -> CameraConfig {

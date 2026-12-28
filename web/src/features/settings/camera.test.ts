@@ -1,6 +1,7 @@
 // Settings, Camera (P1.28), after microscope's test of its Camera settings: the camera's whole
 // panel, its provider's settings too, written as they are typed, and read again as the camera is
-// configured; a panel that couldn't be read, read again on Try again; a small live image, which
+// configured or a vendor feature is set; a panel that couldn't be read, read again on Try again; a
+// small live image, which
 // Display turns off; what holds the microscope while the camera's settings can't be changed, and
 // nothing once it is free or the status is unknown; and a microscope with no camera, said.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -81,6 +82,20 @@ describe('the camera’s settings', () => {
       elements: [CAMERA_PANEL.elements[0], CAMERA_PANEL.elements[1]],
     }
     service.event('camera', 'configured', { mode: 1 })
+    await until(() => expect(labels(m)).toEqual(['Exposure', 'Gain']))
+    expect(service.reads('camera', 'manual_camera_settings')).toBe(2)
+  })
+
+  it('reads its panel again as a vendor feature is set, which can change it', async () => {
+    const service = new SettingsService()
+    const m = await open(service)
+    await until(() => expect(labels(m)).toEqual(['Exposure', 'Gain', 'Width']))
+    await until(() => expect(service.hears('camera')).toBe(true))
+    expect(service.reads('camera', 'manual_camera_settings')).toBe(1)
+    service.values.camera!.manual_camera_settings = {
+      elements: [CAMERA_PANEL.elements[0], CAMERA_PANEL.elements[1]],
+    }
+    service.event('camera', 'feature_set', { name: 'DeviceLinkThroughputLimit', value: 50e6 })
     await until(() => expect(labels(m)).toEqual(['Exposure', 'Gain']))
     expect(service.reads('camera', 'manual_camera_settings')).toBe(2)
   })

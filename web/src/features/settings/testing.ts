@@ -169,7 +169,7 @@ function things(parts: SettingsParts): Record<string, ServedThing> {
         gain: { type: 'number' },
         width: { type: 'integer' },
       },
-      events: { configured: {} },
+      events: { configured: {}, feature_set: {} },
       values: { manual_camera_settings: CAMERA_PANEL, exposure: 10, gain: 1, width: 640 },
     }
   }

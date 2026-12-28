@@ -18,6 +18,16 @@ pub enum Device {}
 ///
 /// `exposure_start` and `exposure_end` are the first row's. With a rolling shutter, each
 /// row starts `line_time` after the one above it: [`FrameMeta::row_midpoint`] places a row.
+///
+/// **A setting changed while the device streams.** `exposure` and `gain` are what the
+/// device was set to. A frame whose exposure began after the call that changed them had
+/// returned was taken with the new settings, and says so. A frame whose exposure began
+/// before may have been taken with the old settings or the new, and may say either: the
+/// frame in flight keeps the exposure it began with, and a gain applied as it is read out
+/// may reach it. So a frame's settings are exact from the first frame whose exposure began
+/// after the last change. Which frame that is goes by when each exposure truly began, which
+/// `exposure_start` places as nearly as the device's stamps do. `exposure_end`, where the
+/// device works it out from `exposure`, is as near as `exposure` is.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct FrameMeta {
     /// The frame's place in its device's stream, from 0.
@@ -28,7 +38,8 @@ pub struct FrameMeta {
     pub exposure_start: Timestamp,
     /// When the first row's exposure ended, on the monotonic clock.
     pub exposure_end: MonoTime,
-    /// The exposure the camera was set to, in ms.
+    /// The exposure the camera was set to, in ms; exact as [`FrameMeta`] says, for a frame
+    /// whose exposure began after the last change.
     #[serde(with = "crate::units::ms")]
     #[schemars(with = "f64")]
     pub exposure: Duration,
@@ -37,7 +48,8 @@ pub struct FrameMeta {
     #[serde(with = "crate::units::ms_opt", default)]
     #[schemars(with = "Option<f64>")]
     pub line_time: Option<Duration>,
-    /// The camera's gain, as a factor: 1 is none.
+    /// The camera's gain, as a factor: 1 is none. Exact as [`FrameMeta`] says, as the
+    /// exposure is.
     pub gain: f64,
     /// The region of the sensor read out, in the sensor's pixels.
     pub roi: Rect,

@@ -1,6 +1,7 @@
 // The camera's and the light's parts of the Control tab: the exposure and the gain drawn from the
 // panel the camera serves, and nothing else of it, written as they are typed, and drawn again as
-// the camera is configured; a panel that couldn't be read, read again; no camera, said. The LED
+// the camera is configured or a vendor feature is set; a panel that couldn't be read, read again;
+// no camera, said. The LED
 // turned on and off, what was asked shown at once and taken back if refused; its level sent once
 // the slider stops, or as it is let go, one change at a time; a light that doesn't dim, with no
 // level; and no light, said.
@@ -103,6 +104,21 @@ describe('the camera', () => {
     expect(service.reads('camera', 'manual_camera_settings')).toBe(1)
     service.tell('camera', 'manual_camera_settings', panelUpTo(500))
     service.event('camera', 'configured', { mode: 1 })
+    await until(() => expect(control(camera, 'Exposure').getAttribute('aria-valuemax')).toBe('500'))
+    expect(service.reads('camera', 'manual_camera_settings')).toBe(2)
+  })
+
+  it('draws the panel again as a vendor feature is set, which can change its ranges', async () => {
+    const service = new ControlService()
+    const m = open(service)
+    const camera = part(m, 'Camera')
+    await until(() =>
+      expect(control(camera, 'Exposure').getAttribute('aria-valuemax')).toBe('10000'),
+    )
+    await until(() => expect(service.hears('camera')).toBe(true))
+    expect(service.reads('camera', 'manual_camera_settings')).toBe(1)
+    service.tell('camera', 'manual_camera_settings', panelUpTo(500))
+    service.event('camera', 'feature_set', { name: 'DeviceLinkThroughputLimit', value: 50e6 })
     await until(() => expect(control(camera, 'Exposure').getAttribute('aria-valuemax')).toBe('500'))
     expect(service.reads('camera', 'manual_camera_settings')).toBe(2)
   })

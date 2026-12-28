@@ -16,6 +16,7 @@ use serde::{Deserialize, Serialize};
 use std::cell::RefCell;
 use std::path::Path;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::Receiver;
 use std::time::Duration;
 use tetera_core::{Cancel, Clock, ErrorKind, ManualClock, MonoTime, Result};
@@ -37,8 +38,9 @@ pub(super) const DEVS: &str = "org.example.devs";
 const NET: Duration = Duration::from_secs(30);
 
 /// The tests' device extension, made in the process: `devs-camera`, `devs-stage` and
-/// `devs-light`, the HAL's fakes, and `devs-panics`, a camera whose calls panic, but its
-/// capabilities and its events.
+/// `devs-light`, the HAL's fakes; `devs-panics`, a camera whose calls panic, but its
+/// capabilities and its events; and `devs-narrows`, the fake camera, whose exposures run half
+/// as long once a vendor feature is set.
 pub(super) struct Devs;
 
 impl Extension for Devs {
@@ -52,6 +54,7 @@ impl Extension for Devs {
             ("devs-stage", Role::Stage),
             ("devs-light", Role::Illumination),
             ("devs-panics", Role::Camera),
+            ("devs-narrows", Role::Camera),
         ];
         for (kind, role) in kinds {
             r.device(Arc::new(Faked::new(kind, role)?))?;
@@ -118,8 +121,69 @@ impl DeviceProvider for Faked {
             "devs-camera" => Device::Camera(Arc::new(FakeCamera::new(clock, rate.max_fps))),
             "devs-stage" => Device::Stage(Arc::new(FakeStage::new(clock, Pace::Timed))),
             "devs-light" => Device::Illumination(Arc::new(FakeIllumination::new(clock))),
+            "devs-narrows" => Device::Camera(Arc::new(Narrows {
+                camera: FakeCamera::new(clock, rate.max_fps),
+                set: AtomicBool::new(false),
+            })),
             _ => Device::Camera(Arc::new(Panics(FakeCamera::new(clock, rate.max_fps)))),
         })
+    }
+}
+
+/// The fake camera, whose exposures run half as long once a vendor feature is set, as a
+/// GenICam camera's do once its link's throughput limit is lowered (ADR-0038).
+struct Narrows {
+    camera: FakeCamera,
+    set: AtomicBool,
+}
+
+impl Camera for Narrows {
+    fn capabilities(&self) -> CameraCapabilities {
+        let mut caps = self.camera.capabilities();
+        if self.set.load(Ordering::Acquire) {
+            for f in caps.modes.iter_mut().flat_map(|m| m.formats.iter_mut()) {
+                f.exposure_ms.span.max /= 2.0;
+            }
+        }
+        caps
+    }
+    fn config(&self) -> CameraConfig {
+        self.camera.config()
+    }
+    fn configure(&self, config: &CameraConfig) -> Result<()> {
+        self.camera.configure(config)
+    }
+    fn start(&self, sink: Arc<dyn FrameSink>) -> Result<()> {
+        self.camera.start(sink)
+    }
+    fn stop(&self) -> Result<()> {
+        self.camera.stop()
+    }
+    fn is_streaming(&self) -> bool {
+        self.camera.is_streaming()
+    }
+    fn snap(&self, timeout: Duration, cancel: &Cancel) -> Result<tetera_core::Frame> {
+        self.camera.snap(timeout, cancel)
+    }
+    fn trigger(&self) -> Result<()> {
+        self.camera.trigger()
+    }
+    fn wait(&self, timeout: Duration, cancel: &Cancel) -> Result<CameraConfig> {
+        self.camera.wait(timeout, cancel)
+    }
+    fn features(&self) -> Vec<Feature> {
+        self.camera.features()
+    }
+    fn feature(&self, name: &str) -> Result<serde_json::Value> {
+        self.camera.feature(name)
+    }
+    fn set_feature(&self, name: &str, value: &serde_json::Value) -> Result<()> {
+        self.camera.set_feature(name, value)?;
+        self.set.store(true, Ordering::Release);
+        Ok(())
+    }
+    fn subscribe(&self) -> Receiver<CameraEvent> {
+        self.camera.subscribe()
     }
 }
 
@@ -204,6 +268,18 @@ fn error_said(events: &[CameraEvent]) -> String {
         _ => None,
     });
     error.unwrap_or_else(|| panic!("an error said: {events:?}"))
+}
+
+#[test]
+fn what_a_librarys_camera_can_do_is_asked_again_once_a_vendor_feature_changes_it() {
+    let clock = ManualClock::default();
+    let camera = camera(made("devs-narrows", &clock).unwrap());
+    let longest = |caps: CameraCapabilities| caps.modes[0].formats[0].exposure_ms.span.max;
+    let before = longest(camera.capabilities());
+    camera
+        .set_feature("Gamma", &serde_json::json!(2.0))
+        .unwrap();
+    assert_eq!(longest(camera.capabilities()), before / 2.0);
 }
 
 #[test]

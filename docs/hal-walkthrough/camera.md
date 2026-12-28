@@ -67,15 +67,15 @@ Basler and Allied Vision are both GenICam cameras. They share a feature's name, 
 
 | `Camera` | TUCam | pylon | Vimba X | Simulator |
 |---|---|---|---|---|
-| `capabilities` | Read at open, after setting each mode and depth in turn. Each format's exposures and rate hang on both, and on the link, which the SDK measures at each open | Each feature's range and increment, read at open, with each format set in turn for its rate | The same | Its configuration |
+| `capabilities` | Read at open, after setting each mode and depth in turn. Each format's exposures and rate hang on both, and on the link, which the SDK measures at each open | Each feature's range and increment, read at open, with each format set in turn for its rate. Read again the same way once a vendor feature changes, at once while stopped or as the stream stops, and the configuration fitted to it (ADR-0038) | The same. On the Alvium, `DeviceLinkThroughputLimit` changes every format's exposures and rate, and the camera takes it only while stopped (P2.26) | Its configuration |
 | `config` | The values it applied and read back | The same | The same | Its own |
-| `configure` | As in [The configuration](#the-configuration). The SDK keeps the last settings in a profile and puts them back at open, so the driver sets every value at open | Each feature by name, with PylonC's typed calls. pylon writes a number as text in forms of its own, such as `0.000e+00` or `1`, which the typed calls avoid | Each feature by name, by its type | Its own |
+| `configure` | As in [The configuration](#the-configuration). The SDK keeps the last settings in a profile and puts them back at open, so the driver sets every value at open | Each feature by name, with PylonC's typed calls. pylon writes a number as text in forms of its own, such as `0.000e+00` or `1`, which the typed calls avoid. While streaming, a change reaches the frames whose exposure begins after it returns, and the frame then being exposed may have either (ADR-0038) | Each feature by name, by its type. While streaming, as pylon's: on the Alvium, a new exposure missed the frame being exposed, and a new gain, applied at readout, reached it when it landed during the exposure (P2.26) | Its own |
 | `start(sink)` | `TUCAM_Buf_Alloc` and `TUCAM_Cap_Start`, which take 0.5 to 0.6 s. A thread waits with `TUCAM_Buf_WaitForFrame`, and copies each frame into the driver's pool | `AcquisitionMode` `Continuous`, which the driver sets, as the emulator's default is `SingleFrame`. A stream grabber with its own buffers, each copied into the pool, rows unpadded | `AcquisitionMode` `Continuous`. Frames announced and queued, each copied into the pool in the frame callback and queued again. VmbC pads no row | A thread on the clock |
 | `stop` | `TUCAM_Buf_AbortWait` (`TUCAM_Buf_WaitForFrame` ignores its timeout), then the thread ends, then `TUCAM_Cap_Stop` and the buffers released: 70 ms during a 3 s exposure | `AcquisitionStop`, the grabber's buffers flushed, the thread joined | `AcquisitionStop`, then `VmbCaptureEnd`, which waits for the frame callback in progress, then the queue flushed and the frames revoked | Cancels its thread's wait and joins it |
 | `snap(timeout, cancel)` | A capture of one frame, its wait aborted on the timeout or the cancel: the SDK keeps no timeout itself | `AcquisitionMode` `SingleFrame`, or one software trigger | One software trigger, whose frame comes two frames' time later on the simulator | One frame on the clock |
 | `trigger` | **None** | `TriggerSoftware` | `TriggerSoftware` | A frame now |
 | `wait(timeout, cancel)` | Waits for auto exposure or white balance, run once, to settle. TUCam has only on and off, so the driver judges settled from the values it reads | Waits for `ExposureAuto` and `BalanceWhiteAuto` to read `Off` again. The emulator's never does, so the timeout matters | As pylon, on a camera with automatic settings. The simulator has none, so nothing to wait for | Settles after a few frames |
-| `features` | Tucsen's processing: brightness, sharpness (0 to 160), gamma (64 to 255), contrast (0 to 63), levels, saturation, hue, colour temperature, the flips, negative and HDR. And the global gain's steps | Every feature in the node map that the HAL doesn't model, with its type and range | The same. Each simulated camera has the same 68 features, whatever its preset | Its faults' settings, as the fake's |
+| `features` | Tucsen's processing: brightness, sharpness (0 to 160), gamma (64 to 255), contrast (0 to 63), levels, saturation, hue, colour temperature, the flips, negative and HDR. And the global gain's steps | Every feature in the node map that the HAL doesn't model, with its type and range. What the camera keeps through its power is read-only, and its commands never run: the core's list, `tetera_genicam::kept` (ADR-0038) | The same. Each simulated camera has the same 68 features, whatever its preset. The Alvium keeps `DeviceUserID`, `UserSetDefault` and `CorrectionSetDefault` (P2.26) | Its faults' settings, as the fake's |
 | `feature`, `set_feature` | `TUCAM_Prop_GetValue`, `TUCAM_Prop_SetValue`, `TUCAM_Capa_GetValue`, `TUCAM_Capa_SetValue` | The feature by its type, checked by `Feature::check` first | The same | Its own |
 | `subscribe` | The driver's events | The same | The same | Its own |
 
@@ -84,7 +84,7 @@ Basler and Allied Vision are both GenICam cameras. They share a feature's name, 
 `FrameMeta`'s `exposure_start` is when the exposure began, on the HAL's clock. `CameraCapabilities::stamps` says where it came from.
 
 - **TUCam stamps nothing,** so its stamps are `Arrival`: the driver takes the time a frame came, less the frame's time.
-- **GenICam** cameras give a frame's timestamp in the camera's ticks. pylon's grab result and VmbC's frame each carry one, and `ChunkTimestamp` is among Vimba X's chunks, not yet tried. A driver maps the ticks to the clock once, at start, and keeps the camera's spacing: `Camera`.
+- **GenICam** cameras give a frame's timestamp in the camera's ticks. pylon's grab result and VmbC's frame each carry one, and `ChunkTimestamp` is among Vimba X's chunks, not yet tried. A driver maps the ticks to the clock once, at start, and keeps the camera's spacing: `Camera`. So its times drift as the camera's clock does: about 40 ppm on the Alvium, 144 ms an hour (P2.26, ADR-0038).
   - **The ticks' rate** is `GevTimestampTickFrequency`'s, where the camera has it. Neither simulator has it.
   - **Vimba X's simulator** ticks in nanoseconds: the ticks between frames match their intervals.
   - **pylon's emulator** stamps every frame 0, so its driver falls back to `Arrival`, as TUCam's does.
@@ -95,7 +95,7 @@ Basler and Allied Vision are both GenICam cameras. They share a feature's name, 
 
 | `CameraEvent` | TUCam | pylon and Vimba X | Simulator |
 |---|---|---|---|
-| `Configured`, `FeatureSet` | After each `configure` and `set_feature` | The same | The same |
+| `Configured`, `FeatureSet` | After each `configure` and `set_feature` | The same, and `Configured` again once what the camera can do was read again and it, or the configuration, changed (ADR-0038) | The same |
 | `Settled` | When the driver judges the run settled | When the automatic feature reads `Off` | After its frames |
 | `Started`, `Stopped` | Around the capture | Around the grab | Around its thread |
 | `Dropped` | `Missed`: a gap in the frames' numbers. `Broken`: a frame with missing green sites, as mode 1 at 8 bits gives. `NoBuffer`: the pool full | `Broken`: a buffer the grabber marked failed or incomplete, which pylon's emulator makes on request, with `ForceFailedBuffer`. `Missed`: a skipped block ID or frame ID. `NoBuffer`: the pool full | Its fault, or the pool full |
@@ -104,7 +104,7 @@ Basler and Allied Vision are both GenICam cameras. They share a feature's name, 
 
 ## The gaps
 
-Each gap, and how it closes. P0.14 changed the HAL for gaps 4, 12, 13 and 14 (ADR-0008, [What P0.14 changed](../adr/0008-the-hardware-abstraction-layer-its-shared-rules-and-the-camera.md#what-p014-changed)). The rest close without a change to it.
+Each gap, and how it closes. P0.14 changed the HAL for gaps 4, 12, 13 and 14 (ADR-0008, [What P0.14 changed](../adr/0008-the-hardware-abstraction-layer-its-shared-rules-and-the-camera.md#what-p014-changed)), and P2.27 its docs for gaps 19 to 21 ([ADR-0038](../adr/0038-the-cameras-contract-as-a-real-camera-keeps-it.md)). The rest close without a change to it.
 
 1. **TUCam has no trigger.** `triggers` is `[FreeRun]`, and `trigger` is InvalidArgument, as for any camera that lacks one.
 2. **TUCam has no frame-rate control.** `frame_rate` is `None`, and a configuration with one is refused, naming it.
@@ -132,6 +132,9 @@ Each gap, and how it closes. P0.14 changed the HAL for gaps 4, 12, 13 and 14 (AD
 16. **BGR and YCbCr formats,** which pylon and Vimba X offer beside RGB8. The driver offers RGB8 and leaves the others out.
 17. **A second open in one process.** pylon opens a camera that the process already holds, and the second open breaks the first's grab. Vimba X refuses it, with `InUse`. Whatever its SDK does, each driver refuses a second open of a camera it holds. The HAL has no open: opening is the driver's.
 18. **A simulated camera's timing isn't a camera's.** pylon's emulator takes no time to expose, and Vimba X's simulator sends a frame only once it is exposed. The suite asks only what the trait promises, so it holds on both. A driver's own tests of timing need a camera.
+19. **The frame in flight as a live change lands.** On the Alvium, a new exposure missed the frame being exposed, which the core labelled with it, and a new gain reached that frame when it landed during the exposure. **Closed by P2.27:** a change reaches the frames whose exposure begins after `configure` returns, and the frame in flight may have either setting, labelled either. A 1.x labels the exposure from the camera's `ChunkExposureTime`.
+20. **A vendor feature that changes the capabilities.** On the Alvium, the link's throughput limit changes every format's exposures and fastest rate. **Closed by P2.27:** a client that keeps the capabilities reads them again after `FeatureSet`, and the core reads them again, as at open.
+21. **Settings the camera keeps through its power,** as the user set it loads and its own name. **Closed by P2.27:** the core offers them read-only, and the drivers refuse them and the commands that write the camera's memory, by the core's list.
 
 ## What waits for the MIChrome 20
 
@@ -154,5 +157,5 @@ What they find reaches the HAL at M2's kickoff, P2.00, or later under plan §7.5
 
 - **TUCam:** Tetera's `docs/hardware.md` at `407aeb6`, measured on the MIChrome 20. Not yet on this laptop: [What waits for the MIChrome 20](#what-waits-for-the-michrome-20).
 - **pylon:** P0.05's spike on pylon 26.11.2's emulator ([basler.md](../hardware/basler.md)), and microscope's P07 notes and `sdk_camera.rs`.
-- **Vimba X:** P0.05's spike on Vimba X 2026-4's camera simulator ([allied-vision.md](../hardware/allied-vision.md)).
+- **Vimba X:** P0.05's spike on Vimba X 2026-4's camera simulator ([allied-vision.md](../hardware/allied-vision.md)); and P2.26 on the Alvium 1800 U-507m, a real camera ([allied-vision.md](../hardware/allied-vision.md#the-alvium-1800-u-507m)), whose findings P2.27 took into the HAL's docs.
 - **The HAL's own check of each column:** its shape in the suite, `crates/tetera-hal/tests/camera_shapes.rs` (P0.14).

@@ -268,7 +268,9 @@ pub enum BinningMode {
 #[serde(rename_all = "snake_case")]
 pub enum Stamps {
     /// The camera's: it stamps each frame in ticks of its own, which the driver maps to the
-    /// clock once, at the start, keeping the camera's spacing.
+    /// clock once, at the start, keeping the camera's spacing. So a stream's times are as
+    /// near to the clock as that one mapping, and drift from it as the camera's own clock
+    /// does: an Alvium 1800 U-507m's by about 40 ppm, 144 ms an hour (ADR-0038).
     Camera,
     /// The driver's: when each frame came, less the frame's time, as near as its coming is
     /// steady. A camera that stamps nothing, or stamps every frame 0, is stamped so.
@@ -803,7 +805,9 @@ pub enum DropReason {
 #[serde(tag = "event", rename_all = "snake_case")]
 #[non_exhaustive]
 pub enum CameraEvent {
-    /// Set to a new configuration, as it applied it.
+    /// Set to a new configuration, as it applied it. Said too when the camera read its
+    /// capabilities again and they, or the configuration they take, had changed
+    /// ([`Camera::capabilities`]).
     Configured {
         /// The configuration.
         config: CameraConfig,
@@ -814,7 +818,8 @@ pub enum CameraEvent {
         /// The configuration now.
         config: CameraConfig,
     },
-    /// A vendor feature was set.
+    /// A vendor feature was set, which may have changed the capabilities
+    /// ([`Camera::capabilities`]).
     FeatureSet {
         /// The feature's name.
         name: String,
@@ -1005,8 +1010,10 @@ impl Feature {
 
 /// Where a streaming camera delivers its frames. Frames come from a pool the camera owns,
 /// and a sink may keep them as long as it likes: the camera drops frames meanwhile, and
-/// says so. A sink is called on the camera's thread, so it hands frames on rather than
-/// working on them.
+/// says so, as [`DropReason::NoBuffer`]. A sink is called on the camera's thread, so it
+/// hands frames on rather than working on them. One slow to return holds that thread: the
+/// frames that come meanwhile may be lost before they reach the pool, and are said as
+/// [`DropReason::Missed`], or as [`DropReason::Broken`] where one came only in part.
 pub trait FrameSink: Send + Sync {
     /// One frame, in order.
     fn deliver(&self, frame: Frame);
@@ -1031,6 +1038,16 @@ impl<F: Fn(Frame) + Send + Sync> FrameSink for F {
 /// [`ErrorKind::Hardware`], and `capabilities` and `config` still answer.
 pub trait Camera: Send + Sync {
     /// What it can do.
+    ///
+    /// Setting a vendor feature can change it, as a GenICam camera's link's throughput
+    /// limit changes each format's exposures and fastest rate (ADR-0038). So a client that
+    /// keeps the capabilities reads them again after [`CameraEvent::FeatureSet`] and after
+    /// [`CameraEvent::Configured`]:
+    ///
+    /// - a camera answers with what it can do since the feature was set;
+    /// - one that can read them again only while stopped answers as before until its stream
+    ///   stops, then reads them again, and says `Configured` if they changed;
+    /// - a configuration they no longer take is fitted to them, and said as `Configured`.
     fn capabilities(&self) -> CameraCapabilities;
 
     /// How it is set now: as it applied the last configuration, with what its automatic
@@ -1039,8 +1056,19 @@ pub trait Camera: Send + Sync {
 
     /// Sets it to `config`, checked by [`CameraCapabilities::check`] and applied as
     /// [`CameraCapabilities::rounded`] gives it. While streaming, a configuration that
-    /// changes the stream ([`CameraConfig::same_stream`]) is `Busy`; any other applies to
-    /// the frames that follow.
+    /// changes the stream ([`CameraConfig::same_stream`]) is `Busy`; any other is applied
+    /// as the stream goes on, and reaches its frames as the next paragraph says.
+    ///
+    /// **Which frames a change while streaming reaches.** Each frame whose exposure begins
+    /// after `configure` returns is taken with the new settings, and its metadata says so. A
+    /// frame whose exposure began before it returned may have been taken with the old
+    /// settings or the new, and its metadata may say either. On an Alvium 1800 U-507m, the
+    /// frame in flight keeps its old exposure, a new gain applied as it is read out may
+    /// reach it, and the driver labels it with the configuration it last wrote (ADR-0038).
+    /// So a client that needs a frame's settings exactly takes them from the first frame
+    /// whose [`FrameMeta::exposure_start`](tetera_core::frame::FrameMeta) is after its own
+    /// clock's time of the return: a boundary as near as the camera's [`Stamps`] place
+    /// each exposure.
     fn configure(&self, config: &CameraConfig) -> Result<()>;
 
     /// Starts streaming frames to `sink`; `Busy` if it is streaming already.
@@ -1065,7 +1093,9 @@ pub trait Camera: Send + Sync {
     /// once if none does. A run settles over frames, so it waits for frames to come.
     fn wait(&self, timeout: Duration, cancel: &Cancel) -> Result<CameraConfig>;
 
-    /// Its vendor features.
+    /// Its vendor features. What the camera would keep through its power, as the settings
+    /// it loads as it starts, is offered read-only, or not offered: a GenICam camera's is
+    /// listed by SFNC's names (ADR-0038).
     fn features(&self) -> Vec<Feature>;
 
     /// The value of the feature `name`; [`ErrorKind::NotFound`] if it has none.
@@ -1073,6 +1103,7 @@ pub trait Camera: Send + Sync {
 
     /// Sets the feature `name` to `value`, checked by [`Feature::check`]. A read-only
     /// feature is `InvalidArgument`; one that can't be set while streaming is `Busy` then.
+    /// The capabilities may change with it, as [`Camera::capabilities`] says.
     fn set_feature(&self, name: &str, value: &Value) -> Result<()>;
 
     /// Its events, from now on.

@@ -584,7 +584,10 @@ impl GenicamDevice for PylonDevice {
         })
     }
 
+    /// Sets `name` to `value`: never what the camera keeps through its power
+    /// ([`tetera_genicam::kept`]).
     fn set(&self, name: &str, value: &FeatureValue) -> Result<()> {
+        tetera_genicam::kept::refuse(name)?;
         let node = self.found(name)?;
         let (pylon, f) = (self.device.pylon(), self.device.f());
         let kind = self.kind(node)?;
@@ -619,8 +622,11 @@ impl GenicamDevice for PylonDevice {
         Ok(())
     }
 
-    /// Runs the command `name`: `TriggerSoftware` once the camera waits for a trigger.
+    /// Runs the command `name`: `TriggerSoftware` once the camera waits for a trigger, and
+    /// never one that writes what the camera keeps through its power
+    /// ([`tetera_genicam::kept`]).
     fn execute(&self, name: &str) -> Result<()> {
+        tetera_genicam::kept::refuse(name)?;
         self.found(name)?;
         if name == "TriggerSoftware" {
             self.ready_for_trigger()?;

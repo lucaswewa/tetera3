@@ -205,7 +205,7 @@ fn vendor_features_are_set_again_once_the_camera_is_back() {
     let rig = rig(Shape::Full);
     rig.camera.set_feature("Gamma", &json!(2.0)).expect("set");
     rig.camera
-        .set_feature("DeviceUserID", &json!("scope"))
+        .set_feature("DigitalShift", &json!(3))
         .expect("set");
     rig.camera
         .set_feature("LineInverter", &json!(true))
@@ -229,8 +229,8 @@ fn vendor_features_are_set_again_once_the_camera_is_back() {
     rig.until(reconnected);
     assert_eq!(rig.sdk.value("Gamma"), Some(FeatureValue::Float(2.0)));
     assert_eq!(
-        rig.sdk.value("DeviceUserID"),
-        Some(FeatureValue::Text("scope".into()))
+        rig.sdk.value("DigitalShift"),
+        Some(FeatureValue::Integer(3))
     );
 }
 

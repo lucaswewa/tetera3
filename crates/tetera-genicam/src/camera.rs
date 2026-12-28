@@ -4,7 +4,10 @@
 //!
 //! **Locks.** Three, always taken in this order: the link to the SDK, held through every
 //! call to the camera; the state, held briefly; the frames, held briefly by the grab's
-//! deliveries, which take no other. A sink is called with none held.
+//! deliveries, which take no other. A fourth, the map of what the camera can do, is held
+//! only to read it or put another in its place, and nothing is taken while it is held. It
+//! changes only while the link is held, as what the camera can do is read again (ADR-0038).
+//! A sink is called with none held.
 //!
 //! **Time.** Every wait is on the camera's [`Clock`], and every deadline the keeper keeps is
 //! reckoned from a time it recorded: when a frame came, when a stream started, when the
@@ -29,7 +32,7 @@ use tetera_core::{
 };
 use tetera_hal::{
     Auto, Camera, CameraCapabilities, CameraConfig, CameraEvent, DropReason, Events, Feature,
-    FrameSink, Trigger,
+    FrameSink, Span, Trigger, WhiteBalance,
 };
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -263,6 +266,10 @@ struct State {
     features: Vec<Feature>,
     /// The vendor features set, in order, to set again on a camera opened again.
     set: Vec<(String, Value)>,
+    /// Whether what the camera can do is to be read again: a vendor feature was set while
+    /// it streamed, or reading it again failed. It is read again as the stream stops, and
+    /// as the camera opens again.
+    stale: bool,
     shut: bool,
 }
 
@@ -285,6 +292,8 @@ struct Expected {
     binning: Binning,
     /// A frame's time after its exposure, until it comes: the fastest frame's.
     readout: Duration,
+    /// How many ticks a second the camera stamps its frames in, where that is known.
+    tick_hz: Option<u64>,
 }
 
 impl Expected {
@@ -299,8 +308,80 @@ impl Expected {
             roi: caps.sensor_region(config)?,
             binning: config.binning,
             readout: Duration::try_from_secs_f64(1.0 / fps).unwrap_or(Duration::ZERO),
+            tick_hz: map.tick_hz,
         })
     }
+}
+
+/// What reading the camera again found: what it can do, its configuration fitted to that,
+/// and its vendor features.
+struct Reread {
+    map: Arc<Map>,
+    config: CameraConfig,
+    features: Vec<Feature>,
+}
+
+/// What a [`Reread`] taken in changed.
+#[derive(Debug, Clone, Copy)]
+struct Changed {
+    caps: bool,
+    config: bool,
+}
+
+/// `config` as `caps` take it, once a vendor feature has changed them: each value brought
+/// within its range and onto its step, a setting the camera no longer offers let go, and the
+/// capabilities' default where they take neither its layout nor its trigger now.
+fn fit(caps: &CameraCapabilities, config: &CameraConfig) -> CameraConfig {
+    let within = |v: f64, span: Span| v.max(span.min).min(span.max);
+    let mut c = config.clone();
+    if let Some(f) = caps.mode_format(&c) {
+        let ms = within(c.exposure.as_secs_f64() * 1e3, f.exposure_ms.span);
+        c.exposure = map::duration_ms(ms).unwrap_or(c.exposure);
+    }
+    if !caps.exposure_auto.contains(&c.exposure_auto) {
+        c.exposure_auto = Auto::Off;
+    }
+    c.gain = (caps.gain).map(|range| within(c.gain.unwrap_or(range.span.min), range.span));
+    c.white_balance = caps.white_balance.as_ref().map(|range| {
+        let v = |v: f64| within(v, range.ratio.span);
+        match c.white_balance {
+            Some(b) => WhiteBalance {
+                red: v(b.red),
+                green: v(b.green),
+                blue: v(b.blue),
+            },
+            None => WhiteBalance {
+                red: v(1.0),
+                green: v(1.0),
+                blue: v(1.0),
+            },
+        }
+    });
+    let balance_auto = caps.white_balance.as_ref().map_or(&[][..], |r| &r.auto[..]);
+    if c.white_balance_auto != Auto::Off && !balance_auto.contains(&c.white_balance_auto) {
+        c.white_balance_auto = Auto::Off;
+    }
+    c.frame_rate = match (&caps.frame_rate, c.frame_rate) {
+        (Some(range), Some(fps)) => Some(within(fps, range.span)),
+        _ => None,
+    };
+    let c = caps.rounded(&c);
+    if caps.check(&c).is_ok() {
+        c
+    } else {
+        caps.default_config()
+    }
+}
+
+/// `listed`, the vendor features read again, each that `before` found doesn't write while
+/// the camera streams kept so.
+fn relist(mut listed: Vec<Feature>, before: &[Feature]) -> Vec<Feature> {
+    for f in &mut listed {
+        if (before.iter()).any(|b| b.name == f.name && b.writable && !b.while_streaming) {
+            f.while_streaming = false;
+        }
+    }
+    listed
 }
 
 /// A snap's frame, once it comes, or why its camera went.
@@ -341,7 +422,8 @@ struct Shared {
     info: CameraInfo,
     clock: Arc<dyn Clock>,
     settings: Settings,
-    map: Map,
+    /// What the camera can do, as last read: a leaf lock, as the module's docs say.
+    map: Mutex<Arc<Map>>,
     device: Id<Device>,
     events: Events<CameraEvent>,
     signal: Arc<Signal>,
@@ -395,6 +477,55 @@ fn unpack(expect: &Expected, g: &Grabbed<'_>, frame: &mut FrameMut) {
 }
 
 impl Shared {
+    /// What the camera can do, as last read.
+    fn map(&self) -> Arc<Map> {
+        lock(&self.map).clone()
+    }
+
+    /// Reads what the still camera `dev` can do again, as it was read at its opening: put as
+    /// the core drives it, each format set in turn, `config` fitted to what it reads and
+    /// written again, and its vendor features listed again, keeping `features`' marks of
+    /// those that don't write while it streams. A read that fails puts the camera back as
+    /// `config` was, as far as it can, and changes nothing here. Nothing else reaches the
+    /// camera meanwhile: the caller holds the link, or the camera isn't in it yet.
+    fn reread(
+        &self,
+        dev: &dyn GenicamDevice,
+        config: &CameraConfig,
+        features: &[Feature],
+    ) -> Result<Reread> {
+        let old = self.map();
+        let read = (|| -> Result<Reread> {
+            map::prepare(dev, &old.names)?;
+            let map = Map::read(dev, old.names.clone(), &self.info)?;
+            let fitted = fit(&map.caps, config);
+            (map.write(dev, None, &fitted)).context("setting the camera to its configuration")?;
+            let features = relist(map.vendor(dev), features);
+            Ok(Reread {
+                map: Arc::new(map),
+                config: fitted,
+                features,
+            })
+        })();
+        if read.is_err() {
+            let _ = map::prepare(dev, &old.names).and_then(|()| old.write(dev, None, config));
+        }
+        read
+    }
+
+    /// Takes in what [`Shared::reread`] found, into `s` and the map: what changed.
+    fn take_in(&self, s: &mut State, reread: Reread) -> Changed {
+        let old = std::mem::replace(&mut *lock(&self.map), reread.map.clone());
+        let changed = Changed {
+            caps: old.caps != reread.map.caps,
+            config: s.config != reread.config,
+        };
+        s.config = reread.config;
+        s.features = reread.features;
+        s.stale = false;
+        changed
+    }
+
     /// What a grab numbered `grab`, of the `opening`th opening, delivers to.
     fn deliverer(self: &Arc<Self>, grab: u64, opening: u64) -> Deliver {
         let shared = Arc::downgrade(self);
@@ -418,7 +549,7 @@ impl Shared {
         sink: Option<Arc<dyn FrameSink>>,
         snap: Option<Cancel>,
     ) -> Result<u64> {
-        let expect = Expected::of(&self.map, config)?;
+        let expect = Expected::of(&self.map(), config)?;
         let now = self.clock.now();
         let mut f = lock(&self.frames);
         if f.pool.as_ref().is_none_or(|p| *p.layout() != expect.layout) {
@@ -598,7 +729,7 @@ impl Shared {
         let took = expect.exposure.saturating_add(expect.readout);
         let took = u64::try_from(took.as_nanos()).unwrap_or(u64::MAX);
         let by_arrival = MonoTime(arrival.0.saturating_sub(took));
-        let start = match (self.map.tick_hz, g.timestamp) {
+        let start = match (expect.tick_hz, g.timestamp) {
             (Some(hz), stamp) if stamp != 0 => match f.anchor {
                 Some((first, at)) if stamp >= first => at.saturating_add(ticks(stamp - first, hz)),
                 _ => {
@@ -675,12 +806,13 @@ impl Shared {
     /// frames' time past [`Settings::stall_after`], from its last frame or its start, or,
     /// on a software trigger, from a trigger whose frame hasn't come.
     fn silent_after(&self) -> Option<(MonoTime, Duration)> {
+        let map = self.map();
         let (frame_time, software) = {
             let s = lock(&self.state);
             if s.mode != Mode::Streaming || s.gone.is_some() {
                 return None;
             }
-            let frame_time = self.map.caps.frame_time(&s.config);
+            let frame_time = map.caps.frame_time(&s.config);
             (
                 frame_time.unwrap_or(s.config.exposure),
                 s.config.trigger == Trigger::Software,
@@ -739,7 +871,7 @@ impl Shared {
         let Some(dev) = link.device.as_deref() else {
             return;
         };
-        let map = &self.map;
+        let map = self.map();
         let now = self.clock.now();
         let overdue = settling.as_ref().is_some_and(|run| {
             let since = run.since.max(stream_since);
@@ -841,7 +973,8 @@ impl Shared {
     }
 
     /// Opens the camera again, if it answers: set as it was, its vendor features as they
-    /// were set, and a stream that was on started again into the same sink.
+    /// were set, what it can do read again where the map may not be the camera's, and a
+    /// stream that was on started again into the same sink.
     fn reopen(self: &Arc<Self>) -> Result<()> {
         let cameras = self.sdk.cameras()?;
         let info = (cameras.into_iter().find(|c| same(c, &self.info)))
@@ -853,30 +986,50 @@ impl Shared {
             link.opening
         };
         let device = self.sdk.open(&info, self.signal.notifier(opening))?;
-        map::prepare(&*device, &self.map.names)?;
-        let (config, set, features) = {
+        let map = self.map();
+        map::prepare(&*device, &map.names)?;
+        let (config, set, features, stale) = {
             let s = lock(&self.state);
-            (s.config.clone(), s.set.clone(), s.features.clone())
+            (s.config.clone(), s.set.clone(), s.features.clone(), s.stale)
         };
-        self.map.write(&*device, None, &config)?;
+        map.write(&*device, None, &config)?;
+        let mut missed = false;
         for (name, value) in &set {
             let again = Feature::find(&features, name)
                 .and_then(|f| map::from_json(&f.kind, value))
                 .and_then(|v| map::set(&*device, name, v));
             if let Err(e) = again {
+                missed = true;
                 self.events.emit(CameraEvent::Error {
                     kind: e.kind(),
                     message: format!("{name} wasn't set again: {e}"),
                 });
             }
         }
+        // Its features set again as they were, the camera can do what the map says, unless
+        // one wasn't, or one set while it streamed left the map unread: then what it can do
+        // is read again before a stream starts again (ADR-0038).
+        let reread = (stale || missed)
+            .then(|| self.reread(&*device, &config, &features))
+            .transpose()
+            .context("reading what the camera can do again")?;
         let mut link = lock(&self.link);
         link.device = Some(device);
+        let (config, configured) = {
+            let mut s = lock(&self.state);
+            let changed = reread.map(|reread| self.take_in(&mut s, reread));
+            let configured = changed.is_some_and(|c| c.caps || c.config);
+            (s.config.clone(), configured.then(|| s.config.clone()))
+        };
         if lock(&self.state).mode == Mode::Streaming {
             let sink = lock(&self.frames).sink.clone();
             if let Err(e) = self.grab(&mut link, &config, sink.clone(), None) {
                 link.device = None;
                 lock(&self.frames).sink = sink;
+                drop(link);
+                if let Some(config) = configured {
+                    self.events.emit(CameraEvent::Configured { config });
+                }
                 return Err(e);
             }
         }
@@ -887,6 +1040,9 @@ impl Shared {
             s.next_poll = None;
         }
         drop(link);
+        if let Some(config) = configured {
+            self.events.emit(CameraEvent::Configured { config });
+        }
         self.events.emit(CameraEvent::Reconnected {
             at: self.clock.stamp(),
         });
@@ -953,8 +1109,11 @@ impl Shared {
 /// A GenICam camera, through its vendor's SDK: the HAL's [`Camera`].
 ///
 /// It opens the camera by its serial number, or the first the SDK finds, and holds it for
-/// this process alone. It reads what the camera can do from its standard features, once,
-/// and sets it to the HAL's default configuration. A thread of its own, the keeper, watches
+/// this process alone. It reads what the camera can do from its standard features, and sets
+/// it to the HAL's default configuration. It reads that again once a vendor feature is set,
+/// as one can change it: at once while the camera is still, and as its stream stops after
+/// one set while it streamed (ADR-0038). It offers no setting the camera keeps through its
+/// power, nor any command ([`crate::kept`]). A thread of its own, the keeper, watches
 /// it while it streams: a stream silent past [`Settings::stall_after`], a failed grab, or
 /// the SDK saying the camera is lost, is [`CameraEvent::Disconnected`]; the camera is closed,
 /// looked for at once and every [`Settings::retry_every`], and opened again once it
@@ -1020,6 +1179,7 @@ impl GenicamCamera {
             next_poll: None,
             features,
             set: Vec::new(),
+            stale: false,
             shut: false,
         };
         let shared = Arc::new(Shared {
@@ -1027,7 +1187,7 @@ impl GenicamCamera {
             info,
             clock,
             settings,
-            map,
+            map: Mutex::new(Arc::new(map)),
             device: Id::new(),
             events: Events::default(),
             signal,
@@ -1060,6 +1220,59 @@ impl GenicamCamera {
     pub fn device(&self) -> Id<Device> {
         self.shared.device
     }
+
+    /// Stops the stream, as [`Camera::stop`] says. Where a vendor feature was set while it
+    /// streamed, what the camera can do is read again first, if `reread`, as the camera is
+    /// still now: said as [`CameraEvent::Configured`] before `Stopped`, where it or the
+    /// configuration changed.
+    fn end_stream(&self, reread: bool) -> Result<()> {
+        let shared = &self.shared;
+        let mut link = lock(&shared.link);
+        let stale = {
+            let mut s = lock(&shared.state);
+            if s.mode != Mode::Streaming {
+                return Ok(());
+            }
+            s.mode = Mode::Still;
+            s.next_poll = None;
+            s.stale && s.gone.is_none()
+        };
+        let stopped = link.grab.take().map_or(Ok(()), |grab| grab.stop());
+        let (mut configured, mut failed) = (None, None);
+        if reread
+            && stale
+            && let Some(dev) = link.device.as_deref()
+        {
+            let (config, features) = {
+                let s = lock(&shared.state);
+                (s.config.clone(), s.features.clone())
+            };
+            match shared.reread(dev, &config, &features) {
+                Ok(reread) => {
+                    let mut s = lock(&shared.state);
+                    let changed = shared.take_in(&mut s, reread);
+                    configured = (changed.caps || changed.config).then(|| s.config.clone());
+                }
+                Err(e) => failed = Some(e),
+            }
+        }
+        drop(link);
+        shared.end();
+        if let Some(config) = configured {
+            shared.events.emit(CameraEvent::Configured { config });
+        }
+        if let Some(e) = failed {
+            shared.events.emit(CameraEvent::Error {
+                kind: e.kind(),
+                message: format!(
+                    "what the camera can do wasn't read again as its stream stopped: {e}"
+                ),
+            });
+        }
+        shared.events.emit(CameraEvent::Stopped);
+        shared.signal.wake.poke();
+        stopped.context("stopping the camera's stream")
+    }
 }
 
 /// Reads what `dev` can do, sets it to the HAL's default configuration, and lists its
@@ -1076,7 +1289,7 @@ fn set_up(dev: &dyn GenicamDevice, info: &CameraInfo) -> Result<(Map, CameraConf
 
 impl Camera for GenicamCamera {
     fn capabilities(&self) -> CameraCapabilities {
-        self.shared.map.caps.clone()
+        self.shared.map().caps.clone()
     }
 
     fn config(&self) -> CameraConfig {
@@ -1085,9 +1298,11 @@ impl Camera for GenicamCamera {
 
     fn configure(&self, config: &CameraConfig) -> Result<()> {
         let shared = &self.shared;
-        shared.map.caps.check(config)?;
-        let applied = shared.map.caps.rounded(config);
+        // Held first, so that what the camera can do isn't read again under the check.
         let link = lock(&shared.link);
+        let map = shared.map();
+        map.caps.check(config)?;
+        let applied = map.caps.rounded(config);
         let (old, busy) = {
             let s = lock(&shared.state);
             if let Some(gone) = &s.gone {
@@ -1101,9 +1316,9 @@ impl Camera for GenicamCamera {
             ));
         }
         let dev = link.device.as_deref().ok_or_else(closed)?;
-        if let Err(e) = shared.map.write(dev, Some(&old), &applied) {
+        if let Err(e) = map.write(dev, Some(&old), &applied) {
             // Put back what was written, as it was.
-            let _ = shared.map.write(dev, Some(&applied), &old);
+            let _ = map.write(dev, Some(&applied), &old);
             return Err(e.context("configuring the camera"));
         }
         let now = shared.clock.now();
@@ -1181,22 +1396,7 @@ impl Camera for GenicamCamera {
     }
 
     fn stop(&self) -> Result<()> {
-        let shared = &self.shared;
-        let mut link = lock(&shared.link);
-        {
-            let mut s = lock(&shared.state);
-            if s.mode != Mode::Streaming {
-                return Ok(());
-            }
-            s.mode = Mode::Still;
-            s.next_poll = None;
-        }
-        let stopped = link.grab.take().map_or(Ok(()), |grab| grab.stop());
-        drop(link);
-        shared.end();
-        shared.events.emit(CameraEvent::Stopped);
-        shared.signal.wake.poke();
-        stopped.context("stopping the camera's stream")
+        self.end_stream(true)
     }
 
     fn is_streaming(&self) -> bool {
@@ -1297,6 +1497,12 @@ impl Camera for GenicamCamera {
         Ok(map::to_json(&value))
     }
 
+    /// Sets the feature, and reads what the camera can do again if its value changed: at once
+    /// while the camera is still, before [`CameraEvent::FeatureSet`] says so, and as the
+    /// stream stops while it streams (ADR-0038). A configuration the camera no longer takes
+    /// is fitted to it, said as `Configured` after `FeatureSet`. A read again that fails
+    /// leaves the feature set and the camera as it was configured, and is said as its error;
+    /// the next set while the camera is still reads it again, as does the next stream's stop.
     fn set_feature(&self, name: &str, value: &Value) -> Result<()> {
         let shared = &self.shared;
         let feature = Feature::find(&lock(&shared.state).features, name)?.clone();
@@ -1306,12 +1512,13 @@ impl Camera for GenicamCamera {
         feature.check(value)?;
         let given = map::from_json(&feature.kind, value)?;
         let link = lock(&shared.link);
-        let streaming = {
+        let (streaming, stale, config, features) = {
             let s = lock(&shared.state);
             if let Some(gone) = &s.gone {
                 return Err(disconnected(gone));
             }
-            s.mode != Mode::Still
+            let streaming = s.mode != Mode::Still;
+            (streaming, s.stale, s.config.clone(), s.features.clone())
         };
         let dev = link.device.as_deref().ok_or_else(closed)?;
         if streaming {
@@ -1328,18 +1535,44 @@ impl Camera for GenicamCamera {
                 )));
             }
         }
+        // A set to the value the camera has already changes nothing it can do.
+        let before = dev.get(name).ok();
         map::set(dev, name, given)?;
-        {
+        let changed = before.is_none_or(|before| dev.get(name).ok() != Some(before));
+        let read_now = !streaming && (changed || stale);
+        let reread = read_now.then(|| shared.reread(dev, &config, &features));
+        let (configured, failed) = {
             let mut s = lock(&shared.state);
             s.set.retain(|(set, _)| set != name);
             s.set.push((name.to_owned(), value.clone()));
-        }
+            s.stale |= changed && streaming;
+            match reread {
+                None => (None, None),
+                Some(Ok(reread)) => {
+                    let changed = shared.take_in(&mut s, reread);
+                    let said = changed.caps || changed.config;
+                    (said.then(|| s.config.clone()), None)
+                }
+                Some(Err(e)) => {
+                    s.stale = true;
+                    (None, Some(e))
+                }
+            }
+        };
         drop(link);
         shared.events.emit(CameraEvent::FeatureSet {
             name: name.to_owned(),
             value: value.clone(),
         });
-        Ok(())
+        if let Some(config) = configured {
+            shared.events.emit(CameraEvent::Configured { config });
+        }
+        match failed {
+            Some(e) => Err(e.context(format!(
+                "{name} was set, and then reading what the camera can do again"
+            ))),
+            None => Ok(()),
+        }
     }
 
     fn subscribe(&self) -> Receiver<CameraEvent> {
@@ -1353,9 +1586,10 @@ impl Camera for GenicamCamera {
 }
 
 impl Drop for GenicamCamera {
-    /// Stops the stream, ends the keeper, closes the camera, and lets it go.
+    /// Stops the stream, ends the keeper, closes the camera, and lets it go: what it can do
+    /// isn't read again for a camera that is closing.
     fn drop(&mut self) {
-        let _ = Camera::stop(self);
+        let _ = self.end_stream(false);
         lock(&self.shared.state).shut = true;
         self.shared.signal.wake.poke();
         if let Some(keeper) = self.keeper.take() {
@@ -1369,5 +1603,136 @@ impl Drop for GenicamCamera {
             link.device = None;
         }
         self.held.take();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::fake::{FakeSdk, Shape};
+    use tetera_core::ManualClock;
+    use tetera_hal::Stepped;
+
+    /// What the fake camera of every standard feature can do, and its configuration.
+    fn full() -> (CameraCapabilities, CameraConfig) {
+        let clock = Arc::new(ManualClock::default());
+        let sdk = Arc::new(FakeSdk::new(clock.clone(), Shape::Full));
+        let camera = GenicamCamera::open(sdk, None, clock).expect("it opens");
+        (camera.capabilities(), camera.config())
+    }
+
+    fn span(min: f64, max: f64) -> Stepped {
+        Stepped {
+            span: Span { min, max },
+            step: None,
+        }
+    }
+
+    #[test]
+    fn a_configuration_it_takes_is_fitted_to_itself() {
+        let (caps, config) = full();
+        assert_eq!(fit(&caps, &config), config);
+    }
+
+    #[test]
+    fn each_value_is_brought_within_what_the_camera_can_do_now() {
+        let (mut caps, config) = full();
+        let config = CameraConfig {
+            exposure: Duration::from_millis(5),
+            gain: Some(2.0),
+            white_balance: Some(WhiteBalance {
+                red: 0.5,
+                green: 1.0,
+                blue: 3.0,
+            }),
+            frame_rate: Some(200.0),
+            ..config
+        };
+        assert_eq!(caps.check(&config).map_err(|e| e.to_string()), Ok(()));
+        for mode in &mut caps.modes {
+            for f in &mut mode.formats {
+                f.exposure_ms = span(6.0, 9.0);
+            }
+        }
+        caps.gain = Some(span(2.5, 4.0));
+        caps.frame_rate = Some(span(1.0, 100.0));
+        if let Some(balance) = &mut caps.white_balance {
+            balance.ratio = span(1.0, 2.0);
+        }
+        let fitted = fit(&caps, &config);
+        assert_eq!(fitted.exposure, Duration::from_millis(6));
+        assert_eq!(fitted.gain, Some(2.5));
+        assert_eq!(fitted.frame_rate, Some(100.0));
+        assert_eq!(
+            fitted.white_balance,
+            Some(WhiteBalance {
+                red: 1.0,
+                green: 1.0,
+                blue: 2.0
+            })
+        );
+        assert_eq!(
+            CameraConfig {
+                exposure: config.exposure,
+                gain: config.gain,
+                white_balance: config.white_balance,
+                frame_rate: config.frame_rate,
+                ..fitted
+            },
+            config,
+            "and nothing else changes"
+        );
+    }
+
+    #[test]
+    fn a_setting_the_camera_no_longer_has_is_let_go_and_one_it_has_now_is_given() {
+        let (mut caps, config) = full();
+        let config = CameraConfig {
+            exposure_auto: Auto::Continuous,
+            white_balance_auto: Auto::Continuous,
+            frame_rate: Some(20.0),
+            ..config
+        };
+        assert_eq!(caps.check(&config).map_err(|e| e.to_string()), Ok(()));
+        caps.gain = None;
+        let balance = caps.white_balance.take().expect("a white balance");
+        caps.exposure_auto.clear();
+        caps.frame_rate = None;
+        let fitted = fit(&caps, &config);
+        assert_eq!(
+            (fitted.gain, fitted.white_balance, fitted.frame_rate),
+            (None, None, None)
+        );
+        assert_eq!(
+            (fitted.exposure_auto, fitted.white_balance_auto),
+            (Auto::Off, Auto::Off)
+        );
+        assert_eq!(caps.check(&fitted).map_err(|e| e.to_string()), Ok(()));
+        // Given them again, the least gain and a neutral balance.
+        caps.gain = Some(span(2.0, 4.0));
+        caps.white_balance = Some(balance);
+        let fitted = fit(
+            &caps,
+            &CameraConfig {
+                gain: None,
+                white_balance: None,
+                ..fitted
+            },
+        );
+        assert_eq!(fitted.gain, Some(2.0));
+        assert_eq!(fitted.white_balance, Some(WhiteBalance::NEUTRAL));
+    }
+
+    #[test]
+    fn a_configuration_whose_format_is_gone_is_the_default() {
+        let (mut caps, config) = full();
+        let other = caps.modes[0].formats[1].format;
+        let config = CameraConfig {
+            format: other,
+            ..config
+        };
+        assert_eq!(caps.check(&config).map_err(|e| e.to_string()), Ok(()));
+        caps.modes[0].formats.retain(|f| f.format != other);
+        assert_eq!(fit(&caps, &config), caps.default_config());
     }
 }

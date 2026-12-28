@@ -202,7 +202,13 @@ fn a_description_says_each_thing_whole() {
         .collect();
     assert_eq!(
         kinds,
-        ["devs-camera", "devs-light", "devs-panics", "devs-stage"]
+        [
+            "devs-camera",
+            "devs-light",
+            "devs-narrows",
+            "devs-panics",
+            "devs-stage"
+        ]
     );
     let camera = registrar.devices().get("devs-camera").unwrap();
     assert_eq!(

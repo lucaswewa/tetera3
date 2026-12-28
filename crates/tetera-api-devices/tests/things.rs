@@ -7,6 +7,7 @@
 use serde_json::{Value, json};
 use std::net::SocketAddr;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::Receiver;
 use std::time::Duration;
 use teta_wot::Invocation;
@@ -15,11 +16,14 @@ use teta_wot::server::HttpOptions;
 use tetera_api_core::{API_PREFIX, Host, Slot};
 use tetera_api_devices::frame::{FramedStage, StageFrame};
 use tetera_ext_api::Registrar;
-use tetera_ext_api::core::{Cancel, Clock, ManualClock, Result, StagePos, Um};
+use tetera_ext_api::core::{Cancel, Clock, Frame, ManualClock, Result, StagePos, Um};
 use tetera_ext_api::devices::{DeviceDescriptor, DeviceProvider, Setup};
 use tetera_ext_api::extension::{self, About};
-use tetera_ext_api::hal::fake::{FakeStage, Pace, StageFault};
-use tetera_ext_api::hal::{Backlash, Camera, Illumination, Stage, StageEvent, StageState};
+use tetera_ext_api::hal::fake::{FakeCamera, FakeStage, Pace, StageFault};
+use tetera_ext_api::hal::{
+    Backlash, Camera, CameraCapabilities, CameraConfig, CameraEvent, Feature, FrameSink,
+    Illumination, Stage, StageEvent, StageState,
+};
 use tetera_ext_api::job::{Claim, FakeJobService, JobService};
 use tetera_ext_api::semver::Version;
 use tetera_ext_api::ui::{
@@ -68,6 +72,8 @@ struct Given {
     /// Whether the host frames its stage, and keeps the frame among its services, as the
     /// server does.
     framed: bool,
+    /// The camera, if not the fakes' own.
+    camera: Option<Arc<dyn Camera>>,
 }
 
 /// The fakes, the host's job service, and the device Things served on a port the system
@@ -123,6 +129,9 @@ impl Bench {
         let jobs = Arc::new(FakeJobService::new(clock.clone()));
         let workflows = Arc::new(registrar.workflows().clone());
         let mut devices = fakes.devices();
+        if let Some(camera) = given.camera {
+            devices.fit(Device::Camera(camera));
+        }
         let frame = given.framed.then(|| {
             let frame = Arc::new(StageFrame::new(stage.clone()));
             devices.fit(Device::Stage(Arc::new(FramedStage::new(frame.clone()))));
@@ -1050,6 +1059,116 @@ async fn manual_camera_settings_is_a_panel_of_its_settings_and_vendor_features()
     for element in features["elements"].as_array().unwrap() {
         assert_eq!(element.get("broken"), None, "each is served: {panel}");
     }
+    bench.stop().await;
+}
+
+/// The fake camera, whose exposures run half as long once a vendor feature is set, as a
+/// GenICam camera's do once its link's throughput limit is lowered (ADR-0038).
+struct Narrowing {
+    camera: FakeCamera,
+    set: AtomicBool,
+}
+
+impl Camera for Narrowing {
+    fn capabilities(&self) -> CameraCapabilities {
+        let mut caps = self.camera.capabilities();
+        if self.set.load(Ordering::Acquire) {
+            for f in caps.modes.iter_mut().flat_map(|m| m.formats.iter_mut()) {
+                f.exposure_ms.span.max /= 2.0;
+            }
+        }
+        caps
+    }
+
+    fn config(&self) -> CameraConfig {
+        self.camera.config()
+    }
+
+    fn configure(&self, config: &CameraConfig) -> Result<()> {
+        self.camera.configure(config)
+    }
+
+    fn start(&self, sink: Arc<dyn FrameSink>) -> Result<()> {
+        self.camera.start(sink)
+    }
+
+    fn stop(&self) -> Result<()> {
+        self.camera.stop()
+    }
+
+    fn is_streaming(&self) -> bool {
+        self.camera.is_streaming()
+    }
+
+    fn snap(&self, timeout: Duration, cancel: &Cancel) -> Result<Frame> {
+        self.camera.snap(timeout, cancel)
+    }
+
+    fn trigger(&self) -> Result<()> {
+        self.camera.trigger()
+    }
+
+    fn wait(&self, timeout: Duration, cancel: &Cancel) -> Result<CameraConfig> {
+        self.camera.wait(timeout, cancel)
+    }
+
+    fn features(&self) -> Vec<Feature> {
+        self.camera.features()
+    }
+
+    fn feature(&self, name: &str) -> Result<Value> {
+        self.camera.feature(name)
+    }
+
+    fn set_feature(&self, name: &str, value: &Value) -> Result<()> {
+        self.camera.set_feature(name, value)?;
+        self.set.store(true, Ordering::Release);
+        Ok(())
+    }
+
+    fn subscribe(&self) -> Receiver<CameraEvent> {
+        self.camera.subscribe()
+    }
+}
+
+/// The most the panel's exposure takes, in ms.
+fn longest_in(panel: &Value) -> f64 {
+    let exposure = &panel["elements"][0]["elements"][0];
+    assert_eq!(exposure["property"], "exposure", "{panel}");
+    exposure["max"].as_f64().expect("its most")
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn what_the_camera_can_do_is_asked_again_once_a_vendor_feature_changes_it() {
+    let camera = Narrowing {
+        camera: FakeCamera::new(Arc::new(ManualClock::default()), 30.0),
+        set: AtomicBool::new(false),
+    };
+    let bench = Bench::with(Given {
+        camera: Some(Arc::new(camera)),
+        ..Given::default()
+    })
+    .await;
+    let capabilities = async || -> CameraCapabilities {
+        serde_json::from_value(bench.get("/camera/capabilities").await).expect("capabilities")
+    };
+    let before = capabilities().await;
+    let longest = before.modes[0].formats[0].exposure_ms.span.max;
+    let manual = bench.get("/camera/manual_camera_settings").await;
+    assert_eq!(longest_in(&manual), longest);
+    let (status, said) = bench.put("/camera/Gamma", json!(2.0)).await;
+    assert!((200..300).contains(&status), "{status}: {said}");
+    let after = capabilities().await;
+    assert_eq!(
+        after.modes[0].formats[0].exposure_ms.span.max,
+        longest / 2.0
+    );
+    let manual = bench.get("/camera/manual_camera_settings").await;
+    assert_eq!(
+        longest_in(&manual),
+        longest / 2.0,
+        "the panel's, as the camera's now"
+    );
     bench.stop().await;
 }
 

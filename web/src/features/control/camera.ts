@@ -19,6 +19,12 @@ export const DRAWN: readonly string[] = ['exposure', 'gain']
 export const CONFIGURED = 'configured'
 
 /**
+ * The event the camera tells as a vendor feature is set: one can change what the camera can do,
+ * and so the ranges its panel gives (ADR-0038).
+ */
+export const FEATURE_SET = 'feature_set'
+
+/**
  * The elements of `elements`, and of the groups among them, bound to one of `properties` of the
  * Thing `own`, in their order.
  */

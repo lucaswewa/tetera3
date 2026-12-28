@@ -176,15 +176,15 @@ fn pylons_emulator_maps_as_it_has_its_features() {
     assert_eq!(caps.stamps, Stamps::Arrival, "its frames are stamped 0");
     let names: Vec<String> = rig.camera.features().into_iter().map(|f| f.name).collect();
     assert!(!names.iter().any(|n| n == "ExposureTimeAbs"), "{names:?}");
-    let id = rig
+    let file = rig
         .camera
         .features()
         .into_iter()
-        .find(|f| f.name == "DeviceUserID");
-    let id = id.expect("its user ID");
+        .find(|f| f.name == "ImageFilename");
+    let file = file.expect("its test image's file");
     assert!(
-        !id.writable && id.kind == FeatureKind::Text { max_len: 0 },
-        "a string whose longest pylon doesn't say is read only: {id:?}"
+        !file.writable && file.kind == FeatureKind::Text { max_len: 0 },
+        "a string whose longest pylon doesn't say is read only: {file:?}"
     );
 }
 
@@ -462,6 +462,9 @@ fn vendor_features_are_the_cameras_others() {
         "BlackLevel",
         "DeviceTemperature",
         "DeviceUserID",
+        "ImageFilename",
+        "UserSetDefault",
+        "DeviceLinkThroughputLimit",
         "DeviceFirmwareVersion",
         "TestPattern",
         "LineInverter",
@@ -506,6 +509,32 @@ fn vendor_features_are_the_cameras_others() {
         (false, &FeatureKind::Text { max_len: 5 })
     );
     assert!(!find("DeviceTemperature").writable);
+    // What the camera keeps through its power is read only, and says why; it writes no
+    // differently from any other on the fake, which keeps nothing.
+    for name in ["DeviceUserID", "UserSetDefault"] {
+        let kept = find(name);
+        assert!(!kept.writable && !kept.while_streaming, "{name}");
+        let help = kept.help.as_deref().unwrap_or_default();
+        assert!(
+            help.ends_with("keeps it through its power, so Tetera reads it and never sets it."),
+            "{help}"
+        );
+        assert!(help.starts_with(&format!("The fake's {name}.")), "{help}");
+        let value = rig.camera.feature(name).expect("it reads");
+        let refused = rig.camera.set_feature(name, &value).unwrap_err();
+        assert_eq!(
+            (refused.kind(), refused.to_string()),
+            (ErrorKind::InvalidArgument, format!("{name} is read only"))
+        );
+    }
+    assert_eq!(
+        rig.sdk.value("DeviceUserID"),
+        Some(FeatureValue::Text(String::new())),
+        "nothing written"
+    );
+    rig.camera
+        .set_feature("ImageFilename", &json!("slide.png"))
+        .expect("a string it doesn't keep writes");
     rig.camera.set_feature("Gamma", &json!(2.0)).expect("set");
     assert_eq!(rig.sdk.value("Gamma"), Some(FeatureValue::Float(2.0)));
     assert_eq!(rig.camera.feature("Gamma").expect("read"), json!(2.0));

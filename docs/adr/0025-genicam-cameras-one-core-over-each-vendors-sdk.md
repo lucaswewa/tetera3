@@ -4,6 +4,7 @@
 - **Date:** 2026-12-25
 - **Phase:** P2.03
 - **Amended:** 2026-12-27, by P0.01, after P2.04 and P2.05 (#128 and #129): what each driver decided over its SDK, under *pylon's driver* and *Vimba X's driver*; and `ResultingFrameRateAbs`, which only a real Basler camera can check.
+- **Amended:** 2026-12-27, by P2.27 ([ADR-0038](0038-the-cameras-contract-as-a-real-camera-keeps-it.md)), from what P2.26 found on the Alvium 1800 U-507m: what the camera can do is read again once a vendor feature changes it; what it keeps through its power is read-only; a sink slow to return loses the camera's frames; its stamps drift; and, under *Vimba X's driver*, `NotImplemented`, another process refused, and no wait for `UserSetLoad` or a software trigger.
 
 ## Context
 
@@ -54,11 +55,12 @@ P0.14 left three things for M2's drivers (ADR-0008): packed formats unpacked and
   - the gain over all its channels;
   - no reversing and no chunks;
   - binning and decimation 1, the offsets 0, and the whole sensor read.
-- **What it can do is read once,** with each format it carries set in turn: the sizes and their steps, the exposures, and the fastest frame rate. It looks for the names SFNC gives and the older ones GigE Vision cameras still have: `ExposureTimeAbs`, `AcquisitionFrameRateAbs`, `ResultingFrameRateAbs`, `GainAbs`, `BalanceRatioAbs`.
+- **What it can do is read as it opens,** with each format it carries set in turn: the sizes and their steps, the exposures, and the fastest frame rate. It looks for the names SFNC gives and the older ones GigE Vision cameras still have: `ExposureTimeAbs`, `AcquisitionFrameRateAbs`, `ResultingFrameRateAbs`, `GainAbs`, `BalanceRatioAbs`.
   - **The fastest rate** is `ResultingFrameRate` at the least exposure. Without it, it is `AcquisitionFrameRate`'s most, and without that, the least exposure's.
   - **The gain** is the HAL's only where it is a `Gain` or `GainAbs` in dB that writes. A gain in the camera's own units is a vendor feature (ADR-0008).
   - **Binning** offers the factors up to 4 at which the whole frame, binned, reads in every format, with the modes both axes offer. A camera that names no mode is taken to sum, as SFNC's binning does by default.
   - **A software trigger** is offered where `FrameStart` can be triggered from software.
+  - **Read again once a vendor feature changes it** (ADR-0038): at once after a set while stopped, if the feature reads back changed; as the stream stops, after a set while streaming; and as the camera opens again, if a read was owed. A configuration it no longer takes is fitted to it, written, and said as `Configured`.
 - **A configuration is written in an order every camera takes,** and only what changes:
   1. the format, the binning and the region, the offsets at 0 while the size changes;
   2. then the trigger;
@@ -72,9 +74,9 @@ P0.14 left three things for M2's drivers (ADR-0008): packed formats unpacked and
   3. then the PFNC name over the older one.
 
   PFNC's packed formats (`Mono10p`, `Mono12p`) and GigE Vision's (`Mono12Packed`) are unpacked into 16-bit words. `BGR8` and `BGRA8` are swapped. A row's padding is left behind.
-- **Frames** are copied out of the SDK's buffer at once, into a frame of the core's pool. So a buffer goes back as soon as its frame is copied, and a slow sink loses frames from the pool, said as `Dropped`, never the SDK's buffers. A frame incomplete or of the wrong size is dropped and said. Frames the link lost are counted from the gaps in the camera's numbers.
-- **Stamps** come from the camera's ticks where it has them: the SDK's rate (Vimba X's are nanoseconds), or else `GevTimestampTickFrequency`. They are mapped to the clock once, at the grab's first frame. Where the camera stamps nothing, or stamps 0, a frame is stamped at its arrival, less its exposure and readout. A stamp never goes back, and the capabilities say which kind the camera gives (`Stamps`).
-- **Vendor features** are the camera's other features: each that reads, of a type the HAL has, whose value its own schema takes, less those the core drives. A text whose longest the SDK doesn't give is read-only. A feature that refuses a write while the camera streams is marked so (`while_streaming`). Each one set is set again, in order, on a camera opened again.
+- **Frames** are copied out of the SDK's buffer at once, into a frame of the core's pool. So a buffer goes back as soon as its frame is copied, and a sink that keeps its frames loses frames from the pool, said as `Dropped`, never the SDK's buffers. A sink slow to return loses the camera's frames: the core calls it on the SDK's thread, so the SDK, out of buffers, loses the frames that come meanwhile, counted from the gaps as `Missed`, and as `Broken` when incomplete (P2.26). A frame incomplete or of the wrong size is dropped and said. Frames the link lost are counted from the gaps in the camera's numbers.
+- **Stamps** come from the camera's ticks where it has them: the SDK's rate (Vimba X's are nanoseconds), or else `GevTimestampTickFrequency`. They are mapped to the clock once, at the grab's first frame, so they drift as the camera's clock does: about 40 ppm on the Alvium, 144 ms an hour (ADR-0038). Where the camera stamps nothing, or stamps 0, a frame is stamped at its arrival, less its exposure and readout. A stamp never goes back, and the capabilities say which kind the camera gives (`Stamps`).
+- **Vendor features** are the camera's other features: each that reads, of a type the HAL has, whose value its own schema takes, less those the core drives. What the camera keeps through its power is read-only, and the drivers refuse to set it or run its commands (`kept`, ADR-0038). A text whose longest the SDK doesn't give is read-only. A feature that refuses a write while the camera streams is marked so (`while_streaming`). Each one set is set again, in order, on a camera opened again.
 - **Automatic settings.** A setting run `Once` is read back every 100 ms while frames come. Once the camera turns it off, the core reads back what it chose and says `Settled`. One still running after 10 s of frames is turned off by the core, as pylon's emulator never finishes. `Continuous` is read back the same way and never settles.
 
 ### The keeper
@@ -140,7 +142,9 @@ P0.14 left three things for M2's drivers (ADR-0008): packed formats unpacked and
   - **Shutdown:** `VmbShutdown` runs with the last holder's drop, and a start waits for it to have returned.
 - **The provider `vimba`** has two settings: `serial`, which also takes Vimba X's ID for a camera; and `transport_layers`, the file or folder to start Vimba X with. With it a server starts Vimba X with the simulator's transport layer alone, and `VmbC.xml` is never edited.
 - **A camera lost** is VmbC's camera discovery event, `Missing` or `Unreachable`, on VmbC's own handle. There is one callback a session, registered with the first camera opened and unregistered with the last, as VmbC keys a callback by its handle, its event and its function. A camera found again is left to the core, which opens it again by itself.
-- **`InUse` is `Busy`,** for a second open in the process through another `Vimba`. The core's registry refuses one through the core before VmbC is asked. Another process may open a camera this one holds: `SynchronizeOpenState` didn't keep two apart (allied-vision.md).
+- **`InUse` is `Busy`,** for a second open in the process through another `Vimba`. The core's registry refuses one through the core before VmbC is asked. Another process is refused a camera this one holds over USB, as `Busy`, VmbC's `InUse`, while this one's stream goes on (P2.26, on the Alvium). Vimba X's simulator let another process open it: `SynchronizeOpenState` didn't keep two apart there (allied-vision.md).
+- **`NotImplemented` is a feature the camera hasn't,** as `NotFound` is: a real camera's description has features its model doesn't implement, as the mono Alvium's has the white balance's (P2.26).
+- **No wait for `UserSetLoad` or a software trigger** on the Alvium: VmbC returns from `UserSetLoad` once the set has loaded, after about 153 ms, and `VmbFeatureCommandIsDone` says done at its first asking; a trigger just after the stream starts gives its frame (P2.26).
 - **`tick_hz` is nanoseconds,** unless the camera has `GevTimestampTickFrequency`, which the core reads.
 - **The grab owns its frames:** they are freed only once VmbC has revoked them. Where VmbC refuses to end the capture or to revoke them, they are left to it, never freed. A frame that can't be queued again fails the grab, once.
 - **A text's longest** is `VmbFeatureStringMaxlengthQuery`'s.
