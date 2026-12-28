@@ -4,9 +4,9 @@ P0.06's spike: what a grblHAL controller says and does, recorded from grblHAL's 
 
 ## The simulator
 
-The owner builds it with grblHAL's Web Builder (driver *Simulator*, board *Windows*) and unpacks the zip's `.exe` files into `spikes\grbl-probe\sim\` in the main checkout, which git ignores. The probe looks there, from a worktree too, as `cargo xtask doctor` does. It never opens a serial port.
+It is built with grblHAL's Web Builder (driver *Simulator*, board *Windows*), and the zip's `.exe` files are unpacked into `spikes\grbl-probe\sim\` in the main checkout, which git ignores; the hardware file names the build of 2026-12-27 by its hashes. The probe looks there, from a worktree too, as `cargo xtask doctor` does. It never opens a serial port.
 
-Each simulator runs with `-p <port>`, in a folder of its own under `target\sim-run\`, where its output goes to `output.txt`.
+Each simulator runs with `-p <port>`, in a folder of its own under `target\sim-run\`, where it keeps its settings in `EEPROM.DAT` and its output goes to `output.txt`. The probe stops each by its process ID. It listens on every interface, so the first time it runs, Windows' firewall may ask about it: that is the owner's to answer, and loopback works either way.
 
 ## Running it
 
@@ -16,9 +16,24 @@ From this folder:
 cargo run
 ```
 
-It starts the simulator on port 5006, a second one on 5007, runs every step, and writes `session.txt`. `--port <n>` takes another port, `--sim <folder>` another simulator, and `--out <file>` another session file. What it found is printed, and noted in the session as `found:` lines.
+It starts the simulator on a port the system picks, runs every step, and writes `session.txt`; a second simulator, for the last step, takes another port the system picks. `--port <n>` takes a port of your own, such as one from 5001 to 5009 for a check by hand, `--sim <folder>` another simulator, and `--out <file>` another session file. What it found is printed, and noted in the session as `found:` lines. It takes about two minutes, most of it a homing that fails.
 
-The steps: the welcome, on connecting and after a soft reset; `$I` and `$I+`; `$$`, with `$ES`, `$EA` and `$EE`; `?` and `0x87`; an error and the lines after it; a 1 mm `G53 G1` and `G0` back, after `$X` if it starts in alarm; a 1 mm jog to a target in machine coordinates, a long one cancelled by `0x85` once moving, and one cancelled at once; a feed hold resumed with `~`, and one followed by a soft reset; a soft reset while moving, then `$X`; homing with `$H`, timed; a soft reset partway through another, and what a move then needs; the simulator killed and started again; a second client; and a second simulator.
+Each step waits for what it depends on, a line or a report that says so, never for a set time; its deadlines are safety nets. The steps:
+
+1. **The welcome,** on connecting and after a soft reset while idle.
+2. **The build:** `$I` and `$I+`.
+3. **The settings:** `$$`, with `$ES`, `$EA` and `$EE`.
+4. **The reports:** `?` and `0x87`, then `$G` and `$#`.
+5. **Errors:** an error, and the lines after it.
+6. **A move:** a 1 mm `G53 G1` and `G53 G0` back, after `$X` if it starts in alarm.
+7. **Jogs:** a 1 mm jog to a target in machine coordinates; a long one cancelled by `0x85` once 1 mm along; and three long ones, each with `0x85` sent at once after it.
+8. **Feed holds:** `!` until `Hold:0`, then `~`; `!` until `Hold:0`, then `0x18`; and `!`, then `0x18` while a report still says `Hold:1`.
+9. **An alarm:** `0x18` once 1 mm along, six times during a `G53 G1` and four during a jog, with `$X` after each that alarms.
+10. **Homing:** `$H` with homing off, then on; whether a report is pushed, how many `?` are answered, how it ends, and where.
+11. **A reset while homing:** with `$10`'s bit 12, which `$ES` names *Enable when homing*, reports come while it homes, so `0x18` waits for one 1 mm along; then the alarm, and what a move then needs. `$10` is put back after.
+12. **Soft limits:** `$20=1`, a jog past each end of X's travel, and a move past the end at 0. `$20` is put back after.
+13. **Reconnecting:** the simulator killed, once a report is answered after the last setting's `ok`, and started again in the same folder.
+14. **Sharing:** a second client while the first is served, and once it closes; the first connecting again once the second closes; and a second simulator beside the first.
 
 ## The session file
 
@@ -49,7 +64,7 @@ cargo clippy --all-targets -- -D warnings
 cargo test
 ```
 
-The unit tests read recorded text, or talk to a fake controller over pipes, and never start the simulator. The test that does, `tests\simulator.rs`, runs only with `TETERA_GRBL_SIM=1`, on a port the system picks:
+The unit tests read recorded text, or talk to a fake controller over pipes, and never start the simulator. `tests\session.rs` parses every line `session.txt` received. The test that does, `tests\simulator.rs`, runs only with `TETERA_GRBL_SIM=1`, on a port the system picks:
 
 ```powershell
 $env:TETERA_GRBL_SIM = "1"; cargo test --test simulator

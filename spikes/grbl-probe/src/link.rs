@@ -35,7 +35,8 @@ pub struct Link {
 
 impl Link {
     /// Connects to `addr`, trying again until `within` has passed, since a simulator just
-    /// started takes a moment to listen.
+    /// started takes a moment to listen. Each try is noted with how long it took: Windows
+    /// itself tries a refused connection again, half a second later, within one try.
     pub fn connect(
         name: char,
         addr: SocketAddr,
@@ -43,15 +44,25 @@ impl Link {
         within: Duration,
     ) -> io::Result<Link> {
         let deadline = rec.now() + within;
-        let out = loop {
-            match TcpStream::connect_timeout(&addr, Duration::from_secs(1)) {
-                Ok(stream) => break stream,
-                Err(_) if rec.now() < deadline => thread::sleep(Duration::from_millis(20)),
+        let (out, took) = loop {
+            let tried = rec.now();
+            let got = TcpStream::connect_timeout(&addr, Duration::from_secs(1));
+            let took = (rec.now() - tried).as_millis();
+            match got {
+                Ok(stream) => break (stream, took),
+                Err(e) if rec.now() < deadline => {
+                    let text = format!("no connection to {addr} after {took} ms: {e}");
+                    rec.note(name, &format!("{text}; trying again"));
+                    thread::sleep(Duration::from_millis(20));
+                }
                 Err(e) => return Err(e),
             }
         };
         out.set_nodelay(true)?;
-        rec.note(name, &format!("connected to {addr}"));
+        rec.note(
+            name,
+            &format!("connected to {addr}, the try taking {took} ms"),
+        );
         let mut link = Link::over(name, out.try_clone()?, out.try_clone()?, rec);
         link.tcp = Some(out);
         Ok(link)

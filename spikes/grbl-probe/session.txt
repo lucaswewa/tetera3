@@ -1,0 +1,1959 @@
+# grbl-probe: P0.06's session with grblHAL's simulator, over TCP
+# started 2026-12-27T23:52:56Z
+# simulator D:\repos\tetera3\spikes\grbl-probe\sim\grblHAL_sim.exe, on port 65524, and a second on a port the system picks
+#   grblHAL_sim.exe: 1079306 bytes
+#   grblHAL_validator.exe: 964569 bytes
+# each line: seconds since the start; the link, a (b and c are others); a mark,
+# > a line sent, * a real-time byte sent, < a line received, # a note; the text
+     0.013007 a # started D:\\repos\\tetera3\\spikes\\grbl-probe\\sim\\grblHAL_sim.exe -p 65524, process 36144, 13 ms after asking
+     0.518238 a # connected to 127.0.0.1:65524, the try taking 505 ms
+     0.519369 a # connected 506 ms after the start
+     0.519379 a # step: the welcome
+     0.995217 a < error:7
+     0.995261 a <
+     0.995262 a < GrblHAL 1.1f ['$' or '$HELP' for help]
+     0.995330 a # found: a, on connecting: the welcome 476 ms after connecting, 982 ms after the start; said "error:7 |  | GrblHAL 1.1f ['$' or '$HELP' for help]"
+     0.995334 a * \x18
+     1.015532 a <
+     1.015571 a < GrblHAL 1.1f ['$' or '$HELP' for help]
+     1.015600 a # found: 0x18 while idle: the welcome after 20 ms; said " | GrblHAL 1.1f ['$' or '$HELP' for help]"
+     1.015604 a # step: the build
+     1.015608 a > $I
+     1.035584 a < [VER:1.1f.20261215:]
+     1.035598 a < [OPT:VNML+,100,1024,3,0]
+     1.035600 a < [AXS:3:XYZ]
+     1.035612 a < [NEWOPT:ENUMS,RT+,TC,SED]
+     1.035615 a < [FIRMWARE:grblHAL]
+     1.035638 a < [SIGNALS:D]
+     1.035679 a < [NVS STORAGE:*EEPROM]
+     1.035743 a < [DRIVER:Simulator]
+     1.035759 a < [DRIVER VERSION:261212]
+     1.035778 a < ok
+     1.035827 a # found: $I: 1.1f of 20261215, options VNML+, sizes [100, 1024, 3, 0]; AXS:3:XYZ | NEWOPT:ENUMS,RT+,TC,SED | FIRMWARE:grblHAL | SIGNALS:D | NVS STORAGE:*EEPROM | DRIVER:Simulator | DRIVER VERSION:261212
+     1.035830 a > $I+
+     1.055666 a < [VER:1.1f.20261215:]
+     1.055722 a < [OPT:VNML+,100,1024,3,0]
+     1.055749 a < [AXS:3:XYZ]
+     1.055774 a < [NEWOPT:ENUMS,RT+,TC,SED]
+     1.055799 a < [FIRMWARE:grblHAL]
+     1.055821 a < [SIGNALS:D]
+     1.055847 a < [NVS STORAGE:*EEPROM]
+     1.055872 a < [DRIVER:Simulator]
+     1.055911 a < [DRIVER VERSION:261212]
+     1.055926 a < ok
+     1.055960 a # found: $I+: the same 10 lines as $I
+     1.055963 a # step: the settings
+     1.055972 a > $$
+     1.075285 a < $0=5.0
+     1.075307 a < $1=25
+     1.075314 a < $2=0
+     1.075388 a < $3=0
+     1.075536 a < $4=7
+     1.075546 a < $5=0
+     1.075551 a < $6=0
+     1.075552 a < $9=1
+     1.075553 a < $10=511
+     1.075554 a < $11=0.010
+     1.075554 a < $12=0.002
+     1.075555 a < $13=0
+     1.075556 a < $14=0
+     1.075556 a < $15=0
+     1.075559 a < $17=0
+     1.075560 a < $18=0
+     1.075592 a < $19=0
+     1.075660 a < $20=0
+     1.075669 a < $21=0
+     1.075675 a < $22=0
+     1.075680 a < $23=0
+     1.075686 a < $24=25.0
+     1.075705 a < $25=500.0
+     1.075714 a < $26=250
+     1.095364 a < $27=1.000
+     1.095398 a < $28=0.100
+     1.095414 a < $29=0.0
+     1.095431 a < $30=1000.000
+     1.095449 a < $31=0.000
+     1.095470 a < $32=0
+     1.095530 a < $33=5000.0
+     1.095543 a < $34=0.0
+     1.095544 a < $35=0.0
+     1.095545 a < $36=100.0
+     1.095545 a < $37=0
+     1.095612 a < $39=1
+     1.095636 a < $40=0
+     1.095651 a < $41=0
+     1.095671 a < $42=2
+     1.095685 a < $43=1
+     1.095708 a < $44=4
+     1.095721 a < $45=3
+     1.095740 a < $46=0
+     1.095763 a < $56=5.0
+     1.095777 a < $57=100.0
+     1.095787 a < $58=-5.0
+     1.095805 a < $59=500.0
+     1.095812 a < $60=2
+     1.095828 a < $61=0
+     1.095844 a < $62=0
+     1.095862 a < $63=3
+     1.115394 a < $64=0
+     1.115422 a < $65=0
+     1.115440 a < $100=250.00000
+     1.115462 a < $101=250.00000
+     1.115525 a < $102=250.00000
+     1.115666 a < $110=500.000
+     1.115697 a < $111=500.000
+     1.115706 a < $112=500.000
+     1.115713 a < $120=10.000
+     1.115720 a < $121=10.000
+     1.115726 a < $122=10.000
+     1.115732 a < $130=200.000
+     1.115753 a < $131=200.000
+     1.115779 a < $132=200.000
+     1.115822 a < $341=0
+     1.115852 a < $342=30.0
+     1.115881 a < $343=25.0
+     1.115949 a < $344=200.0
+     1.135394 a < $345=200.0
+     1.135549 a < $346=1
+     1.135599 a < $384=0
+     1.135606 a < $392=4.0
+     1.135612 a < $393=1.0
+     1.135618 a < $394=0.0
+     1.135624 a < $398=100
+     1.135629 a < $481=0
+     1.135635 a < $485=0
+     1.135641 a < $486=0
+     1.135660 a < $539=0.0
+     1.135695 a < $673=0.0
+     1.135725 a < $676=15
+     1.135769 a < $680=0
+     1.135799 a < $703=0
+     1.135827 a < ok
+     1.135986 a # found: $$: 84 settings
+     1.136000 a # found: X: 250 steps/mm, 500 mm/min, 10 mm/s^2, travel 200 mm
+     1.136005 a # found: Y: 250 steps/mm, 500 mm/min, 10 mm/s^2, travel 200 mm
+     1.136009 a # found: Z: 250 steps/mm, 500 mm/min, 10 mm/s^2, travel 200 mm
+     1.136032 a # found: for reports, limits, homing and backlash: $10=511 $13=0 $20=0 $21=0 $22=0 $23=0 $24=25.0 $25=500.0 $26=250 $27=1.000 $40=0 $43=1 $44=4 $45=3 $46=0 $481=0
+     1.136046 a > $ES
+     1.155530 a < [SETTING:0|36|Step pulse time|microseconds|6|#0.0|2.0||0|0]
+     1.155585 a < [SETTING:1|36|Step idle delay|milliseconds|5|####0||65535|0|0]
+     1.155633 a < [SETTING:2|36|Step pulse invert||4||||0|0]
+     1.175175 a < [SETTING:3|36|Step direction invert||4||||0|0]
+     1.175275 a < [SETTING:4|36|Invert stepper enable output(s)||4||||0|0]
+     1.175311 a < [SETTING:5|3|Invert limit inputs||4||||0|0]
+     1.175345 a < [SETTING:6|12|Invert probe inputs||1|Probe|||0|0]
+     1.195222 a < [SETTING:9|6|PWM spindle options||2|Enable,RPM controls spindle enable signal,Disable laser mode capability,Enable ramping|||0|0]
+     1.215184 a < [SETTING:10|1|Status report options||1|Position in machine coordinate,Buffer state,Line numbers,Feed & speed,Pin state,Work coordinate offset,Overrides,Probe coordinates,Buffer sync on WCO change,Parser state,Alarm substatus,Run substatus,Enable when homing,Distance-to-go,Extended|||0|0]
+     1.215216 a < [SETTING:11|1|Junction deviation|mm|6|#####0.000|||0|0]
+     1.234743 a < [SETTING:12|1|Arc tolerance|mm|6|#####0.000|||0|0]
+     1.234772 a < [SETTING:13|1|Report in inches||0||||0|0]
+     1.234831 a < [SETTING:14|2|Invert control inputs||1|N/A,N/A,N/A,Safety door|||0|0]
+     1.234874 a < [SETTING:15|5|Invert coolant outputs||1|Flood,Mist|||0|0]
+     1.254896 a < [SETTING:17|2|Pullup disable control inputs||1|N/A,N/A,N/A,Safety door|||0|0]
+     1.254917 a < [SETTING:18|3|Pullup disable limit inputs||4||||0|0]
+     1.255023 a < [SETTING:19|12|Pullup disable probe inputs||1|Probe|||0|0]
+     1.255151 a < [SETTING:20|3|Soft limits enable||0||||0|0]
+     1.274481 a < [SETTING:21|3|Hard limits enable||2|Enable,Strict mode|||0|0]
+     1.294643 a < [SETTING:22|11|Homing cycle||2|Enable,Enable single axis commands,Homing on startup required,Set machine origin to 0,Two switches shares one input,Allow manual,Override locks,N/A,N/A,Per axis feedrates,Run startup scripts only on homing completed|||0|0]
+     1.294718 a < [SETTING:23|11|Homing direction invert||4||||0|0]
+     1.294768 a < [SETTING:24|11|Homing locate feed rate|mm/min|6|#####0.0|||0|0]
+     1.314741 a < [SETTING:25|11|Homing search seek rate|mm/min|6|#####0.0|||0|0]
+     1.314763 a < [SETTING:26|11|Homing switch debounce delay|milliseconds|5|##0|||0|0]
+     1.314784 a < [SETTING:27|11|Homing switch pull-off distance|mm|6|#####0.000|||0|0]
+     1.314844 a < [SETTING:28|1|G73 Retract distance|mm|6|#####0.000|||0|0]
+     1.335053 a < [SETTING:29|36|Pulse delay|microseconds|6|#0.0||20|0|0]
+     1.335094 a < [SETTING:30|6|Maximum spindle speed|RPM|6|#####0.000|||0|0]
+     1.335164 a < [SETTING:31|6|Minimum spindle speed|RPM|6|#####0.000|||0|0]
+     1.335207 a < [SETTING:32|1|Mode of operation||3|Normal,Laser mode,Lathe mode|||0|0]
+     1.354997 a < [SETTING:33|6|Spindle PWM frequency|Hz|6|#####0|||0|0]
+     1.355098 a < [SETTING:34|6|Spindle PWM off value|percent|6|##0.0||100|0|0]
+     1.355301 a < [SETTING:35|6|Spindle PWM min value|percent|6|##0.0||100|0|0]
+     1.374743 a < [SETTING:36|6|Spindle PWM max value|percent|6|##0.0||100|0|0]
+     1.374817 a < [SETTING:37|36|Steppers to keep enabled||4||||0|0]
+     1.374836 a < [SETTING:39|1|Enable legacy RT commands||0||||0|0]
+     1.374886 a < [SETTING:40|14|Limit jog commands||0||||0|0]
+     1.395242 a < [SETTING:41|13|Parking cycle||2|Enable,Deactivate upon init,Enable parking override control|||0|0]
+     1.395258 a < [SETTING:42|13|Parking axis||3|X,Y,Z|||0|0]
+     1.395325 a < [SETTING:43|11|Homing passes||5|##0|1|128|0|0]
+     1.395370 a < [SETTING:44|11|Axes homing, first phase||4||||0|0]
+     1.395429 a < [SETTING:45|11|Axes homing, second phase||4||||0|0]
+     1.414716 a < [SETTING:46|11|Axes homing, third phase||4||||0|0]
+     1.414727 a < [SETTING:56|13|Parking pull-out distance|mm|6|###0.0|||0|0]
+     1.414848 a < [SETTING:57|13|Parking pull-out rate|mm/min|6|###0.0|||0|0]
+     1.414863 a < [SETTING:58|13|Parking target|mm|6|-###0.0|-100000||0|0]
+     1.434798 a < [SETTING:59|13|Parking fast rate|mm/min|6|###0.0|||0|0]
+     1.434835 a < [SETTING:60|1|End program actions||1|Restore overrides,Restore G54|||0|0]
+     1.434954 a < [SETTING:61|13|Safety door options||1|Ignore when idle,Keep coolant state on door open|||0|0]
+     1.455044 a < [SETTING:62|1|Sleep enable||0||||0|0]
+     1.455225 a < [SETTING:63|1|Feed hold actions||1|Disable laser during hold,Restore spindle and coolant state on resume,Set RPM to minimum (except for laser M4)|||0|0]
+     1.455266 a < [SETTING:64|1|Force init alarm||0||||0|0]
+     1.474836 a < [SETTING:65|12|Probing options||1|Allow feed override,Apply soft limits|||0|0]
+     1.474892 a < [SETTING:100|45|X-axis travel resolution|step/mm|6|#####0.000##|||0|0]
+     1.474960 a < [SETTING:101|46|Y-axis travel resolution|step/mm|6|#####0.000##|||0|0]
+     1.494455 a < [SETTING:102|47|Z-axis travel resolution|step/mm|6|#####0.000##|||0|0]
+     1.494572 a < [SETTING:110|45|X-axis maximum rate|mm/min|6|#####0.000|||0|0]
+     1.494588 a < [SETTING:111|46|Y-axis maximum rate|mm/min|6|#####0.000|||0|0]
+     1.514343 a < [SETTING:112|47|Z-axis maximum rate|mm/min|6|#####0.000|||0|0]
+     1.514354 a < [SETTING:120|45|X-axis acceleration|mm/sec^2|6|#####0.000|||0|0]
+     1.514468 a < [SETTING:121|46|Y-axis acceleration|mm/sec^2|6|#####0.000|||0|0]
+     1.514474 a < [SETTING:122|47|Z-axis acceleration|mm/sec^2|6|#####0.000|||0|0]
+     1.533989 a < [SETTING:130|45|X-axis maximum travel|mm|6|#####0.000|||0|0]
+     1.534013 a < [SETTING:131|46|Y-axis maximum travel|mm|6|#####0.000|||0|0]
+     1.534095 a < [SETTING:132|47|Z-axis maximum travel|mm|6|#####0.000|||0|0]
+     1.554554 a < [SETTING:341|9|Tool change mode||3|Normal,Manual touch off,Manual touch off @ G59.3,Automatic touch off @ G59.3,Ignore M6|||0|0]
+     1.554676 a < [SETTING:342|9|Tool change probing distance|mm|6|#####0.0|||0|0]
+     1.554712 a < [SETTING:343|9|Tool change locate feed rate|mm/min|6|#####0.0|||0|0]
+     1.573911 a < [SETTING:344|9|Tool change search seek rate|mm/min|6|#####0.0|||0|0]
+     1.573969 a < [SETTING:345|9|Tool change probe pull-off rate|mm/min|6|#####0.0|||0|0]
+     1.574080 a < [SETTING:346|9|Tool change options||1|Restore position after M6,Change tool at G30,Fast probe pull off|||0|0]
+     1.594338 a < [SETTING:384|1|Disable G92 persistence||0||||0|0]
+     1.594610 a < [SETTING:392|13|Spindle on delay|s|6|#0.0|0.5|60|0|1]
+     1.594664 a < [SETTING:393|13|Coolant on delay|s|6|#0.0|0.5|20|0|1]
+     1.594729 a < [SETTING:394|6|Spindle on delay|s|6|#0.0|0.5|60|0|1]
+     1.614237 a < [SETTING:398|1|Planner buffer blocks||5|####0|30|1000|1|0]
+     1.614310 a < [SETTING:481|1|Autoreport interval|ms|5|###0|100|1000|1|1]
+     1.614353 a < [SETTING:485|9|Keep tool number over reboot||0||||0|0]
+     1.614394 a < [SETTING:486|1|Lock coordinate systems||1|G59.1,G59.2,G59.3|||0|0]
+     1.634293 a < [SETTING:539|6|Spindle off delay|s|6|#0.0|0.5|60|0|1]
+     1.634387 a < [SETTING:673|5|Coolant on delay|s|6|#0.0|0.5|20|0|1]
+     1.654262 a < [SETTING:676|1|Reset actions||1|Clear homed status if position was lost,Clear offsets (except G92),Clear rapids override,Clear feed override|||0|0]
+     1.654919 a < [SETTING:680|36|Stepper enable delay|ms|5|##0||500|0|0]
+     1.655061 a < [SETTING:703|43|MPG autoreport interval|ms|5|###0|25|1000|1|1]
+     1.655077 a < ok
+     1.655134 a # found: $ES: 85 lines, ending ok; backlash: ""
+     1.655135 a > $EA
+     1.673775 a < [ALARMCODE:1||Hard limit has been triggered. Machine position is likely lost due to sudden halt. Re-homing is highly recommended.]
+     1.693508 a < [ALARMCODE:2||Soft limit alarm. G-code motion target exceeds machine travel. Machine position retained. Alarm may be safely unlocked.]
+     1.693624 a < [ALARMCODE:3||Reset/E-stop while in motion. Machine position is likely lost due to sudden halt. Re-homing is highly recommended.]
+     1.713476 a < [ALARMCODE:4||Probe fail. Probe is not in the expected initial state before starting probe cycle when G38.2 and G38.3 is not triggered and G38.4 and G38.5 is triggered.]
+     1.733480 a < [ALARMCODE:5||Probe fail. Probe did not contact the workpiece within the programmed travel for G38.2 and G38.4.]
+     1.733501 a < [ALARMCODE:6||Homing fail. The active homing cycle was reset.]
+     1.733582 a < [ALARMCODE:7||Homing fail. Safety door was opened during homing cycle.]
+     1.753154 a < [ALARMCODE:8||Homing fail. Pull off travel failed to clear limit switch. Try increasing pull-off setting or check wiring.]
+     1.753314 a < [ALARMCODE:9||Homing fail. Could not find limit switch within search distances. Try increasing max travel, decreasing pull-off distance, or check wiring.]
+     1.772800 a < [ALARMCODE:10||EStop asserted. Clear and reset]
+     1.772899 a < [ALARMCODE:11||Homing required. Execute homing command ($H) to continue.]
+     1.772991 a < [ALARMCODE:12||Limit switch engaged. Clear before continuing.]
+     1.792831 a < [ALARMCODE:13||Probe protection triggered. Clear before continuing.]
+     1.792939 a < [ALARMCODE:14||Spindle at speed timeout. Clear before continuing.]
+     1.812468 a < [ALARMCODE:15||Homing fail. Could not find second limit switch for auto squared axis within search distances. Try increasing max travel, decreasing pull-off distance, or check wiring.]
+     1.812497 a < [ALARMCODE:16||Power on selftest (POS) failed.]
+     1.812536 a < [ALARMCODE:17||Motor fault.]
+     1.812570 a < [ALARMCODE:18||Homing fail. Bad configuration.]
+     1.812691 a < [ALARMCODE:19||Modbus exception. Timeout or message error.]
+     1.832660 a < [ALARMCODE:20||I/O expander communication failed.]
+     1.832807 a < [ALARMCODE:21||Non Volatile Storage (EEPROM) failure.]
+     1.832951 a < [ALARMCODE:22||Buffer overflow.]
+     1.832970 a < ok
+     1.833029 a # found: $EA: 23 lines, ending ok
+     1.833042 a > $EE
+     1.852549 a < [ERRORCODE:0||]
+     1.852762 a < [ERRORCODE:1||G-code words consist of a letter and a value. Letter was not found.]
+     1.872949 a < [ERRORCODE:2||Missing the expected G-code word value or numeric value format is not valid.]
+     1.873122 a < [ERRORCODE:3||'$' system command was not recognized or supported.]
+     1.873140 a < [ERRORCODE:4||Negative value received for an expected positive value.]
+     1.893071 a < [ERRORCODE:5||Homing cycle failure. Homing is not configured via settings.]
+     1.893253 a < [ERRORCODE:6||Step pulse time must be greater or equal to 2 microseconds.]
+     1.893292 a < [ERRORCODE:7||A settings read failed. Auto-restoring affected settings to default values.]
+     1.912983 a < [ERRORCODE:8||'$' command cannot be used unless controller state is IDLE. Ensures smooth operation during a job.]
+     1.913011 a < [ERRORCODE:9||G-code commands are locked out during alarm or jog state.]
+     1.913202 a < [ERRORCODE:10||Soft limits cannot be enabled without homing also enabled.]
+     1.933019 a < [ERRORCODE:11||Max characters per line exceeded. Received command line was not executed.]
+     1.933166 a < [ERRORCODE:12||'$' setting value cause the step rate to exceed the maximum supported.]
+     1.933282 a < [ERRORCODE:13||Safety door detected as opened and door state initiated.]
+     1.952584 a < [ERRORCODE:14||Build info or startup line exceeded line length limit. Line not stored.]
+     1.952688 a < [ERRORCODE:15||Jog target exceeds machine travel. Jog command has been ignored.]
+     1.972033 a < [ERRORCODE:16||Jog command has no '=' or contains prohibited g-code.]
+     1.972158 a < [ERRORCODE:17||Laser mode requires PWM output.]
+     1.972203 a < [ERRORCODE:18||Reset asserted]
+     1.972236 a < [ERRORCODE:19||Non positive value]
+     1.972309 a < [ERRORCODE:20||Unsupported or invalid g-code command found in block.]
+     1.992267 a < [ERRORCODE:21||More than one g-code command from same modal group found in block.]
+     1.992306 a < [ERRORCODE:22||Feed rate has not yet been set or is undefined.]
+     1.992472 a < [ERRORCODE:23||G-code command in block requires an integer value.]
+     2.012195 a < [ERRORCODE:24||More than one g-code command that requires axis words found in block.]
+     2.012334 a < [ERRORCODE:25||Repeated g-code word found in block.]
+     2.013427 a < [ERRORCODE:26||No axis words found in block for g-code command or current modal state which requires them.]
+     2.032190 a < [ERRORCODE:27||Line number value is invalid.]
+     2.032233 a < [ERRORCODE:28||G-code command is missing a required value word.]
+     2.032316 a < [ERRORCODE:29||G59.x work coordinate systems are not supported.]
+     2.032381 a < [ERRORCODE:30||G53 only allowed with G0 and G1 motion modes.]
+     2.054050 a < [ERRORCODE:31||Axis words found in block when no command or current modal state uses them.]
+     2.054168 a < [ERRORCODE:32||G2 and G3 arcs require at least one in-plane axis word.]
+     2.054210 a < [ERRORCODE:33||Motion command target is invalid.]
+     2.074120 a < [ERRORCODE:34||Arc radius value is invalid.]
+     2.074194 a < [ERRORCODE:35||G2 and G3 arcs require at least one in-plane offset word.]
+     2.074235 a < [ERRORCODE:36||Unused value words found in block.]
+     2.093466 a < [ERRORCODE:37||G43.1 dynamic tool length offset is not assigned to configured tool length axis.]
+     2.093628 a < [ERRORCODE:38||Tool number greater than max supported value or undefined tool selected.]
+     2.093648 a < [ERRORCODE:39||Value out of range.]
+     2.093714 a < [ERRORCODE:40||G-code command not allowed when tool change is pending.]
+     2.118585 a < [ERRORCODE:41||Spindle not running when motion commanded in CSS or spindle sync mode.]
+     2.118681 a < [ERRORCODE:42||Plane must be ZX for threading and lathe cycles.]
+     2.118774 a < [ERRORCODE:43||Max. feed rate exceeded.]
+     2.118850 a < [ERRORCODE:44||RPM out of range.]
+     2.138460 a < [ERRORCODE:45||Only homing is allowed when a limit switch is engaged.]
+     2.138583 a < [ERRORCODE:46||Home machine to continue.]
+     2.138648 a < [ERRORCODE:47||ATC: current tool is not set. Set current tool with M61.]
+     2.138678 a < [ERRORCODE:48||Value word conflict.]
+     2.158339 a < [ERRORCODE:49||Power on self test failed. A hard reset is required.]
+     2.158375 a < [ERRORCODE:50||Emergency stop active.]
+     2.158417 a < [ERRORCODE:51||Motor fault.]
+     2.158526 a < [ERRORCODE:52||Setting value is out of range.]
+     2.177924 a < [ERRORCODE:53||Setting is not available, possibly due to limited driver support.]
+     2.177953 a < [ERRORCODE:54||Retract position is less than drill depth.]
+     2.178040 a < [ERRORCODE:55||Attempt to home two auto squared axes at the same time.]
+     2.178070 a < [ERRORCODE:56||Coordinate system is locked.]
+     2.178113 a < [ERRORCODE:57||Unexpected file demarcation.]
+     2.198018 a < [ERRORCODE:58||Port is not available]
+     2.198089 a < [ERRORCODE:77||Authentication required.]
+     2.198143 a < [ERRORCODE:78||Access denied.]
+     2.198313 a < [ERRORCODE:79||Not allowed while critical event is active.]
+     2.198371 a < [ERRORCODE:84||Could not open file.]
+     2.221723 a < [ERRORCODE:86||Port is not usable.]
+     2.221819 a < [ERRORCODE:87||Tool in spindle.]
+     2.221915 a < [ERRORCODE:88||No tool in spindle.]
+     2.221952 a < [ERRORCODE:93||Bad comment.]
+     2.221993 a < [ERRORCODE:253||User defined error occured.]
+     2.222008 a < ok
+     2.222036 a # found: $EE: 69 lines, ending ok
+     2.222064 a # step: the reports
+     2.222086 a * ?
+     2.241384 a < <Idle|MPos:0.000,0.000,0.000|Bf:100,1023|FS:0,0|Ov:100,100,100|A:|Sc:|TLR:0>
+     2.241458 a # found: ?: Idle, with MPos, Bf, FS, Ov, A, Sc, TLR
+     2.241460 a * \x87
+     2.261418 a < <Idle|MPos:0.000,0.000,0.000|Bf:100,1023|FS:0,0|WCO:0.000,0.000,0.000|WCS:G54|Ov:100,100,100|A:|Sc:|MPG:0|H:0|T:0|P:0|TLR:0|FW:grblHAL>
+     2.261500 a # found: 0x87: Idle, with MPos, Bf, FS, WCO, WCS, Ov, A, Sc, MPG, H, T, P, TLR, FW
+     2.261503 a > $G
+     2.280827 a < [GC:G0 G54 G17 G21 G90 G94 G40 G49 G98 G50 M5 M9 T0 F0 S0.]
+     2.280860 a < ok
+     2.280929 a # found: $G: [GC:G0 G54 G17 G21 G90 G94 G40 G49 G98 G50 M5 M9 T0 F0 S0.] | ok
+     2.280932 a > $#
+     2.301051 a < [G54:0.000,0.000,0.000]
+     2.301078 a < [G55:0.000,0.000,0.000]
+     2.301146 a < [G56:0.000,0.000,0.000]
+     2.301165 a < [G57:0.000,0.000,0.000]
+     2.301197 a < [G58:0.000,0.000,0.000]
+     2.301254 a < [G59:0.000,0.000,0.000]
+     2.301284 a < [G59.1:0.000,0.000,0.000]
+     2.301315 a < [G59.2:0.000,0.000,0.000]
+     2.324241 a < [G59.3:0.000,0.000,0.000]
+     2.324326 a < [G28:0.000,0.000,0.000]
+     2.324430 a < [G30:0.000,0.000,0.000]
+     2.324501 a < [G92:0.000,0.000,0.000]
+     2.324574 a < [TLO:0.000,0.000,0.000]
+     2.324604 a < [PRB:0.000,0.000,0.000:0]
+     2.324614 a < ok
+     2.324651 a # found: $#: [G54:0.000,0.000,0.000] | [G55:0.000,0.000,0.000] | [G56:0.000,0.000,0.000] | [G57:0.000,0.000,0.000] | [G58:0.000,0.000,0.000] | [G59:0.000,0.000,0.000] | [G59.1:0.000,0.000,0.000] | [G59.2:0.000,0.000,0.000] | [G59.3:0.000,0.000,0.000] | [G28:0.000,0.000,0.000] | [G30:0.000,0.000,0.000] | [G92:0.000,0.000,0.000] | [TLO:0.000,0.000,0.000] | [PRB:0.000,0.000,0.000:0] | ok
+     2.324663 a # step: errors
+     2.324664 a > X
+     2.344265 a < error:2
+     2.344316 a > G4 P0
+     2.344418 a < error:2
+     2.344440 a >
+     2.344489 a < ok
+     2.344498 a > G4 P0
+     2.365491 a < ok
+     2.365543 a # found: in turn: 'X' error:2, 'G4 P0' error:2, '' ok, 'G4 P0' ok
+     2.365550 a # step: a move
+     2.365565 a * ?
+     2.365685 a < <Idle|MPos:0.000,0.000,0.000|Bf:100,1023|FS:0,0|H:0>
+     2.365740 a * ?
+     2.385880 a < <Idle|MPos:0.000,0.000,0.000|Bf:100,1023|FS:0,0>
+     2.385952 a > G53 G1 X-1.000 F250
+     2.405750 a < ok
+     2.405796 a * ?
+     2.432190 a < <Run|MPos:-0.004,0.000,0.000|Bf:99,1023|FS:78,0>
+     2.482546 a * ?
+     2.497540 a < <Run|MPos:-0.028,0.000,0.000|Bf:99,1023|FS:96,0>
+     2.547775 a * ?
+     2.570132 a < <Run|MPos:-0.080,0.000,0.000|Bf:99,1023|FS:126,0>
+     2.620727 a * ?
+     2.621915 a < <Run|MPos:-0.164,0.000,0.000|Bf:99,1023|FS:162,0>
+     2.672545 a * ?
+     2.687695 a < <Run|MPos:-0.288,0.000,0.000|Bf:99,1023|FS:181,0>
+     2.738107 a * ?
+     2.743892 a < <Run|MPos:-0.440,0.000,0.000|Bf:99,1023|FS:151,0>
+     2.801421 a * ?
+     2.807266 a < <Run|MPos:-0.620,0.000,0.000|Bf:99,1023|FS:115,0>
+     2.857669 a * ?
+     2.860796 a < <Run|MPos:-0.736,0.000,0.000|Bf:99,1023|FS:85,0|Ov:100,100,100>
+     2.911289 a * ?
+     2.928473 a < <Run|MPos:-0.860,0.000,0.000|Bf:99,1023|FS:49,0|WCO:0.000,0.000,0.000>
+     2.979122 a * ?
+     2.993606 a < <Run|MPos:-0.944,0.000,0.000|Bf:100,1023|FS:0,0>
+     3.045648 a * ?
+     3.061624 a < <Run|MPos:-0.988,0.000,0.000|Bf:100,1023|FS:0,0>
+     3.114094 a * ?
+     3.121432 a < <Idle|MPos:-1.000,0.000,0.000|Bf:100,1023|FS:0,0>
+     3.121522 a # found: G53 G1 X-1.000 F250: ok after 20 ms; Run, Idle; still after 735 ms, X -1.000
+     3.121537 a > G53 G0 X0.000
+     3.121676 a < ok
+     3.121709 a * ?
+     3.144373 a < <Run|MPos:-1.000,0.000,0.000|Bf:99,1023|FS:78,0>
+     3.194545 a * ?
+     3.202295 a < <Run|MPos:-0.980,0.000,0.000|Bf:99,1023|FS:90,0>
+     3.252446 a * ?
+     3.285881 a < <Run|MPos:-0.916,0.000,0.000|Bf:99,1023|FS:132,0>
+     3.336312 a * ?
+     3.355265 a < <Run|MPos:-0.792,0.000,0.000|Bf:99,1023|FS:174,0>
+     3.405503 a * ?
+     3.414702 a < <Run|MPos:-0.652,0.000,0.000|Bf:99,1023|FS:169,0>
+     3.465232 a * ?
+     3.478589 a < <Run|MPos:-0.464,0.000,0.000|Bf:99,1023|FS:133,0>
+     3.528956 a * ?
+     3.530654 a < <Run|MPos:-0.320,0.000,0.000|Bf:99,1023|FS:97,0>
+     3.580841 a * ?
+     3.589132 a < <Run|MPos:-0.184,0.000,0.000|Bf:99,1023|FS:61,0>
+     3.639318 a * ?
+     3.650428 a < <Run|MPos:-0.084,0.000,0.000|Bf:99,1023|FS:19,0>
+     3.701064 a * ?
+     3.709371 a < <Run|MPos:-0.024,0.000,0.000|Bf:100,1023|FS:0,0|Ov:100,100,100>
+     3.759727 a * ?
+     3.769944 a < <Run|MPos:-0.004,0.000,0.000|Bf:100,1023|FS:0,0|WCO:0.000,0.000,0.000>
+     3.820173 a * ?
+     3.829012 a < <Idle|MPos:0.000,0.000,0.000|Bf:100,1023|FS:0,0>
+     3.829091 a # found: G53 G0 X0.000: ok after 0 ms; Run, Idle; still after 707 ms, X 0.000
+     3.829104 a # step: jogs
+     3.829105 a * ?
+     3.848492 a < <Idle|MPos:0.000,0.000,0.000|Bf:100,1023|FS:0,0>
+     3.848582 a > $J=G53 G21 X-1.000 F250
+     3.848711 a < ok
+     3.848740 a * ?
+     3.868272 a < <Jog|MPos:0.000,0.000,0.000|Bf:99,1023|FS:78,0>
+     3.920643 a * ?
+     3.927582 a < <Jog|MPos:-0.020,0.000,0.000|Bf:99,1023|FS:90,0>
+     3.978200 a * ?
+     3.987413 a < <Jog|MPos:-0.076,0.000,0.000|Bf:99,1023|FS:126,0>
+     4.037846 a * ?
+     4.046689 a < <Jog|MPos:-0.168,0.000,0.000|Bf:99,1023|FS:162,0>
+     4.097215 a * ?
+     4.097379 a < <Jog|MPos:-0.304,0.000,0.000|Bf:99,1023|FS:181,0>
+     4.147735 a * ?
+     4.160871 a < <Jog|MPos:-0.432,0.000,0.000|Bf:99,1023|FS:151,0>
+     4.211174 a * ?
+     4.219031 a < <Jog|MPos:-0.608,0.000,0.000|Bf:99,1023|FS:115,0>
+     4.269505 a * ?
+     4.279122 a < <Jog|MPos:-0.760,0.000,0.000|Bf:99,1023|FS:79,0>
+     4.329671 a * ?
+     4.339252 a < <Jog|MPos:-0.872,0.000,0.000|Bf:99,1023|FS:43,0|Ov:100,100,100>
+     4.389659 a * ?
+     4.398650 a < <Jog|MPos:-0.948,0.000,0.000|Bf:100,1023|FS:0,0|WCO:0.000,0.000,0.000>
+     4.449251 a * ?
+     4.462918 a < <Jog|MPos:-0.992,0.000,0.000|Bf:100,1023|FS:0,0>
+     4.513398 a * ?
+     4.522374 a < <Idle|MPos:-1.000,0.000,0.000|Bf:100,1023|FS:0,0>
+     4.522448 a # found: $J= 1 mm at 250 mm/min: ok after 0 ms; Jog, Idle; still after 674 ms, 1.000 mm on
+     4.522451 a > $J=G53 G21 X-21.000 F250
+     4.522508 a * ?
+     4.542279 a < <Idle|MPos:-1.000,0.000,0.000|Bf:100,1023|FS:0,0>
+     4.542302 a < ok
+     4.592868 a * ?
+     4.603627 a < <Jog|MPos:-1.012,0.000,0.000|Bf:99,1023|FS:84,0>
+     4.653829 a * ?
+     4.663253 a < <Jog|MPos:-1.060,0.000,0.000|Bf:99,1023|FS:120,0>
+     4.713637 a * ?
+     4.730616 a < <Jog|MPos:-1.156,0.000,0.000|Bf:99,1023|FS:156,0>
+     4.780765 a * ?
+     4.791677 a < <Jog|MPos:-1.276,0.000,0.000|Bf:99,1023|FS:192,0>
+     4.842569 a * ?
+     4.851282 a < <Jog|MPos:-1.436,0.000,0.000|Bf:99,1023|FS:228,0>
+     4.901759 a * ?
+     4.912568 a < <Jog|MPos:-1.636,0.000,0.000|Bf:99,1023|FS:250,0>
+     4.963320 a * ?
+     4.974735 a < <Jog|MPos:-1.872,0.000,0.000|Bf:99,1023|FS:250,0>
+     5.025241 a * ?
+     5.034495 a < <Jog|MPos:-2.124,0.000,0.000|Bf:99,1023|FS:250,0>
+     5.034563 a * \x85
+     5.034622 a * ?
+     5.048795 a < <Jog|MPos:-2.188,0.000,0.000|Bf:99,1023|FS:208,0|Ov:100,100,100>
+     5.059258 a * ?
+     5.068620 a < <Jog|MPos:-2.272,0.000,0.000|Bf:99,1023|FS:196,0|WCO:0.000,0.000,0.000>
+     5.080831 a * ?
+     5.088642 a < <Jog|MPos:-2.352,0.000,0.000|Bf:99,1023|FS:184,0>
+     5.099145 a * ?
+     5.108279 a < <Jog|MPos:-2.428,0.000,0.000|Bf:99,1023|FS:172,0>
+     5.118494 a * ?
+     5.128099 a < <Jog|MPos:-2.500,0.000,0.000|Bf:99,1023|FS:160,0>
+     5.138826 a * ?
+     5.149135 a < <Jog|MPos:-2.568,0.000,0.000|Bf:99,1023|FS:148,0>
+     5.159365 a * ?
+     5.169113 a < <Jog|MPos:-2.632,0.000,0.000|Bf:99,1023|FS:136,0>
+     5.181181 a * ?
+     5.189016 a < <Jog|MPos:-2.696,0.000,0.000|Bf:99,1023|FS:124,0>
+     5.199588 a * ?
+     5.208779 a < <Jog|MPos:-2.752,0.000,0.000|Bf:99,1023|FS:112,0>
+     5.219397 a * ?
+     5.228589 a < <Jog|MPos:-2.804,0.000,0.000|Bf:99,1023|FS:100,0>
+     5.239240 a * ?
+     5.250658 a < <Jog|MPos:-2.856,0.000,0.000|Bf:99,1023|FS:88,0>
+     5.261091 a * ?
+     5.262185 a < <Jog|MPos:-2.880,0.000,0.000|Bf:99,1023|FS:82,0>
+     5.272802 a * ?
+     5.288184 a < <Jog|MPos:-2.924,0.000,0.000|Bf:99,1023|FS:70,0>
+     5.298485 a * ?
+     5.307685 a < <Jog|MPos:-2.964,0.000,0.000|Bf:99,1023|FS:58,0>
+     5.319850 a * ?
+     5.327877 a < <Jog|MPos:-3.000,0.000,0.000|Bf:99,1023|FS:46,0>
+     5.338217 a * ?
+     5.347430 a < <Jog|MPos:-3.028,0.000,0.000|Bf:99,1023|FS:28,0>
+     5.358197 a * ?
+     5.374873 a < <Jog|MPos:-3.064,0.000,0.000|Bf:99,1023|FS:0,0>
+     5.385273 a * ?
+     5.394458 a < <Jog|MPos:-3.084,0.000,0.000|Bf:99,1023|FS:0,0>
+     5.405035 a * ?
+     5.414228 a < <Jog|MPos:-3.100,0.000,0.000|Bf:99,1023|FS:0,0>
+     5.424510 a * ?
+     5.433650 a < <Jog|MPos:-3.112,0.000,0.000|Bf:99,1023|FS:0,0>
+     5.444228 a * ?
+     5.454549 a < <Jog|MPos:-3.120,0.000,0.000|Bf:99,1023|FS:0,0|Ov:100,100,100>
+     5.465012 a * ?
+     5.468119 a < <Jog|MPos:-3.124,0.000,0.000|Bf:99,1023|FS:0,0>
+     5.478512 a * ?
+     5.488505 a < <Idle|MPos:-3.124,0.000,0.000|Bf:100,1023|FS:0,0>
+     5.490710 a # found: $J= 20 mm, 0x85 in Jog: Jog, Idle; Idle 454 ms after, 1.000 mm on
+     5.490713 a * ?
+     5.508853 a < <Idle|MPos:-3.124,0.000,0.000|Bf:100,1023|FS:0,0>
+     5.559143 a * ?
+     5.568308 a < <Idle|MPos:-3.124,0.000,0.000|Bf:100,1023|FS:0,0>
+     5.619039 a * ?
+     5.628754 a < <Idle|MPos:-3.124,0.000,0.000|Bf:100,1023|FS:0,0>
+     5.679163 a * ?
+     5.688868 a < <Idle|MPos:-3.124,0.000,0.000|Bf:100,1023|FS:0,0>
+     5.739348 a * ?
+     5.748186 a < <Idle|MPos:-3.124,0.000,0.000|Bf:100,1023|FS:0,0>
+     5.748265 a # found: after 0x85: 5 reports after Idle: the same
+     5.748286 a * ?
+     5.769026 a < <Idle|MPos:-3.124,0.000,0.000|Bf:100,1023|FS:0,0>
+     5.769095 a > $J=G53 G21 X-23.124 F250
+     5.769158 a * \x85
+     5.788355 a < ok
+     5.788419 a * ?
+     5.788619 a < <Idle|MPos:-3.124,0.000,0.000|Bf:100,1023|FS:0,0>
+     5.838884 a * ?
+     5.848054 a < <Idle|MPos:-3.124,0.000,0.000|Bf:100,1023|FS:0,0>
+     5.899469 a * ?
+     5.907608 a < <Idle|MPos:-3.124,0.000,0.000|Bf:100,1023|FS:0,0|WCO:0.000,0.000,0.000>
+     5.958207 a * ?
+     5.967032 a < <Idle|MPos:-3.124,0.000,0.000|Bf:100,1023|FS:0,0|Ov:100,100,100>
+     6.017515 a * ?
+     6.026355 a < <Idle|MPos:-3.124,0.000,0.000|Bf:100,1023|FS:0,0>
+     6.026451 a * ?
+     6.026575 a < <Idle|MPos:-3.124,0.000,0.000|Bf:100,1023|FS:0,0>
+     6.026634 a > $J=G53 G21 X-23.124 F250
+     6.026693 a * \x85
+     6.046592 a < ok
+     6.046646 a * ?
+     6.066004 a < <Idle|MPos:-3.124,0.000,0.000|Bf:100,1023|FS:0,0>
+     6.116383 a * ?
+     6.125568 a < <Idle|MPos:-3.124,0.000,0.000|Bf:100,1023|FS:0,0>
+     6.177707 a * ?
+     6.185141 a < <Idle|MPos:-3.124,0.000,0.000|Bf:100,1023|FS:0,0>
+     6.235680 a * ?
+     6.245936 a < <Idle|MPos:-3.124,0.000,0.000|Bf:100,1023|FS:0,0>
+     6.296178 a * ?
+     6.305511 a < <Idle|MPos:-3.124,0.000,0.000|Bf:100,1023|FS:0,0>
+     6.305582 a * ?
+     6.325527 a < <Idle|MPos:-3.124,0.000,0.000|Bf:100,1023|FS:0,0>
+     6.325586 a > $J=G53 G21 X-23.124 F250
+     6.325652 a * \x85
+     6.347017 a < ok
+     6.347054 a * ?
+     6.366532 a < <Idle|MPos:-3.124,0.000,0.000|Bf:100,1023|FS:0,0|WCO:0.000,0.000,0.000>
+     6.417158 a * ?
+     6.425440 a < <Idle|MPos:-3.124,0.000,0.000|Bf:100,1023|FS:0,0|Ov:100,100,100>
+     6.475845 a * ?
+     6.484534 a < <Idle|MPos:-3.124,0.000,0.000|Bf:100,1023|FS:0,0>
+     6.535005 a * ?
+     6.543917 a < <Idle|MPos:-3.124,0.000,0.000|Bf:100,1023|FS:0,0>
+     6.594653 a * ?
+     6.603941 a < <Idle|MPos:-3.124,0.000,0.000|Bf:100,1023|FS:0,0>
+     6.604049 a # found: $J= 20 mm, three times: 0x85 0 ms after it: ok after 19 ms; Idle; 0.000 mm on; 0x85 0 ms after it: ok after 20 ms; Idle; 0.000 mm on; 0x85 0 ms after it: ok after 21 ms; Idle; 0.000 mm on
+     6.604083 a # step: feed holds
+     6.604085 a * ?
+     6.623871 a < <Idle|MPos:-3.124,0.000,0.000|Bf:100,1023|FS:0,0>
+     6.623943 a > G53 G1 X-23.124 F250
+     6.623991 a * ?
+     6.644152 a < <Idle|MPos:-3.124,0.000,0.000|Bf:100,1023|FS:0,0>
+     6.644177 a < ok
+     6.694574 a * ?
+     6.704514 a < <Run|MPos:-3.140,0.000,0.000|Bf:99,1023|FS:84,0>
+     6.755507 a * ?
+     6.764348 a < <Run|MPos:-3.188,0.000,0.000|Bf:99,1023|FS:120,0>
+     6.814762 a * ?
+     6.829795 a < <Run|MPos:-3.284,0.000,0.000|Bf:99,1023|FS:162,0>
+     6.880124 a * ?
+     6.891836 a < <Run|MPos:-3.412,0.000,0.000|Bf:99,1023|FS:198,0|WCO:0.000,0.000,0.000>
+     6.942639 a * ?
+     6.947499 a < <Run|MPos:-3.556,0.000,0.000|Bf:99,1023|FS:228,0|Ov:100,100,100>
+     6.997886 a * ?
+     7.007059 a < <Run|MPos:-3.748,0.000,0.000|Bf:99,1023|FS:250,0>
+     7.058645 a * ?
+     7.067465 a < <Run|MPos:-3.980,0.000,0.000|Bf:99,1023|FS:250,0>
+     7.117815 a * ?
+     7.126801 a < <Run|MPos:-4.228,0.000,0.000|Bf:99,1023|FS:250,0>
+     7.126902 a * !
+     7.126955 a * ?
+     7.132784 a < <Hold:1|MPos:-4.252,0.000,0.000|Bf:99,1023|FS:250,0>
+     7.143607 a * ?
+     7.152734 a < <Hold:1|MPos:-4.336,0.000,0.000|Bf:99,1023|FS:238,0>
+     7.163445 a * ?
+     7.172759 a < <Hold:1|MPos:-4.420,0.000,0.000|Bf:99,1023|FS:232,0>
+     7.183029 a * ?
+     7.192226 a < <Hold:1|MPos:-4.504,0.000,0.000|Bf:99,1023|FS:220,0>
+     7.202807 a * ?
+     7.212100 a < <Hold:1|MPos:-4.588,0.000,0.000|Bf:99,1023|FS:208,0>
+     7.222564 a * ?
+     7.235225 a < <Hold:1|MPos:-4.672,0.000,0.000|Bf:99,1023|FS:190,0>
+     7.245783 a * ?
+     7.254645 a < <Hold:1|MPos:-4.752,0.000,0.000|Bf:99,1023|FS:178,0>
+     7.264960 a * ?
+     7.274161 a < <Hold:1|MPos:-4.828,0.000,0.000|Bf:99,1023|FS:166,0>
+     7.284382 a * ?
+     7.294330 a < <Hold:1|MPos:-4.900,0.000,0.000|Bf:99,1023|FS:154,0>
+     7.304679 a * ?
+     7.314629 a < <Hold:1|MPos:-4.968,0.000,0.000|Bf:99,1023|FS:142,0>
+     7.325217 a * ?
+     7.334699 a < <Hold:1|MPos:-5.032,0.000,0.000|Bf:99,1023|FS:130,0>
+     7.344944 a * ?
+     7.354787 a < <Hold:1|MPos:-5.088,0.000,0.000|Bf:99,1023|FS:118,0>
+     7.366242 a * ?
+     7.368214 a < <Hold:1|MPos:-5.128,0.000,0.000|Bf:99,1023|FS:112,0>
+     7.378676 a * ?
+     7.388568 a < <Hold:1|MPos:-5.180,0.000,0.000|Bf:99,1023|FS:100,0>
+     7.400724 a * ?
+     7.408569 a < <Hold:1|MPos:-5.228,0.000,0.000|Bf:99,1023|FS:88,0>
+     7.419163 a * ?
+     7.428397 a < <Hold:1|MPos:-5.272,0.000,0.000|Bf:99,1023|FS:76,0>
+     7.439026 a * ?
+     7.447961 a < <Hold:1|MPos:-5.312,0.000,0.000|Bf:99,1023|FS:64,0|Ov:100,100,100>
+     7.458465 a * ?
+     7.471124 a < <Hold:1|MPos:-5.352,0.000,0.000|Bf:99,1023|FS:52,0>
+     7.481442 a * ?
+     7.491011 a < <Hold:1|MPos:-5.384,0.000,0.000|Bf:99,1023|FS:40,0>
+     7.501253 a * ?
+     7.510576 a < <Hold:1|MPos:-5.412,0.000,0.000|Bf:99,1023|FS:28,0>
+     7.521103 a * ?
+     7.530773 a < <Hold:1|MPos:-5.436,0.000,0.000|Bf:99,1023|FS:0,0>
+     7.541356 a * ?
+     7.550481 a < <Hold:1|MPos:-5.456,0.000,0.000|Bf:99,1023|FS:0,0>
+     7.561096 a * ?
+     7.570098 a < <Hold:1|MPos:-5.472,0.000,0.000|Bf:99,1023|FS:0,0>
+     7.582475 a * ?
+     7.589692 a < <Hold:1|MPos:-5.484,0.000,0.000|Bf:99,1023|FS:0,0>
+     7.600584 a * ?
+     7.613508 a < <Hold:1|MPos:-5.492,0.000,0.000|Bf:99,1023|FS:0,0>
+     7.624136 a * ?
+     7.633465 a < <Hold:0|MPos:-5.496,0.000,0.000|Bf:99,1023|FS:0,0|WCO:0.000,0.000,0.000>
+     7.633537 a # found: ! in Run: Hold:1, Hold:0; Hold:0 507 ms after, 1.268 mm on
+     7.633540 a * ~
+     7.633581 a * ?
+     7.653393 a < [MSG:]
+     7.653428 a < <Run|MPos:-5.496,0.000,0.000|Bf:99,1023|FS:78,0>
+     7.703972 a * ?
+     7.714299 a < <Run|MPos:-5.508,0.000,0.000|Bf:99,1023|FS:84,0>
+     7.764843 a * ?
+     7.775269 a < <Run|MPos:-5.544,0.000,0.000|Bf:99,1023|FS:108,0>
+     7.825952 a * ?
+     7.833121 a < <Run|MPos:-5.620,0.000,0.000|Bf:99,1023|FS:144,0>
+     7.883266 a * ?
+     7.892222 a < <Run|MPos:-5.732,0.000,0.000|Bf:99,1023|FS:180,0>
+     7.943061 a * ?
+     7.951586 a < <Run|MPos:-5.876,0.000,0.000|Bf:99,1023|FS:216,0>
+     8.001937 a * ?
+     8.012961 a < <Run|MPos:-6.064,0.000,0.000|Bf:99,1023|FS:250,0>
+     8.063455 a * ?
+     8.069523 a < <Run|MPos:-6.268,0.000,0.000|Bf:99,1023|FS:250,0>
+     8.119759 a * ?
+     8.129969 a < <Run|MPos:-6.512,0.000,0.000|Bf:99,1023|FS:250,0>
+     8.180373 a * ?
+     8.196441 a < <Run|MPos:-6.788,0.000,0.000|Bf:99,1023|FS:250,0>
+     8.246905 a * ?
+     8.248860 a < <Run|MPos:-7.004,0.000,0.000|Bf:99,1023|FS:250,0|Ov:100,100,100>
+     8.299456 a * ?
+     8.316230 a < <Run|MPos:-7.284,0.000,0.000|Bf:99,1023|FS:250,0>
+     8.366822 a * ?
+     8.376026 a < <Run|MPos:-7.536,0.000,0.000|Bf:99,1023|FS:250,0>
+     8.426292 a * ?
+     8.436076 a < <Run|MPos:-7.784,0.000,0.000|Bf:99,1023|FS:250,0>
+     8.487078 a * ?
+     8.492223 a < <Run|MPos:-8.012,0.000,0.000|Bf:99,1023|FS:250,0>
+     8.542425 a * ?
+     8.551237 a < <Run|MPos:-8.260,0.000,0.000|Bf:99,1023|FS:250,0>
+     8.601916 a * ?
+     8.620229 a < <Run|MPos:-8.548,0.000,0.000|Bf:99,1023|FS:250,0>
+     8.670712 a * ?
+     8.681204 a < <Run|MPos:-8.800,0.000,0.000|Bf:99,1023|FS:250,0>
+     8.731985 a * ?
+     8.740917 a < <Run|MPos:-9.052,0.000,0.000|Bf:99,1023|FS:250,0>
+     8.791379 a * ?
+     8.800375 a < <Run|MPos:-9.304,0.000,0.000|Bf:99,1023|FS:250,0>
+     8.850695 a * ?
+     8.868913 a < <Run|MPos:-9.588,0.000,0.000|Bf:99,1023|FS:250,0>
+     8.919357 a * ?
+     8.928111 a < <Run|MPos:-9.836,0.000,0.000|Bf:99,1023|FS:250,0>
+     8.978768 a * ?
+     8.990106 a < <Run|MPos:-10.092,0.000,0.000|Bf:99,1023|FS:250,0>
+     9.040722 a * ?
+     9.049901 a < <Run|MPos:-10.340,0.000,0.000|Bf:99,1023|FS:250,0>
+     9.101786 a * ?
+     9.109706 a < <Run|MPos:-10.592,0.000,0.000|Bf:99,1023|FS:250,0>
+     9.159829 a * ?
+     9.171492 a < <Run|MPos:-10.840,0.000,0.000|Bf:99,1023|FS:250,0>
+     9.221804 a * ?
+     9.237663 a < <Run|MPos:-11.124,0.000,0.000|Bf:99,1023|FS:250,0>
+     9.288006 a * ?
+     9.296575 a < <Run|MPos:-11.372,0.000,0.000|Bf:99,1023|FS:250,0>
+     9.348844 a * ?
+     9.355588 a < <Run|MPos:-11.620,0.000,0.000|Bf:99,1023|FS:250,0>
+     9.406065 a * ?
+     9.419601 a < <Run|MPos:-11.876,0.000,0.000|Bf:99,1023|FS:250,0|WCO:0.000,0.000,0.000>
+     9.470339 a * ?
+     9.481959 a < <Run|MPos:-12.132,0.000,0.000|Bf:99,1023|FS:250,0|Ov:100,100,100>
+     9.532492 a * ?
+     9.534557 a < <Run|MPos:-12.352,0.000,0.000|Bf:99,1023|FS:250,0>
+     9.584834 a * ?
+     9.602564 a < <Run|MPos:-12.632,0.000,0.000|Bf:99,1023|FS:250,0>
+     9.655069 a * ?
+     9.663861 a < <Run|MPos:-12.884,0.000,0.000|Bf:99,1023|FS:250,0>
+     9.714587 a * ?
+     9.724082 a < <Run|MPos:-13.132,0.000,0.000|Bf:99,1023|FS:250,0>
+     9.774530 a * ?
+     9.784509 a < <Run|MPos:-13.384,0.000,0.000|Bf:99,1023|FS:250,0>
+     9.834904 a * ?
+     9.842161 a < <Run|MPos:-13.620,0.000,0.000|Bf:99,1023|FS:250,0>
+     9.892982 a * ?
+     9.900142 a < <Run|MPos:-13.864,0.000,0.000|Bf:99,1023|FS:250,0>
+     9.950368 a * ?
+     9.959570 a < <Run|MPos:-14.112,0.000,0.000|Bf:99,1023|FS:250,0>
+    10.010079 a * ?
+    10.023277 a < <Run|MPos:-14.376,0.000,0.000|Bf:99,1023|FS:250,0>
+    10.073923 a * ?
+    10.080122 a < <Run|MPos:-14.608,0.000,0.000|Bf:99,1023|FS:250,0>
+    10.131831 a * ?
+    10.134191 a < <Run|MPos:-14.828,0.000,0.000|Bf:99,1023|FS:250,0>
+    10.184624 a * ?
+    10.191066 a < <Run|MPos:-15.060,0.000,0.000|Bf:99,1023|FS:250,0>
+    10.241532 a * ?
+    10.243724 a < <Run|MPos:-15.284,0.000,0.000|Bf:99,1023|FS:250,0>
+    10.294227 a * ?
+    10.305761 a < <Run|MPos:-15.536,0.000,0.000|Bf:99,1023|FS:250,0>
+    10.356328 a * ?
+    10.364538 a < <Run|MPos:-15.788,0.000,0.000|Bf:99,1023|FS:250,0>
+    10.415057 a * ?
+    10.428368 a < <Run|MPos:-16.048,0.000,0.000|Bf:99,1023|FS:250,0>
+    10.478675 a * ?
+    10.487663 a < <Run|MPos:-16.296,0.000,0.000|Bf:99,1023|FS:250,0>
+    10.538154 a * ?
+    10.548033 a < <Run|MPos:-16.552,0.000,0.000|Bf:99,1023|FS:250,0>
+    10.598291 a * ?
+    10.615230 a < <Run|MPos:-16.832,0.000,0.000|Bf:99,1023|FS:250,0>
+    10.665711 a * ?
+    10.683942 a < <Run|MPos:-17.084,0.000,0.000|Bf:99,1023|FS:250,0|Ov:100,100,100>
+    10.734448 a * ?
+    10.743882 a < <Run|MPos:-17.352,0.000,0.000|Bf:99,1023|FS:250,0>
+    10.794371 a * ?
+    10.806792 a < <Run|MPos:-17.608,0.000,0.000|Bf:99,1023|FS:250,0>
+    10.857094 a * ?
+    10.866290 a < <Run|MPos:-17.860,0.000,0.000|Bf:99,1023|FS:250,0>
+    10.918719 a * ?
+    10.928167 a < <Run|MPos:-18.120,0.000,0.000|Bf:99,1023|FS:250,0>
+    10.978681 a * ?
+    10.986074 a < <Run|MPos:-18.352,0.000,0.000|Bf:99,1023|FS:250,0>
+    11.036920 a * ?
+    11.042099 a < <Run|MPos:-18.584,0.000,0.000|Bf:99,1023|FS:250,0>
+    11.092826 a * ?
+    11.103038 a < <Run|MPos:-18.832,0.000,0.000|Bf:99,1023|FS:250,0>
+    11.154859 a * ?
+    11.157347 a < <Run|MPos:-19.056,0.000,0.000|Bf:99,1023|FS:250,0>
+    11.207988 a * ?
+    11.217232 a < <Run|MPos:-19.304,0.000,0.000|Bf:99,1023|FS:250,0|WCO:0.000,0.000,0.000>
+    11.267398 a * ?
+    11.276339 a < <Run|MPos:-19.552,0.000,0.000|Bf:99,1023|FS:250,0>
+    11.326917 a * ?
+    11.327545 a < <Run|MPos:-19.760,0.000,0.000|Bf:99,1023|FS:250,0>
+    11.378273 a * ?
+    11.394519 a < <Run|MPos:-20.028,0.000,0.000|Bf:99,1023|FS:250,0>
+    11.444732 a * ?
+    11.453654 a < <Run|MPos:-20.276,0.000,0.000|Bf:99,1023|FS:250,0>
+    11.504043 a * ?
+    11.513332 a < <Run|MPos:-20.528,0.000,0.000|Bf:99,1023|FS:250,0>
+    11.563625 a * ?
+    11.572229 a < <Run|MPos:-20.776,0.000,0.000|Bf:99,1023|FS:250,0>
+    11.622502 a * ?
+    11.636284 a < <Run|MPos:-21.032,0.000,0.000|Bf:99,1023|FS:250,0>
+    11.686501 a * ?
+    11.695220 a < <Run|MPos:-21.292,0.000,0.000|Bf:99,1023|FS:250,0>
+    11.745345 a * ?
+    11.767530 a < <Run|MPos:-21.576,0.000,0.000|Bf:99,1023|FS:250,0>
+    11.818196 a * ?
+    11.826399 a < <Run|MPos:-21.828,0.000,0.000|Bf:99,1023|FS:250,0>
+    11.876646 a * ?
+    11.885950 a < <Run|MPos:-22.080,0.000,0.000|Bf:99,1023|FS:225,0|Ov:100,100,100>
+    11.938115 a * ?
+    11.948967 a < <Run|MPos:-22.332,0.000,0.000|Bf:99,1023|FS:189,0>
+    11.999800 a * ?
+    12.007961 a < <Run|MPos:-22.552,0.000,0.000|Bf:99,1023|FS:153,0>
+    12.058556 a * ?
+    12.061741 a < <Run|MPos:-22.720,0.000,0.000|Bf:99,1023|FS:117,0>
+    12.112437 a * ?
+    12.120745 a < <Run|MPos:-22.872,0.000,0.000|Bf:99,1023|FS:81,0>
+    12.171227 a * ?
+    12.180418 a < <Run|MPos:-22.988,0.000,0.000|Bf:99,1023|FS:45,0>
+    12.230980 a * ?
+    12.239937 a < <Run|MPos:-23.068,0.000,0.000|Bf:100,1023|FS:0,0>
+    12.290676 a * ?
+    12.299637 a < <Run|MPos:-23.112,0.000,0.000|Bf:100,1023|FS:0,0>
+    12.349782 a * ?
+    12.359034 a < <Idle|MPos:-23.124,0.000,0.000|Bf:100,1023|FS:0,0>
+    12.359116 a # found: ~ at Hold:0: no alarm; Run, Idle; still after 4725 ms, X -5.496 to -23.124, for -23.124; said "[MSG:]"
+    12.359119 a * ?
+    12.379052 a < <Idle|MPos:-23.124,0.000,0.000|Bf:100,1023|FS:0,0>
+    12.429489 a * ?
+    12.438255 a < <Idle|MPos:-23.124,0.000,0.000|Bf:100,1023|FS:0,0>
+    12.488493 a * ?
+    12.499073 a < <Idle|MPos:-23.124,0.000,0.000|Bf:100,1023|FS:0,0>
+    12.549387 a * ?
+    12.557508 a < <Idle|MPos:-23.124,0.000,0.000|Bf:100,1023|FS:0,0>
+    12.608258 a * ?
+    12.617444 a < <Idle|MPos:-23.124,0.000,0.000|Bf:100,1023|FS:0,0>
+    12.617518 a # found: after ~ at Hold:0: 5 reports after Idle: the same
+    12.617559 a * ?
+    12.637068 a < <Idle|MPos:-23.124,0.000,0.000|Bf:100,1023|FS:0,0>
+    12.637148 a > G53 G1 X-3.124 F250
+    12.637442 a * ?
+    12.676788 a < <Idle|MPos:-23.124,0.000,0.000|Bf:100,1023|FS:0,0>
+    12.676815 a < ok
+    12.727163 a * ?
+    12.736408 a < <Run|MPos:-23.104,0.000,0.000|Bf:99,1023|FS:90,0>
+    12.786593 a * ?
+    12.797065 a < <Run|MPos:-23.052,0.000,0.000|Bf:99,1023|FS:126,0>
+    12.847838 a * ?
+    12.855979 a < <Run|MPos:-22.964,0.000,0.000|Bf:99,1023|FS:162,0|Ov:100,100,100>
+    12.906307 a * ?
+    12.916156 a < <Run|MPos:-22.836,0.000,0.000|Bf:99,1023|FS:198,0|WCO:0.000,0.000,0.000>
+    12.966899 a * ?
+    12.975885 a < <Run|MPos:-22.676,0.000,0.000|Bf:99,1023|FS:234,0>
+    13.026136 a * ?
+    13.037485 a < <Run|MPos:-22.472,0.000,0.000|Bf:99,1023|FS:250,0>
+    13.087914 a * ?
+    13.097124 a < <Run|MPos:-22.240,0.000,0.000|Bf:99,1023|FS:250,0>
+    13.147522 a * ?
+    13.161296 a < <Run|MPos:-21.968,0.000,0.000|Bf:99,1023|FS:250,0>
+    13.161386 a * !
+    13.161444 a * ?
+    13.181392 a < <Hold:1|MPos:-21.884,0.000,0.000|Bf:99,1023|FS:250,0>
+    13.192029 a * ?
+    13.201151 a < <Hold:1|MPos:-21.800,0.000,0.000|Bf:99,1023|FS:238,0>
+    13.211599 a * ?
+    13.220719 a < <Hold:1|MPos:-21.716,0.000,0.000|Bf:99,1023|FS:226,0>
+    13.231260 a * ?
+    13.240874 a < <Hold:1|MPos:-21.636,0.000,0.000|Bf:99,1023|FS:214,0>
+    13.251199 a * ?
+    13.260932 a < <Hold:1|MPos:-21.552,0.000,0.000|Bf:99,1023|FS:202,0>
+    13.272399 a * ?
+    13.280417 a < <Hold:1|MPos:-21.468,0.000,0.000|Bf:99,1023|FS:190,0>
+    13.290931 a * ?
+    13.300582 a < <Hold:1|MPos:-21.392,0.000,0.000|Bf:99,1023|FS:178,0>
+    13.311055 a * ?
+    13.320414 a < <Hold:1|MPos:-21.316,0.000,0.000|Bf:99,1023|FS:166,0>
+    13.330793 a * ?
+    13.342718 a < <Hold:1|MPos:-21.244,0.000,0.000|Bf:99,1023|FS:154,0>
+    13.353064 a * ?
+    13.369917 a < <Hold:1|MPos:-21.152,0.000,0.000|Bf:99,1023|FS:136,0>
+    13.380575 a * ?
+    13.389973 a < <Hold:1|MPos:-21.092,0.000,0.000|Bf:99,1023|FS:124,0>
+    13.400640 a * ?
+    13.414656 a < <Hold:1|MPos:-21.036,0.000,0.000|Bf:99,1023|FS:112,0>
+    13.425051 a * ?
+    13.434342 a < <Hold:1|MPos:-20.972,0.000,0.000|Bf:99,1023|FS:94,0>
+    13.444611 a * ?
+    13.454795 a < <Hold:1|MPos:-20.924,0.000,0.000|Bf:99,1023|FS:88,0>
+    13.465160 a * ?
+    13.474344 a < <Hold:1|MPos:-20.880,0.000,0.000|Bf:99,1023|FS:76,0|Ov:100,100,100>
+    13.484700 a * ?
+    13.494666 a < <Hold:1|MPos:-20.840,0.000,0.000|Bf:99,1023|FS:64,0>
+    13.505068 a * ?
+    13.517309 a < <Hold:1|MPos:-20.804,0.000,0.000|Bf:99,1023|FS:46,0>
+    13.527873 a * ?
+    13.537006 a < <Hold:1|MPos:-20.772,0.000,0.000|Bf:99,1023|FS:34,0>
+    13.549088 a * ?
+    13.557252 a < <Hold:1|MPos:-20.744,0.000,0.000|Bf:99,1023|FS:16,0>
+    13.567780 a * ?
+    13.577366 a < <Hold:1|MPos:-20.724,0.000,0.000|Bf:99,1023|FS:0,0>
+    13.588105 a * ?
+    13.597207 a < <Hold:1|MPos:-20.704,0.000,0.000|Bf:99,1023|FS:0,0>
+    13.607729 a * ?
+    13.616845 a < <Hold:1|MPos:-20.688,0.000,0.000|Bf:99,1023|FS:0,0>
+    13.627108 a * ?
+    13.636880 a < <Hold:1|MPos:-20.676,0.000,0.000|Bf:99,1023|FS:0,0>
+    13.647300 a * ?
+    13.656386 a < <Hold:1|MPos:-20.672,0.000,0.000|Bf:99,1023|FS:0,0>
+    13.666855 a * ?
+    13.676332 a < <Hold:0|MPos:-20.668,0.000,0.000|Bf:99,1023|FS:0,0>
+    13.676417 a # found: ! in Run: Hold:1, Hold:0; Hold:0 515 ms after, 1.300 mm on
+    13.676420 a * \x18
+    13.695817 a <
+    13.695842 a < GrblHAL 1.1f ['$' or '$HELP' for help]
+    13.695868 a * ?
+    13.695952 a < <Idle|MPos:-20.668,0.000,0.000|Bf:100,1023|FS:0,0|Ov:100,100,100|A:|Sc:|TLR:0>
+    13.696025 a # found: 0x18 at Hold:0: no alarm; Idle; still after 20 ms, the welcome after 19 ms, X -20.668 to -20.668, for -3.124; said " | GrblHAL 1.1f ['$' or '$HELP' for help]"
+    13.696030 a * ?
+    13.717911 a < <Idle|MPos:-20.668,0.000,0.000|Bf:100,1023|FS:0,0|WCO:0.000,0.000,0.000>
+    13.768032 a * ?
+    13.775523 a < <Idle|MPos:-20.668,0.000,0.000|Bf:100,1023|FS:0,0>
+    13.826248 a * ?
+    13.835755 a < <Idle|MPos:-20.668,0.000,0.000|Bf:100,1023|FS:0,0>
+    13.888194 a * ?
+    13.896830 a < <Idle|MPos:-20.668,0.000,0.000|Bf:100,1023|FS:0,0>
+    13.947574 a * ?
+    13.958849 a < <Idle|MPos:-20.668,0.000,0.000|Bf:100,1023|FS:0,0>
+    13.959001 a # found: after 0x18 at Hold:0: 5 reports after Idle: the same
+    13.959025 a * ?
+    13.978508 a < <Idle|MPos:-20.668,0.000,0.000|Bf:100,1023|FS:0,0>
+    13.978565 a > G53 G1 X-40.668 F250
+    13.978618 a * ?
+    13.998537 a < <Idle|MPos:-20.668,0.000,0.000|Bf:100,1023|FS:0,0>
+    13.998566 a < ok
+    14.048865 a * ?
+    14.056926 a < <Run|MPos:-20.688,0.000,0.000|Bf:99,1023|FS:90,0>
+    14.107172 a * ?
+    14.117099 a < <Run|MPos:-20.740,0.000,0.000|Bf:99,1023|FS:126,0>
+    14.167329 a * ?
+    14.176690 a < <Run|MPos:-20.828,0.000,0.000|Bf:99,1023|FS:162,0|Ov:100,100,100>
+    14.227268 a * ?
+    14.247838 a < <Run|MPos:-20.980,0.000,0.000|Bf:99,1023|FS:198,0|WCO:0.000,0.000,0.000>
+    14.298440 a * ?
+    14.307634 a < <Run|MPos:-21.148,0.000,0.000|Bf:99,1023|FS:234,0>
+    14.358130 a * ?
+    14.367310 a < <Run|MPos:-21.348,0.000,0.000|Bf:99,1023|FS:250,0>
+    14.417875 a * ?
+    14.426775 a < <Run|MPos:-21.588,0.000,0.000|Bf:99,1023|FS:250,0>
+    14.477105 a * ?
+    14.485931 a < <Run|MPos:-21.832,0.000,0.000|Bf:99,1023|FS:250,0>
+    14.486001 a * !
+    14.486027 a * ?
+    14.486113 a < <Hold:1|MPos:-21.872,0.000,0.000|Bf:99,1023|FS:250,0>
+    14.486156 a # found: ! in Run: Hold:1; Hold:1 0 ms after, 0.040 mm on
+    14.486158 a * \x18
+    14.505694 a <
+    14.505739 a < GrblHAL 1.1f ['$' or '$HELP' for help]
+    14.505766 a * ?
+    14.505905 a < <Idle|MPos:-21.912,0.000,0.000|Bf:100,1023|FS:0,0|Ov:100,100,100|A:|Sc:|TLR:0>
+    14.505983 a # found: 0x18 at Hold:1: no alarm; Idle; still after 20 ms, the welcome after 20 ms, X -21.872 to -21.912, for -40.668; said " | GrblHAL 1.1f ['$' or '$HELP' for help]"
+    14.505989 a * ?
+    14.525695 a < <Idle|MPos:-21.912,0.000,0.000|Bf:100,1023|FS:0,0|WCO:0.000,0.000,0.000>
+    14.576396 a * ?
+    14.585597 a < <Idle|MPos:-21.912,0.000,0.000|Bf:100,1023|FS:0,0>
+    14.637679 a * ?
+    14.645283 a < <Idle|MPos:-21.912,0.000,0.000|Bf:100,1023|FS:0,0>
+    14.695942 a * ?
+    14.705376 a < <Idle|MPos:-21.912,0.000,0.000|Bf:100,1023|FS:0,0>
+    14.755962 a * ?
+    14.764914 a < <Idle|MPos:-21.912,0.000,0.000|Bf:100,1023|FS:0,0>
+    14.764994 a # found: after 0x18 at Hold:1: 5 reports after Idle: the same
+    14.765005 a # step: an alarm
+    14.765007 a * ?
+    14.765119 a < <Idle|MPos:-21.912,0.000,0.000|Bf:100,1023|FS:0,0>
+    14.765159 a > G53 G1 X-41.912 F250
+    14.784909 a < ok
+    14.784951 a * ?
+    14.785056 a < <Run|MPos:-21.916,0.000,0.000|Bf:99,1023|FS:78,0>
+    14.835715 a * ?
+    14.845932 a < <Run|MPos:-21.928,0.000,0.000|Bf:99,1023|FS:90,0>
+    14.896544 a * ?
+    14.904760 a < <Run|MPos:-21.980,0.000,0.000|Bf:99,1023|FS:126,0>
+    14.955134 a * ?
+    14.968314 a < <Run|MPos:-22.072,0.000,0.000|Bf:99,1023|FS:162,0|Ov:100,100,100>
+    15.018806 a * ?
+    15.028039 a < <Run|MPos:-22.200,0.000,0.000|Bf:99,1023|FS:198,0|WCO:0.000,0.000,0.000>
+    15.080109 a * ?
+    15.090330 a < <Run|MPos:-22.364,0.000,0.000|Bf:99,1023|FS:234,0>
+    15.140666 a * ?
+    15.152756 a < <Run|MPos:-22.568,0.000,0.000|Bf:99,1023|FS:250,0>
+    15.203529 a * ?
+    15.212844 a < <Run|MPos:-22.804,0.000,0.000|Bf:99,1023|FS:250,0>
+    15.263459 a * ?
+    15.272657 a < <Run|MPos:-23.052,0.000,0.000|Bf:99,1023|FS:250,0>
+    15.272711 a * \x18
+    15.292177 a <
+    15.292256 a < GrblHAL 1.1f ['$' or '$HELP' for help]
+    15.292288 a * ?
+    15.312422 a < <Idle|MPos:-23.136,0.000,0.000|Bf:100,1023|FS:0,0|Ov:100,100,100|A:|Sc:|TLR:0>
+    15.312497 a * ?
+    15.312783 a < <Idle|MPos:-23.136,0.000,0.000|Bf:100,1023|FS:0,0|WCO:0.000,0.000,0.000>
+    15.312827 a > G53 G1 X-3.136 F250
+    15.332935 a < ok
+    15.332981 a * ?
+    15.333049 a < <Run|MPos:-23.136,0.000,0.000|Bf:99,1023|FS:78,0>
+    15.383451 a * ?
+    15.398542 a < <Run|MPos:-23.120,0.000,0.000|Bf:99,1023|FS:90,0>
+    15.449094 a * ?
+    15.463436 a < <Run|MPos:-23.064,0.000,0.000|Bf:99,1023|FS:126,0>
+    15.514006 a * ?
+    15.521853 a < <Run|MPos:-22.972,0.000,0.000|Bf:99,1023|FS:162,0>
+    15.572603 a * ?
+    15.584985 a < <Run|MPos:-22.844,0.000,0.000|Bf:99,1023|FS:198,0>
+    15.635488 a * ?
+    15.635621 a < <Run|MPos:-22.684,0.000,0.000|Bf:99,1023|FS:234,0>
+    15.686166 a * ?
+    15.697652 a < <Run|MPos:-22.512,0.000,0.000|Bf:99,1023|FS:250,0>
+    15.748244 a * ?
+    15.756158 a < <Run|MPos:-22.292,0.000,0.000|Bf:99,1023|FS:250,0>
+    15.806656 a * ?
+    15.819607 a < <Run|MPos:-22.040,0.000,0.000|Bf:99,1023|FS:250,0|Ov:100,100,100>
+    15.819687 a * \x18
+    15.838898 a <
+    15.838927 a < GrblHAL 1.1f ['$' or '$HELP' for help]
+    15.838965 a * ?
+    15.859162 a < <Idle|MPos:-21.956,0.000,0.000|Bf:100,1023|FS:0,0|Ov:100,100,100|A:|Sc:|TLR:0>
+    15.859283 a * ?
+    15.879122 a < <Idle|MPos:-21.956,0.000,0.000|Bf:100,1023|FS:0,0|WCO:0.000,0.000,0.000>
+    15.879186 a > G53 G1 X-41.956 F250
+    15.917991 a < ok
+    15.918027 a * ?
+    15.918117 a < <Run|MPos:-21.956,0.000,0.000|Bf:99,1023|FS:78,0>
+    15.968762 a * ?
+    15.978558 a < <Run|MPos:-21.976,0.000,0.000|Bf:99,1023|FS:90,0>
+    16.029279 a * ?
+    16.038728 a < <Run|MPos:-22.028,0.000,0.000|Bf:99,1023|FS:126,0>
+    16.091474 a * ?
+    16.098300 a < <Run|MPos:-22.116,0.000,0.000|Bf:99,1023|FS:162,0>
+    16.149034 a * ?
+    16.152256 a < <Run|MPos:-22.228,0.000,0.000|Bf:99,1023|FS:192,0>
+    16.202673 a * ?
+    16.213181 a < <Run|MPos:-22.388,0.000,0.000|Bf:99,1023|FS:228,0>
+    16.263642 a * ?
+    16.272767 a < <Run|MPos:-22.584,0.000,0.000|Bf:99,1023|FS:250,0>
+    16.323233 a * ?
+    16.340245 a < <Run|MPos:-22.840,0.000,0.000|Bf:99,1023|FS:250,0>
+    16.390644 a * ?
+    16.394095 a < <Run|MPos:-23.068,0.000,0.000|Bf:99,1023|FS:250,0|Ov:100,100,100>
+    16.394171 a * \x18
+    16.414302 a <
+    16.414394 a < GrblHAL 1.1f ['$' or '$HELP' for help]
+    16.414475 a * ?
+    16.434285 a < <Idle|MPos:-23.152,0.000,0.000|Bf:100,1023|FS:0,0|Ov:100,100,100|A:|Sc:|TLR:0>
+    16.434382 a * ?
+    16.454433 a < <Idle|MPos:-23.152,0.000,0.000|Bf:100,1023|FS:0,0|WCO:0.000,0.000,0.000>
+    16.454507 a > G53 G1 X-3.152 F250
+    16.474495 a < ok
+    16.474553 a * ?
+    16.494585 a < <Run|MPos:-23.148,0.000,0.000|Bf:99,1023|FS:78,0>
+    16.545301 a * ?
+    16.554060 a < <Run|MPos:-23.120,0.000,0.000|Bf:99,1023|FS:102,0>
+    16.604620 a * ?
+    16.617828 a < <Run|MPos:-23.052,0.000,0.000|Bf:99,1023|FS:138,0>
+    16.668439 a * ?
+    16.672117 a < <Run|MPos:-22.960,0.000,0.000|Bf:99,1023|FS:168,0>
+    16.722676 a * ?
+    16.731436 a < <Run|MPos:-22.824,0.000,0.000|Bf:99,1023|FS:204,0>
+    16.781834 a * ?
+    16.792125 a < <Run|MPos:-22.652,0.000,0.000|Bf:99,1023|FS:240,0>
+    16.842380 a * ?
+    16.853916 a < <Run|MPos:-22.444,0.000,0.000|Bf:99,1023|FS:250,0>
+    16.904464 a * ?
+    16.910881 a < <Run|MPos:-22.204,0.000,0.000|Bf:99,1023|FS:250,0>
+    16.961636 a * ?
+    16.970968 a < <Run|MPos:-21.952,0.000,0.000|Bf:99,1023|FS:250,0|Ov:100,100,100>
+    16.971033 a * \x18
+    16.971115 a <
+    16.990479 a < GrblHAL 1.1f ['$' or '$HELP' for help]
+    16.990526 a * ?
+    17.010378 a < <Idle|MPos:-21.880,0.000,0.000|Bf:100,1023|FS:0,0|Ov:100,100,100|A:|Sc:|TLR:0>
+    17.010473 a * ?
+    17.030279 a < <Idle|MPos:-21.880,0.000,0.000|Bf:100,1023|FS:0,0|WCO:0.000,0.000,0.000>
+    17.030346 a > G53 G1 X-41.880 F250
+    17.050528 a < ok
+    17.050567 a * ?
+    17.050916 a < <Run|MPos:-21.880,0.000,0.000|Bf:99,1023|FS:78,0>
+    17.101160 a * ?
+    17.111655 a < <Run|MPos:-21.900,0.000,0.000|Bf:99,1023|FS:90,0>
+    17.162757 a * ?
+    17.171124 a < <Run|MPos:-21.952,0.000,0.000|Bf:99,1023|FS:126,0>
+    17.221831 a * ?
+    17.234569 a < <Run|MPos:-22.044,0.000,0.000|Bf:99,1023|FS:162,0>
+    17.285251 a * ?
+    17.297611 a < <Run|MPos:-22.172,0.000,0.000|Bf:99,1023|FS:198,0>
+    17.347847 a * ?
+    17.354718 a < <Run|MPos:-22.328,0.000,0.000|Bf:99,1023|FS:234,0>
+    17.405477 a * ?
+    17.422943 a < <Run|MPos:-22.560,0.000,0.000|Bf:99,1023|FS:250,0>
+    17.473465 a * ?
+    17.480467 a < <Run|MPos:-22.788,0.000,0.000|Bf:99,1023|FS:250,0>
+    17.531131 a * ?
+    17.540225 a < <Run|MPos:-23.036,0.000,0.000|Bf:99,1023|FS:250,0|Ov:100,100,100>
+    17.540308 a * \x18
+    17.540415 a <
+    17.540427 a < GrblHAL 1.1f ['$' or '$HELP' for help]
+    17.540438 a * ?
+    17.560271 a < <Idle|MPos:-23.092,0.000,0.000|Bf:100,1023|FS:0,0|Ov:100,100,100|A:|Sc:|TLR:0>
+    17.560343 a * ?
+    17.580328 a < <Idle|MPos:-23.092,0.000,0.000|Bf:100,1023|FS:0,0|WCO:0.000,0.000,0.000>
+    17.580386 a > G53 G1 X-3.092 F250
+    17.619956 a < ok
+    17.620002 a * ?
+    17.620111 a < <Run|MPos:-23.092,0.000,0.000|Bf:99,1023|FS:78,0>
+    17.670335 a * ?
+    17.680401 a < <Run|MPos:-23.076,0.000,0.000|Bf:99,1023|FS:90,0>
+    17.731143 a * ?
+    17.739971 a < <Run|MPos:-23.024,0.000,0.000|Bf:99,1023|FS:120,0>
+    17.790620 a * ?
+    17.799981 a < <Run|MPos:-22.936,0.000,0.000|Bf:99,1023|FS:156,0>
+    17.850292 a * ?
+    17.859300 a < <Run|MPos:-22.812,0.000,0.000|Bf:99,1023|FS:192,0>
+    17.909606 a * ?
+    17.919357 a < <Run|MPos:-22.656,0.000,0.000|Bf:99,1023|FS:228,0>
+    17.969886 a * ?
+    17.983080 a < <Run|MPos:-22.456,0.000,0.000|Bf:99,1023|FS:250,0>
+    18.033884 a * ?
+    18.042916 a < <Run|MPos:-22.220,0.000,0.000|Bf:99,1023|FS:250,0>
+    18.093267 a * ?
+    18.104218 a < <Run|MPos:-21.968,0.000,0.000|Bf:99,1023|FS:250,0|Ov:100,100,100>
+    18.104280 a * \x18
+    18.104403 a <
+    18.104417 a < GrblHAL 1.1f ['$' or '$HELP' for help]
+    18.104432 a * ?
+    18.124367 a < <Idle|MPos:-21.924,0.000,0.000|Bf:100,1023|FS:0,0|Ov:100,100,100|A:|Sc:|TLR:0>
+    18.124469 a # found: 0x18 during G53 G1, 6 times, 0 alarmed: no alarm in Run at X -23.052, then Idle at X -23.136; no alarm in Run at X -22.040, then Idle at X -21.956; no alarm in Run at X -23.068, then Idle at X -23.152; no alarm in Run at X -21.952, then Idle at X -21.880; no alarm in Run at X -23.036, then Idle at X -23.092; no alarm in Run at X -21.968, then Idle at X -21.924
+    18.124477 a * ?
+    18.145737 a < <Idle|MPos:-21.924,0.000,0.000|Bf:100,1023|FS:0,0|WCO:0.000,0.000,0.000>
+    18.145796 a > $J=G53 G21 X-41.924 F250
+    18.165180 a < ok
+    18.165221 a * ?
+    18.185968 a < <Jog|MPos:-21.928,0.000,0.000|Bf:99,1023|FS:78,0>
+    18.236518 a * ?
+    18.246041 a < <Jog|MPos:-21.952,0.000,0.000|Bf:99,1023|FS:96,0>
+    18.296493 a * ?
+    18.305500 a < <Jog|MPos:-22.016,0.000,0.000|Bf:99,1023|FS:132,0>
+    18.356590 a * ?
+    18.364973 a < <Jog|MPos:-22.116,0.000,0.000|Bf:99,1023|FS:168,0>
+    18.415332 a * ?
+    18.425656 a < <Jog|MPos:-22.252,0.000,0.000|Bf:99,1023|FS:204,0>
+    18.476097 a * ?
+    18.484866 a < <Jog|MPos:-22.420,0.000,0.000|Bf:99,1023|FS:240,0>
+    18.535186 a * ?
+    18.544981 a < <Jog|MPos:-22.628,0.000,0.000|Bf:99,1023|FS:250,0>
+    18.596912 a * ?
+    18.602050 a < <Jog|MPos:-22.860,0.000,0.000|Bf:99,1023|FS:250,0>
+    18.652574 a * ?
+    18.668691 a < <Jog|MPos:-23.112,0.000,0.000|Bf:99,1023|FS:250,0|Ov:100,100,100>
+    18.668753 a * \x18
+    18.668808 a <
+    18.668844 a < GrblHAL 1.1f ['$' or '$HELP' for help]
+    18.668857 a * ?
+    18.688953 a < <Idle|MPos:-23.180,0.000,0.000|Bf:100,1023|FS:0,0|Ov:100,100,100|A:|Sc:|TLR:0>
+    18.689020 a * ?
+    18.708430 a < <Idle|MPos:-23.180,0.000,0.000|Bf:100,1023|FS:0,0|WCO:0.000,0.000,0.000>
+    18.708494 a > $J=G53 G21 X-3.180 F250
+    18.728442 a < ok
+    18.728520 a * ?
+    18.748186 a < <Jog|MPos:-23.176,0.000,0.000|Bf:99,1023|FS:78,0>
+    18.799553 a * ?
+    18.812649 a < <Jog|MPos:-23.148,0.000,0.000|Bf:99,1023|FS:102,0>
+    18.863138 a * ?
+    18.872856 a < <Jog|MPos:-23.080,0.000,0.000|Bf:99,1023|FS:138,0>
+    18.923732 a * ?
+    18.932830 a < <Jog|MPos:-22.976,0.000,0.000|Bf:99,1023|FS:174,0>
+    18.983090 a * ?
+    18.993151 a < <Jog|MPos:-22.840,0.000,0.000|Bf:99,1023|FS:210,0>
+    19.043762 a * ?
+    19.051480 a < <Jog|MPos:-22.664,0.000,0.000|Bf:99,1023|FS:246,0>
+    19.101968 a * ?
+    19.110560 a < <Jog|MPos:-22.460,0.000,0.000|Bf:99,1023|FS:250,0>
+    19.160770 a * ?
+    19.172680 a < <Jog|MPos:-22.208,0.000,0.000|Bf:99,1023|FS:250,0>
+    19.224957 a * ?
+    19.229759 a < <Jog|MPos:-21.980,0.000,0.000|Bf:99,1023|FS:250,0|Ov:100,100,100>
+    19.229814 a * \x18
+    19.229866 a <
+    19.249670 a < GrblHAL 1.1f ['$' or '$HELP' for help]
+    19.249708 a * ?
+    19.249829 a < <Idle|MPos:-21.916,0.000,0.000|Bf:100,1023|FS:0,0|Ov:100,100,100|A:|Sc:|TLR:0>
+    19.249882 a * ?
+    19.269724 a < <Idle|MPos:-21.916,0.000,0.000|Bf:100,1023|FS:0,0|WCO:0.000,0.000,0.000>
+    19.269765 a > $J=G53 G21 X-41.916 F250
+    19.289901 a < ok
+    19.289941 a * ?
+    19.290069 a < <Jog|MPos:-21.916,0.000,0.000|Bf:99,1023|FS:78,0>
+    19.340804 a * ?
+    19.349977 a < <Jog|MPos:-21.932,0.000,0.000|Bf:99,1023|FS:90,0>
+    19.400584 a * ?
+    19.409366 a < <Jog|MPos:-21.984,0.000,0.000|Bf:99,1023|FS:126,0>
+    19.459720 a * ?
+    19.470604 a < <Jog|MPos:-22.072,0.000,0.000|Bf:99,1023|FS:156,0>
+    19.520949 a * ?
+    19.530323 a < <Jog|MPos:-22.200,0.000,0.000|Bf:99,1023|FS:192,0>
+    19.582757 a * ?
+    19.596223 a < <Jog|MPos:-22.380,0.000,0.000|Bf:99,1023|FS:234,0>
+    19.646606 a * ?
+    19.658158 a < <Jog|MPos:-22.580,0.000,0.000|Bf:99,1023|FS:250,0>
+    19.708376 a * ?
+    19.718559 a < <Jog|MPos:-22.820,0.000,0.000|Bf:99,1023|FS:250,0>
+    19.769208 a * ?
+    19.787551 a < <Jog|MPos:-23.096,0.000,0.000|Bf:99,1023|FS:250,0|Ov:100,100,100>
+    19.787652 a * \x18
+    19.787747 a < ALARM:3
+    19.886573 a <
+    19.906351 a < GrblHAL 1.1f ['$' or '$HELP' for help]
+    19.906376 a < [MSG:'$H'|'$X' to unlock]
+    19.906497 a * ?
+    19.926320 a < <Alarm|MPos:-23.172,0.000,0.000|Bf:100,1023|FS:0,0|Ov:100,100,100|A:|Sc:|TLR:0>
+    19.926425 a > $X
+    19.946387 a < [MSG:Caution: Unlocked]
+    19.946404 a < ok
+    19.946446 a * ?
+    19.965995 a < <Idle|MPos:-23.172,0.000,0.000|Bf:100,1023|FS:0,0|WCO:0.000,0.000,0.000>
+    19.966076 a > $J=G53 G21 X-3.172 F250
+    19.986848 a < ok
+    19.986893 a * ?
+    19.987028 a < <Jog|MPos:-23.172,0.000,0.000|Bf:99,1023|FS:78,0>
+    20.037469 a * ?
+    20.047349 a < <Jog|MPos:-23.156,0.000,0.000|Bf:99,1023|FS:84,0>
+    20.098532 a * ?
+    20.107435 a < <Jog|MPos:-23.108,0.000,0.000|Bf:99,1023|FS:120,0>
+    20.157989 a * ?
+    20.168238 a < <Jog|MPos:-23.020,0.000,0.000|Bf:99,1023|FS:156,0>
+    20.218785 a * ?
+    20.227740 a < <Jog|MPos:-22.892,0.000,0.000|Bf:99,1023|FS:192,0>
+    20.278302 a * ?
+    20.279364 a < <Jog|MPos:-22.756,0.000,0.000|Bf:99,1023|FS:222,0>
+    20.329885 a * ?
+    20.338951 a < <Jog|MPos:-22.568,0.000,0.000|Bf:99,1023|FS:250,0>
+    20.389337 a * ?
+    20.402998 a < <Jog|MPos:-22.336,0.000,0.000|Bf:99,1023|FS:250,0>
+    20.453716 a * ?
+    20.455330 a < <Jog|MPos:-22.132,0.000,0.000|Bf:99,1023|FS:250,0|Ov:100,100,100>
+    20.455387 a * \x18
+    20.455449 a <
+    20.455494 a < GrblHAL 1.1f ['$' or '$HELP' for help]
+    20.455509 a * ?
+    20.475275 a < <Idle|MPos:-22.088,0.000,0.000|Bf:100,1023|FS:0,0|Ov:100,100,100|A:|Sc:|TLR:0>
+    20.475361 a # found: 0x18 during $J=G53 G21, 4 times, 1 alarmed: no alarm in Jog at X -23.112, then Idle at X -23.180; no alarm in Jog at X -21.980, then Idle at X -21.916; ALARM:3 in Jog at X -23.096, then Alarm at X -23.172, $X: "[MSG:Caution: Unlocked] | ok"; no alarm in Jog at X -22.132, then Idle at X -22.088
+    20.475369 a # step: homing
+    20.475389 a > $H
+    20.495511 a < error:5
+    20.495552 a > $22=1
+    20.495674 a < ok
+    20.495699 a # found: $H with $22=0: error:5; $22=1: ok
+    20.495701 a > $H
+    20.515305 a < <Home|MPos:-22.088,0.000,0.000|Bf:100,1023|FS:0,0|WCO:0.000,0.000,0.000>
+    20.515406 a * ?
+    20.575260 a < <Home|MPos:-22.088,0.000,0.000|Bf:100,1023|FS:0,0>
+    20.766333 a * ?
+    21.017247 a * ?
+    21.268352 a * ?
+    21.519363 a * ?
+    21.772324 a * ?
+    22.023137 a * ?
+    22.273375 a * ?
+    22.524374 a * ?
+    22.774628 a * ?
+    23.024924 a * ?
+    23.275764 a * ?
+    23.526449 a * ?
+    23.777125 a * ?
+    24.028020 a * ?
+    24.279002 a * ?
+    24.529098 a * ?
+    24.779391 a * ?
+    25.029590 a * ?
+    25.280644 a * ?
+    25.530801 a * ?
+    25.781146 a * ?
+    26.031671 a * ?
+    26.281830 a * ?
+    26.532343 a * ?
+    26.783546 a * ?
+    27.033833 a * ?
+    27.284927 a * ?
+    27.535987 a * ?
+    27.786128 a * ?
+    28.036866 a * ?
+    28.287424 a * ?
+    28.537600 a * ?
+    28.787954 a * ?
+    29.038261 a * ?
+    29.288489 a * ?
+    29.538637 a * ?
+    29.788993 a * ?
+    30.039956 a * ?
+    30.291455 a * ?
+    30.541692 a * ?
+    30.792485 a * ?
+    31.043228 a * ?
+    31.293814 a * ?
+    31.544243 a * ?
+    31.795013 a * ?
+    32.045903 a * ?
+    32.296206 a * ?
+    32.547065 a * ?
+    32.797184 a * ?
+    33.048162 a * ?
+    33.298901 a * ?
+    33.549115 a * ?
+    33.800028 a * ?
+    34.050216 a * ?
+    34.300565 a * ?
+    34.550912 a * ?
+    34.801635 a * ?
+    35.052446 a * ?
+    35.302855 a * ?
+    35.553692 a * ?
+    35.804216 a * ?
+    36.054476 a * ?
+    36.304976 a * ?
+    36.555045 a * ?
+    36.805629 a * ?
+    37.056168 a * ?
+    37.309265 a * ?
+    37.561213 a * ?
+    37.811423 a * ?
+    38.061555 a * ?
+    38.312113 a * ?
+    38.562692 a * ?
+    38.813248 a * ?
+    39.063749 a * ?
+    39.314217 a * ?
+    39.564861 a * ?
+    39.815210 a * ?
+    40.066657 a * ?
+    40.317021 a * ?
+    40.567754 a * ?
+    40.819779 a * ?
+    41.070738 a * ?
+    41.321301 a * ?
+    41.572352 a * ?
+    41.822668 a * ?
+    42.073075 a * ?
+    42.323596 a * ?
+    42.574043 a * ?
+    42.824519 a * ?
+    43.075433 a * ?
+    43.326057 a * ?
+    43.576847 a * ?
+    43.827493 a * ?
+    44.078339 a * ?
+    44.330456 a * ?
+    44.580757 a * ?
+    44.831008 a * ?
+    45.082536 a * ?
+    45.332671 a * ?
+    45.582862 a * ?
+    45.833401 a * ?
+    46.084516 a * ?
+    46.334790 a * ?
+    46.585307 a * ?
+    46.836017 a * ?
+    47.086723 a * ?
+    47.338315 a * ?
+    47.588729 a * ?
+    47.839549 a * ?
+    48.089894 a * ?
+    48.340109 a * ?
+    48.590830 a * ?
+    48.840940 a * ?
+    49.091006 a * ?
+    49.341336 a * ?
+    49.591648 a * ?
+    49.842383 a * ?
+    50.093278 a * ?
+    50.343419 a * ?
+    50.594097 a * ?
+    50.846229 a * ?
+    51.097184 a * ?
+    51.347625 a * ?
+    51.600646 a * ?
+    51.850855 a * ?
+    52.101113 a * ?
+    52.353642 a * ?
+    52.603993 a * ?
+    52.854588 a * ?
+    53.106025 a * ?
+    53.357458 a * ?
+    53.608225 a * ?
+    53.860409 a * ?
+    54.111173 a * ?
+    54.361508 a * ?
+    54.613415 a * ?
+    54.863979 a * ?
+    55.114436 a * ?
+    55.365419 a * ?
+    55.615922 a * ?
+    55.866615 a * ?
+    56.117193 a * ?
+    56.369170 a * ?
+    56.621712 a * ?
+    56.872478 a * ?
+    57.122684 a * ?
+    57.372952 a * ?
+    57.623931 a * ?
+    57.751743 a < ALARM:9
+    57.851377 a <
+    57.851449 a < GrblHAL 1.1f ['$' or '$HELP' for help]
+    57.851535 a < [MSG:'$H'|'$X' to unlock]
+    57.851552 a # found: $H: ALARM:9 after 37256 ms; pushed <Home|...> at [-22.088, 0.0, 0.0], 20 ms after it; 2 reports to 149 ?: Home; said "ALARM:9 |  | GrblHAL 1.1f ['$' or '$HELP' for help]"
+    57.851559 a * ?
+    57.870993 a < <Alarm|MPos:-22.088,0.000,300.000|Bf:100,1023|FS:0,0|Ov:100,100,100|A:|Sc:|TLR:0>
+    57.871076 a # found: after $H: Alarm, at [-22.088, 0.0, 300.0], with $23=0, $27=1.000
+    57.871084 a # step: a reset while homing
+    57.871087 a > $10=4607
+    57.890560 a < ok
+    57.890613 a * ?
+    57.910524 a < <Alarm|MPos:-22.088,0.000,300.000|Bf:100,1023|FS:0,0|WCO:0.000,0.000,0.000>
+    57.910599 a > $H
+    58.913564 a * ?
+    58.918291 a < <Home|MPos:-22.088,0.000,4.732|Bf:100,1023|FS:500,0>
+    58.968732 a * ?
+    58.977994 a < <Home|MPos:-22.088,0.000,5.228|Bf:100,1023|FS:500,0>
+    59.028305 a * ?
+    59.038747 a < <Home|MPos:-22.088,0.000,5.732|Bf:100,1023|FS:500,0>
+    59.038811 a * \x18
+    59.038874 a < ALARM:6
+    59.157588 a <
+    59.157748 a < GrblHAL 1.1f ['$' or '$HELP' for help]
+    59.157784 a * ?
+    59.157795 a < [MSG:'$H'|'$X' to unlock]
+    59.157919 a < <Alarm|MPos:-22.088,0.000,5.852|Bf:100,1023|FS:0,0|Ov:100,100,100|A:|Sc:|TLR:0>
+    59.157969 a * ?
+    59.177654 a < <Alarm|MPos:-22.088,0.000,5.852|Bf:100,1023|FS:0,0|WCO:0.000,0.000,0.000>
+    59.227975 a * ?
+    59.236792 a < <Alarm|MPos:-22.088,0.000,5.852|Bf:100,1023|FS:0,0>
+    59.287675 a * ?
+    59.297583 a < <Alarm|MPos:-22.088,0.000,5.852|Bf:100,1023|FS:0,0>
+    59.348321 a * ?
+    59.358018 a < <Alarm|MPos:-22.088,0.000,5.852|Bf:100,1023|FS:0,0>
+    59.408204 a * ?
+    59.418142 a < <Alarm|MPos:-22.088,0.000,5.852|Bf:100,1023|FS:0,0>
+    59.418261 a # found: $10=4607: ok; $H from MPos [-22.088, 0.0, 300.0]: none pushed within 1 s; then 3 reports saying Home, the first moving at Some([-22.088, 0.0, 4.732]); 0x18 1128 ms after $H, at [-22.088, 0.0, 5.732]: ALARM:6, the welcome after 119 ms; Alarm; at MPos [-22.088, 0.0, 5.852]; 5 reports after Alarm: the same; said "ALARM:6 |  | GrblHAL 1.1f ['$' or '$HELP' for help] | [MSG:'$H'|'$X' to unlock]"
+    59.418275 a > $10=511
+    59.438114 a < ok
+    59.438142 a * ?
+    59.459735 a < <Alarm|MPos:-22.088,0.000,5.852|Bf:100,1023|FS:0,0>
+    59.459784 a > G53 G1 X-23.088 F250
+    59.477561 a < error:9
+    59.477617 a > $X
+    59.477647 a * ?
+    59.477696 a < [MSG:Caution: Unlocked]
+    59.477721 a < ok
+    59.477751 a * ?
+    59.477766 a < <Idle|MPos:-22.088,0.000,5.852|Bf:100,1023|FS:0,0>
+    59.477807 a > G53 G1 X-23.088 F250
+    59.477869 a < <Idle|MPos:-22.088,0.000,5.852|Bf:100,1023|FS:0,0>
+    59.497392 a < ok
+    59.497431 a * ?
+    59.497537 a < <Run|MPos:-22.088,0.000,5.852|Bf:99,1023|FS:78,0>
+    59.547763 a * ?
+    59.557493 a < <Run|MPos:-22.108,0.000,5.852|Bf:99,1023|FS:90,0|Ov:100,100,100>
+    59.607969 a * ?
+    59.617210 a < <Run|MPos:-22.160,0.000,5.852|Bf:99,1023|FS:126,0|WCO:0.000,0.000,0.000>
+    59.668019 a * ?
+    59.676507 a < <Run|MPos:-22.248,0.000,5.852|Bf:99,1023|FS:162,0>
+    59.727214 a * ?
+    59.740355 a < <Run|MPos:-22.380,0.000,5.852|Bf:99,1023|FS:181,0>
+    59.790592 a * ?
+    59.804813 a < <Run|MPos:-22.556,0.000,5.852|Bf:99,1023|FS:145,0>
+    59.855154 a * ?
+    59.864117 a < <Run|MPos:-22.732,0.000,5.852|Bf:99,1023|FS:109,0>
+    59.914522 a * ?
+    59.932574 a < <Run|MPos:-22.888,0.000,5.852|Bf:99,1023|FS:67,0>
+    59.983029 a * ?
+    59.997235 a < <Run|MPos:-23.000,0.000,5.852|Bf:99,1023|FS:31,0>
+    60.047591 a * ?
+    60.055551 a < <Run|MPos:-23.060,0.000,5.852|Bf:100,1023|FS:0,0>
+    60.106069 a * ?
+    60.114857 a < <Run|MPos:-23.084,0.000,5.852|Bf:100,1023|FS:0,0>
+    60.165020 a * ?
+    60.174674 a < <Idle|MPos:-23.088,0.000,5.852|Bf:100,1023|FS:0,0>
+    60.174844 a # found: a move after it: 'G53 G1 X-23.088 F250' error:9 after 18 ms; $X: "[MSG:Caution: Unlocked] | ok"; 'G53 G1 X-23.088 F250' ok after 20 ms; then Idle, X -23.088
+    60.174852 a # step: soft limits
+    60.174853 a * ?
+    60.176929 a < <Idle|MPos:-23.088,0.000,5.852|Bf:100,1023|FS:0,0>
+    60.176973 a > $20=1
+    60.194458 a < ok
+    60.194511 a * ?
+    60.214606 a < <Idle|MPos:-23.088,0.000,5.852|Bf:100,1023|FS:0,0>
+    60.214688 a > $J=G53 G21 X1.000 F250
+    60.214804 a < ok
+    60.215292 a * ?
+    60.234745 a < <Jog|MPos:-23.088,0.000,5.852|Bf:99,1023|FS:78,0>
+    60.285049 a * ?
+    60.294308 a < <Jog|MPos:-23.064,0.000,5.852|Bf:99,1023|FS:90,0>
+    60.345335 a * ?
+    60.353911 a < <Jog|MPos:-23.008,0.000,5.852|Bf:99,1023|FS:126,0>
+    60.404080 a * ?
+    60.417674 a < <Jog|MPos:-22.912,0.000,5.852|Bf:99,1023|FS:162,0>
+    60.467773 a * ?
+    60.468430 a < <Jog|MPos:-22.800,0.000,5.852|Bf:99,1023|FS:198,0>
+    60.519700 a * ?
+    60.528023 a < <Jog|MPos:-22.640,0.000,5.852|Bf:99,1023|FS:234,0>
+    60.578470 a * ?
+    60.587997 a < <Jog|MPos:-22.444,0.000,5.852|Bf:99,1023|FS:250,0>
+    60.638303 a * ?
+    60.648197 a < <Jog|MPos:-22.208,0.000,5.852|Bf:99,1023|FS:250,0|Ov:100,100,100>
+    60.698542 a * ?
+    60.710413 a < <Jog|MPos:-21.952,0.000,5.852|Bf:99,1023|FS:250,0|WCO:0.000,0.000,0.000>
+    60.710493 a * \x85
+    60.710529 a * ?
+    60.730900 a < <Jog|MPos:-21.872,0.000,5.852|Bf:99,1023|FS:202,0>
+    60.741397 a * ?
+    60.753263 a < <Jog|MPos:-21.784,0.000,5.852|Bf:99,1023|FS:190,0>
+    60.763540 a * ?
+    60.764256 a < <Jog|MPos:-21.736,0.000,5.852|Bf:99,1023|FS:184,0>
+    60.774992 a * ?
+    60.784273 a < <Jog|MPos:-21.660,0.000,5.852|Bf:99,1023|FS:172,0>
+    60.794778 a * ?
+    60.804011 a < <Jog|MPos:-21.588,0.000,5.852|Bf:99,1023|FS:160,0>
+    60.814673 a * ?
+    60.825083 a < <Jog|MPos:-21.520,0.000,5.852|Bf:99,1023|FS:148,0>
+    60.835247 a * ?
+    60.845146 a < <Jog|MPos:-21.456,0.000,5.852|Bf:99,1023|FS:136,0>
+    60.855372 a * ?
+    60.864566 a < <Jog|MPos:-21.396,0.000,5.852|Bf:99,1023|FS:124,0>
+    60.875024 a * ?
+    60.884296 a < <Jog|MPos:-21.336,0.000,5.852|Bf:99,1023|FS:112,0>
+    60.894840 a * ?
+    60.903727 a < <Jog|MPos:-21.284,0.000,5.852|Bf:99,1023|FS:100,0>
+    60.914336 a * ?
+    60.925841 a < <Jog|MPos:-21.236,0.000,5.852|Bf:99,1023|FS:88,0>
+    60.936073 a * ?
+    60.945838 a < <Jog|MPos:-21.188,0.000,5.852|Bf:99,1023|FS:76,0>
+    60.956365 a * ?
+    60.965495 a < <Jog|MPos:-21.148,0.000,5.852|Bf:99,1023|FS:64,0>
+    60.975979 a * ?
+    60.985264 a < <Jog|MPos:-21.112,0.000,5.852|Bf:99,1023|FS:52,0>
+    60.997019 a * ?
+    61.005653 a < <Jog|MPos:-21.080,0.000,5.852|Bf:99,1023|FS:40,0>
+    61.015922 a * ?
+    61.025351 a < <Jog|MPos:-21.052,0.000,5.852|Bf:99,1023|FS:28,0>
+    61.035729 a * ?
+    61.044972 a < <Jog|MPos:-21.028,0.000,5.852|Bf:99,1023|FS:0,0>
+    61.055586 a * ?
+    61.068764 a < <Jog|MPos:-21.004,0.000,5.852|Bf:99,1023|FS:0,0>
+    61.079945 a * ?
+    61.089157 a < <Jog|MPos:-20.988,0.000,5.852|Bf:99,1023|FS:0,0|Ov:100,100,100>
+    61.099455 a * ?
+    61.108749 a < <Jog|MPos:-20.976,0.000,5.852|Bf:99,1023|FS:0,0>
+    61.119468 a * ?
+    61.128503 a < <Jog|MPos:-20.968,0.000,5.852|Bf:99,1023|FS:0,0>
+    61.139001 a * ?
+    61.148271 a < <Jog|MPos:-20.964,0.000,5.852|Bf:99,1023|FS:0,0>
+    61.158934 a * ?
+    61.168138 a < <Idle|MPos:-20.964,0.000,5.852|Bf:100,1023|FS:0,0>
+    61.168223 a * ?
+    61.187896 a < <Idle|MPos:-20.964,0.000,5.852|Bf:100,1023|FS:0,0>
+    61.187959 a > $J=G53 G21 X-201.000 F250
+    61.188062 a < ok
+    61.188105 a * ?
+    61.207945 a < <Jog|MPos:-20.964,0.000,5.852|Bf:99,1023|FS:78,0>
+    61.258775 a * ?
+    61.270718 a < <Jog|MPos:-20.984,0.000,5.852|Bf:99,1023|FS:90,0>
+    61.321332 a * ?
+    61.330524 a < <Jog|MPos:-21.040,0.000,5.852|Bf:99,1023|FS:126,0>
+    61.380728 a * ?
+    61.393547 a < <Jog|MPos:-21.136,0.000,5.852|Bf:99,1023|FS:162,0>
+    61.444065 a * ?
+    61.453280 a < <Jog|MPos:-21.264,0.000,5.852|Bf:99,1023|FS:198,0>
+    61.503572 a * ?
+    61.512439 a < <Jog|MPos:-21.428,0.000,5.852|Bf:99,1023|FS:234,0|WCO:0.000,0.000,0.000>
+    61.562851 a * ?
+    61.571233 a < <Jog|MPos:-21.632,0.000,5.852|Bf:99,1023|FS:250,0>
+    61.621658 a * ?
+    61.638144 a < <Jog|MPos:-21.896,0.000,5.852|Bf:99,1023|FS:250,0>
+    61.688396 a * ?
+    61.697399 a < <Jog|MPos:-22.144,0.000,5.852|Bf:99,1023|FS:250,0|Ov:100,100,100>
+    61.697480 a * \x85
+    61.697534 a * ?
+    61.717442 a < <Jog|MPos:-22.216,0.000,5.852|Bf:99,1023|FS:214,0>
+    61.728037 a * ?
+    61.737233 a < <Jog|MPos:-22.312,0.000,5.852|Bf:99,1023|FS:196,0>
+    61.747720 a * ?
+    61.758958 a < <Jog|MPos:-22.392,0.000,5.852|Bf:99,1023|FS:184,0>
+    61.769401 a * ?
+    61.778429 a < <Jog|MPos:-22.480,0.000,5.852|Bf:99,1023|FS:172,0>
+    61.788992 a * ?
+    61.798019 a < <Jog|MPos:-22.552,0.000,5.852|Bf:99,1023|FS:160,0>
+    61.808553 a * ?
+    61.821612 a < <Jog|MPos:-22.620,0.000,5.852|Bf:99,1023|FS:148,0>
+    61.832257 a * ?
+    61.841303 a < <Jog|MPos:-22.688,0.000,5.852|Bf:99,1023|FS:136,0>
+    61.853300 a * ?
+    61.860885 a < <Jog|MPos:-22.748,0.000,5.852|Bf:99,1023|FS:124,0>
+    61.871246 a * ?
+    61.880940 a < <Jog|MPos:-22.804,0.000,5.852|Bf:99,1023|FS:112,0>
+    61.891476 a * ?
+    61.901052 a < <Jog|MPos:-22.860,0.000,5.852|Bf:99,1023|FS:100,0>
+    61.911582 a * ?
+    61.921390 a < <Jog|MPos:-22.908,0.000,5.852|Bf:99,1023|FS:88,0>
+    61.931929 a * ?
+    61.937090 a < <Jog|MPos:-22.940,0.000,5.852|Bf:99,1023|FS:76,0>
+    61.947742 a * ?
+    61.960904 a < <Jog|MPos:-22.984,0.000,5.852|Bf:99,1023|FS:64,0>
+    61.971477 a * ?
+    61.980414 a < <Jog|MPos:-23.024,0.000,5.852|Bf:99,1023|FS:52,0>
+    61.991643 a * ?
+    61.999993 a < <Jog|MPos:-23.056,0.000,5.852|Bf:99,1023|FS:40,0>
+    62.010384 a * ?
+    62.019680 a < <Jog|MPos:-23.088,0.000,5.852|Bf:99,1023|FS:28,0>
+    62.030034 a * ?
+    62.039265 a < <Jog|MPos:-23.112,0.000,5.852|Bf:99,1023|FS:0,0>
+    62.049895 a * ?
+    62.063977 a < <Jog|MPos:-23.132,0.000,5.852|Bf:99,1023|FS:0,0>
+    62.074231 a * ?
+    62.083550 a < <Jog|MPos:-23.148,0.000,5.852|Bf:99,1023|FS:0,0>
+    62.094697 a * ?
+    62.103025 a < <Jog|MPos:-23.160,0.000,5.852|Bf:99,1023|FS:0,0|Ov:100,100,100>
+    62.113682 a * ?
+    62.122810 a < <Jog|MPos:-23.168,0.000,5.852|Bf:99,1023|FS:0,0>
+    62.133109 a * ?
+    62.142666 a < <Idle|MPos:-23.172,0.000,5.852|Bf:100,1023|FS:0,0>
+    62.142814 a # found: $20=1: ok; '$J=G53 G21 X1.000 F250' from X -23.088: ok after 0 ms, taken; cancelled 1 mm along, at X -20.964; '$J=G53 G21 X-201.000 F250' from X -20.964: ok after 0 ms, taken; cancelled 1 mm along, at X -23.172
+    62.142819 a * ?
+    62.163884 a < <Idle|MPos:-23.172,0.000,5.852|Bf:100,1023|FS:0,0>
+    62.164076 a > G53 G1 X1.000 F250
+    62.164137 a * ?
+    62.184240 a < <Idle|MPos:-23.172,0.000,5.852|Bf:100,1023|FS:0,0>
+    62.184262 a < ok
+    62.184307 a * ?
+    62.204106 a < <Run|MPos:-23.168,0.000,5.852|Bf:99,1023|FS:78,0>
+    62.254928 a * ?
+    62.266501 a < <Run|MPos:-23.144,0.000,5.852|Bf:99,1023|FS:96,0>
+    62.316603 a * ?
+    62.325543 a < <Run|MPos:-23.080,0.000,5.852|Bf:99,1023|FS:132,0|WCO:0.000,0.000,0.000>
+    62.376079 a * ?
+    62.389062 a < <Run|MPos:-22.980,0.000,5.852|Bf:99,1023|FS:168,0>
+    62.439595 a * ?
+    62.445831 a < <Run|MPos:-22.856,0.000,5.852|Bf:99,1023|FS:204,0>
+    62.496215 a * ?
+    62.510553 a < <Run|MPos:-22.680,0.000,5.852|Bf:99,1023|FS:240,0>
+    62.561063 a * ?
+    62.574037 a < <Run|MPos:-22.476,0.000,5.852|Bf:99,1023|FS:250,0>
+    62.624399 a * ?
+    62.633084 a < <Run|MPos:-22.228,0.000,5.852|Bf:99,1023|FS:250,0|Ov:100,100,100>
+    62.684161 a * ?
+    62.687902 a < <Run|MPos:-21.996,0.000,5.852|Bf:99,1023|FS:250,0>
+    62.739687 a * ?
+    62.747604 a < <Run|MPos:-21.748,0.000,5.852|Bf:99,1023|FS:250,0>
+    62.797926 a * ?
+    62.806865 a < <Run|MPos:-21.496,0.000,5.852|Bf:99,1023|FS:250,0>
+    62.857913 a * ?
+    62.872047 a < <Run|MPos:-21.224,0.000,5.852|Bf:99,1023|FS:250,0>
+    62.922577 a * ?
+    62.930858 a < <Run|MPos:-20.972,0.000,5.852|Bf:99,1023|FS:250,0>
+    62.981480 a * ?
+    62.991055 a < <Run|MPos:-20.724,0.000,5.852|Bf:99,1023|FS:250,0>
+    63.041460 a * ?
+    63.050591 a < <Run|MPos:-20.472,0.000,5.852|Bf:99,1023|FS:250,0>
+    63.101001 a * ?
+    63.112975 a < <Run|MPos:-20.216,0.000,5.852|Bf:99,1023|FS:250,0>
+    63.163396 a * ?
+    63.171343 a < <Run|MPos:-19.968,0.000,5.852|Bf:99,1023|FS:250,0>
+    63.221819 a * ?
+    63.227010 a < <Run|MPos:-19.736,0.000,5.852|Bf:99,1023|FS:250,0>
+    63.277327 a * ?
+    63.286929 a < <Run|MPos:-19.484,0.000,5.852|Bf:99,1023|FS:250,0>
+    63.337445 a * ?
+    63.346118 a < <Run|MPos:-19.236,0.000,5.852|Bf:99,1023|FS:250,0>
+    63.396541 a * ?
+    63.396755 a < <Run|MPos:-19.020,0.000,5.852|Bf:99,1023|FS:250,0>
+    63.446961 a * ?
+    63.456133 a < <Run|MPos:-18.780,0.000,5.852|Bf:99,1023|FS:250,0>
+    63.506709 a * ?
+    63.507387 a < <Run|MPos:-18.564,0.000,5.852|Bf:99,1023|FS:250,0>
+    63.557787 a * ?
+    63.567115 a < <Run|MPos:-18.312,0.000,5.852|Bf:99,1023|FS:250,0>
+    63.617797 a * ?
+    63.622126 a < <Run|MPos:-18.088,0.000,5.852|Bf:99,1023|FS:250,0>
+    63.672880 a * ?
+    63.682812 a < <Run|MPos:-17.836,0.000,5.852|Bf:99,1023|FS:250,0>
+    63.733069 a * ?
+    63.741764 a < <Run|MPos:-17.588,0.000,5.852|Bf:99,1023|FS:250,0>
+    63.792012 a * ?
+    63.801236 a < <Run|MPos:-17.336,0.000,5.852|Bf:99,1023|FS:250,0|Ov:100,100,100>
+    63.851725 a * ?
+    63.860244 a < <Run|MPos:-17.088,0.000,5.852|Bf:99,1023|FS:250,0>
+    63.910501 a * ?
+    63.919218 a < <Run|MPos:-16.836,0.000,5.852|Bf:99,1023|FS:250,0>
+    63.969719 a * ?
+    63.978873 a < <Run|MPos:-16.588,0.000,5.852|Bf:99,1023|FS:250,0>
+    64.029755 a * ?
+    64.037796 a < <Run|MPos:-16.336,0.000,5.852|Bf:99,1023|FS:250,0>
+    64.088245 a * ?
+    64.092106 a < <Run|MPos:-16.108,0.000,5.852|Bf:99,1023|FS:250,0|WCO:0.000,0.000,0.000>
+    64.142754 a * ?
+    64.151955 a < <Run|MPos:-15.856,0.000,5.852|Bf:99,1023|FS:250,0>
+    64.202617 a * ?
+    64.211516 a < <Run|MPos:-15.608,0.000,5.852|Bf:99,1023|FS:250,0>
+    64.262157 a * ?
+    64.271396 a < <Run|MPos:-15.356,0.000,5.852|Bf:99,1023|FS:250,0>
+    64.321636 a * ?
+    64.323770 a < <Run|MPos:-15.140,0.000,5.852|Bf:99,1023|FS:250,0>
+    64.374030 a * ?
+    64.383078 a < <Run|MPos:-14.892,0.000,5.852|Bf:99,1023|FS:250,0>
+    64.433560 a * ?
+    64.442821 a < <Run|MPos:-14.640,0.000,5.852|Bf:99,1023|FS:250,0>
+    64.493117 a * ?
+    64.502398 a < <Run|MPos:-14.392,0.000,5.852|Bf:99,1023|FS:250,0>
+    64.552518 a * ?
+    64.561369 a < <Run|MPos:-14.140,0.000,5.852|Bf:99,1023|FS:250,0>
+    64.611828 a * ?
+    64.620798 a < <Run|MPos:-13.892,0.000,5.852|Bf:99,1023|FS:250,0>
+    64.671512 a * ?
+    64.680108 a < <Run|MPos:-13.640,0.000,5.852|Bf:99,1023|FS:250,0>
+    64.730866 a * ?
+    64.740100 a < <Run|MPos:-13.392,0.000,5.852|Bf:99,1023|FS:250,0>
+    64.790485 a * ?
+    64.799345 a < <Run|MPos:-13.140,0.000,5.852|Bf:99,1023|FS:250,0>
+    64.850069 a * ?
+    64.859005 a < <Run|MPos:-12.892,0.000,5.852|Bf:99,1023|FS:250,0>
+    64.909727 a * ?
+    64.918989 a < <Run|MPos:-12.640,0.000,5.852|Bf:99,1023|FS:250,0>
+    64.969588 a * ?
+    64.978434 a < <Run|MPos:-12.392,0.000,5.852|Bf:99,1023|FS:250,0|Ov:100,100,100>
+    65.029254 a * ?
+    65.037249 a < <Run|MPos:-12.140,0.000,5.852|Bf:99,1023|FS:250,0>
+    65.087747 a * ?
+    65.097044 a < <Run|MPos:-11.892,0.000,5.852|Bf:99,1023|FS:250,0>
+    65.147388 a * ?
+    65.156443 a < <Run|MPos:-11.640,0.000,5.852|Bf:99,1023|FS:250,0>
+    65.206791 a * ?
+    65.215946 a < <Run|MPos:-11.392,0.000,5.852|Bf:99,1023|FS:250,0>
+    65.266757 a * ?
+    65.275799 a < <Run|MPos:-11.140,0.000,5.852|Bf:99,1023|FS:250,0>
+    65.326195 a * ?
+    65.335497 a < <Run|MPos:-10.892,0.000,5.852|Bf:99,1023|FS:250,0>
+    65.385936 a * ?
+    65.395615 a < <Run|MPos:-10.640,0.000,5.852|Bf:99,1023|FS:250,0>
+    65.445934 a * ?
+    65.464660 a < <Run|MPos:-10.348,0.000,5.852|Bf:99,1023|FS:250,0>
+    65.515065 a * ?
+    65.532736 a < <Run|MPos:-10.064,0.000,5.852|Bf:99,1023|FS:250,0>
+    65.583080 a * ?
+    65.592666 a < <Run|MPos:-9.812,0.000,5.852|Bf:99,1023|FS:250,0>
+    65.643202 a * ?
+    65.652552 a < <Run|MPos:-9.564,0.000,5.852|Bf:99,1023|FS:250,0>
+    65.702923 a * ?
+    65.711718 a < <Run|MPos:-9.312,0.000,5.852|Bf:99,1023|FS:250,0>
+    65.762307 a * ?
+    65.771036 a < <Run|MPos:-9.064,0.000,5.852|Bf:99,1023|FS:250,0>
+    65.821428 a * ?
+    65.830692 a < <Run|MPos:-8.812,0.000,5.852|Bf:99,1023|FS:250,0>
+    65.881454 a * ?
+    65.891064 a < <Run|MPos:-8.564,0.000,5.852|Bf:99,1023|FS:250,0|WCO:0.000,0.000,0.000>
+    65.941171 a * ?
+    65.945074 a < <Run|MPos:-8.340,0.000,5.852|Bf:99,1023|FS:250,0>
+    65.995616 a * ?
+    66.004722 a < <Run|MPos:-8.092,0.000,5.852|Bf:99,1023|FS:250,0>
+    66.055130 a * ?
+    66.064001 a < <Run|MPos:-7.840,0.000,5.852|Bf:99,1023|FS:250,0>
+    66.114575 a * ?
+    66.123839 a < <Run|MPos:-7.592,0.000,5.852|Bf:99,1023|FS:250,0>
+    66.174235 a * ?
+    66.183192 a < <Run|MPos:-7.340,0.000,5.852|Bf:99,1023|FS:250,0|Ov:100,100,100>
+    66.233813 a * ?
+    66.243054 a < <Run|MPos:-7.092,0.000,5.852|Bf:99,1023|FS:250,0>
+    66.293370 a * ?
+    66.302596 a < <Run|MPos:-6.840,0.000,5.852|Bf:99,1023|FS:250,0>
+    66.353014 a * ?
+    66.361841 a < <Run|MPos:-6.592,0.000,5.852|Bf:99,1023|FS:250,0>
+    66.412181 a * ?
+    66.420906 a < <Run|MPos:-6.340,0.000,5.852|Bf:99,1023|FS:250,0>
+    66.471334 a * ?
+    66.480570 a < <Run|MPos:-6.092,0.000,5.852|Bf:99,1023|FS:250,0>
+    66.531138 a * ?
+    66.540354 a < <Run|MPos:-5.840,0.000,5.852|Bf:99,1023|FS:250,0>
+    66.590975 a * ?
+    66.600196 a < <Run|MPos:-5.592,0.000,5.852|Bf:99,1023|FS:250,0>
+    66.650573 a * ?
+    66.659640 a < <Run|MPos:-5.340,0.000,5.852|Bf:99,1023|FS:250,0>
+    66.710199 a * ?
+    66.718271 a < <Run|MPos:-5.092,0.000,5.852|Bf:99,1023|FS:250,0>
+    66.768608 a * ?
+    66.777591 a < <Run|MPos:-4.840,0.000,5.852|Bf:99,1023|FS:250,0>
+    66.828190 a * ?
+    66.836675 a < <Run|MPos:-4.592,0.000,5.852|Bf:99,1023|FS:250,0>
+    66.887096 a * ?
+    66.895190 a < <Run|MPos:-4.340,0.000,5.852|Bf:99,1023|FS:250,0>
+    66.945616 a * ?
+    66.954225 a < <Run|MPos:-4.092,0.000,5.852|Bf:99,1023|FS:250,0>
+    67.004833 a * ?
+    67.013435 a < <Run|MPos:-3.840,0.000,5.852|Bf:99,1023|FS:250,0>
+    67.063974 a * ?
+    67.073278 a < <Run|MPos:-3.592,0.000,5.852|Bf:99,1023|FS:250,0>
+    67.123449 a * ?
+    67.132951 a < <Run|MPos:-3.340,0.000,5.852|Bf:99,1023|FS:250,0>
+    67.183394 a * ?
+    67.193095 a < <Run|MPos:-3.092,0.000,5.852|Bf:99,1023|FS:250,0>
+    67.243806 a * ?
+    67.251991 a < <Run|MPos:-2.840,0.000,5.852|Bf:99,1023|FS:250,0>
+    67.302371 a * ?
+    67.311662 a < <Run|MPos:-2.592,0.000,5.852|Bf:99,1023|FS:250,0>
+    67.362358 a * ?
+    67.371724 a < <Run|MPos:-2.340,0.000,5.852|Bf:99,1023|FS:250,0|Ov:100,100,100>
+    67.422358 a * ?
+    67.430980 a < <Run|MPos:-2.092,0.000,5.852|Bf:99,1023|FS:250,0>
+    67.481299 a * ?
+    67.491124 a < <Run|MPos:-1.840,0.000,5.852|Bf:99,1023|FS:250,0>
+    67.541867 a * ?
+    67.550852 a < <Run|MPos:-1.592,0.000,5.852|Bf:99,1023|FS:250,0>
+    67.601264 a * ?
+    67.610307 a < <Run|MPos:-1.340,0.000,5.852|Bf:99,1023|FS:250,0>
+    67.660926 a * ?
+    67.670124 a < <Run|MPos:-1.092,0.000,5.852|Bf:99,1023|FS:250,0|WCO:0.000,0.000,0.000>
+    67.720766 a * ?
+    67.730009 a < <Run|MPos:-0.840,0.000,5.852|Bf:99,1023|FS:250,0>
+    67.780765 a * ?
+    67.788508 a < <Run|MPos:-0.592,0.000,5.852|Bf:99,1023|FS:250,0>
+    67.839242 a * ?
+    67.848327 a < <Run|MPos:-0.340,0.000,5.852|Bf:99,1023|FS:250,0>
+    67.898524 a * ?
+    67.907696 a < <Run|MPos:-0.092,0.000,5.852|Bf:99,1023|FS:232,0>
+    67.958497 a * ?
+    67.967711 a < <Run|MPos:0.160,0.000,5.852|Bf:99,1023|FS:196,0>
+    68.018256 a * ?
+    68.027109 a < <Run|MPos:0.388,0.000,5.852|Bf:99,1023|FS:160,0>
+    68.077407 a * ?
+    68.086214 a < <Run|MPos:0.580,0.000,5.852|Bf:99,1023|FS:124,0>
+    68.136389 a * ?
+    68.146004 a < <Run|MPos:0.736,0.000,5.852|Bf:99,1023|FS:88,0>
+    68.196385 a * ?
+    68.205644 a < <Run|MPos:0.856,0.000,5.852|Bf:99,1023|FS:52,0>
+    68.256122 a * ?
+    68.265345 a < <Run|MPos:0.940,0.000,5.852|Bf:100,1023|FS:0,0>
+    68.315529 a * ?
+    68.325292 a < <Run|MPos:0.988,0.000,5.852|Bf:100,1023|FS:0,0>
+    68.375886 a * ?
+    68.385078 a < <Idle|MPos:1.000,0.000,5.852|Bf:100,1023|FS:0,0>
+    68.385211 a # found: 'G53 G1 X1.000 F250' from X -23.172: ok after 20 ms; then Idle at X 1.000; said "ok"
+    68.385215 a > $20=0
+    68.404822 a < ok
+    68.404852 a # step: reconnecting
+    68.404865 a * ?
+    68.424761 a < <Idle|MPos:1.000,0.000,5.852|Bf:100,1023|FS:0,0>
+    68.425803 a # connection closed: An existing connection was forcibly closed by the remote host. (os error 10054)
+    68.426016 a # killed the simulator's process
+    68.426024 a # found: the link closed 1 ms after the kill: An existing connection was forcibly closed by the remote host. (os error 10054)
+    68.428182 a # started D:\\repos\\tetera3\\spikes\\grbl-probe\\sim\\grblHAL_sim.exe -p 65524, process 43200, 2 ms after asking
+    68.930779 a # connected to 127.0.0.1:65524, the try taking 502 ms
+    69.406090 a <
+    69.406250 a < GrblHAL 1.1f ['$' or '$HELP' for help]
+    69.406325 a # found: a, on connecting: the welcome 475 ms after connecting, 978 ms after the start; said " | GrblHAL 1.1f ['$' or '$HELP' for help]"
+    69.406329 a * ?
+    69.425928 a < <Idle|MPos:0.000,0.000,0.000|Bf:100,1023|FS:0,0|Ov:100,100,100|A:|Sc:|TLR:0>
+    69.425976 a > $$
+    69.445800 a < $0=5.0
+    69.445865 a < $1=25
+    69.445876 a < $2=0
+    69.445881 a < $3=0
+    69.445887 a < $4=7
+    69.446115 a < $5=0
+    69.446415 a < $6=0
+    69.446658 a < $9=1
+    69.446754 a < $10=511
+    69.446781 a < $11=0.010
+    69.446810 a < $12=0.002
+    69.446838 a < $13=0
+    69.446866 a < $14=0
+    69.446894 a < $15=0
+    69.446935 a < $17=0
+    69.446963 a < $18=0
+    69.446991 a < $19=0
+    69.447019 a < $20=0
+    69.447046 a < $21=0
+    69.447072 a < $22=1
+    69.447100 a < $23=0
+    69.447130 a < $24=25.0
+    69.447285 a < $25=500.0
+    69.447304 a < $26=250
+    69.447309 a < $27=1.000
+    69.447310 a < $28=0.100
+    69.447311 a < $29=0.0
+    69.447312 a < $30=1000.000
+    69.466043 a < $31=0.000
+    69.466058 a < $32=0
+    69.466060 a < $33=5000.0
+    69.466061 a < $34=0.0
+    69.466062 a < $35=0.0
+    69.466063 a < $36=100.0
+    69.466083 a < $37=0
+    69.466101 a < $39=1
+    69.466120 a < $40=0
+    69.466147 a < $41=0
+    69.466164 a < $42=2
+    69.466180 a < $43=1
+    69.466204 a < $44=4
+    69.466224 a < $45=3
+    69.466242 a < $46=0
+    69.466270 a < $56=5.0
+    69.466288 a < $57=100.0
+    69.466310 a < $58=-5.0
+    69.466331 a < $59=500.0
+    69.466347 a < $60=2
+    69.466407 a < $61=0
+    69.466415 a < $62=0
+    69.466415 a < $63=3
+    69.466500 a < $64=0
+    69.466505 a < $65=0
+    69.466505 a < $100=250.00000
+    69.485873 a < $101=250.00000
+    69.485896 a < $102=250.00000
+    69.485920 a < $110=500.000
+    69.485947 a < $111=500.000
+    69.485969 a < $112=500.000
+    69.485988 a < $120=10.000
+    69.486061 a < $121=10.000
+    69.486099 a < $122=10.000
+    69.486112 a < $130=200.000
+    69.486138 a < $131=200.000
+    69.486161 a < $132=200.000
+    69.486179 a < $341=0
+    69.486198 a < $342=30.0
+    69.486220 a < $343=25.0
+    69.486283 a < $344=200.0
+    69.486296 a < $345=200.0
+    69.486297 a < $346=1
+    69.486298 a < $384=0
+    69.486351 a < $392=4.0
+    69.486376 a < $393=1.0
+    69.506582 a < $394=0.0
+    69.506609 a < $398=100
+    69.506610 a < $481=0
+    69.506610 a < $485=0
+    69.506611 a < $486=0
+    69.506612 a < $539=0.0
+    69.506612 a < $673=0.0
+    69.506613 a < $676=15
+    69.506623 a < $680=0
+    69.506642 a < $703=0
+    69.506661 a < ok
+    69.506690 a # found: connected again: Idle, at [0.0, 0.0, 0.0]; $22=1
+    69.506700 a # step: sharing
+    69.507011 b # connected to 127.0.0.1:65524, the try taking 0 ms
+    70.507371 b * ?
+    71.508041 a * ?
+    71.519212 a < <Idle|MPos:0.000,0.000,0.000|Bf:100,1023|FS:0,0|WCO:0.000,0.000,0.000>
+    71.519273 a # found: a second client, b, while a is served: heard ""; its ? answered within 1 s: false; a's ? then got Some("Idle")
+    71.519576 a # connected to 127.0.0.1:65524, the try taking 0 ms
+    71.539218 b < <Idle|MPos:0.000,0.000,0.000|Bf:100,1023|FS:0,0>
+    71.539265 b * ?
+    71.558829 b < <Idle|MPos:0.000,0.000,0.000|Bf:100,1023|FS:0,0>
+    71.558926 a # found: once a's first connection closed, with a's second behind b: b's ? from before answered 20 ms after a closed; b said ""; b's ? then got Some("Idle")
+    72.559619 a * ?
+    72.573774 a < <Idle|MPos:0.000,0.000,0.000|Bf:100,1023|FS:0,0>
+    72.573838 a # found: once b closed: a's second connection heard "" in 1 s; its ? got Some("Idle")
+    72.586894 c # started D:\\repos\\tetera3\\spikes\\grbl-probe\\sim\\grblHAL_sim.exe -p 56464, process 36924, 13 ms after asking
+    73.088459 c # connected to 127.0.0.1:56464, the try taking 501 ms
+    73.088529 c # connected 502 ms after the start
+    73.566076 c < error:7
+    73.566100 c <
+    73.566143 c < GrblHAL 1.1f ['$' or '$HELP' for help]
+    73.566162 c * ?
+    73.586173 c < <Idle|MPos:0.000,0.000,0.000|Bf:100,1023|FS:0,0|Ov:100,100,100|A:|Sc:|TLR:0>
+    73.586226 a * ?
+    73.587825 a < <Idle|MPos:0.000,0.000,0.000|Bf:100,1023|FS:0,0>
+    73.589450 c # connection closed: An existing connection was forcibly closed by the remote host. (os error 10054)
+    73.589684 c # killed the second simulator's process
+    73.589703 a # found: a second simulator, on port 56464: its welcome 979 ms after its start; its ? got Some("Idle"), and a's then Some("Idle"); its process had ended: None
+    73.590975 a # connection closed: An existing connection was forcibly closed by the remote host. (os error 10054)
+    73.591081 a # connection closed: An existing connection was forcibly closed by the remote host. (os error 10054)
+    73.591109 b # connection closed: An existing connection was forcibly closed by the remote host. (os error 10054)

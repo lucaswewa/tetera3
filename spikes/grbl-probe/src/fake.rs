@@ -1,6 +1,8 @@
 //! A fake controller, for the tests: over pipes, it answers what the tests send as grblHAL's
-//! documentation says the controller would. It is no simulator: it moves at once, and each
-//! `$H` either ends at once or homes until a soft reset, as the test asks.
+//! documentation and its simulator say the controller would. It is no simulator: it moves at
+//! once, and each `$H` either ends at once or homes until a soft reset, as the test asks.
+//! While it homes, it answers `?` only with `$10`'s bit 12 set, as the simulator does, and
+//! then Z rises 0.5 mm with each report.
 
 use crate::link::Link;
 use crate::record::Recorder;
@@ -19,6 +21,8 @@ pub fn start(rec: &Arc<Recorder>, ends: &[bool]) -> io::Result<Link> {
     let mut fake = Fake {
         state: "Idle",
         x: 0.0,
+        z: 0.0,
+        homing_reports: false,
         ends: ends.iter().copied().rev().collect(),
         out: to_probe,
     };
@@ -29,6 +33,9 @@ pub fn start(rec: &Arc<Recorder>, ends: &[bool]) -> io::Result<Link> {
 struct Fake {
     state: &'static str,
     x: f64,
+    z: f64,
+    /// Whether `$10`'s bit 12, "Enable when homing", is set: reports while it homes.
+    homing_reports: bool,
     /// Whether each `$H` to come ends at once, the next last.
     ends: Vec<bool>,
     out: PipeWriter,
@@ -68,15 +75,20 @@ impl Fake {
         }
     }
 
-    /// A report, but none while it homes: grblHAL queues `?` until homing ends.
-    fn report(&self) -> Vec<String> {
-        if self.state == "Home" {
-            return Vec::new();
-        }
-        vec![format!(
-            "<{}|MPos:{:.3},0.000,0.000|FS:0,0>",
-            self.state, self.x
-        )]
+    /// A report. While it homes, none unless `$10` asks for them; then Z rises 0.5 mm with
+    /// each, at the seek rate.
+    fn report(&mut self) -> Vec<String> {
+        let feed = if self.state == "Home" {
+            if !self.homing_reports {
+                return Vec::new();
+            }
+            self.z += 0.5;
+            500
+        } else {
+            0
+        };
+        let (state, x, z) = (self.state, self.x, self.z);
+        vec![format!("<{state}|MPos:{x:.3},0.000,{z:.3}|FS:{feed},0>")]
     }
 
     /// A soft reset: while homing, `ALARM:6`, as grbl's documentation says; then the welcome.
@@ -89,16 +101,22 @@ impl Fake {
         vec!["ALARM:6".into(), WELCOME.into(), unlock.into()]
     }
 
-    /// A line's answer: `$H` homes, `$X` unlocks, and a motion goes at once, or is refused in
-    /// alarm. Anything else is `ok`.
+    /// A line's answer: `$H` homes, after a report it pushes, as grblHAL's wiki says; `$X`
+    /// unlocks; `$10=N` sets the reports; and a motion goes at once, or is refused in alarm.
+    /// Anything else is `ok`.
     fn line(&mut self, text: &str) -> Vec<String> {
         if text == "$H" {
             if self.ends.pop().unwrap_or(true) {
-                (self.state, self.x) = ("Idle", 0.0);
+                (self.state, self.x, self.z) = ("Idle", 0.0, 0.0);
                 return vec!["ok".into()];
             }
             self.state = "Home";
-            return vec![format!("<Home|MPos:{:.3},0.000,0.000>", self.x)];
+            return vec![format!("<Home|MPos:{:.3},0.000,{:.3}>", self.x, self.z)];
+        }
+        if let Some(mask) = text.strip_prefix("$10=") {
+            let mask: u32 = mask.parse().unwrap_or_default();
+            self.homing_reports = mask & 1 << 12 != 0;
+            return vec!["ok".into()];
         }
         let motion = text.starts_with('G') || text.starts_with("$J=");
         match text {
