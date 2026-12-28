@@ -3,12 +3,21 @@
  * in the tab's pane in two groups, this browser's preferences and the microscope's settings, each
  * at `#/settings/<id>`. Without a section in the address, or with one it doesn't know, the tab
  * shows Display. Simulation is listed only while the service serves the `simulation` Thing, and
- * Extensions (P2.17) while it serves `extensions`. Pure, so it is tested without a page.
+ * Extensions (P2.17) while it serves `extensions`. M3's two, Camera–stage mapping (P3.12) and
+ * Calibration (P3.09), are always listed, each its phase's. Pure, so it is tested without a page.
  */
 
 /** A section's id: the last part of its address, `#/settings/display`. */
 export type SectionId =
-  'display' | 'stage-control' | 'stage' | 'camera' | 'simulation' | 'extensions' | 'system'
+  | 'display'
+  | 'stage-control'
+  | 'stage'
+  | 'camera'
+  | 'camera-stage-mapping'
+  | 'calibration'
+  | 'simulation'
+  | 'extensions'
+  | 'system'
 
 /** Whose a section's settings are: this browser's own, or the microscope's, for every client. */
 export type Keeper = 'browser' | 'microscope'
@@ -50,6 +59,8 @@ export const GROUPS: readonly Group[] = [
     sections: [
       { id: 'stage', title: 'Stage', keeper: 'microscope' },
       { id: 'camera', title: 'Camera', keeper: 'microscope' },
+      { id: 'camera-stage-mapping', title: 'Camera–stage mapping', keeper: 'microscope' },
+      { id: 'calibration', title: 'Calibration', keeper: 'microscope' },
       { id: 'simulation', title: 'Simulation', keeper: 'microscope', needs: 'simulation' },
       { id: 'extensions', title: 'Extensions', keeper: 'microscope', needs: 'extensions' },
       { id: 'system', title: 'System', keeper: 'microscope' },

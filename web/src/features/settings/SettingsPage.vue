@@ -4,10 +4,13 @@
 // beside them. The section is in the address, `#/settings/camera`; without one, or with one it
 // doesn't know, it is Display. Simulation and Extensions (P2.17) are listed only while the service
 // serves them. Under each section's heading, a line says whose its settings are: this browser's,
-// or the microscope's.
+// or the microscope's. Camera–stage mapping and Calibration are M3's, each its phase's part
+// (P3.12, P3.09).
 import { computed, type Component } from 'vue'
 import { RouterLink, useRoute } from 'vue-router'
 import { useConnectionStore } from '../../api'
+import { CalibrationSettings } from '../calibration-wizard'
+import { MappingSettings } from '../calibrations'
 import { ExtensionsSettings } from '../extensions'
 import CameraSettings from './CameraSettings.vue'
 import DisplaySettings from './DisplaySettings.vue'
@@ -23,6 +26,8 @@ const PARTS: Readonly<Record<SectionId, Component>> = {
   'stage-control': StageControlSettings,
   stage: StageSettings,
   camera: CameraSettings,
+  'camera-stage-mapping': MappingSettings,
+  calibration: CalibrationSettings,
   simulation: SimulationSettings,
   extensions: ExtensionsSettings,
   system: SystemSettings,
