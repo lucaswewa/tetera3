@@ -81,3 +81,4 @@ One file per phase, `<id>.md`, in the shape [CLAUDE.md](../../CLAUDE.md) gives: 
 | P2.25 | [Devices from libraries: a camera, a stage and a light across the ABI](P2.25.md) |
 | P2.26 | [A real camera: Allied Vision's Alvium 1800 U-507m, on Vimba X](P2.26.md) |
 | P2.27 | [The camera's contract, as a real camera keeps it](P2.27.md). Added on 2026-12-27, from P2.26's findings |
+| P2.28 | [A way out of alarm for a stage that can't home](P2.28.md). Added on 2026-12-27, by the owner's word on P2.07's question |

@@ -7,8 +7,7 @@
 // The step's alarm is apart: the simulator put in alarm before the server connects, by a probe
 // that never touches (grbl.ts), the alarm shown on the status indicator, and Unlock the stage
 // clearing it where the stage stands, as the simulator can't home: it has no switches (P2.07).
-// P2.28 gives the HAL's `home` that, and Control the button, so the alarm's tests are marked to be
-// fixed until it lands.
+// P2.28 gave the HAL's `home` that, and Control the button.
 // Only with TETERA_GRBL_SIM=1, as P2.07's tests on the simulator run, one at a time. Each wait is
 // for what the page shows, or for what the service says, never for a time.
 import { join } from 'node:path'
@@ -149,11 +148,11 @@ async function asBuiltOn(service: Service): Promise<void> {
 async function inAlarmOn(service: Service): Promise<void> {
   sim = await inAlarm(join(service.folder, 'simulator'))
   await fitted(service, 'stage', KIND, simulatorSettings(sim))
+  // Its one reason, as the stage found the alarm as it opened, which gives no error. An alarm it
+  // sees come would put the driver's error after it, `it failed: hardware: …` (P2.28).
   await expect
     .poll(() => stageStatus(service), FIRST_LOAD)
-    .toMatchObject({ kind: KIND, level: 'fault', reasons: expect.arrayContaining([ALARM]) })
-  const line = (await stageStatus(service)) as DeviceStatus
-  expect(line.reasons[0], `the alarm first, of ${line.reasons.join('; ')}`).toBe(ALARM)
+    .toMatchObject({ kind: KIND, level: 'fault', reasons: [ALARM] })
   await standsAt(service, PROBED)
 }
 
@@ -170,8 +169,8 @@ async function alarmShown(details: Locator): Promise<void> {
   const stage = deviceLine(details, 'stage')
   await expect(stage.locator('.kind')).toHaveText(KIND)
   await expect(stage.locator('.level')).toHaveText('Fault')
-  // Among its reasons: on the simulator the driver's error follows it, `it failed: hardware: …`.
-  await expect(stage.locator('.reasons li').filter({ hasText: ALARM })).toHaveCount(1)
+  // Its one reason, as in the service's status.
+  await expect(stage.locator('.reasons li')).toHaveText([ALARM])
 }
 
 /**
@@ -405,10 +404,6 @@ test.describe('step 3, the alarm the simulator raises, and Unlock the stage clea
     process.env.TETERA_GRBL_SIM !== '1',
     'grblHAL’s simulator is started only with TETERA_GRBL_SIM=1, as P2.07’s tests start it',
   )
-  // A stage that can't home holds an alarm until it is opened again, as P2.07's contract has it:
-  // the owner chose that it be unlocked where it stands, through the HAL's `home`, and Control's
-  // Unlock the stage, which P2.28 brings.
-  test.fixme(true, 'Unlock the stage, for a stage that can’t home, comes with P2.28')
   test.use({ ...USE, serviceDevices: OTHERS })
   test.afterEach(async () => {
     await sim?.stop()
