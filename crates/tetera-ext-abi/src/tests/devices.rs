@@ -121,10 +121,9 @@ impl DeviceProvider for Faked {
             "devs-camera" => Device::Camera(Arc::new(FakeCamera::new(clock, rate.max_fps))),
             "devs-stage" => Device::Stage(Arc::new(FakeStage::new(clock, Pace::Timed))),
             "devs-light" => Device::Illumination(Arc::new(FakeIllumination::new(clock))),
-            "devs-narrows" => Device::Camera(Arc::new(Narrows {
-                camera: FakeCamera::new(clock, rate.max_fps),
-                set: AtomicBool::new(false),
-            })),
+            "devs-narrows" => {
+                Device::Camera(Arc::new(Narrows::new(FakeCamera::new(clock, rate.max_fps))))
+            }
             _ => Device::Camera(Arc::new(Panics(FakeCamera::new(clock, rate.max_fps)))),
         })
     }
@@ -132,9 +131,19 @@ impl DeviceProvider for Faked {
 
 /// The fake camera, whose exposures run half as long once a vendor feature is set, as a
 /// GenICam camera's do once its link's throughput limit is lowered (ADR-0038).
-struct Narrows {
+pub(super) struct Narrows {
     camera: FakeCamera,
     set: AtomicBool,
+}
+
+impl Narrows {
+    /// `camera`, whose exposures narrow once a vendor feature is set.
+    pub(super) fn new(camera: FakeCamera) -> Self {
+        Self {
+            camera,
+            set: AtomicBool::new(false),
+        }
+    }
 }
 
 impl Camera for Narrows {

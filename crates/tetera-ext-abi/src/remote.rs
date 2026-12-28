@@ -6,7 +6,9 @@
 //!   outcome judged, and its datasets begun, as a run's are in the server.
 //! - **The devices** the host has are lent, each by its role, as a proxy that knows what it
 //!   can do; its every other call goes to the host, which refuses them all without the
-//!   `instrument` permission. A device's events don't cross: a proxy has none.
+//!   `instrument` permission. The camera asks the host again what it can do, at each call,
+//!   as setting a vendor feature can change it (ADR-0038), which needs no permission. A
+//!   device's events don't cross: a proxy has none.
 //! - **A wait** goes to the host, which ends it as the job is cancelled. A cancel given to
 //!   it ends it at once if it is cancelled already, but isn't watched while it waits: the
 //!   job's is.
@@ -23,8 +25,8 @@ use crate::glue::{Current, Host, Lend};
 use crate::json::Failure;
 use serde::de::DeserializeOwned;
 use std::fmt;
-use std::sync::Arc;
 use std::sync::mpsc::Receiver;
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 use tetera_ext_api::Registrar;
 use tetera_ext_api::core::{
@@ -271,7 +273,7 @@ fn instrument(session: &Arc<Session>, registrar: &Registrar, lent: Vec<Lent>) ->
             })),
             Lent::Camera { capabilities } => Device::Camera(Arc::new(RemoteCamera {
                 session,
-                capabilities,
+                capabilities: Mutex::new(capabilities),
             })),
         });
     }
@@ -403,17 +405,24 @@ impl Stage for RemoteStage {
 }
 
 /// The camera, the host's. It doesn't stream to a run: a run takes the preview's frames, or
-/// snaps. What it can do is as the host lent it at the run's start, through 1.0: a vendor
-/// feature set during the run may change the host camera's, and asking again is a 1.x's call
-/// (ADR-0038). The host's camera checks each configuration against what it can do now.
+/// snaps. It asks the host what the camera can do at each call, as setting a vendor feature
+/// can change it (ADR-0038).
 struct RemoteCamera {
     session: Arc<Session>,
-    capabilities: CameraCapabilities,
+    /// What the camera can do, as the host lent it at the run's start, or answered last.
+    capabilities: Mutex<CameraCapabilities>,
 }
 
 impl Camera for RemoteCamera {
+    /// What the camera can do now, as the host answers. If the host doesn't, as it refuses
+    /// a proxy kept past its run, it is what the host answered last, or lent at the start.
     fn capabilities(&self) -> CameraCapabilities {
-        self.capabilities.clone()
+        let now = self.session.ask(Request::CameraCapabilities);
+        let mut last = (self.capabilities.lock()).unwrap_or_else(PoisonError::into_inner);
+        if let Ok(now) = now {
+            *last = now;
+        }
+        last.clone()
     }
 
     fn config(&self) -> CameraConfig {

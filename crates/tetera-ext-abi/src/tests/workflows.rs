@@ -11,6 +11,7 @@ use super::crafted::{
     self, Describe, RESULT, Work, cancelled, describing, description, migrations, replies, started,
     working,
 };
+use super::devices::Narrows;
 use crate::abi::{ExtensionTable, Kind, Status};
 use crate::calls::{About, Request, frame};
 use crate::workflows::NOT_LENT;
@@ -26,6 +27,7 @@ use tetera_ext_api::data::{
     CardType, DatasetKind, DatasetSpec, DatasetState, FrameShape, Place, Query, Store,
 };
 use tetera_ext_api::hal::camera::Camera;
+use tetera_ext_api::hal::fake::FakeCamera;
 use tetera_ext_api::hal::stage::Stage;
 use tetera_ext_api::job::{
     CancelReason, CancelToken, Claim, InstrumentLock, JobContext, JobEvent, JobResult, JobService,
@@ -35,7 +37,9 @@ use tetera_ext_api::panels::{PanelEntry, PanelPlace};
 use tetera_ext_api::schemars::JsonSchema;
 use tetera_ext_api::ui::{Button, Number, OwnerId, Panel, Settings, SettingsStore, Stored, Values};
 use tetera_ext_api::workflow::fake::{FakeInstrument, WAIT};
-use tetera_ext_api::workflow::{Category, Context, Workflow, WorkflowDescriptor, job, parse};
+use tetera_ext_api::workflow::{
+    Category, Context, Device, Instrument, Workflow, WorkflowDescriptor, job, parse,
+};
 use tetera_ext_api::{Extension, Permission, Provides, Registrar};
 
 /// The workflows' test extension's ID.
@@ -181,8 +185,9 @@ static KEPT: Mutex<Option<Arc<dyn Stage>>> = Mutex::new(None);
 /// `fibs`, saying it was cancelled; `reads` the datasets saved, and the stage, which it may
 /// not be lent; `keeps` the stage past its run; `threads` calls from threads of its own;
 /// `leaves` a dataset begun and a hold on the lock; `logs` through the host of its call, on
-/// its own thread and another; and `versioned`, whose settings migrate. With a panel and a
-/// card type.
+/// its own thread and another; `narrows`, which sets a vendor feature of the camera's and
+/// says the longest exposure it took before and after; and `versioned`, whose settings
+/// migrate. With a panel and a card type.
 pub(super) struct Walks;
 
 impl Extension for Walks {
@@ -212,6 +217,7 @@ impl Extension for Walks {
             walking("threads", threads),
             walking("leaves", leaves),
             walking("logs", logs),
+            walking("narrows", narrows),
             versioned("versioned"),
         ];
         for workflow in workflows {
@@ -328,6 +334,23 @@ fn logs(_: &Context, _: Values) -> Result<JobResult> {
     Ok(JobResult::summary("Logged").with_output(json!({ "here": here, "there": there })))
 }
 
+/// Sets the camera's vendor feature `Gamma`, and says the longest exposure the camera took,
+/// in ms, before and after.
+fn narrows(ctx: &Context, _: Values) -> Result<JobResult> {
+    let camera = ctx.camera()?;
+    let longest = || {
+        camera.capabilities().modes[0].formats[0]
+            .exposure_ms
+            .span
+            .max
+    };
+    let before = longest();
+    camera.set_feature("Gamma", &json!(2.0))?;
+    let after = longest();
+    let output = json!({ "before": before, "after": after });
+    Ok(JobResult::summary("Narrowed").with_output(output))
+}
+
 /// The test extension's table, through the glue, in a slot of its own.
 fn walks() -> *const ExtensionTable {
     crate::__table!(|| -> Box<dyn Extension> { Box::new(Walks) })
@@ -391,7 +414,18 @@ fn crafted_bench(versioned: bool) -> FakeInstrument {
 /// Runs the workflow `id` of `bench`'s on this thread, as a job `token` cancels, as the job
 /// service runs it but for the lock, which it doesn't take: how it ended.
 fn run_here(bench: &FakeInstrument, id: &str, token: &CancelToken) -> Result<JobResult> {
-    let (spec, work) = job(&bench.instrument(), bench.request(id))?;
+    run_on(bench, &bench.instrument(), id, token)
+}
+
+/// The work of the workflow `id` run on `instrument`, `bench`'s, here, as the job's thread
+/// would run it.
+fn run_on(
+    bench: &FakeInstrument,
+    instrument: &Instrument,
+    id: &str,
+    token: &CancelToken,
+) -> Result<JobResult> {
+    let (spec, work) = job(instrument, bench.request(id))?;
     let job_id = Id::new();
     let claim = Claim::new(
         WorkId::Job { id: job_id },
@@ -690,6 +724,7 @@ fn a_librarys_panels_and_card_types_are_registered_as_the_hosts_own() {
             "keeps",
             "leaves",
             "logs",
+            "narrows",
             "panics",
             "reads",
             "sleeps",
@@ -993,6 +1028,7 @@ fn a_device_call_without_the_permission_is_refused_and_the_rest_answered() {
         call(&Request::StageReading),
         call(&latest),
         call(&Request::Projects),
+        call(&Request::CameraCapabilities),
     ];
     working(Work::Calls(calls));
     run_here(&bench, "crafted", &CancelToken::new()).unwrap();
@@ -1003,6 +1039,28 @@ fn a_device_call_without_the_permission_is_refused_and_the_rest_answered() {
     }
     assert_eq!(replies[2].0, Status::OK, "{}", replies[2].1);
     assert!(replies[2].1.contains("Bench"), "{}", replies[2].1);
+    // What the camera can do is lent without the permission, and so asked again.
+    assert_eq!(replies[3].0, Status::OK, "{}", replies[3].1);
+    let model = bench.camera.capabilities().model;
+    assert!(replies[3].1.contains(&model), "{model}: {}", replies[3].1);
+}
+
+#[test]
+fn a_runs_camera_asks_the_host_again_what_it_can_do_once_a_vendor_feature_changes_it() {
+    let bench = bench(&[Permission::Instrument]);
+    let clock: Arc<dyn Clock> = Arc::new(bench.clock.clone());
+    let camera = Narrows::new(FakeCamera::new(clock, 1_000.0));
+    let devices = bench.devices().with(Device::Camera(Arc::new(camera)));
+    let instrument = bench.instrument().with_devices(devices);
+    let ran = run_on(&bench, &instrument, "narrows", &CancelToken::new()).unwrap();
+    let output = ran.output;
+    let (before, after) = (output["before"].as_f64(), output["after"].as_f64());
+    let before = before.expect("the longest exposure before");
+    assert_eq!(
+        after,
+        Some(before / 2.0),
+        "the longest after, as the camera's now"
+    );
 }
 
 #[test]

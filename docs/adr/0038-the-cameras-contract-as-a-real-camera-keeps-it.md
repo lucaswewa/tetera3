@@ -3,7 +3,7 @@
 - **Status:** Accepted
 - **Date:** 2026-12-27
 - **Phase:** P2.27
-- **Amends:** ADR-0008, ADR-0025, ADR-0035 and ADR-0037, as decision 10 says.
+- **Amends:** ADR-0008, ADR-0025, ADR-0029, ADR-0035 and ADR-0037, as decision 10 says.
 
 ## Context
 
@@ -44,7 +44,9 @@
    - **the camera's Thing** asks the camera each time, for its `capabilities` property and its manual panel, and says that `feature_set` means both are to be read again;
    - **the app** reads both again on `feature_set`, as on `configured`;
    - **a library's camera** asks the library each time, through ABI 1's `camera.capabilities`, which it had: a call the HAL can't fail, so a failed one answers the last value it gave (ADR-0037, decision 6);
-   - **a run's camera in a library** keeps what the host lent at the run's start. Asking again would be a call the run's JSON hasn't at 1.0, so a 1.x adds it (decision 8). The host's camera checks each of the run's configurations against what it can do now, so a run that sets such a feature gets a refusal, never a frame taken outside what the camera can do.
+   - **a run's camera in a library** asks the host at each call, through `camera.capabilities`, a call added to a run's JSON before the freeze closed, as the orchestrator decided: a run's camera implements `Camera`, so the contract holds for it too. It needs no permission, as the capabilities lent at the run's start need none. An answer that fails gives the last it had: the lent, or the last answered.
+     - *Why at each call,* not after the run's own sets alone: it is one call of JSON, as the camera's configuration already is at each call, beside a frame's megabytes; it keeps no record of what the run set; and it answers what the camera can do now, whoever changed it.
+     - **What a run's camera still isn't told:** a change, its own or another client's, as it happens. A run's devices' events don't cross until a 1.x gives runs theirs (decision 8), so a run sees another client's change during it only as it next asks.
 
 ### What a camera keeps
 
@@ -64,14 +66,14 @@
 
 ### The version
 
-7. **The version stays 1.0.0.** Nothing an extension builds against changes: no type, signature or variant (ADR-0035, decision 3). A client that kept the capabilities still builds, and reads them again to stay right.
+7. **The version stays 1.0.0.** Nothing an extension builds against changes: no type, signature or variant (ADR-0035, decision 3). A client that kept the capabilities still builds, and reads them again to stay right. The run's new call is the ABI's own JSON, whose `Request` is the crate's alone, so no table, layout or Rust signature changes; and no library outside the repository was built for 1.0 before it.
 
 ### What a 1.x may add
 
 8. **These are additions, and none changes the API:**
    - **A frame's exposure labelled from the camera's chunk,** `ChunkExposureTime`, where it sends one: it was right for every frame P2.26 recorded. The core turns the chunks on as it prepares the camera, as the Alvium takes them only while stopped, and each driver reads them as a frame comes: `tetera-genicam`, `tetera-vimba` and `tetera-pylon`. `Grabbed` is the drivers' trait, not the extensions'. The gain keeps decision 1's second clause: the Alvium's gain chunk is a frame behind the pixels when a write lands during an exposure.
    - **Stamps mapped to the clock as frames come,** fitted over many frames, so that they don't drift and no one frame's error sets the anchor. `Stamps::Camera` stays as it is.
-   - **A run's camera asking again what it can do:** a call added to the run's JSON, which only a library that asks for that 1.x makes, beside a run's device events (ADR-0035, decision 10).
+   - **A run's device events,** so that a run is told of a change in what its camera can do as it happens (ADR-0035, decision 10).
    - **Reading again only what a write changed,** where the SDK says which features a write invalidates, as Vimba X's `VmbFeatureInvalidationRegister` would; and the current format's figures read at once, on a camera that takes such a feature while streaming.
 
 ### Not done
@@ -87,12 +89,13 @@
       - *Frames:* a sink slow to return loses the camera's frames, not the pool's, as P2.26 found;
       - *Stamps* drift (decision 6);
       - *Vimba X's driver,* from P2.26: `NotImplemented` is a feature the camera hasn't; another process is refused a camera this one holds; `UserSetLoad` and a software trigger need no wait.
-    - **ADR-0035:** decision 10's additions take decision 8's, and the version stays 1.0.0 (decision 7).
+    - **ADR-0029,** rule 12: a run's calls gain `camera.capabilities`, which needs no permission (decision 4).
+    - **ADR-0035:** decision 10's additions take decision 8's, decision 11's calls take `camera.capabilities` (decision 4), and the version stays 1.0.0 (decision 7).
     - **ADR-0037,** decision 6: a camera's capabilities are asked each time (decision 4).
 
 ## Consequences
 
-- **A client that keeps the capabilities** reads them again after `feature_set`, as the app does; the camera's Thing and a library's camera ask each time. One that doesn't may offer what the camera no longer takes: its `configure` is then refused, naming the setting.
+- **A client that keeps the capabilities** reads them again after `feature_set`, as the app does; the camera's Thing, a library's camera and a run's camera ask each time. One that doesn't may offer what the camera no longer takes: its `configure` is then refused, naming the setting.
 - **A vendor feature set to a new value while stopped** costs what reading the capabilities costs at open. One set to the value it has costs nothing more.
 - **The frame in flight is uncertain** to whoever reads a frame's exposure, until a 1.x labels it from its chunk. A client that needs every frame exact takes the frames whose exposure began after `configure` returned, or stops the stream to change it.
 - **The kept list grows** as cameras show more: a vendor's own name for a kept setting is added to it, with where it came from.

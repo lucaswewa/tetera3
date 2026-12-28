@@ -11,7 +11,8 @@
 //!   each thing it does through `call`, which the host answers on the run's context, as a
 //!   workflow in the server would do it. A device's calls, and the preview's frames, are
 //!   refused unless its manifest names the `instrument` permission: the devices' capabilities
-//!   are lent all the same, as they say what each is.
+//!   are lent all the same, as they say what each is, and the camera's are answered again,
+//!   as setting a vendor feature can change them (ADR-0038).
 //! - **Its cancel** reaches the library as the job is cancelled, through `cancel`, from the
 //!   thread that cancels it; and with the reply to each call made after.
 //! - **How it ended** is the library's verdict, judged as the server judges a run of its
@@ -373,6 +374,7 @@ impl<'a> Run<'_, 'a> {
             StageWait { timeout } => json(ctx.stage()?.wait(timeout, cancel)?),
             StageBacklash => json(ctx.stage()?.backlash()),
             StageSetBacklash { backlash } => done(ctx.stage()?.set_backlash(backlash)),
+            CameraCapabilities => json(ctx.camera()?.capabilities()),
             CameraConfig => json(ctx.camera()?.config()),
             CameraConfigure { config } => done(ctx.camera()?.configure(&config)),
             CameraStop => done(ctx.camera()?.stop()),
