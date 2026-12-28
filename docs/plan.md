@@ -179,7 +179,7 @@ Vue 3, TypeScript, Vite, Pinia, Vue Router, reka-ui, Material Symbols, Vitest an
 ### 6.1 Milestones, waves and phases
 
 - **A milestone** ends in a checkpoint the owner runs. It starts with a kickoff phase, `Pn.00`, that writes its specs, creates its crates' skeletons and wiring, and assigns ownership.
-  - For M0's rest, M1 and M2, by the owner's word on 2026-12-21, the orchestrator runs each checkpoint's demo script, records what it saw in the milestone's notes, and goes on into the next milestone. The owner runs the checkpoints later, and what they find comes back as fixes.
+  - For M0's rest, M1 and M2, by the owner's word on 2026-12-21, and for M3, by the owner's word on 2026-12-28, the orchestrator runs each checkpoint's demo script and records what it saw in the milestone's notes. Within an approval it goes on into the next milestone; where an approval ends, as M2's did, the next milestone waits for the owner's word. The owner runs the checkpoints later, and what they find comes back as fixes.
 - **A wave** is the set of phases whose dependencies have all merged. Every phase in a wave can run at once.
 - **A phase** is one pull request on one branch, owning a fixed set of paths. Its size class bounds it: **S** up to 1,500 changed lines, **M** up to 3,000, **L** up to 5,000, counting code and tests but not generated or lock files. A phase that outgrows its class by half, past 7,500 for an L, is split before its pull request, unless the owner allows it whole. Under the standing approval (Q8), the orchestrator allows a phase whole up to 7,500 lines, and splits one only past that.
   - The owner recalibrated the classes on 2026-12-21, after M0's wave 2. Under the old ones, 800, 1,600 and 2,500 lines with a split past 3,750, the owner allowed P0.02, P0.03, P0.08, P0.08b and P0.09 whole.
@@ -236,7 +236,7 @@ One Claude Code session in the desktop app is the **orchestrator**, and each pha
 2. For each, it starts a session with a fresh context, in a git worktree of its own cut from `main`, on the phase's branch. Its brief is short, because `CLAUDE.md` holds the rules and the spec holds the rest: build the phase as its spec says, pass `gate quick` and `gate pr`, write the notes, commit on the branch, and never push.
 3. Each session builds its phase. The owner can open any of them to watch or steer it. A session that needs a decision asks the orchestrator and ends its turn: a message reaches a session only between its turns, so one that waits inside a turn never hears the answer.
 4. When a session finishes, the orchestrator is notified. It reviews the branch against its spec and its ownership, with a subagent for an independent read where that helps, and runs `gate pr` in its worktree. Then, with the owner's word or a standing approval (Q8), it pushes the branch and opens the pull request with `gh`.
-5. The owner reviews and merges, in any order within the wave, or tells the orchestrator to merge. Under the standing approval for M0's rest, M1 and M2 (Q8), the orchestrator merges each pull request itself, one at a time, as `CLAUDE.md`'s "Commits and pull requests" says, and then archives its session.
+5. The owner reviews and merges, in any order within the wave, or tells the orchestrator to merge. Under the standing approval for M0's rest, M1, M2 and M3 (Q8), the orchestrator merges each pull request itself, one at a time, as `CLAUDE.md`'s "Commits and pull requests" says, and then archives its session.
 6. As phases merge, the orchestrator pulls `main` and starts the phases they unblock, without waiting for the whole wave.
 
 Hardware phases (H) run on this laptop with the device connected (Q1), one at a time. The MIChrome 20 isn't attached for now, so its phases, P0.04, P2.01 and P2.02, wait until it is (the owner's word, 2026-12-21). The Alvium 1800 U-507m, attached on 2026-12-27, takes its place in M2 (P2.26).
@@ -285,7 +285,7 @@ A contract crate (L1) changes only in a phase of its own, run while no phase tha
 | **M0** Foundations and contracts | The workspace and gates; every interface frozen; the SDKs and stand-ins measured | 15 | 6 | 0: the doctor, the gates, the measurements, the frozen APIs, the app's components. Without the camera, which isn't attached yet: its measurements join once it is (P0.04) |
 | **M1** The virtual microscope | OpenFlexure's View, Control, Gallery, Settings, Logging and About on the simulator, through the extension API | 31 | 12 | A: live view, jogging, capture, the Gallery. On the simulator |
 | **M2** Real devices, extensions and the service | The four drivers; Rust and Python extensions, and devices from libraries; the Windows service and the lab's network | 31 | 10 | B: Basler's and Allied Vision's simulated cameras live, and the Alvium, a real camera; the stage jogged on grblHAL's simulator; packages installed, with a library's camera live and a Python node in the live view; the lab's network with a token; the service at boot. The MIChrome 20 joins once it is attached (P2.01, P2.02) |
-| **M3** Calibration and focus | Camera–stage mapping, autofocus, camera and stage calibration, the wizard, darks and flats, the ISP | 12 | 5 | C: calibrated from the wizard; double-click to move; autofocus. On the simulator, and the camera's own calibration on the camera; everything again once the stage is connected |
+| **M3** Calibration and focus | Camera–stage mapping, autofocus, camera and stage calibration, darks and flats, the ISP; the wizard, and Settings' calibrations | 13 | 4 | C: calibrated from the wizard; double-click to move; autofocus; each calibration again from Settings. On the simulator and on grblHAL's, and the camera's own calibration on the Alvium, with the owner's word; everything again once the stage is connected |
 | **M4** Slide scanning, stitching and sequences | OpenFlexure's Slide Scan and Sequence tabs; stitching to deep zoom | 11 | 3 | D: a histo scan stitched and viewed in deep zoom; a timelapse. On the simulator, and on the instrument once the stage is connected |
 | **M5** Analysis and the Workspace | The goal's extension nodes and workflows; the Workspace | 11 | 8 | E: a z-stack to depth and 3D; nuclei counted; a report. With the camera |
 | **M6** Release 1.0 | Installer, performance, a 24-hour soak, the user's guide | 6 | 3 | Release. With the camera and the stage |
@@ -414,20 +414,25 @@ The kickoff measured the phases against what M1's landed at ([m2.md's sizes](pha
 
 ### M3: Calibration and focus
 
+Detailed specs: [phases/m3.md](phases/m3.md).
+
+The kickoff measured the phases against what M1's and M2's landed at ([m3.md's sizes](phases/m3.md#sizes)). It added one, P3.12, as the wizard and Settings' calibrations would together have come to about 8,300 lines, past 7,500. It moved P3.05 to wave 2, as P3.05 measures the stage by the image. M3 comes to about 42,700 lines in 13 phases, at most four at once, none estimated past 7,500. **The critical path** is the ISP's, by the work in it: P3.06, P3.07 and P3.12, then P3.11. The mapping's is as long in waves: P3.08 or P3.01, then P3.02, P3.09 and P3.11.
+
 | ID | Phase | Owns | Needs | Size | Wave | Where | Spec |
 |---|---|---|---|---|---|---|---|
-| P3.00 | Kickoff | `docs/phases/m3.md`, skeletons, stubs | M2 | S | 0 | L | |
-| P3.01 | Registration and sharpness | `tetera-imaging/src/{register,focus}`, their kernels | P3.00 | M | 1 | L | |
-| P3.02 | Camera–stage mapping | `tetera-calibration` | P3.01 | M | 2 | L | Yes |
-| P3.03 | Autofocus, and basic and smart z-stacks | `tetera-wf-autofocus` | P3.01 | M | 2 | L | Yes |
-| P3.04 | Camera calibration and background detection | `tetera-wf-calibration` | P3.00 | M | 1 | L | Yes |
-| P3.05 | The stage measured: range of motion, recentring, the z direction, backlash | `tetera-wf-stage` | P3.00 | M | 1 | L | Yes |
-| P3.06 | Darks, flats and calibration sets | `tetera-nodes-isp/src/{dark,flat}`, `tetera-store/src/calibration` | P3.00 | M | 1 | L | |
-| P3.07 | The ISP: white balance, colour matrix, denoising | `tetera-nodes-isp` | P3.06 | L | 2 | L | |
-| P3.08 | The simulator's calibration faults: tilt, vignetting, dust, drift | `tetera-sim-camera`, `tetera-sim-stage` | P3.00 | M | 1 | L | |
-| P3.09 | The calibration wizard | `web/src/features/calibration-wizard` | P3.02, P3.04, P3.05 | L | 3 | L | |
+| P3.00 | Kickoff: M3's specs, skeletons and entry points | `docs/phases/m3.md`, skeletons, stubs, `owners.toml`, ADR-0039, the records' keeping, the ISP's seam | M2 | M | 0 | L | |
+| P3.01 | Registration and sharpness | `tetera-imaging/src/{register,focus}`, on the CPU | P3.00 | M | 1 | L | |
+| P3.02 | Camera–stage mapping | `tetera-calibration/src/mapping`, `tetera-wf-calibration/src/mapping` | P3.01, P3.08 | M | 2 | L | Yes |
+| P3.03 | Autofocus, and basic and smart z-stacks | `tetera-wf-autofocus` | P3.01 | L | 2 | L | Yes |
+| P3.04 | Camera calibration and background detection | `tetera-wf-calibration/src/{camera,background}`, `tetera-calibration/src/{camera,background}` | P3.00 | M | 1 | L | Yes |
+| P3.05 | The stage measured: range of motion, recentring, the z direction, backlash | `tetera-wf-stage`, `tetera-calibration/src/stage` | P3.01, P3.08 | M | 2 | L | Yes |
+| P3.06 | Darks, flats and calibration sets | `tetera-nodes-isp/src/{dark,flat}`, `tetera-store/src/calibration`, `tetera-imaging/src/correct`, `tetera-compute/src/kernels/correct/` | P3.00 | L | 1 | L | |
+| P3.07 | The ISP: white balance, colour matrix, denoising | `tetera-nodes-isp`, `tetera-imaging/src/{colour,denoise}`, `tetera-compute/src/kernels/isp/`, the sets' colour part | P3.06, P3.08 | L | 2 | L | |
+| P3.08 | The simulator's calibration conditions: tilt, vignetting, dust, drift | `tetera-sim-camera`, `tetera-sim-stage`, `tetera-sim-sample`, `tetera-api-sim`, `tetera-compute/src/kernels/sim/` | P3.00 | L | 1 | L | |
+| P3.09 | The calibration wizard | `web/src/features/calibration-wizard` | P3.02, P3.04, P3.05, P3.06 | L | 3 | L | |
 | P3.10 | Control: double-click to move, `a` and `c` | `web/src/features/control` | P3.02, P3.03 | M | 3 | L | |
-| P3.11 | Checkpoint C | `configs/`, the indexes, the demo | All of M3 | S | 4 | H | |
+| P3.11 | Checkpoint C | `configs/`, `web/e2e/checkpoint-c/`, the indexes, the demo | All of M3 | M | 4 | H | |
+| P3.12 | Settings: the calibrations | `web/src/features/calibrations` | P3.02, P3.04, P3.05, P3.07 | L | 3 | L | |
 
 ### M4: Slide scanning, stitching and sequences
 
@@ -491,7 +496,7 @@ The OpenFlexure Microscope's basic features, as microscope's plan listed them (`
 | Gallery | Detailed and thumbnail cards, pages, a type filter, bulk actions, Delete all, downloads | P1.19, P1.27 |
 | Gallery | Deep-zoom viewer with brightness, contrast and saturation, full screen, a slider through a sequence | P4.04, P4.09 |
 | Settings | Display; stage-control preferences; the camera's manual settings with a small stream | P1.28 |
-| Settings | Camera calibration; the stage's z inversion, recentring and range-of-motion test; camera–stage mapping | P3.02, P3.04, P3.05, P3.09 |
+| Settings | Camera calibration; the stage's z inversion, recentring and range-of-motion test; camera–stage mapping | P3.02, P3.04, P3.05, P3.12 |
 | Calibration | A first-run wizard, which Settings can start again | P3.09 |
 | Logging | The log, grouped, filtered by level, in pages, downloadable | P1.18, P1.21 |
 | About | Host, version, hardware, intended use | P1.18, P1.21 |
@@ -532,7 +537,7 @@ The owner decided Q1, Q2, Q8, Q11, Q12 and Q15 on 2026-12-21. Each of the others
 | Q5 | Which account does the service run as? | LocalSystem, as teta-wot's installer makes it. A narrower account later |
 | Q6 | The dataset format | OME-Zarr v3, as Tetera, through `zarrs` |
 | Q7 | Dependency rules | As Tetera: licences from `deny.toml`'s list; versions at least two weeks old; a new kind of dependency goes to the owner first. Advisories whose fix is too new are brought to the owner when found |
-| Q8 | Approvals | **Decided:** a standing approval for M0's rest, M1 and M2, the Tucsen camera's phases aside (2026-12-21). The orchestrator pushes each phase's branch, opens its pull request, and merges it by rebase after rerunning `gate pr`, one at a time; it starts up to four phase sessions at once, and archives each once its pull request has merged. It runs each checkpoint's demo script and goes on (§6.1). It decides within the rules: a phase allowed whole up to 7,500 lines, and crates and npm packages at least two weeks old under `deny.toml`'s licences. A new kind of dependency, a licence outside the list, or an ignored advisory still goes to the owner, gathered at a kickoff where it can be. It installs tools and sets the user's own settings; the administrator's steps, such as Windows' long paths, installing the service and the firewall's rules, are the owner's |
+| Q8 | Approvals | **Decided:** a standing approval for M0's rest, M1 and M2, the Tucsen camera's phases aside (2026-12-21), and for M3 on the same terms, through its close (2026-12-28). The orchestrator pushes each phase's branch, opens its pull request, and merges it by rebase after rerunning `gate pr`, one at a time; it starts up to four phase sessions at once, and archives each once its pull request has merged. It runs each checkpoint's demo script and goes on (§6.1). It decides within the rules: a phase allowed whole up to 7,500 lines, and crates and npm packages at least two weeks old under `deny.toml`'s licences. A new kind of dependency, a licence outside the list, or an ignored advisory still goes to the owner, gathered at a kickoff where it can be. It installs tools and sets the user's own settings; the administrator's steps, such as Windows' long paths, installing the service and the firewall's rules, are the owner's, and a real camera or stage moves only with the owner's word in the session |
 | Q9 | The app's languages | English only, with its strings kept in one place so translations can come later |
 | Q10 | The lights | Set by hand until chosen; the `illumination` Thing drives the simulator's light from M1 |
 | Q11 | Which Basler and Allied Vision cameras? | **Decided:** their SDKs' simulated cameras, pylon's camera emulator and Vimba X's camera simulator. A real camera's check becomes a phase of its own once the owner has one (R10). On 2026-12-27 the owner attached an Alvium 1800 U-507m, serial number 01494, in the MIChrome 20's place: P2.26 checks the Vimba X driver on it |
