@@ -1,6 +1,7 @@
 //! The HAL's [`Stage`] on a grblHAL controller (ADR-0026): moves and jogs in µm, in the
-//! machine's coordinates; homing; halts; alarms, held until it is homed; and reconnecting
-//! once its link is lost, the position read again.
+//! machine's coordinates; homing; halts; alarms, held until it is homed, or unlocked where it
+//! stands if it doesn't home; and reconnecting once its link is lost, the position read
+//! again.
 //!
 //! What it counts on, from P0.06's session on grblHAL's simulator
 //! (`docs/hardware/grblhal.md`):
@@ -15,7 +16,11 @@
 //!   at a deadline its settings give, past which the link is closed.
 //! - **`MPos` is still once a report says `Idle`.**
 //! - **An alarm is held until it is homed,** as are a restart no reset asked for and a
-//!   reconnection: the stage can't vouch for where it is.
+//!   reconnection: the stage can't vouch for where it is. On a stage that doesn't home,
+//!   `$22`'s bit 0 off, `home` unlocks it where it stands instead (P2.28): a reset first
+//!   where the controller's alarm needs one, as homing does; `$X` where the controller is in
+//!   alarm, which a restart or a reconnection alone doesn't leave it in; and then the
+//!   position read again.
 //!
 //! A thread of its own watches the controller: it reads each report, ends each motion, holds
 //! each alarm, and, once the link is lost, says so and connects again, waiting longer after
@@ -286,7 +291,8 @@ impl Book {
     }
 
     /// Whether a motion may start: connected, nothing under way, and out of alarm unless it
-    /// homes. A motion while one is under way is `Busy`; one in alarm, `Hardware`.
+    /// homes. A motion while one is under way is `Busy`; one in alarm, `Hardware`, saying how
+    /// to leave it, by homing the stage if it `homes`, or else by unlocking it.
     fn ready(&self, homing: bool, homes: bool) -> Result<Arc<Controller>> {
         let c = self.controller()?;
         if !matches!(self.doing, Doing::Still) || !self.state.is_still() {
@@ -302,7 +308,11 @@ impl Book {
                 .alarm
                 .as_deref()
                 .unwrap_or("the controller is in alarm");
-            let then = if homes { "; home it first" } else { "" };
+            let then = if homes {
+                "; home it first"
+            } else {
+                "; unlock it first"
+            };
             return Err(Error::hardware(format!(
                 "the stage is in alarm: {why}{then}"
             )));
@@ -744,6 +754,71 @@ impl Inner {
             | Doing::Homed { .. }
             | Doing::Unhoming { .. } => {}
         }
+        Ok(())
+    }
+
+    /// Out of alarm where it stands, for a stage that doesn't home, before it returns: a
+    /// reset first where the controller's alarm answers only reports until one, as homing
+    /// does; `$X` where the controller is in alarm, as the stage's alarm may be its own, for a
+    /// restart or a reconnection; then idle, at the position a report asked for after them
+    /// gives. Out of alarm, whatever it is doing, it refuses, as the stage has no home.
+    fn unlock(&self) -> Result<()> {
+        let in_alarm = |b: &Book| -> Result<Arc<Controller>> {
+            let c = b.controller()?;
+            if b.state != StageState::Alarm {
+                return Err(Error::invalid_argument(
+                    "the stage doesn't home: home takes it out of alarm, and it isn't in alarm",
+                ));
+            }
+            Ok(c)
+        };
+        // Refused before the calls' lock, so a refusal is never Busy.
+        in_alarm(&self.lock())?;
+        let _call = self.call()?;
+        let (c, reset) = {
+            let b = self.lock();
+            let c = in_alarm(&b)?;
+            let reset = c.alarm().is_some_and(codes::needs_reset);
+            (c, reset)
+        };
+        let (within, never) = (self.options.controller.answer, Cancel::new());
+        if reset {
+            c.reset(within, &never)?;
+            // The reset's welcome, asked for: no restart.
+            self.lock().seen.welcomes = c.snapshot().welcomes;
+        }
+        let mut report = c.ask(within, &never)?;
+        if report.state == State::Alarm {
+            c.command("$X", within, &never)?.check()?;
+            report = c.ask(within, &never)?;
+        }
+        if report.state != State::Idle {
+            return Err(Error::hardware(format!(
+                "the stage can't leave alarm: the controller is in {}",
+                report.state_text()
+            )));
+        }
+        let snap = c.snapshot();
+        let mut b = self.lock();
+        if !Arc::ptr_eq(&b.controller()?, &c) {
+            return Err(Error::hardware(
+                "the stage reconnected as it left alarm, and is in alarm again",
+            ));
+        }
+        let (at, latest) = snap.latest.unwrap_or((self.clock.now(), report));
+        if let Some(pos) = latest
+            .machine_pos(snap.wco.as_deref())
+            .as_deref()
+            .and_then(position)
+        {
+            b.position = pos;
+            b.at = at;
+        }
+        b.alarm = None;
+        b.doing = Doing::Still;
+        let mut said = Vec::new();
+        b.set(StageState::Idle, &mut said);
+        self.say(said);
         Ok(())
     }
 
@@ -1195,11 +1270,12 @@ impl Stage for GrblStage {
     /// `$H`, from idle or alarm; its answer, an alarm or a restart ends it. In an alarm that
     /// answers only reports until a reset, a limit's or the emergency stop's, it resets the
     /// controller first, as the controller asks: it is still, so the reset keeps the
-    /// position.
+    /// position. On a stage that doesn't home, it unlocks it instead, in alarm, where it
+    /// stands, before it returns, and refuses out of alarm.
     fn home(&self) -> Result<()> {
         let inner = &self.inner;
         if inner.caps.home.is_none() {
-            return Err(Error::invalid_argument("the stage doesn't home"));
+            return inner.unlock();
         }
         let _call = inner.call()?;
         let locked = {
@@ -1241,7 +1317,7 @@ impl Stage for GrblStage {
                 match b.state {
                     StageState::Alarm => {
                         let why = b.alarm.as_deref().unwrap_or("the controller is in alarm");
-                        let then = if homes { "; home it" } else { "" };
+                        let then = if homes { "; home it" } else { "; unlock it" };
                         let what = format!("the stage is in alarm: {why}{then}");
                         return Look::Done(Err(Error::hardware(what)));
                     }
