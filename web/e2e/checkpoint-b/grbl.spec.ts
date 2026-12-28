@@ -70,10 +70,11 @@ async function capabilities(service: Service): Promise<Capabilities> {
 
 /*
  * What the status and Control say of the alarm of a stage that can't home, as the simulator can't,
- * and what clears it: P2.28's words. The status's reason is the same for a stage that homes.
+ * and what clears it: P2.28's words. A stage that homes keeps P2.07's: the status's
+ * `in alarm: home it to clear it`, and Control's Home the stage.
  */
-/** The reason the stage's line in the status gives. */
-const ALARM = 'in alarm: home it to clear it'
+/** The stage's first reason in the status, at Fault. */
+const ALARM = 'in alarm: unlock it to clear it'
 /**
  * Control's notice, after the word its tone says, and what it says once the app has read that the
  * stage can't home.
@@ -118,11 +119,17 @@ const PROBED: Record<Axis, number> = { x: 0, y: -5_000, z: 0 }
 /** The simulator of the test running, stopped after it, before its folder goes. */
 let sim: Simulator | undefined
 
+/** A device's line in what the service says of its status. */
+interface DeviceStatus {
+  role: string
+  kind: string
+  level: string
+  reasons: string[]
+}
+
 /** The stage's line in what the service says of its status. */
-async function stageStatus(service: Service): Promise<object | string> {
-  const said = (await read(service, 'status', 'status')) as {
-    devices: { role: string; kind: string; level: string; reasons: string[] }[]
-  }
+async function stageStatus(service: Service): Promise<DeviceStatus | string> {
+  const said = (await read(service, 'status', 'status')) as { devices: DeviceStatus[] }
   return said.devices.find((one) => one.role === 'stage') ?? 'no stage'
 }
 
@@ -145,6 +152,8 @@ async function inAlarmOn(service: Service): Promise<void> {
   await expect
     .poll(() => stageStatus(service), FIRST_LOAD)
     .toMatchObject({ kind: KIND, level: 'fault', reasons: expect.arrayContaining([ALARM]) })
+  const line = (await stageStatus(service)) as DeviceStatus
+  expect(line.reasons[0], `the alarm first, of ${line.reasons.join('; ')}`).toBe(ALARM)
   await standsAt(service, PROBED)
 }
 
@@ -161,13 +170,19 @@ async function alarmShown(details: Locator): Promise<void> {
   const stage = deviceLine(details, 'stage')
   await expect(stage.locator('.kind')).toHaveText(KIND)
   await expect(stage.locator('.level')).toHaveText('Fault')
-  // Among its reasons, as the driver may give the alarm's own words beside it.
+  // Among its reasons: on the simulator the driver's error follows it, `it failed: hardware: …`.
   await expect(stage.locator('.reasons li').filter({ hasText: ALARM })).toHaveCount(1)
 }
 
-/** The alarm cleared where the stage stands: healthy, the notice gone, still, and where it was. */
+/**
+ * The alarm cleared where the stage stands: healthy, with no reason left, the notice gone, still,
+ * and where it was.
+ */
 async function cleared(page: Page, service: Service): Promise<void> {
   await expect(indicator(page)).toHaveAttribute('data-level', 'healthy', CHANGE)
+  await expect
+    .poll(() => stageStatus(service), CHANGE)
+    .toMatchObject({ kind: KIND, level: 'healthy', reasons: [] })
   await expect(alarmNotice(page)).toBeHidden()
   await expect(page.getByText(FAILED)).toHaveCount(0)
   await still(page, service)
