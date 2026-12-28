@@ -18,5 +18,11 @@ tetera-core.workspace = true
 tetera-ext-api.workspace = true
 tetera-hal.workspace = true
 
+# For the server on grblHAL's simulator, through the test kit (P2.07).
+[dev-dependencies]
+tetera-testkit.workspace = true
+tokio.workspace = true
+toml.workspace = true
+
 [lints]
 workspace = true

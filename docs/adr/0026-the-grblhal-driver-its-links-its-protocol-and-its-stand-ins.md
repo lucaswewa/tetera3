@@ -116,10 +116,11 @@ P2.07 builds the HAL's `Stage` on a `Controller`, from the walk-through ([docs/h
 - **The HAL's backlash is the stage's own,** taken by approaching from one side. It is refused on an axis where grblHAL compensates itself, by `$160` and on, so that the two never add up. It writes none of the controller's settings: they are the stage's builder's.
 - **A thread of its own,** the supervisor, watches the controller: it reads each report, ends each motion, holds each alarm and connects again. Each wait is on the clock, so the tests drive it on a `ManualClock`.
 - **The provider `grbl`:** a serial port by its name and baud rate, or, with no port named, TCP to a host and port, `127.0.0.1:23` unless set. It opens the stage on the instrument's clock, its session kept in memory, the last 20,000 entries.
+- **Tested on both stand-ins.** The HAL's stage suite runs on the fake, on a `ManualClock`, and on grblHAL's simulator with `TETERA_GRBL_SIM=1`, on the system's clock, as do the walk-through's eight checks and the server's jog. Each simulator runs on a port the system picks, in a fresh folder of its own, one at a time. Its launcher takes its welcome as its first client, as only the first gets one, and lets go, so the stage connects as the next. It is stopped by its process ID, and its port confirms it has ended.
 
 ## Consequences
 
-- **P2.07 builds the HAL's `Stage` on `Controller`:** moves, jogs, homing, halts, alarms and reconnecting, and runs the HAL's stage suite on the fake on a `ManualClock`.
+- **P2.07 builds the HAL's `Stage` on `Controller`:** moves, jogs, homing, halts, alarms and reconnecting, and runs the HAL's stage suite on the fake on a `ManualClock`, and on the simulator.
 - **A stage that doesn't home stays in alarm** once it is in one, until it is opened again, as the HAL's `home` is its one way out of alarm. The simulator as built is one, and its homing always fails.
 - **A move's end waits for a report:** up to 200 ms, the pace's, after the controller has stopped.
 - **The supervisor is a thread for each stage,** and the link's reader and the pace's two more.
@@ -139,7 +140,7 @@ P2.07 builds the HAL's `Stage` on a `Controller`, from the walk-through ([docs/h
 - **Asking for reports only when a caller wants one:** a controller gone quiet while idle would go unseen.
 - **The `serialport` crate:** M2's kickoff chose `serial2`, which added no crate to the lock but itself.
 - **A session as JSON:** P0.06's plain text reads as it is, diffs in git, and needs no serde.
-- **The simulator for the tests:** it isn't built, and a fake on a `ManualClock` reaches every path, the faults among them, to the step.
+- **The simulator alone for the tests:** a fake on a `ManualClock` reaches every path, the faults among them, to the step, and the simulator can't: it simulates no switches, and keeps its time only roughly. Built since P2.06, it checks what the fake models (P2.07).
 - **`$X` out of an alarm:** it clears the alarm without homing, so the stage would claim a position it can't vouch for.
 - **A reset alone to halt a move:** one while moving alarms only sometimes, P0.06 found, and stops the axes at once, so the position may be lost. The hold slows it to a stop first, and the reset then keeps the position.
 - **A motion over at its `ok`:** grblHAL answers a motion once it is queued.
