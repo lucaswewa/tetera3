@@ -284,7 +284,7 @@ A contract crate (L1) changes only in a phase of its own, run while no phase tha
 |---|---|---|---|---|
 | **M0** Foundations and contracts | The workspace and gates; every interface frozen; the SDKs and stand-ins measured | 15 | 6 | 0: the doctor, the gates, the measurements, the frozen APIs, the app's components. Without the camera, which isn't attached yet: its measurements join once it is (P0.04) |
 | **M1** The virtual microscope | OpenFlexure's View, Control, Gallery, Settings, Logging and About on the simulator, through the extension API | 31 | 12 | A: live view, jogging, capture, the Gallery. On the simulator |
-| **M2** Real devices, extensions and the service | The four drivers; Rust and Python extensions, and devices from libraries; the Windows service and the lab's network | 30 | 10 | B: Basler's and Allied Vision's simulated cameras live, and the Alvium, a real camera; the stage jogged on grblHAL's simulator; packages installed, with a library's camera live and a Python node in the live view; the lab's network with a token; the service at boot. The MIChrome 20 joins once it is attached (P2.01, P2.02) |
+| **M2** Real devices, extensions and the service | The four drivers; Rust and Python extensions, and devices from libraries; the Windows service and the lab's network | 31 | 10 | B: Basler's and Allied Vision's simulated cameras live, and the Alvium, a real camera; the stage jogged on grblHAL's simulator; packages installed, with a library's camera live and a Python node in the live view; the lab's network with a token; the service at boot. The MIChrome 20 joins once it is attached (P2.01, P2.02) |
 | **M3** Calibration and focus | Camera–stage mapping, autofocus, camera and stage calibration, the wizard, darks and flats, the ISP | 12 | 5 | C: calibrated from the wizard; double-click to move; autofocus. On the simulator, and the camera's own calibration on the camera; everything again once the stage is connected |
 | **M4** Slide scanning, stitching and sequences | OpenFlexure's Slide Scan and Sequence tabs; stitching to deep zoom | 11 | 3 | D: a histo scan stitched and viewed in deep zoom; a timelapse. On the simulator, and on the instrument once the stage is connected |
 | **M5** Analysis and the Workspace | The goal's extension nodes and workflows; the Workspace | 11 | 8 | E: a z-stack to depth and 3D; nuclei counted; a report. With the camera |
@@ -373,7 +373,7 @@ graph LR
 
 ### M2: Real devices, extensions and the service
 
-Three independent lanes: devices, extensions and the service. P2.01 and P2.02 wait for the MIChrome 20, after P0.04, and don't hold up Checkpoint B. By the owner's word on 2026-12-27, the stage stays on grblHAL's simulator through M2, with P2.20's checks running on it in P2.07, and the Alvium takes the MIChrome 20's place, checked by P2.26 before Checkpoint B.
+Three independent lanes: devices, extensions and the service. P2.01 and P2.02 wait for the MIChrome 20, after P0.04, and don't hold up Checkpoint B. By the owner's word on 2026-12-27, the stage stays on grblHAL's simulator through M2, with P2.20's checks running on it in P2.07, and the Alvium takes the MIChrome 20's place, checked by P2.26 before Checkpoint B. From what P2.26 found, P2.27 makes the camera's contract say what a real camera keeps, before the freeze closes.
 
 The kickoff measured the phases against what M1's landed at ([m2.md's sizes](phases/m2.md#sizes)). It split three of them, P2.10, P2.11 and P2.12, as each would have passed 7,500 lines. It added five, for what M2 delivers that no phase held: the lab's network and the app on it, the extension API frozen at 1.0, a node in the live view, and third-party devices from libraries, which §4.2's registries have from M2. **The critical path** is the extensions' lane: P2.08, P2.10 and P2.11; then P2.10b and P2.11b; P2.12 and P2.12b; P2.13, P2.23 and P2.19.
 
@@ -409,6 +409,7 @@ The kickoff measured the phases against what M1's landed at ([m2.md's sizes](pha
 | P2.24 | A node in the live view | `tetera-api-media` | P2.00 | M | 1 | L |
 | P2.25 | Devices from libraries: a camera, a stage and a light across the ABI | `tetera-ext-abi`, `tetera-ext-sdk` | P2.12 | L | 4 | L |
 | P2.26 | A real camera: Allied Vision's Alvium 1800 U-507m, on Vimba X | `tetera-vimba` (fixes), `docs/hardware/allied-vision.md` | P2.05, and the camera attached | M | 6 | H |
+| P2.27 | The camera's contract, as a real camera keeps it | A contract phase: the HAL's camera, `FrameMeta`, the GenICam core; `docs/adr/0038-*` | P2.26 | S | 6 | L |
 
 ### M3: Calibration and focus
 
