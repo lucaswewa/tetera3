@@ -57,22 +57,27 @@ export const DEVICES: Extension = {
 /** The three, in the order the step uploads them. */
 export const EXTENSIONS = [HELLO, THRESHOLD, DEVICES] as const
 
-/** A library the workspace's build made, as this system names a crate's DLL. */
-function libraryFile(crate: string): string {
+/** A library the workspace's build made, of `profile`'s, as this system names a crate's DLL. */
+function libraryFile(crate: string, profile: string): string {
   const name =
     process.platform === 'win32'
       ? `${crate}.dll`
       : process.platform === 'darwin'
         ? `lib${crate}.dylib`
         : `lib${crate}.so`
-  return inTarget(name)
+  return inTarget(name, profile)
 }
 
 /**
- * `extension` packed by the kit into a folder of its own under `into`: its package's path. It
- * fails, in the kit's own words, if the kit refuses it.
+ * `extension` packed by the kit into a folder of its own under `into`: its package's path. A Rust
+ * extension takes its library from `profile`'s build, the debug build's unless the server
+ * measured is the release build's. It fails, in the kit's own words, if the kit refuses it.
  */
-export async function packed(extension: Extension, into: string): Promise<string> {
+export async function packed(
+  extension: Extension,
+  into: string,
+  profile: 'debug' | 'release' = 'debug',
+): Promise<string> {
   if (!existsSync(KIT)) {
     throw new Error(
       `there is no ${KIT}: build it with \`cargo build -p tetera-kit\` (\`cargo test --workspace\` does), or name another in TETERA_KIT`,
@@ -82,11 +87,13 @@ export async function packed(extension: Extension, into: string): Promise<string
   await mkdir(folder, { recursive: true })
   const args = ['pack', join(ROOT, extension.folder), '--into', folder]
   if (extension.library !== undefined) {
-    const library = libraryFile(extension.library)
+    const library = libraryFile(extension.library, profile)
     if (!existsSync(library)) {
-      throw new Error(
-        `there is no ${library}: the workspace's build makes it (\`cargo test --workspace\`)`,
-      )
+      const build =
+        profile === 'release'
+          ? '`cargo build --release -p <its crate>`'
+          : '`cargo test --workspace`'
+      throw new Error(`there is no ${library}: the workspace's build makes it (${build})`)
     }
     args.push('--library', library)
   }

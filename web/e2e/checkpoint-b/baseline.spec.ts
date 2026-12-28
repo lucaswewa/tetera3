@@ -5,8 +5,9 @@
 // its step's tests (cameras.ts): Basler's emulated camera, Vimba X's simulated camera and the
 // Alvium; and the device library's camera, P2.25's fixture across the extensions' ABI, which
 // needs none. The release build is measured by naming it, TETERA_SERVER=target\release\
-// tetera-server.exe, as P1.30's notes measured it. What each measured goes to the test's output,
-// and to the folder TETERA_BASELINE_OUT names, if it names one.
+// tetera-server.exe, as P1.30's notes measured it; the library's camera is then the release
+// build's too. What each measured goes to the test's output, and to the folder
+// TETERA_BASELINE_OUT names, if it names one.
 import { join } from 'node:path'
 import { forCamera, withCamera, type Camera } from './camera.js'
 import { ALVIUM, BASLER, VIMBA_SIMULATED } from './cameras.js'
@@ -22,7 +23,7 @@ import {
   test,
 } from './harness.js'
 import { DEVICES, installed, packed } from './kit.js'
-import { measure, recorded } from './measure.js'
+import { measure, recorded, serverMeasured } from './measure.js'
 
 /** How long a camera's baseline may take: a bound, past its slowest frames, never a wait. */
 const BASELINE = 900_000
@@ -63,8 +64,10 @@ test.describe('the baseline on the device library’s camera', () => {
     service,
   }, info) => {
     test.setTimeout(BASELINE)
-    // Its package made with the kit, and installed, for the start that serves the built app.
-    await installed(service, await packed(DEVICES, join(service.folder, 'made')))
+    // Its package made with the kit, of the server's build, and installed, for the start that
+    // serves the built app.
+    const made = await packed(DEVICES, join(service.folder, 'made'), serverMeasured().profile)
+    await installed(service, made)
     await servingTheApp(service)
     await expect
       .poll(async () => {
