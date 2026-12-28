@@ -172,7 +172,7 @@ Start-Process http://127.0.0.1:5000/
 
 **Shows:**
 
-- **View:** pylon's emulated camera live, its test image drawn afresh, and the frame rate in the image's lower left corner, above 0 fps: about 5 on the debug build `cargo run` makes, as the emulator's frames are 4,096 × 4,096 pixels, and about 16 on the release build ([P2.19's baseline](../notes/P2.19.md#the-baseline)). The status indicator at the foot of the rail says **Healthy**, the stage and the camera each **Healthy** in its details.
+- **View:** pylon's emulated camera live, its test image drawn afresh, and the frame rate in the image's lower left corner, above 0 fps: about 5 on the debug build `cargo run` makes, as the emulator's frames are 4,096 × 4,096 pixels, and about 18 on the release build ([P2.19's baseline](../notes/P2.19.md#the-baseline)). The status indicator at the foot of the rail says **Healthy**, the stage and the camera each **Healthy** in its details.
 - **Control:** the exposure keeps the value typed, as the camera says it took it, and the image goes on live. Each frame says the exposure it was taken at, in its header, which the end-to-end test reads: the frames follow the new exposure within a few frames. The emulator's test image needn't brighten with the exposure, as a real camera's does.
 - **Capture:** the Capture part says `Captured <name> is kept in the Gallery.`
 - **Gallery:** the capture first, its Size the camera's, `<width> × <height> px`, and its Exposure the value typed on Control, in ms. The viewer shows it whole.
