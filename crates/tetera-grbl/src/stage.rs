@@ -199,6 +199,8 @@ enum Doing {
 enum Halt {
     /// `!` sent: until a report after `since` says `Hold:0`, or `Idle`. A report that says
     /// it runs, after `nudged`, gets `!` again, as one sent before its line came is lost.
+    /// Each counts from the report after the answer to a `?` the `!` overtook, which
+    /// grblHAL may have made before the hold.
     Holding { since: u64, nudged: u64 },
     /// 0x18 sent: until the welcome after `welcomes`.
     Resetting { welcomes: u64 },
@@ -723,10 +725,11 @@ impl Inner {
                 }
             }
             Doing::Moving { .. } => {
-                c.real_time(RealTime::Hold)?;
+                let (_, after) = c.real_time_counted(RealTime::Hold)?;
+                let since = after.max(reports);
                 let step = Halt::Holding {
-                    since: reports,
-                    nudged: reports,
+                    since,
+                    nudged: since,
                 };
                 b.doing = Doing::Halting { step, by };
             }
@@ -967,8 +970,10 @@ impl Inner {
                             Err(e) => self.note(b, &format!("couldn't reset after a hold: {e}")),
                         }
                     } else if matches!(r.state, State::Run | State::Jog) && snap.reports > *nudged {
-                        let _ = c.real_time(RealTime::Hold);
-                        *nudged = snap.reports;
+                        *nudged = match c.real_time_counted(RealTime::Hold) {
+                            Ok((_, after)) => after.max(snap.reports),
+                            Err(_) => snap.reports,
+                        };
                     }
                 }
                 Halt::Asking { since } if snap.reports > *since => match r.state {

@@ -918,17 +918,27 @@ impl Controller {
     /// Sends a real-time byte, and gives when. [`RealTime::Reset`] fails the lines pending
     /// once the welcome after it comes, as [`Controller::reset`] does without waiting for it.
     pub fn real_time(&self, rt: RealTime) -> Result<MonoTime> {
+        self.real_time_counted(rt).map(|(at, _)| at)
+    }
+
+    /// Sends a real-time byte as [`Controller::real_time`] does, and gives when, and how many
+    /// reports will have come before the first that answers a `?` sent after it: those come
+    /// so far, and one more while a `?` sent before it is unanswered, as grblHAL may have
+    /// made that answer before the byte came. A hold counts from there, so that a report
+    /// made before it isn't taken for one that says it didn't hold.
+    pub fn real_time_counted(&self, rt: RealTime) -> Result<(MonoTime, u64)> {
         let mut b = lock(&self.core.book);
         if let Some(lost) = &b.lost {
             return Err(self.core.lost(lost));
         }
+        let owed = u64::from(b.asked.is_some());
         let at = self.link.send_byte(rt.byte())?;
         match rt {
             RealTime::Report => b.asked(at),
             RealTime::Reset => b.resetting = Some(at),
             _ => {}
         }
-        Ok(at)
+        Ok((at, b.reports + owed))
     }
 
     /// Resets the controller, 0x18, and waits `within` at most for its welcome, which fails

@@ -10,9 +10,10 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 use tetera_core::{Cancel, ErrorKind};
 use tetera_grbl::parse::{self, Line};
-use tetera_grbl::record::Mark;
+use tetera_grbl::record::{CLEANED, Mark};
 use tetera_grbl::{
-    Controller, FakeOptions, Options, RealTime, Recorder, Reply, Session, State, Timing,
+    Controller, FakeOptions, Options, Player, Port, RealTime, Recorder, Reply, Session, State,
+    Timing,
 };
 
 fn no() -> Cancel {
@@ -169,6 +170,7 @@ fn a_session_written_to_a_file_as_it_goes_reads_back_as_it_was() {
         read.header,
         [
             "tetera-grbl's session, started 2026-12-25T09:00:00Z",
+            CLEANED,
             "the fake, on the defaults"
         ]
     );
@@ -333,4 +335,192 @@ fn p0_06s_session_on_the_simulator_is_read_where_there_is_one() {
         let lines = read_all(&session, link);
         assert!(!lines.is_empty(), "link {link} received nothing");
     }
+}
+
+/// Link `a` of a session written as `lines`, played leniently, and what it has given back
+/// that the test hasn't taken yet.
+struct Lenient {
+    player: std::sync::Arc<Player>,
+    taken: u64,
+}
+
+impl Lenient {
+    fn new(lines: &[&str]) -> Lenient {
+        let session = Session::parse(&lines.join("\n")).expect("a session");
+        let clock = std::sync::Arc::new(common::clock());
+        Lenient {
+            player: Player::lenient(&session, 'a', clock),
+            taken: 0,
+        }
+    }
+
+    /// Writes `bytes`, and takes what it gives back for them, a line each.
+    fn write(&mut self, bytes: &[u8]) -> Vec<String> {
+        self.player.write(bytes).expect("written");
+        self.take()
+    }
+
+    /// What it has given back since the last take, a line each: read, as it is there.
+    fn take(&mut self) -> Vec<String> {
+        let want = self.player.released() - self.taken;
+        let (mut lines, mut buf) = (Vec::new(), Vec::new());
+        while (lines.len() as u64) < want {
+            let mut chunk = [0u8; 256];
+            let n = self.player.read(&mut chunk).expect("read");
+            buf.extend_from_slice(&chunk[..n]);
+            while let Some(i) = buf.iter().position(|&b| b == b'\n') {
+                let line: Vec<u8> = buf.drain(..=i).collect();
+                lines.push(
+                    String::from_utf8(line)
+                        .expect("text")
+                        .trim_end()
+                        .to_string(),
+                );
+            }
+        }
+        self.taken += want;
+        assert!(!self.player.due(), "it owes nothing more");
+        lines
+    }
+}
+
+/// A move, as a stage's controller sent it: a full report at the greeting; the move, a `?`
+/// that grblHAL answered before it took the move, its `ok`, and reports to its end; `$G`.
+const A_MOVE: &[&str] = &[
+    "     0.100000 a * \\x87",
+    "     0.101000 a < <Idle|MPos:0.000,0.000,0.000|Bf:35,1023|FS:0,0|WCO:0.000,0.000,0.000>",
+    "     0.200000 a > G53 G1 X-1 F60",
+    "     0.201000 a * ?",
+    "     0.202000 a < <Idle|MPos:0.000,0.000,0.000|Bf:35,1023|FS:0,0>",
+    "     0.203000 a < ok",
+    "     0.400000 a * ?",
+    "     0.401000 a < <Run|MPos:-0.500,0.000,0.000|Bf:34,1023|FS:60,0>",
+    "     0.600000 a * ?",
+    "     0.601000 a < <Run|MPos:-0.900,0.000,0.000|Bf:34,1023|FS:60,0>",
+    "     0.800000 a * ?",
+    "     0.801000 a < <Idle|MPos:-1.000,0.000,0.000|Bf:35,1023|FS:0,0>",
+    "     0.900000 a > $G",
+    "     0.901000 a < [GC:G0 G54 G17 G21 G90 G94 M5 M9 T0 F60 S0]",
+    "     0.902000 a < ok",
+];
+
+/// The `x` a report gives, in mm, as the session wrote it.
+fn x_of(line: &str) -> &str {
+    let mpos = line.split('|').nth(1).expect("MPos");
+    mpos.trim_start_matches("MPos:")
+        .split(',')
+        .next()
+        .expect("x")
+}
+
+#[test]
+fn a_lenient_play_answers_each_ask_with_the_sessions_next_report_and_the_last_again() {
+    let mut far = Lenient::new(A_MOVE);
+    let full = far.write(&[0x87]);
+    assert!(full.len() == 1 && full[0].contains("WCO:"), "{full:?}");
+    // The `ok` came after a report the session asked for, so it waits for this `?`.
+    assert!(far.write(b"G53 G1 X-1 F60\n").is_empty());
+    let first = far.write(b"?");
+    assert_eq!((x_of(&first[0]), first[1].as_str()), ("0.000", "ok"));
+    let mut xs = Vec::new();
+    for _ in 0..4 {
+        let report = far.write(b"?");
+        assert_eq!(report.len(), 1, "a report a `?`: {report:?}");
+        xs.push(x_of(&report[0]).to_string());
+    }
+    // Asked once more than the session did before its next send: its last report again.
+    assert_eq!(xs, ["-0.500", "-0.900", "-1.000", "-1.000"]);
+    assert_eq!(far.write(b"$G\n").len(), 2);
+    assert_eq!(far.player.mismatch(), None);
+    assert_eq!(
+        far.player.sends_left(),
+        0,
+        "it has gone the session's whole way"
+    );
+}
+
+#[test]
+fn a_lenient_play_passes_over_the_reports_nobody_asked_for() {
+    let mut far = Lenient::new(A_MOVE);
+    far.write(&[0x87]);
+    far.write(b"G53 G1 X-1 F60\n");
+    assert_eq!(far.write(b"?").len(), 2, "a report, and the move's ok");
+    // Asked less often than the session did: what came besides reports still comes.
+    let gc = far.write(b"$G\n");
+    assert!(gc[0].starts_with("[GC:") && gc[1] == "ok", "{gc:?}");
+    let again = far.write(b"?");
+    assert_eq!(
+        x_of(&again[0]),
+        "0.000",
+        "the last report given, not one passed over"
+    );
+    assert_eq!(far.player.sends_left(), 0);
+}
+
+#[test]
+fn a_lenient_play_gives_what_came_unasked_at_once_and_keeps_an_ask_it_cant_answer_yet() {
+    // A `?` and 0x87 the other way round from the session's, as a poller and a greeting may
+    // be: the `?` waits for a report, there being none yet; then homing that fails, the
+    // session's `?`s meanwhile unanswered, and a reset.
+    let mut far = Lenient::new(&[
+        "     0.100000 a * \\x87",
+        "     0.100100 a * ?",
+        "     0.101000 a < <Idle|MPos:0.000,0.000,0.000|FS:0,0|WCO:0.000,0.000,0.000>",
+        "     0.102000 a < <Idle|MPos:0.000,0.000,0.000|FS:0,0>",
+        "     0.200000 a > $H",
+        "     0.400000 a * ?",
+        "     0.600000 a * ?",
+        "     3.700000 a < ALARM:9",
+        "     3.700100 a < [MSG:Words of the test's]",
+        "     3.800000 a * \\x18",
+        "     3.801000 a < GrblHAL 1.1f ['$' or '$HELP' for help]",
+    ]);
+    assert!(far.write(b"?").is_empty(), "no report yet to give");
+    let both = far.write(&[0x87]);
+    assert_eq!(
+        both.len(),
+        2,
+        "a report for the `?`, and one for 0x87: {both:?}"
+    );
+    let alarm = far.write(b"$H\n");
+    assert_eq!(alarm, ["ALARM:9", "[MSG:Words of the test's]"]);
+    let welcome = far.write(&[0x18]);
+    assert_eq!(welcome, ["GrblHAL 1.1f ['$' or '$HELP' for help]"]);
+    assert_eq!(far.player.sends_left(), 0);
+}
+
+#[test]
+fn a_lenient_play_refuses_a_send_that_isnt_the_sessions_next() {
+    let mut far = Lenient::new(A_MOVE);
+    far.write(&[0x87]);
+    let wrong = far.player.write(b"G53 G1 X-2 F60\n");
+    let why = wrong.expect_err("a mismatch").to_string();
+    assert!(why.contains("G53 G1 X-1 F60"), "{why}");
+    assert_eq!(far.player.mismatch(), Some(why));
+    assert!(far.player.write(b"?").is_err(), "and nothing after it");
+}
+
+#[test]
+fn a_real_time_byte_counts_the_answer_to_a_question_it_overtook() {
+    // The `?`'s answer is due a moment after it, so the `!` overtakes it, and the report the
+    // hold counts from is the one after that answer; once it has come, nothing is owed.
+    let session = Session::parse(
+        &[
+            "     0.000000 a * ?",
+            "     0.100000 a < <Run|MPos:-0.004,0.000,0.000|Bf:99,1023|FS:6,0>",
+            "     0.200000 a * !",
+            "     0.300000 a * ~",
+        ]
+        .join("\n"),
+    )
+    .expect("a session");
+    let played = Played::new(&session, Timing::AsRecorded);
+    let c = &played.controller;
+    c.real_time(RealTime::Report).expect("a ?");
+    let (_, after) = c.real_time_counted(RealTime::Hold).expect("a hold");
+    assert_eq!(after, 1, "the answer it overtook comes first");
+    played.run_until("the answer", || c.report());
+    let (_, after) = c.real_time_counted(RealTime::Resume).expect("a resume");
+    assert_eq!(after, 1, "a report has come, and none is owed");
+    assert!(played.player.finished(), "{:?}", played.player.played());
 }
