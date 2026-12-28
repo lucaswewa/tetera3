@@ -1,9 +1,9 @@
 //! The HAL's stage suite played back on the sessions recorded on grblHAL's simulator, without
 //! it, so that the gates check the driver against grblHAL's own text (P2.07): each check on
-//! a stage of its own, on its own session played back leniently, on a manual clock. Every
-//! line and real-time byte the stage writes must be what the stage on the simulator sent,
-//! but its `?`s, which come at its own pace; and the sessions kept are clean of grblHAL's
-//! words.
+//! a stage of its own, on its own session played back leniently, on a manual clock, and so
+//! is the check a stage that doesn't home runs out of alarm (P2.28). Every line and
+//! real-time byte the stage writes must be what the stage on the simulator sent, but its
+//! `?`s, which come at its own pace; and the sessions kept are clean of grblHAL's words.
 //!
 //! To record them again, run `tests/simulator.rs` with `TETERA_GRBL_SIM=1` and
 //! `TETERA_GRBL_RECORD=1`.
@@ -11,15 +11,15 @@
 mod common;
 
 use common::rig::Rig;
-use common::sessions::{self, CHECKS, RECORD};
+use common::sessions::{self, CHECKS, KEPT, RECORD, UNLOCKED};
 use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
 use std::sync::{Arc, Mutex, PoisonError};
 use tetera_grbl::record::{CLEANED, clean_session};
 use tetera_grbl::{Player, Session};
 use tetera_hal::contract::{self, WAIT};
-use tetera_hal::stage::Stage;
+use tetera_hal::stage::{Stage, StageState};
 
-/// The session for the suite's check `i`, read.
+/// Session `i`, read: the suite's check's, or the unlock's.
 fn session(i: usize) -> Session {
     let path = sessions::path(i);
     Session::read(&path).unwrap_or_else(|e| {
@@ -35,7 +35,7 @@ fn play(i: usize, player: &Player) -> String {
     let (played, of) = player.played();
     format!(
         "{}: {played} entries played of {of}, {} sends to come, mismatch {:?}",
-        CHECKS[i],
+        sessions::check(i),
         player.sends_left(),
         player.mismatch()
     )
@@ -81,8 +81,30 @@ fn the_hals_stage_suite_passes_on_the_sessions_recorded_on_the_simulator() {
 }
 
 #[test]
+fn a_stage_that_doesnt_home_leaves_alarm_where_it_stands_on_its_session_recorded_on_the_simulator()
+{
+    let rig = Rig::played(&session(UNLOCKED));
+    let player = rig.player();
+    let ran = catch_unwind(AssertUnwindSafe(|| {
+        // It opened in the alarm a probe left, by a client before it.
+        assert_eq!(rig.reading().unwrap().state, StageState::Alarm);
+        contract::stage::a_stage_that_doesnt_home_leaves_alarm_where_it_stands(&rig, WAIT);
+    }));
+    let play = play(UNLOCKED, &player);
+    if let Err(failed) = ran {
+        eprintln!("the play, to where the check failed: {play}");
+        resume_unwind(failed);
+    }
+    assert!(
+        player.mismatch().is_none() && player.sends_left() == 0,
+        "{play}"
+    );
+}
+
+#[test]
 fn the_sessions_kept_are_clean_and_one_for_each_check() {
-    for (i, check) in CHECKS.iter().enumerate() {
+    for i in 0..KEPT {
+        let check = sessions::check(i);
         let path = sessions::path(i);
         let text =
             std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
@@ -105,8 +127,7 @@ fn the_sessions_kept_are_clean_and_one_for_each_check() {
         .expect("the sessions' folder")
         .count();
     assert_eq!(
-        kept,
-        CHECKS.len(),
-        "a session for each check, and nothing else"
+        kept, KEPT,
+        "a session for each check, the unlock's too, and nothing else"
     );
 }
