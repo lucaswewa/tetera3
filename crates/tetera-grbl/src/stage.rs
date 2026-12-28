@@ -792,20 +792,21 @@ impl Inner {
             c.command("$X", within, &never)?.check()?;
             report = c.ask(within, &never)?;
         }
-        if report.state != State::Idle {
-            return Err(Error::hardware(format!(
-                "the stage can't leave alarm: the controller is in {}",
-                report.state_text()
-            )));
-        }
-        let snap = c.snapshot();
         let mut b = self.lock();
         if !Arc::ptr_eq(&b.controller()?, &c) {
             return Err(Error::hardware(
                 "the stage reconnected as it left alarm, and is in alarm again",
             ));
         }
+        // Under the book's lock, as the supervisor looks: the report asked for, or a newer.
+        let snap = c.snapshot();
         let (at, latest) = snap.latest.unwrap_or((self.clock.now(), report));
+        if latest.state != State::Idle {
+            return Err(Error::hardware(format!(
+                "the stage can't leave alarm: the controller is in {}",
+                latest.state_text()
+            )));
+        }
         if let Some(pos) = latest
             .machine_pos(snap.wco.as_deref())
             .as_deref()
