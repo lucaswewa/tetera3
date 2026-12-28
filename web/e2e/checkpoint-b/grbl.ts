@@ -118,40 +118,71 @@ export class Simulator {
     await exited
   }
 
-  /**
-   * `lines` sent one by one on a connection of the test's own, each answered `ok` or `error:N`
-   * before the next, and what came back, every line, in order: only while no server is
-   * connected.
-   */
-  async ask(lines: readonly string[]): Promise<string[]> {
-    const socket = createConnection({ host: '127.0.0.1', port: this.port })
-    const heard: string[] = []
-    let rest = ''
-    let answered = 0
-    socket.setEncoding('latin1')
-    socket.on('data', (data: string) => {
-      rest += data
-      const parts = rest.split(/\r?\n/)
-      rest = parts.pop() ?? ''
-      for (const line of parts.map((part) => part.trim()).filter((part) => part !== '')) {
-        heard.push(line)
-        if (line === 'ok' || line.startsWith('error:')) answered += 1
-      }
-    })
-    await new Promise<void>((resolve, reject) => {
-      socket.once('connect', resolve)
-      socket.once('error', reject)
-    })
-    try {
-      for (const [at, line] of lines.entries()) {
-        socket.write(`${line}\n`)
-        await expect.poll(() => answered, CHANGE).toBeGreaterThan(at)
-      }
-    } finally {
-      socket.destroy()
-    }
-    return heard
+  /** `lines` asked of it, as `askOn` asks them: only while no server is connected. */
+  ask(lines: readonly string[]): Promise<Asked> {
+    return askOn(this.port, lines)
   }
+}
+
+/** What the simulator answered: each line's `ok` or `error:N`, and every line heard, in order. */
+export interface Asked {
+  readonly answers: readonly string[]
+  readonly heard: readonly string[]
+}
+
+/**
+ * `lines` sent one by one to the simulator at `port`, on a connection of the test's own, each
+ * answered `ok` or `error:N` before the next. Only while no server is connected, as the
+ * simulator serves one client at a time (P0.06).
+ *
+ * - **A report first.** The simulator says what it says as it starts to its first client,
+ *   whenever that connects: in a fresh folder, `error:7` before its welcome, as it has no
+ *   settings yet. Bytes sent before it has started are answered after its welcome, so a `?` sent
+ *   at once is answered by a report after all of that, and no answer is counted before it.
+ * - **A report after the last answer,** to a `?` sent after it. A setting reaches the
+ *   simulator's file only after its `ok`, and a kill within a millisecond of the `ok` can lose it
+ *   or break the file (P0.06), so the simulator may be stopped once this returns.
+ */
+export async function askOn(port: number, lines: readonly string[]): Promise<Asked> {
+  const socket = createConnection({ host: '127.0.0.1', port })
+  const heard: string[] = []
+  const answers: string[] = []
+  let reports = 0
+  let rest = ''
+  socket.setEncoding('latin1')
+  socket.on('data', (data: string) => {
+    rest += data
+    const parts = rest.split(/\r?\n/)
+    rest = parts.pop() ?? ''
+    for (const line of parts.map((part) => part.trim()).filter((part) => part !== '')) {
+      heard.push(line)
+      if (line.startsWith('<')) reports += 1
+      else if (reports > 0 && (line === 'ok' || line.startsWith('error:'))) answers.push(line)
+    }
+  })
+  await new Promise<void>((resolve, reject) => {
+    socket.once('connect', resolve)
+    socket.once('error', reject)
+  })
+  /** One `?` sent, and a report heard after it. */
+  const reported = async (why: string): Promise<void> => {
+    const before = reports
+    socket.write('?')
+    await expect.poll(() => reports, { ...CHANGE, message: why }).toBeGreaterThan(before)
+  }
+  try {
+    await reported('a report, after what the simulator says as it starts')
+    for (const [at, line] of lines.entries()) {
+      socket.write(`${line}\n`)
+      await expect
+        .poll(() => answers.length, { ...CHANGE, message: `an answer to ${line}` })
+        .toBeGreaterThan(at)
+    }
+    await reported('a report after the last answer, once its setting is kept')
+  } finally {
+    socket.destroy()
+  }
+  return { answers, heard }
 }
 
 /**
@@ -163,8 +194,9 @@ export async function inAlarmAtItsStart(folder: string): Promise<Simulator> {
   const exe = simulator()
   const first = await Simulator.start(exe, folder)
   try {
-    const said = await first.ask(['$22=5'])
-    expect(said.at(-1), `the simulator takes $22=5: ${said.join(' | ')}`).toBe('ok')
+    // Answered, and a report after it: so the setting is kept when the simulator stops.
+    const { answers, heard } = await first.ask(['$22=5'])
+    expect(answers, `the simulator takes $22=5: ${heard.join(' | ')}`).toEqual(['ok'])
   } finally {
     await first.stop()
   }
