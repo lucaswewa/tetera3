@@ -818,6 +818,10 @@ paths = [
     "crates/tetera-nodes-isp/tests/dark*",
     "crates/tetera-nodes-isp/tests/flat*",
     "crates/tetera-nodes-isp/Cargo.toml",
+    # The ISP's own file, and the assembly's call that gives it the devices (P0.01's notes,
+    # "P3.06's row").
+    "crates/tetera-nodes-isp/src/lib.rs",
+    "crates/tetera-server/src/assembly.rs",
     "docs/adr/0045-*",
 ]
 
