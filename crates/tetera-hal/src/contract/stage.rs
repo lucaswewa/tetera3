@@ -2,6 +2,10 @@
 //! wrong. Each stage's tests run [`all`]: the fake now, the virtual stage and the grblHAL
 //! driver later. The checks move each axis a little from where it is.
 //!
+//! A stage that doesn't home runs
+//! [`a_stage_that_doesnt_home_leaves_alarm_where_it_stands`] too, once its test has put it
+//! in alarm, as only its test knows how.
+//!
 //! A suite runs on the stage's own time, as a real stage has no other, and never sleeps for
 //! a set time (ADR-0008). A check that waits for something waits through [`Stage::wait`],
 //! or polls for it, with the safety net it is given, `net`: [`WAIT`](super::WAIT) for a
@@ -101,14 +105,15 @@ fn settled(
     (seen, stopped)
 }
 
-/// Ready to move, homed first if it is in alarm: its reading then.
+/// Ready to move, taken out of alarm first if it is in one, by `home`, which homes it or, on
+/// a stage that doesn't home, leaves it where it stands: its reading then.
 fn ready(stage: &dyn Stage, net: Duration) -> StageReading {
     let reading = stage.reading().expect("a reading");
     if reading.state != StageState::Alarm {
         return reading;
     }
-    stage.home().expect("homing, out of alarm");
-    still(stage, net, "homing out of alarm")
+    stage.home().expect("home, out of alarm");
+    still(stage, net, "out of alarm")
 }
 
 /// `STEP` from `here` along each axis, back where its travel ends.
@@ -313,11 +318,17 @@ pub fn a_cancel_ends_a_wait(stage: &dyn Stage, net: Duration) {
     );
 }
 
-/// Homing ends at home, idle; a stage that doesn't home refuses to.
+/// Homing ends at home, idle; a stage that doesn't home refuses `home` out of alarm, as
+/// `InvalidArgument`.
 pub fn homing_takes_it_home(stage: &dyn Stage, net: Duration) {
     let caps = stage.capabilities();
     let Some(home) = caps.home else {
-        assert!(stage.home().is_err(), "a stage that doesn't home refuses");
+        ready(stage, net);
+        assert_eq!(
+            kind(stage.home()),
+            Some(ErrorKind::InvalidArgument),
+            "a stage that doesn't home refuses home out of alarm"
+        );
         return;
     };
     stage
@@ -441,6 +452,68 @@ pub fn halting_a_still_stage_does_nothing(stage: &dyn Stage, net: Duration) {
     );
 }
 
+/// A stage that doesn't home, put in alarm by its test, leaves it through `home` where it
+/// stands: idle as its wait gives it, at once, at the position it read in alarm; it says so,
+/// and nothing of a motion; and it moves as asked again. Out of alarm, it refuses `home`, as
+/// `InvalidArgument`, changing nothing and saying nothing.
+///
+/// Not among [`all`]'s checks, as only the stage's test knows how to put it in alarm: the
+/// test calls it with the stage there. A stage that homes leaves alarm by homing, which
+/// [`homing_takes_it_home`] and [`a_halted_homing_is_left_in_alarm`] check.
+pub fn a_stage_that_doesnt_home_leaves_alarm_where_it_stands(stage: &dyn Stage, net: Duration) {
+    let caps = stage.capabilities();
+    assert_eq!(caps.home, None, "the check takes a stage that doesn't home");
+    let alarm = stage.reading().expect("a reading, in alarm");
+    assert_eq!(
+        alarm.state,
+        StageState::Alarm,
+        "the check takes a stage in alarm, put there by its test"
+    );
+    let events = stage.subscribe();
+    stage
+        .home()
+        .expect("home takes a stage that doesn't home out of alarm");
+    let out = still(stage, net, "out of alarm");
+    assert_eq!(out.state, StageState::Idle, "idle out of alarm");
+    assert!(
+        close(&caps, &out.position, &alarm.position),
+        "it leaves alarm where it stands, {:?}, not {:?}",
+        alarm.position,
+        out.position
+    );
+    let (seen, _) = settled(stage, &out, &events, "out of alarm");
+    assert!(
+        !seen.iter().any(in_motion),
+        "it leaves alarm without moving: {seen:?}"
+    );
+    assert!(
+        matches!(seen.last(), Some(StageEvent::State { state: StageState::Idle, position }) if close(&caps, position, &alarm.position)),
+        "it says it is out of alarm, where it stands: {seen:?}"
+    );
+    let events = stage.subscribe();
+    assert_eq!(
+        kind(stage.home()),
+        Some(ErrorKind::InvalidArgument),
+        "out of alarm, a stage that doesn't home refuses home"
+    );
+    let after = still(stage, net, "after home out of alarm");
+    assert_eq!(
+        (after.position, after.state),
+        (out.position, out.state),
+        "a refused home changes nothing"
+    );
+    let (seen, _) = settled(stage, &after, &events, "after home out of alarm");
+    assert!(seen.is_empty(), "a refused home says nothing: {seen:?}");
+    let target = step_from(&caps, out.position);
+    stage.move_to(target, None).expect("a move, out of alarm");
+    let end = still(stage, net, "after a move out of alarm");
+    assert!(
+        close(&caps, &end.position, &target),
+        "out of alarm, it moves as asked, to {target:?}, not {:?}",
+        end.position
+    );
+}
+
 #[cfg(test)]
 mod tests {
     //! The suite's own tests: a stage flawed on purpose, in one way for each check, fails it.
@@ -488,6 +561,15 @@ mod tests {
         ForgetsBacklash,
         /// Halting it when it is still is an error.
         FailsToHaltWhenStill,
+        /// It refuses `home` in alarm, though it doesn't home: the contract before P2.28.
+        StaysInAlarm,
+        /// `home` takes it out of alarm, then moves it to the origin.
+        UnlockMoves,
+        /// Out of alarm, `home` on a stage that doesn't home is taken, and does nothing.
+        UnlocksOutOfAlarm,
+        /// Out of alarm, as it says, it refuses every move, as a driver that never unlocked
+        /// its controller would.
+        StaysLocked,
     }
 
     /// The timed fake stage, with a flaw.
@@ -524,6 +606,9 @@ mod tests {
         }
 
         fn move_to(&self, target: StagePos, speed: Option<f64>) -> Result<()> {
+            if self.flaw == Flaw::StaysLocked {
+                return Err(Error::hardware("the controller is still in alarm"));
+            }
             if self.flaw != Flaw::Clamps {
                 return self.stage.move_to(target, speed);
             }
@@ -571,10 +656,18 @@ mod tests {
         }
 
         fn home(&self) -> Result<()> {
-            if self.flaw == Flaw::HomingIgnored {
-                return Ok(());
+            match self.flaw {
+                Flaw::HomingIgnored => Ok(()),
+                Flaw::StaysInAlarm => Err(Error::invalid_argument("the stage doesn't home")),
+                Flaw::UnlockMoves => {
+                    self.stage.home()?;
+                    self.stage.move_to(StagePos::default(), None)
+                }
+                Flaw::UnlocksOutOfAlarm if self.stage.reading()?.state != StageState::Alarm => {
+                    Ok(())
+                }
+                _ => self.stage.home(),
             }
-            self.stage.home()
         }
 
         fn wait(&self, timeout: Duration, cancel: &Cancel) -> Result<StageReading> {
@@ -619,6 +712,101 @@ mod tests {
 
     fn instant() -> FakeStage {
         FakeStage::new(Arc::new(SystemClock::new()), Pace::Instant)
+    }
+
+    /// The instant fake stage made without a home, a step from where it starts, in alarm
+    /// there.
+    fn unhomed_in_alarm() -> FakeStage {
+        let stage = instant().without_home();
+        let away = step_from(&stage.capabilities(), StagePos::default());
+        stage.move_to(away, None).expect("a move away");
+        still(&stage, WAIT, "after a move away");
+        stage.inject(StageFault::Alarm);
+        stage
+    }
+
+    /// [`unhomed_in_alarm`], with a flaw.
+    fn in_alarm(flaw: Flaw) -> Flawed {
+        Flawed {
+            stage: unhomed_in_alarm(),
+            flaw,
+        }
+    }
+
+    #[test]
+    fn the_suite_takes_a_stage_that_doesnt_home_out_of_alarm_where_it_stands() {
+        all(
+            &|| {
+                let stage = instant().without_home();
+                stage.inject(StageFault::Alarm);
+                Box::new(stage)
+            },
+            WAIT,
+        );
+        a_stage_that_doesnt_home_leaves_alarm_where_it_stands(&unhomed_in_alarm(), WAIT);
+    }
+
+    #[test]
+    #[should_panic(expected = "the check takes a stage that doesn't home")]
+    fn the_check_out_of_alarm_takes_a_stage_that_doesnt_home() {
+        let stage = instant();
+        stage.inject(StageFault::Alarm);
+        a_stage_that_doesnt_home_leaves_alarm_where_it_stands(&stage, WAIT);
+    }
+
+    #[test]
+    #[should_panic(expected = "the check takes a stage in alarm")]
+    fn the_check_out_of_alarm_takes_a_stage_in_alarm() {
+        a_stage_that_doesnt_home_leaves_alarm_where_it_stands(&instant().without_home(), WAIT);
+    }
+
+    #[test]
+    #[should_panic(expected = "home takes a stage that doesn't home out of alarm")]
+    fn a_stage_that_doesnt_home_and_refuses_to_leave_alarm_fails() {
+        a_stage_that_doesnt_home_leaves_alarm_where_it_stands(&in_alarm(Flaw::StaysInAlarm), WAIT);
+    }
+
+    #[test]
+    #[should_panic(expected = "out of alarm, a wait")]
+    fn a_stage_that_doesnt_home_and_stays_in_alarm_fails() {
+        a_stage_that_doesnt_home_leaves_alarm_where_it_stands(&in_alarm(Flaw::HomingIgnored), WAIT);
+    }
+
+    #[test]
+    #[should_panic(expected = "it leaves alarm where it stands")]
+    fn a_stage_that_moves_as_it_leaves_alarm_fails() {
+        a_stage_that_doesnt_home_leaves_alarm_where_it_stands(&in_alarm(Flaw::UnlockMoves), WAIT);
+    }
+
+    #[test]
+    #[should_panic(expected = "it says it is out of alarm")]
+    fn a_stage_that_leaves_alarm_saying_nothing_fails() {
+        a_stage_that_doesnt_home_leaves_alarm_where_it_stands(&in_alarm(Flaw::Silent), WAIT);
+    }
+
+    #[test]
+    #[should_panic(expected = "out of alarm, a stage that doesn't home refuses home")]
+    fn a_stage_that_takes_home_out_of_alarm_fails() {
+        a_stage_that_doesnt_home_leaves_alarm_where_it_stands(
+            &in_alarm(Flaw::UnlocksOutOfAlarm),
+            WAIT,
+        );
+    }
+
+    #[test]
+    #[should_panic(expected = "a move, out of alarm")]
+    fn a_stage_still_locked_once_out_of_alarm_fails() {
+        a_stage_that_doesnt_home_leaves_alarm_where_it_stands(&in_alarm(Flaw::StaysLocked), WAIT);
+    }
+
+    #[test]
+    #[should_panic(expected = "a stage that doesn't home refuses home out of alarm")]
+    fn a_stage_that_doesnt_home_but_takes_home_out_of_alarm_fails_the_homing_check() {
+        let stage = Flawed {
+            stage: instant().without_home(),
+            flaw: Flaw::UnlocksOutOfAlarm,
+        };
+        homing_takes_it_home(&stage, WAIT);
     }
 
     #[test]
