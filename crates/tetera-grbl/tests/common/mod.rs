@@ -7,6 +7,8 @@
 
 #![allow(dead_code)]
 
+pub mod sim;
+
 use std::sync::Arc;
 use std::time::Duration;
 use tetera_core::{Cancel, Clock, ErrorKind, ManualClock, SystemClock};

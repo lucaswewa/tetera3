@@ -2579,6 +2579,9 @@ dependencies = [
  "tetera-core",
  "tetera-ext-api",
  "tetera-hal",
+ "tetera-testkit",
+ "tokio",
+ "toml",
 ]
 
 [[package]]
