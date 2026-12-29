@@ -1,6 +1,6 @@
 [package]
 name = "tetera-sim-camera"
-description = "The simulated camera: the specimen under the stage, through optics, light and a Bayer sensor (P1.13, P1.22)."
+description = "The simulated camera: the specimen under the stage, through optics, light and a Bayer sensor (P1.13, P1.22); and the simulated light it images in (P3.13)."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -21,6 +21,14 @@ rayon.workspace = true
 schemars.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+
+[dev-dependencies]
+# The kit's tests (P3.13): the workspace's own server, on the simulated instrument with the
+# simulated light, its previews decoded to see how lit they are.
+tetera-client.workspace = true
+tetera-jpeg.workspace = true
+tetera-testkit.workspace = true
+tokio.workspace = true
 
 # Times frames at the full sensor on the GPU and the CPU (P1.22). It lives in `src/gpu/`,
 # the phase's own folder, rather than `examples/`.

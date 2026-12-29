@@ -2813,12 +2813,16 @@ dependencies = [
  "schemars",
  "serde",
  "serde_json",
+ "tetera-client",
  "tetera-compute",
  "tetera-core",
  "tetera-ext-api",
  "tetera-hal",
+ "tetera-jpeg",
  "tetera-sim-sample",
  "tetera-sim-stage",
+ "tetera-testkit",
+ "tokio",
 ]
 
 [[package]]
