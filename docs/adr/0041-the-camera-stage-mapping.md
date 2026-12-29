@@ -43,14 +43,14 @@
 ### Measuring
 
 7. **What it runs with:** the camera, as it is set, and the stage, the workflow holding the instrument lock. Each frame is taken after the stage is still and has settled, `settle_ms`, 100 ms by default: snapped, or while the camera streams for the preview, the preview's next frame exposed after it. Each pair of frames is registered by P3.01's `register`, at its defaults: a square of 256, binned.
-8. **The step, sized on each axis,** as OpenFlexure's is:
-   - **The image should move by a share of the frames' shorter side,** `move_share`, a tenth by default, on each move.
+8. **The step, sized on each axis,** as OpenFlexure's is, but stopping short:
+   - **The image should move by a share of the frames' shorter side,** `move_share`, a tenth by default, an eighth at most, on each move.
    - **The stage moves by its step, then by two, four, doubling,** and after each move a frame is registered against the frame taken before the first.
-   - **Once the image has moved past the share,** the step is the distance the stage has moved, scaled by the share over the distance the image moved, in the stage's whole steps.
+   - **Once the image has moved half the share or more,** the step is the distance the stage has moved, scaled by the share over the distance the image moved, in the stage's whole steps.
    - **A registration that isn't sure ends the search:** the last one that saw the image move at least a pixel sizes the step. With none, the run fails, saying the image has too little detail to follow.
-   - **The search goes no further than 2 mm from where it began.** The image not past the share there fails the run, saying the image didn't move as the stage did. A pattern fixed in the frame, a sensor's or the optics' dust, registers at no shift (ADR-0040), and so is told from a slide that moves.
+   - **The moves asked go no further than 2 mm in all.** The image not past half the share by then fails the run, saying the image didn't move as the stage did. A pattern fixed in the frame, a sensor's or the optics' dust, registers at no shift (ADR-0040), and so is told from a slide that moves; and a stage that doesn't move, whatever it reads, is told too.
 
-   So each move moves the image by about a tenth of the field: far enough to measure well, and within registration's reach, a quarter of its square, so that the next frame has most of the last in it.
+   Registration's range is a quarter of its square, which spans half the frames' shorter side at least, binned (ADR-0040): an eighth of the side at least. So each run's move, a tenth of the field by default, is far enough to measure well and within that range, and the next frame has most of the last in it. The search, doubling, can move the image twice as far as it did before; stopping at half the share, it never moves the image further than the share.
 9. **Then four runs of five moves on each axis,** each move the step, the runs turning back and forth: +, −, +, −. Each run registers a frame against one taken at its start, and each next frame against the one before. The stage's displacement on each move is what its readings say, before and after.
 10. **Moves left out of the fit,** each kept with why:
     - **unsure:** its registration wasn't sure;
@@ -58,7 +58,7 @@
 
     The backlash, on each axis, is the mean over its runs after the first, each followed through, of the leading moves' shortfall from the typical move over the typical move, times the step.
 11. **Each axis keeps five moves at least,** or the run fails, saying which axis and how many of its moves were left out, and why.
-12. **The fit:** the matrix that best gives each kept move's stage displacement from its image displacement, by least squares over both axes' moves. The run fails if the image's moves don't span the plane, or if the fit's residuals, their root mean square, are past 10 % of the stage's moves' mean length: the stage didn't move as asked, and the run says by how much.
+12. **The fit:** the matrix that best gives each kept move's stage displacement from its image displacement, by least squares over both axes' moves. The run fails if the image's moves don't span the plane, or the matrix doesn't turn back, which the camera couldn't use; or if the fit's residuals, their root mean square, are past 10 % of the stage's moves' mean length: the stage didn't move as asked, and the run says by how much. So a record kept always holds.
 13. **The stage goes back to where it started** after each axis, so both are measured about the start, and at the end, whether the run succeeded or failed. A run cancelled halts the stage where it is, as the `stage` Thing's moves do, and doesn't move it back.
 
 ### The record
@@ -98,7 +98,7 @@
 - **P3.10 moves by the record alone,** with no Thing of the mapping's: the formula above, on the record the `settings` Thing reads, and the camera's settings now.
 - **P3.12 and the wizard show the geometry as it was kept,** and the moves that were left out, so that a failure or a poor fit can be looked into. A run that fails says why in its job's error, and the record before it is kept.
 - **An axis inverted after the mapping was measured isn't followed:** the stage's frame turns, and the matrix's row for that axis is the wrong way round. The mapping is run again after the stage's axes are set, as the wizard runs it after the stage's own steps. Neither the stage's frame nor its origin is in the setup (ADR-0039); the origin doesn't matter to a displacement.
-- **A run takes some sixty moves,** each with a frame: about ten on each axis to size the step, twenty to measure it, and the moves back.
+- **A run takes some fifty-five moves and sixty frames:** about six moves on each axis to size the step, twenty to measure it, and the moves back. Through the server on the simulator, with the preview streaming, its kit test took under two minutes on the laptop while other sessions built.
 - **A setup's format and mode are the record's:** a camera switched from a 16-bit mosaic to an 8-bit one measures the mapping again, though the geometry is the same, as ADR-0039's setup has it.
 
 ## Alternatives considered
@@ -109,3 +109,4 @@
 - **The stage's axes' inversions kept with the record,** so that the arithmetic could follow a change: it would read the `stage` Thing's settings, another owner's, whose shape is its own. Left for later, with the consequence above.
 - **A robust fit, leaving out moves that stray from the rest:** a move registration was sure of and got wrong is rare, and the residual's check refuses a fit it spoils. The spec leaves out the unsure moves and the play alone.
 - **Sizing each move against the frame before it,** rather than against the frame before the first: OpenFlexure's search is kept, measured from where it began, so that what the image has moved in all is one registration's, not a sum of many.
+- **Searching until the image has moved the whole share,** as OpenFlexure's search does: doubling, its last move can take the image twice the share, a fifth of the field by default, past registration's range on frames whose binned square spans little more than half the shorter side, as 640 × 480 mosaics' does. Stopping at half, the step is scaled up by at most two, from a distance of 60 pixels or more at the defaults, measured to a twentieth of a pixel.
