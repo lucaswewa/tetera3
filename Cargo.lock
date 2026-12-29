@@ -2683,10 +2683,25 @@ dependencies = [
 name = "tetera-nodes-isp"
 version = "0.1.0"
 dependencies = [
+ "schemars",
+ "serde",
+ "serde_json",
  "tetera-acquire",
+ "tetera-calibration",
+ "tetera-client",
+ "tetera-compute",
  "tetera-ext-api",
+ "tetera-imaging",
+ "tetera-jpeg",
  "tetera-nodes-stock",
+ "tetera-sim-camera",
+ "tetera-sim-stage",
  "tetera-store",
+ "tetera-testkit",
+ "tetera-vimba",
+ "tokio",
+ "toml",
+ "tracing",
 ]
 
 [[package]]

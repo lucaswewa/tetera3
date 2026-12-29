@@ -295,6 +295,8 @@ pub fn host_with(
     }
     let (mut made, slots) = devices(&registrar, &config.devices, &*settings, &clock);
     let frame = framed(&mut made);
+    // The ISP's steps correct the frames of the camera made, as it is set (ADR-0045).
+    isp.attach(&made);
     let jobs = tetera_jobs::open(&folders.jobs, clock.clone())?;
     let store = tetera_store::open(&folders.datasets, clock.clone())?;
     let engine = Arc::new(Engine::new(registrar.nodes().clone(), compute.clone()));
@@ -640,6 +642,14 @@ mod tests {
                 .iter()
                 .position(|a| a.id == tetera_nodes_isp::EXTENSION);
             assert_eq!(at, Some(builtins().len()), "after the built-in extensions");
+            assert!(!isp.is_attached(), "with no camera to attach to");
+        });
+        let simulated = "[devices]\nstage = \"sim-stage\"\ncamera = \"sim-camera\"\n";
+        on_a_host("assembly-isp-attached", simulated, |host, _| {
+            let isp = host.services().get::<Isp>().expect("the ISP");
+            assert!(isp.is_attached(), "to the camera made");
+            let now = isp.now().expect("the camera as it is set");
+            assert_eq!(now.setup.camera, "Tetera simulated camera");
         });
     }
 
