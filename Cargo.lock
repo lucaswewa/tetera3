@@ -2982,7 +2982,17 @@ dependencies = [
 name = "tetera-wf-stage"
 version = "0.1.0"
 dependencies = [
+ "schemars",
+ "serde",
+ "serde_json",
+ "tetera-calibration",
+ "tetera-client",
  "tetera-ext-api",
+ "tetera-imaging",
+ "tetera-sim-camera",
+ "tetera-sim-stage",
+ "tetera-testkit",
+ "tokio",
 ]
 
 [[package]]
