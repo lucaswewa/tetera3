@@ -19,11 +19,17 @@
 //! **What a step corrects** (ADR-0045). A frame reaches a step without its metadata, so the
 //! steps go by the camera as it is set: [`Isp::now`], its setup, exposure and gain, kept from
 //! its events and its turret's. As each frame comes, a step looks up the current version of
-//! that setup's set, and corrects the frame with the master that fits it: the dark of the
-//! camera's exposure and gain, or the flat once its own dark is taken. A frame no master
-//! fits, or whose raster isn't the master's, as a zoomed preview's isn't, passes through as
-//! it came, and so does every frame until the ISP is attached. A step that can't read or
-//! apply a master says so once and passes its frames through: no correction fails a frame.
+//! that setup's set, and corrects the frame with the part of it that fits: the dark of the
+//! camera's exposure and gain, the flat once its own dark is taken, the white balance and
+//! the colour matrix (ADR-0046). A frame nothing fits, or whose raster isn't the master's,
+//! as a zoomed preview's isn't, passes through as it came, and so does every frame until the
+//! ISP is attached. A step that can't read or apply a part says so once and passes its
+//! frames through: no correction fails a frame.
+//!
+//! **The ISP's order in the preview** is a camera's: the dark, the flat and the white
+//! balance on the mosaic, then demosaicing, the colour matrix, and P1.14's resize and display.
+//! Denoising is the live view's node to choose (ADR-0034), after the resize: its temporal
+//! mean follows the stage too, [`Isp::stage`], so that it never blends two views.
 //!
 //! ```
 //! use std::sync::Arc;
@@ -41,11 +47,14 @@
 //! let format = PixelFormat::Bayer16 { pattern: BayerPattern::Rggb, significant_bits: 12 };
 //! let shape = Shape { format, region: (1920, 1440), bin: 2, size: (960, 720), quality: 80 };
 //! let stock = preview::recipe(shape.format, shape.size, shape.bin, shape.quality)?;
-//! // The dark, then the flat, go in before the mosaic is binned.
+//! // The dark, the flat and the white balance go in before the mosaic is binned, and the
+//! // colour matrix after it is demosaiced.
 //! let recipe = isp.preview(stock, &shape)?;
 //! let ids: Vec<&str> = recipe.nodes.iter().map(|n| n.id.as_str()).collect();
-//! assert_eq!(ids, ["dark", "flat", "bin", "rgb", "fit", "display", "jpeg"]);
-//! assert_eq!(recipe.nodes[2].inputs["raw"], "flat.raw");
+//! let order = ["dark", "flat", "white_balance", "bin", "rgb", "colour_matrix", "fit"];
+//! assert_eq!(ids, [&order[..], &["display", "jpeg"]].concat());
+//! assert_eq!(recipe.nodes[3].inputs["raw"], "white_balance.raw");
+//! assert_eq!(recipe.nodes[6].inputs["image"], "colour_matrix.image");
 //! // Until the ISP is attached to a camera, its steps pass every frame through.
 //! assert!(isp.now().is_none());
 //! # Ok::<(), tetera_ext_api::core::Error>(())
@@ -64,8 +73,10 @@ use tetera_acquire::Shape;
 use tetera_calibration::Setup;
 use tetera_ext_api::Registrar;
 use tetera_ext_api::core::Result;
+use tetera_ext_api::core::geometry::StagePos;
 use tetera_ext_api::hal::camera::{Camera, CameraCapabilities, CameraConfig, CameraEvent};
 use tetera_ext_api::hal::objective::{ObjectiveTurret, TurretEvent};
+use tetera_ext_api::hal::stage::{Stage, StageEvent, StageState};
 use tetera_ext_api::node::Recipe;
 use tetera_ext_api::workflow::Devices;
 use tetera_store::calibration::Calibrations;
@@ -112,12 +123,13 @@ impl Isp {
     /// place of any it was attached to. Without a camera it is attached to none, and its
     /// steps pass every frame through.
     ///
-    /// It reads the camera's settings once here, and then follows the camera's events and
-    /// the turret's: a step asks nothing of either as a frame comes.
+    /// It reads the camera's settings once here, and then follows the camera's events, the
+    /// turret's and the stage's: a step asks nothing of any as a frame comes.
     pub fn attach(&self, devices: &Devices) {
         let viewing = devices.camera().ok().map(|camera| {
             let turret = devices.objective().ok().cloned();
-            Viewing::new(camera.clone(), turret)
+            let stage = devices.stage().ok().cloned();
+            Viewing::new(camera.clone(), turret, stage)
         });
         *self.viewing() = viewing;
     }
@@ -134,6 +146,19 @@ impl Isp {
         let viewing = viewing.as_mut()?;
         viewing.follow();
         viewing.now.clone()
+    }
+
+    /// The stage as its events last said: still, and never seen to change, until the ISP is
+    /// attached to an instrument with a stage.
+    pub fn stage(&self) -> StageSeen {
+        let mut viewing = self.viewing();
+        match viewing.as_mut() {
+            Some(viewing) => {
+                viewing.follow();
+                viewing.stage.seen
+            }
+            None => StageSeen::STILL,
+        }
     }
 
     /// `recipe`, P1.14's preview recipe for a session's `shape`, with the ISP's steps put in,
@@ -205,6 +230,25 @@ impl Now {
     }
 }
 
+/// The stage as the ISP's steps see it, from its events: what a step that keeps frames, as
+/// the temporal mean does, starts again by, as the view it keeps moves.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct StageSeen {
+    /// The times it was seen to start or end a move, to come back, or at a new place, since
+    /// the ISP was attached.
+    pub changes: u64,
+    /// Whether it is still: idle, in alarm, or no stage at all.
+    pub still: bool,
+}
+
+impl StageSeen {
+    /// A stage never seen to move: as there is none.
+    pub const STILL: StageSeen = StageSeen {
+        changes: 0,
+        still: true,
+    };
+}
+
 /// The name of the objective `turret` has in place: none while it turns, before the user
 /// has said, or with no turret. The setup's objective, for the steps and the workflows alike.
 pub fn in_place(turret: Option<&dyn ObjectiveTurret>) -> Option<String> {
@@ -212,7 +256,7 @@ pub fn in_place(turret: Option<&dyn ObjectiveTurret>) -> Option<String> {
     reading.objective.map(|objective| objective.name)
 }
 
-/// The camera the ISP is attached to, as its events and its turret's last said.
+/// The camera the ISP is attached to, as its events, its turret's and its stage's last said.
 struct Viewing {
     camera: Arc<dyn Camera>,
     turret: Option<Arc<dyn ObjectiveTurret>>,
@@ -222,11 +266,77 @@ struct Viewing {
     config: CameraConfig,
     objective: Option<String>,
     now: Option<Arc<Now>>,
+    stage: Following,
+}
+
+/// The stage, as its events last said.
+struct Following {
+    events: Option<Receiver<StageEvent>>,
+    position: Option<StagePos>,
+    seen: StageSeen,
+}
+
+impl Following {
+    /// `stage`, read once, and followed from here; none, still.
+    fn new(stage: Option<Arc<dyn Stage>>) -> Following {
+        let Some(stage) = stage else {
+            return Following {
+                events: None,
+                position: None,
+                seen: StageSeen::STILL,
+            };
+        };
+        // Subscribed first, as the camera is.
+        let events = stage.subscribe();
+        let reading = stage.reading().ok();
+        Following {
+            events: Some(events),
+            position: reading.as_ref().map(|r| r.position),
+            seen: StageSeen {
+                changes: 0,
+                still: reading.is_none_or(|r| still(r.state)),
+            },
+        }
+    }
+
+    /// The events since the last look taken in.
+    fn follow(&mut self) {
+        let Some(events) = &self.events else {
+            return;
+        };
+        for event in events.try_iter() {
+            match event {
+                StageEvent::State { state, position } => {
+                    let still = still(state);
+                    if still != self.seen.still || self.position != Some(position) {
+                        self.seen.changes += 1;
+                    }
+                    self.seen.still = still;
+                    self.position = Some(position);
+                }
+                StageEvent::Disconnected { .. } | StageEvent::Reconnected { .. } => {
+                    self.seen.changes += 1;
+                    self.position = None;
+                }
+                _ => {}
+            }
+        }
+    }
+}
+
+/// Whether a stage in `state` is still.
+fn still(state: StageState) -> bool {
+    matches!(state, StageState::Idle | StageState::Alarm)
 }
 
 impl Viewing {
-    /// `camera`, read once, and followed from here, through `turret`'s objective.
-    fn new(camera: Arc<dyn Camera>, turret: Option<Arc<dyn ObjectiveTurret>>) -> Viewing {
+    /// `camera`, read once, and followed from here, through `turret`'s objective, and with
+    /// `stage`'s moves.
+    fn new(
+        camera: Arc<dyn Camera>,
+        turret: Option<Arc<dyn ObjectiveTurret>>,
+        stage: Option<Arc<dyn Stage>>,
+    ) -> Viewing {
         // Subscribed first, so that no change between the reading and the events is lost.
         let camera_events = camera.subscribe();
         let turret_events = turret.as_ref().map(|t| t.subscribe());
@@ -239,6 +349,7 @@ impl Viewing {
             camera_events,
             turret_events,
             now: None,
+            stage: Following::new(stage),
         };
         viewing.made();
         viewing
@@ -285,6 +396,7 @@ impl Viewing {
         if changed {
             self.made();
         }
+        self.stage.follow();
     }
 
     /// [`Now`] made again from what it holds.
@@ -300,9 +412,9 @@ impl Viewing {
     }
 }
 
-/// What the ISP's steps share: how a correction picks its masters from the current set,
-/// prepares them once, and applies them on the CPU or on the GPU, or passes a frame through;
-/// and where its step goes into the preview's recipe.
+/// What the ISP's steps share: how a correction picks its part of the current set, prepares
+/// it once, and applies it on the CPU or on the GPU, or passes a frame through; and where its
+/// step goes into the preview's recipe.
 pub(crate) mod step {
     use super::{Isp, Now};
     use std::collections::BTreeMap;
@@ -316,16 +428,24 @@ pub(crate) mod step {
     use tetera_imaging::{ImageMut, ImageRef, Integer};
     use tetera_store::calibration::{Calibrations, Master, Version};
 
-    /// A correction: the masters it applies, how it prepares them on the host, and how it
+    /// A correction: the part of a set it applies, how it prepares it on the host, and how it
     /// applies what it prepared to a frame, on the host and on a CUDA device, bit for bit
     /// alike.
     pub(crate) trait Correction: Send + 'static {
-        /// The masters it applies to frames of the camera as `now` has it, from `version`, the
-        /// current version of the camera's set: none if none fits.
-        fn pick(&self, version: &Version, now: &Now) -> Option<Vec<Master>>;
+        /// What it picks from a version: the masters of its part, for the dark and the flat;
+        /// its numbers and the version that measured them, for the colour's parts (P3.07). A
+        /// step prepares again whenever what it picks changes.
+        type Picked: Clone + PartialEq + Send + 'static;
 
-        /// What it applies, made on the host from the masters `picked`, of the set `set`.
-        fn prepare(&self, sets: &Calibrations, set: u32, picked: &[Master]) -> Result<Value>;
+        /// What it applies to frames of the camera as `now` has it, from `version`, the
+        /// current version of the camera's set: none if none fits.
+        fn pick(&self, version: &Version, now: &Now) -> Option<Self::Picked>;
+
+        /// Whether what it picked applies to frames of `raster`: else they pass through.
+        fn fits(&self, picked: &Self::Picked, raster: Raster) -> bool;
+
+        /// What it applies, made on the host from what it `picked`, of the set `set`.
+        fn prepare(&self, sets: &Calibrations, set: u32, picked: &Self::Picked) -> Result<Value>;
 
         /// `frame` corrected by `prepared`, on the host.
         fn cpu(&self, frame: &Value, prepared: &Value) -> Result<Value>;
@@ -339,30 +459,35 @@ pub(crate) mod step {
         ) -> Result<Value>;
     }
 
-    /// The masters a step applies: the set's, picked from its current version.
-    #[derive(Debug, Clone, PartialEq, Eq)]
-    struct Pick {
-        set: u32,
-        masters: Vec<Master>,
+    /// Whether every one of `masters` is of `raster`: the dark's and the flat's fit.
+    pub(crate) fn of_raster(masters: &[Master], raster: Raster) -> bool {
+        masters.iter().all(|m| m.raster == raster)
     }
 
-    /// What a step prepared, for the masters it picked: on the host, and its copy on the GPU
-    /// it last ran on.
-    struct Held {
-        pick: Pick,
+    /// What a step applies: the set's part, picked from its current version.
+    #[derive(Debug, Clone, PartialEq)]
+    struct Pick<P> {
+        set: u32,
+        picked: P,
+    }
+
+    /// What a step prepared, for what it picked: on the host, and its copy on the GPU it last
+    /// ran on.
+    struct Held<P> {
+        pick: Pick<P>,
         host: Value,
         device: Option<(String, DeviceValue)>,
     }
 
     /// The step of the correction `C`: each frame corrected as the current set has it, or
     /// passed through. It gives its frame as it came besides, where it is an image node's.
-    pub(crate) struct Correcting<C> {
+    pub(crate) struct Correcting<C: Correction> {
         node: &'static str,
         isp: Arc<Isp>,
         correction: C,
         uncorrected: bool,
-        held: Option<Held>,
-        failed: Option<Pick>,
+        held: Option<Held<C::Picked>>,
+        failed: Option<Pick<C::Picked>>,
     }
 
     impl<C: Correction> Correcting<C> {
@@ -407,25 +532,30 @@ pub(crate) mod step {
             }
         }
 
-        /// The masters that fit `frame` now: the current set's for the camera as it is set,
-        /// of the frame's raster.
-        fn pick(&self, frame: &Value) -> Option<Pick> {
+        /// What fits `frame` now: the current set's part for the camera as it is set, if it
+        /// applies to the frame's raster.
+        fn pick(&self, frame: &Value) -> Option<Pick<C::Picked>> {
             let now = self.isp.now()?;
             let current = self.isp.calibrations().current(&now.setup)?;
-            let masters = self.correction.pick(&current.version, &now)?;
+            let picked = self.correction.pick(&current.version, &now)?;
             let raster = frame.raster()?;
-            let fits = masters.iter().all(|m| m.raster == raster);
+            let fits = self.correction.fits(&picked, raster);
             fits.then_some(Pick {
                 set: current.set,
-                masters,
+                picked,
             })
         }
 
-        /// `frame` corrected by `pick`'s masters, prepared once, where the context runs it.
-        fn apply(&mut self, context: &Context<'_>, frame: &Value, pick: &Pick) -> Result<Value> {
+        /// `frame` corrected by what `pick` picked, prepared once, where the context runs it.
+        fn apply(
+            &mut self,
+            context: &Context<'_>,
+            frame: &Value,
+            pick: &Pick<C::Picked>,
+        ) -> Result<Value> {
             if self.held.as_ref().is_none_or(|held| held.pick != *pick) {
                 let sets = self.isp.calibrations();
-                let host = self.correction.prepare(sets, pick.set, &pick.masters)?;
+                let host = self.correction.prepare(sets, pick.set, &pick.picked)?;
                 self.held = Some(Held {
                     pick: pick.clone(),
                     host,
@@ -614,13 +744,24 @@ mod tests {
             "tetera.isp.dark_image",
             "tetera.isp.flat",
             "tetera.isp.flat_image",
+            "tetera.isp.white_balance",
+            "tetera.isp.white_balance_image",
+            "tetera.isp.colour_matrix",
+            "tetera.isp.temporal_mean",
+            "tetera.isp.bilateral",
         ] {
             let found = registrar.nodes().find(node, None).unwrap();
             let descriptor = found.descriptor();
             descriptor.check().unwrap();
             assert!(descriptor.live && descriptor.stateful, "{node}");
         }
-        for workflow in [dark::ID, flat::ID] {
+        let workflows = [
+            dark::ID,
+            flat::ID,
+            colour::WHITE_BALANCE,
+            colour::COLOUR_MATRIX,
+        ];
+        for workflow in workflows {
             assert!(registrar.workflows().get(workflow).is_some(), "{workflow}");
         }
     }
@@ -656,26 +797,76 @@ mod tests {
             let seam = step::seam(format).unwrap();
             let ids: Vec<&str> = recipe.nodes.iter().map(|n| n.id.as_str()).collect();
             let at = ids.iter().position(|id| *id == seam.before).unwrap();
-            assert_eq!(&ids[at - 2..at], ["dark", "flat"], "{format:?}");
-            let (dark, flat) = (&recipe.nodes[at - 2], &recipe.nodes[at - 1]);
-            assert_eq!(dark.inputs[seam.input], preview::INPUT, "{format:?}");
-            assert_eq!(flat.inputs[seam.input], format!("dark.{}", seam.input));
-            let before = &recipe.nodes[at].inputs[seam.input];
-            assert_eq!(*before, format!("flat.{}", seam.input), "{format:?}");
-            let (dark_node, flat_node) = match seam.mosaic {
-                true => ("tetera.isp.dark", "tetera.isp.flat"),
-                false => ("tetera.isp.dark_image", "tetera.isp.flat_image"),
+            // At the seam: the dark and the flat, then the colour's steps that go there.
+            let (colour, bits): (&[&str], Option<u8>) = match format {
+                PixelFormat::Bayer16 { .. } | PixelFormat::Bayer8 { .. } => {
+                    (&["white_balance"], None)
+                }
+                PixelFormat::Rgb8 => (&["white_balance", "colour_matrix"], Some(8)),
+                PixelFormat::Rgb16 => (&["white_balance", "colour_matrix"], Some(16)),
+                _ => (&[], None),
             };
-            assert_eq!(
-                (dark.node.as_str(), flat.node.as_str()),
-                (dark_node, flat_node)
-            );
+            let ours = [&["dark", "flat"][..], colour].concat();
+            assert_eq!(&ids[at - ours.len()..at], ours, "{format:?}");
+            // Each fed by the one before it, the first by the recipe's input, and the seam's
+            // node by the last.
+            let mut from = preview::INPUT.to_owned();
+            for (k, id) in ours.iter().enumerate() {
+                let step = &recipe.nodes[at - ours.len() + k];
+                assert_eq!(step.inputs[seam.input], from, "{format:?}: {id}");
+                from = format!("{id}.{}", seam.input);
+            }
+            assert_eq!(recipe.nodes[at].inputs[seam.input], from, "{format:?}");
+            let node = |id: &str| recipe.nodes.iter().find(|n| n.id == id);
+            let (dark_node, flat_node, balance_node) = match seam.mosaic {
+                true => (
+                    "tetera.isp.dark",
+                    "tetera.isp.flat",
+                    "tetera.isp.white_balance",
+                ),
+                false => (
+                    "tetera.isp.dark_image",
+                    "tetera.isp.flat_image",
+                    "tetera.isp.white_balance_image",
+                ),
+            };
+            assert_eq!(node("dark").unwrap().node, dark_node);
+            assert_eq!(node("flat").unwrap().node, flat_node);
+            if let Some(balance) = node("white_balance") {
+                assert_eq!(balance.node, balance_node);
+                let told = balance.parameters.get("significant_bits");
+                assert_eq!(told.and_then(|b| b.as_u64()), bits.map(u64::from));
+            }
+            // A mosaic's colour matrix goes after demosaicing, before the resize, told the
+            // mosaic's bits; an image's, at the seam.
+            let matrix = node("colour_matrix");
+            match format {
+                PixelFormat::Bayer16 { .. } | PixelFormat::Bayer8 { .. } => {
+                    let matrix = matrix.expect("a mosaic's colour matrix");
+                    assert_eq!(matrix.inputs["image"], "rgb.image");
+                    assert_eq!(node("fit").unwrap().inputs["image"], "colour_matrix.image");
+                    let told = matrix.parameters["significant_bits"].as_u64();
+                    let want = match format {
+                        PixelFormat::Bayer16 { .. } => 12,
+                        _ => 8,
+                    };
+                    assert_eq!(told, Some(want), "{format:?}");
+                }
+                PixelFormat::Mono8 | PixelFormat::Mono16 { .. } => {
+                    assert!(matrix.is_none(), "grey has no colour");
+                }
+                _ => {
+                    let told = matrix.unwrap().parameters["significant_bits"].as_u64();
+                    assert_eq!(told, bits.map(u64::from));
+                }
+            }
             // The rest is as it was.
+            let ours = ["dark", "flat", "white_balance", "colour_matrix"];
             let others: Vec<&NodeUse> = (recipe.nodes.iter())
-                .filter(|n| n.id != "dark" && n.id != "flat" && n.id != seam.before)
+                .filter(|n| !ours.contains(&n.id.as_str()) && n.id != seam.before && n.id != "fit")
                 .collect();
             let stocks: Vec<&NodeUse> = (stock.nodes.iter())
-                .filter(|n| n.id != seam.before)
+                .filter(|n| n.id != seam.before && n.id != "fit")
                 .collect();
             assert_eq!(others, stocks, "{format:?}");
             // Put in once, however often the ISP is asked.
