@@ -1,0 +1,9 @@
+/*
+ * Applied while the status dialog's screenshot is taken (P2.19's notes, "Under load"): the dialog's
+ * rounded corners are drawn over the View tab's live image, whose frames change from one moment to
+ * the next, so the image is hidden behind it, as P1.26's tests hide it behind the Control tab's
+ * confirmation.
+ */
+.live-image {
+  visibility: hidden !important;
+}
