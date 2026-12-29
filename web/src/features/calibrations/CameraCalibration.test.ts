@@ -263,6 +263,37 @@ describe('Settings › Camera’s calibration', () => {
     expect(text(m.root)).toContain('No set is kept for the camera as it is now')
   })
 
+  it('reads the camera’s config once, then follows what it tells: stale as it bins, and back', async () => {
+    const { service, m } = await show()
+    await until(() => expect(text(m.root)).toContain('The current set is set 1, version 4'))
+    expect(text(m.root)).not.toContain('It was measured with')
+    await service.configure({ binning: { x: 2, y: 2 } })
+    await until(() => expect(text(m.root)).toContain('It was measured with no binning.'))
+    expect(text(m.root)).toContain('No set is kept for the camera as it is now')
+    await service.configure({ binning: { x: 1, y: 1 } })
+    await until(() => expect(text(m.root)).toContain('The current set is set 1, version 4'))
+    expect(text(m.root)).not.toContain('It was measured with')
+    await vi.advanceTimersByTimeAsync(10_000)
+    expect(service.configReads).toBe(1)
+  })
+
+  it('takes what the camera tells over a read of its config begun before it', async () => {
+    const service = new CalibrationService()
+    let answer: (response: Response) => void = () => {}
+    service.server.routes.set(
+      'GET /api/v1/camera/config',
+      () => new Promise<Response>((done) => (answer = done)),
+    )
+    const m = mountWith(service, CameraCalibration)
+    mounted.push(m)
+    await until(() => expect(service.configReads).toBe(1))
+    await service.configure({ binning: { x: 2, y: 2 } })
+    await until(() => expect(text(m.root)).toContain('It was measured with no binning.'))
+    answer(json(cameraConfig()))
+    await vi.advanceTimersByTimeAsync(500)
+    expect(text(m.root)).toContain('It was measured with no binning.')
+  })
+
   it('goes on without the camera’s config where it can’t be read, told by the rest', async () => {
     const service = new CalibrationService({ config: cameraConfig({ binning: { x: 2, y: 2 } }) })
     service.server.routes.set('GET /api/v1/camera/config', () =>

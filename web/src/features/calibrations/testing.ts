@@ -5,7 +5,14 @@
 // ends. The records kept are those the server wrote in a run on the simulator, which the
 // end-to-end tests seed (web/e2e/features/calibrations/records).
 import { expect } from 'vitest'
-import { describeThing, invocationRecord, json, problem, type Received } from '../../api/testing'
+import {
+  describeThing,
+  invocationRecord,
+  json,
+  problem,
+  type FakeEventStream,
+  type Received,
+} from '../../api/testing'
 import { Service, type Run, type ServedThing } from '../../server-ui/testing'
 import { until } from '../../ui/testing'
 
@@ -185,6 +192,8 @@ function things(parts: CalibrationParts): Record<string, ServedThing> {
       exposure: { type: 'number' },
       gain: { type: 'number' },
     },
+    // What it tells as its configuration changes (P1.17), on its stream of events.
+    events: { configured: { data: { type: 'object' } }, feature_set: { data: { type: 'object' } } },
     values: {
       capabilities: cameraCapabilities(parts.formats),
       mode: parts.mode ?? 0,
@@ -245,6 +254,8 @@ export class CalibrationService extends Service {
   readonly asked: string[] = []
   /** Why each `read` fails, if it does. */
   readFails: string | undefined
+  /** The camera's streams of events open. */
+  readonly #cameraEvents: FakeEventStream[] = []
 
   constructor(parts: CalibrationParts = {}) {
     const served = things(parts)
@@ -264,6 +275,11 @@ export class CalibrationService extends Service {
         201,
       )
     })
+    this.server.routes.set('GET /api/v1/camera/events', (request: Received) => {
+      const stream = this.server.eventStream(request)
+      this.#cameraEvents.push(stream)
+      return stream.response
+    })
     this.server.routes.set('POST /api/v1/preview/live_node/reset', () => {
       this.values.preview!.live_node = null
       return new Response(null, { status: 204 })
@@ -276,6 +292,27 @@ export class CalibrationService extends Service {
       Object.entries(served).map(([name, thing]) => [name, describeThing(name, thing)]),
     )
     this.server.routes.set('GET /api/v1/thing_descriptions/', () => json(descriptions))
+  }
+
+  /**
+   * Sets the camera's configuration otherwise, with `changes`, and tells it, as `configured`,
+   * once its events are followed.
+   */
+  async configure(changes: Readonly<Record<string, unknown>>): Promise<void> {
+    await until(() =>
+      expect(
+        this.#cameraEvents.some((stream) => stream.open),
+        'its events followed',
+      ).toBe(true),
+    )
+    const config = { ...(this.values.camera!.config as object), ...changes }
+    this.values.camera!.config = config
+    for (const stream of this.#cameraEvents) if (stream.open) stream.send(config, 'configured')
+  }
+
+  /** How many times the camera's `config` was read. */
+  get configReads(): number {
+    return this.server.requests('GET /api/v1/camera/config').length
   }
 
   /** How many times the record of `owner` was read. */

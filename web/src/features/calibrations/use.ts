@@ -1,11 +1,12 @@
 /**
  * What the calibrations' parts read (ADR-0039): a record, through the `settings` Thing's `read`,
  * once the service's descriptions are known, and again when a part asks, as after its own run,
- * since `settings` tells only of its own writes; whether the microscope has a Thing; and a
- * property's value, followed while the part is shown.
+ * since `settings` tells only of its own writes; whether the microscope has a Thing; a
+ * property's value, followed while the part is shown; and the camera's configuration.
  */
 import { computed, shallowRef, watch, type ComputedRef, type ShallowRef } from 'vue'
-import { consume, messageOf, useConnectionStore, useProperty } from '../../api'
+import { consume, messageOf, useConnectionStore, useProperty, useThingsStore } from '../../api'
+import { CAMERA } from './camera'
 import { interpret, type Kept, type RecordKind } from './records'
 import { why } from './words'
 
@@ -95,17 +96,57 @@ export function useFollowed(thing: string, property: string, every?: number): Fo
 }
 
 /**
- * Property `property` of Thing `thing`, followed, where the Thing has it: `null` where it hasn't,
- * as a service from before it has none, or where it can't be read, and undefined until it is.
- * For what a part can go without: it goes on as if it weren't served.
+ * The camera's configuration as it applied it (P1.17), in one: its `config`, read as the
+ * service's descriptions are known, at the start and again after any break, then each of its
+ * `configured` events', which tell the same value as it changes. `null` where the camera serves
+ * no `config` and has told none, or it couldn't be read; undefined until it is known.
  */
-export function useOptional(thing: string, property: string, every?: number): ComputedRef<unknown> {
+export function useCameraConfig(): ComputedRef<unknown> {
   const connection = useConnectionStore()
-  const followed = useFollowed(thing, property, every)
+  const things = useThingsStore()
+  /** The newest configuration known, read or told: undefined until one is. */
+  const known = shallowRef<unknown>(undefined)
+  /** Whether the last read failed while none was known. */
+  const unread = shallowRef(false)
+  let asked = 0
+  let told = 0
+  async function read(): Promise<void> {
+    const camera = connection.descriptions?.[CAMERA]
+    if (camera?.properties?.config === undefined) return
+    const mine = ++asked
+    const mark = told
+    try {
+      const value = await consume(connection.client, CAMERA, camera).readProperty('config')
+      // One told since the read began is as new as the read's, or newer.
+      if (mine === asked && told === mark) known.value = value
+      unread.value = false
+    } catch {
+      if (mine === asked) unread.value = known.value === undefined
+    }
+  }
+  watch(
+    () => connection.descriptions,
+    () => void read(),
+    { immediate: true },
+  )
+  watch(
+    () => things.thing(CAMERA),
+    (found, _, onCleanup) => {
+      if (found === undefined) return
+      onCleanup(
+        found.onEvent('configured', (event) => {
+          told += 1
+          known.value = event.data
+          unread.value = false
+        }),
+      )
+    },
+    { immediate: true },
+  )
   return computed(() => {
-    const td = connection.descriptions?.[thing]
-    if (td === undefined) return undefined
-    if (td.properties?.[property] === undefined || followed.unread.value !== undefined) return null
-    return followed.value.value
+    const camera = connection.descriptions?.[CAMERA]
+    if (camera === undefined) return undefined
+    if (known.value !== undefined) return known.value
+    return camera.properties?.config === undefined || unread.value ? null : undefined
   })
 }
