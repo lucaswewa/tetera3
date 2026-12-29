@@ -1,0 +1,46 @@
+/* A task's step in the calibration wizard (P3.09): what it does, what it needs, its buttons,
+ * its run's progress and end, and what its calibration found. */
+.step {
+  display: grid;
+  gap: var(--space-3);
+}
+
+.needs {
+  display: grid;
+  gap: var(--space-1);
+  padding-inline-start: var(--space-6);
+}
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+.question {
+  display: grid;
+  gap: var(--space-2);
+}
+
+.asked {
+  font-weight: var(--weight-semibold);
+}
+
+.said {
+  color: var(--text-muted);
+  font-size: var(--font-size-small);
+}
+
+.view {
+  block-size: 11rem;
+  border-radius: var(--radius-control);
+  overflow: hidden;
+  background: var(--surface-pane);
+}
+
+.found ul {
+  display: grid;
+  gap: var(--space-1);
+  padding-inline-start: var(--space-6);
+  font-size: var(--font-size-small);
+}

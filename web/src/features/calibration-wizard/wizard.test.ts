@@ -1,13 +1,18 @@
 // The calibration wizard's model (P3.09, placed by P3.00): asked to open with every task or some,
-// always in its order; closed; and kept from opening by itself while this browser says `off`.
+// always in its order, and by whom; closed; kept from opening by itself while this browser says
+// `off`; and the tasks put off, kept until the service starts again.
 import { afterEach, describe, expect, it } from 'vitest'
 import {
   OFF,
   OPENS_BY_ITSELF,
+  PUT_OFF,
   TASKS,
   closeWizard,
   openWizard,
   opensByItself,
+  putOff,
+  putOffNow,
+  readPutOff,
   useAsked,
 } from './wizard'
 
@@ -21,11 +26,13 @@ describe('the calibration wizard', () => {
     expect(useAsked().value).toBeUndefined()
   })
 
-  it('opens with every task, or with those named, in its order', () => {
+  it('opens with every task, or with those named, in its order, asked by another tab unless told', () => {
     openWizard()
-    expect(useAsked().value?.tasks).toEqual(TASKS)
+    expect(useAsked().value).toEqual({ tasks: TASKS, by: 'tab' })
     openWizard(['mapping', 'z-direction'])
     expect(useAsked().value?.tasks).toEqual(['z-direction', 'mapping'])
+    openWizard(TASKS, 'settings')
+    expect(useAsked().value?.by).toBe('settings')
     closeWizard()
     expect(useAsked().value).toBeUndefined()
   })
@@ -36,5 +43,38 @@ describe('the calibration wizard', () => {
     expect(opensByItself(localStorage)).toBe(false)
     localStorage.setItem(OPENS_BY_ITSELF, 'on')
     expect(opensByItself(localStorage)).toBe(true)
+  })
+})
+
+describe('what is put off', () => {
+  const START = '2026-12-29T08:00:00Z'
+  const NEXT = '2026-12-29T18:00:00Z'
+
+  it('is kept for the service’s start it was put off in, in the tasks’ order', () => {
+    expect(putOffNow(localStorage, START)).toEqual([])
+    putOff(localStorage, START, ['mapping'])
+    putOff(localStorage, START, ['z-direction', 'mapping'])
+    expect(putOffNow(localStorage, START)).toEqual(['z-direction', 'mapping'])
+    expect(JSON.parse(localStorage.getItem(PUT_OFF)!)).toEqual({
+      started: START,
+      tasks: ['z-direction', 'mapping'],
+    })
+  })
+
+  it('is forgotten once the service has started again', () => {
+    putOff(localStorage, START, ['camera'])
+    expect(putOffNow(localStorage, NEXT)).toEqual([])
+    putOff(localStorage, NEXT, ['range'])
+    expect(putOffNow(localStorage, NEXT)).toEqual(['range'])
+    expect(putOffNow(localStorage, START)).toEqual([])
+  })
+
+  it('is nothing where this browser keeps nothing that reads as it', () => {
+    for (const kept of ['{', '"camera"', '{"started": 1, "tasks": []}', '{"started": "x"}']) {
+      localStorage.setItem(PUT_OFF, kept)
+      expect(readPutOff(localStorage)).toBeUndefined()
+    }
+    localStorage.setItem(PUT_OFF, JSON.stringify({ started: START, tasks: ['camera', 'focus'] }))
+    expect(putOffNow(localStorage, START)).toEqual(['camera'])
   })
 })
