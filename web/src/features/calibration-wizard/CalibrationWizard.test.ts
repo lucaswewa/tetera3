@@ -8,6 +8,8 @@ import { LONGEST_POLL } from '../../api'
 import { problem } from '../../api/testing'
 import { press, until } from '../../ui/testing'
 import { Decoder, Observers } from '../live-image/testing'
+import { defineComponent, h } from 'vue'
+import CalibrationSettings from './CalibrationSettings.vue'
 import CalibrationWizard from './CalibrationWizard.vue'
 import {
   STARTED,
@@ -137,6 +139,16 @@ describe('opening by itself', () => {
     expect(wizard.textContent).toContain('A specimen in focus, for camera to stage.')
     expect(wizard.querySelectorAll('.steps .mark')).toHaveLength(4)
     expect(wizard.querySelector('[aria-current="step"]')?.textContent?.trim()).toBe('Welcome')
+  })
+
+  it('opens where Settings › Calibration reads the records too, overtaking its reading', async () => {
+    const service = new WizardService({ records: { ...everyRecord(), mapping: undefined } })
+    const both = defineComponent(() => () => [h(CalibrationWizard), h(CalibrationSettings)])
+    mounted.push(mountWizard(service, both))
+    const wizard = await shown('Welcome to your microscope')
+    expect([...wizard.querySelectorAll('.tasks .name')].map((n) => n.textContent)).toEqual([
+      'Camera to stage',
+    ])
   })
 
   it('opens with a task whose record is stale: of the camera in another mode', async () => {

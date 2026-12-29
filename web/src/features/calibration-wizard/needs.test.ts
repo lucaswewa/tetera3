@@ -181,7 +181,13 @@ describe('what was found', () => {
       'Flat: Took a flat at 25 ms.',
       'Empty view: skipped: this microscope doesn’t serve it.',
       'One master dark.',
+      'The flat applies, with its dark.',
     ])
+    // Its set as it is now, whatever the flat's summary said as it was taken.
+    const waiting = records({ ...everyRecord(), sets: setsRecord({ darks: 0, flat: 'waiting' }) })
+    expect(findings('camera', waiting).slice(4)).toEqual(['The flat waits for a dark at 25.00 ms.'])
+    const none = records({ ...everyRecord(), sets: setsRecord({ darks: 2, flat: 'none' }) })
+    expect(findings('camera', none).slice(4)).toEqual(['2 master darks.'])
     expect(findings('mapping', records())).toEqual([
       'A pixel is 0.500 µm on the stage.',
       'The image is turned \u22121.3° against the stage.',

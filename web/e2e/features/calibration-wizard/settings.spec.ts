@@ -1,7 +1,8 @@
-// Settings › Calibration (P3.09), placed by M3's kickoff, against the service: tetera-server with
-// the simulated stage and camera (e2e/api/service.ts), through the dev server. Until P3.09 fills
-// it in, the section says what it will hold; its look in both themes, and axe finding nothing.
-// Every test's page has the wizard kept from opening by itself, unless its storage said already.
+// Settings › Calibration (P3.09), against the service: tetera-server with the simulated stage and
+// camera (e2e/api/service.ts), through the dev server, with nothing calibrated: each calibration
+// said to be missing, and why; its look in both themes, and axe finding nothing. Every test's
+// page has the wizard kept from opening by itself, unless its storage said already. The
+// section's states from records, and the wizard opened from it, are wizard.spec.ts's.
 import AxeBuilder from '@axe-core/playwright'
 import type { Page } from '@playwright/test'
 import { expect, test, type Service } from '../../api/service.js'
@@ -63,7 +64,13 @@ for (const theme of ['light', 'dark'] as const) {
     await open(page, service, 'calibration', theme)
     const shown = page.locator('.settings-tab .section')
     await expect(shown.locator('#settings-section-title')).toHaveText('Calibration')
-    await expect(shown).toContainText('Not built yet.')
+    await expect(shown.locator('.entry .state')).toHaveText([
+      'Not calibrated: The z direction isn’t confirmed yet.',
+      'Not calibrated: The range isn’t measured yet.',
+      'Not calibrated: The camera isn’t calibrated yet.',
+      'Not calibrated: The camera isn’t mapped to the stage yet.',
+    ])
+    await expect(shown.getByRole('button', { name: 'Calibrate…' })).toBeEnabled()
     await page.mouse.move(0, 0)
     await expect(page.locator('main .view')).toHaveScreenshot(`settings-calibration-${theme}.png`)
     await axe(page)

@@ -97,31 +97,42 @@ export const useCalibrationStore = defineStore('calibration-wizard', () => {
   /** Whether a reading is on its way. */
   const reading = ref(false)
   let asked = 0
+  /** The latest reading asked for: whether it read them. */
+  let latest: Promise<boolean> = Promise.resolve(false)
 
   const served = computed(() => new Set(Object.keys(connection.descriptions ?? {})))
   const records = computed(() => read.value?.records ?? NO_RECORDS)
   const instrument = computed(() => instrumentOf(read.value, served.value))
   const states = computed(() => taskStates(records.value, instrument.value))
 
-  /** Reads them again; a reading asked for after this one wins. Whether it was read. */
-  async function refresh(): Promise<boolean> {
+  /**
+   * Reads them again: whether they were read. A reading asked for after this one wins, and this
+   * one answers as it does, once it has read them: whoever asked first decides on what was read
+   * last.
+   */
+  function refresh(): Promise<boolean> {
     const all = connection.descriptions
-    if (all === undefined) return false
+    if (all === undefined) return Promise.resolve(false)
     asked += 1
     const mine = asked
     reading.value = true
-    try {
-      const now = await readAll(connection.client, all)
-      if (mine !== asked) return false
-      read.value = now
-      unread.value = undefined
-      return true
-    } catch (error) {
-      if (mine === asked) unread.value = messageOf(error)
-      return false
-    } finally {
-      if (mine === asked) reading.value = false
-    }
+    const reads = (async (): Promise<boolean> => {
+      try {
+        const now = await readAll(connection.client, all)
+        if (mine !== asked) return await latest
+        read.value = now
+        unread.value = undefined
+        return true
+      } catch (error) {
+        if (mine !== asked) return await latest
+        unread.value = messageOf(error)
+        return false
+      } finally {
+        if (mine === asked) reading.value = false
+      }
+    })()
+    latest = reads
+    return reads
   }
 
   return {

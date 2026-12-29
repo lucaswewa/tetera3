@@ -1,0 +1,10 @@
+{
+  "version": 1,
+  "values": {
+    "axis_inverted": {
+      "x": false,
+      "y": false,
+      "z": true
+    }
+  }
+}
