@@ -434,7 +434,11 @@ async fn the_devices_settings_turn_the_conditions_on_and_the_truths_say_them() {
         "mount_rotation_deg": 0.6,
         "magnification_factor": 0.988,
     }});
+    // x runs the other way about its home, 0, and starts 1 mm from it: its carriage starts
+    // 1 mm the other side.
     let stage = json!({"version": 1, "values": {
+        "x_reversed": true,
+        "start_x_um": 1000.0,
         "z_reversed": true,
         "y_end": true,
         "y_end_min_um": -2000.0,
@@ -466,11 +470,21 @@ async fn the_devices_settings_turn_the_conditions_on_and_the_truths_say_them() {
     let axes = truths["stage"].as_array().unwrap();
     let named: Vec<&str> = axes.iter().map(|a| a["axis"].as_str().unwrap()).collect();
     assert_eq!(named, ["x", "y", "z"]);
-    assert_eq!(axes[2]["reversed"], true);
-    assert_eq!(axes[0]["reversed"], false);
+    assert_eq!(
+        (&axes[0]["reversed"], &axes[2]["reversed"]),
+        (&json!(true), &json!(true))
+    );
+    assert_eq!(axes[1]["reversed"], false);
     assert_eq!(axes[1]["end"], json!({"min": -2000.0, "max": 3000.0}));
     assert_eq!(axes[0]["end"], Value::Null);
     assert_eq!(truths["target"], Value::Null, "the blobs");
+    // Through the server, the camera is given the simulated stage itself, before the
+    // assembly frames it: it images where the carriage truly is, not where the stage reads.
+    let stage: Value = simulation.read("stage_truth").await.unwrap();
+    assert_eq!(stage["reported"]["x"], 1000.0, "{stage}");
+    assert_eq!(stage["position"]["x"], -1000.0, "{stage}");
+    let camera: Value = simulation.read("camera_truth").await.unwrap();
+    assert_eq!(camera["stage"]["x"], -1000.0, "{camera}");
     // The chart, chosen on the slide: its patches where the truths say.
     simulation
         .write("sample_type", "colour_chart")

@@ -11,7 +11,9 @@ use tetera_hal::contract::camera::channel_sink;
 use tetera_hal::fake::illumination::FakeIllumination;
 use tetera_hal::fake::objective::{FakeTurret, TURN};
 use tetera_hal::fake::stage::{FakeStage, Pace};
+use tetera_hal::stage::{Backlash, StageCapabilities, StageEvent, StageReading, Velocity};
 use tetera_sim_sample::{BlobConfig, GlassConfig, SpecimenConfig, Surface, TissueConfig};
+use tetera_sim_stage::VirtualStageConfig;
 
 /// The safety net: past it a test fails rather than hangs. Never a measure: frames are drawn
 /// on rayon's pool, which the crate's tests share, so a small one may wait behind another
@@ -1330,25 +1332,39 @@ fn snap_on(camera: &VirtualCamera, clock: &ManualClock) -> Frame {
     })
 }
 
-#[test]
-fn on_a_simulated_stage_it_images_where_the_carriage_truly_is() {
-    use tetera_sim_stage::{VirtualStage, VirtualStageConfig};
-    // A pixel of 0.3125 µm, a step of the stage's: a step moves the image a pixel.
-    let settings = SimCameraSettings {
+/// Tissue, a pixel of 0.3125 µm on the slide: a step of the simulated stage's moves the image
+/// a pixel.
+fn on_a_carriage() -> SimCameraSettings {
+    SimCameraSettings {
         magnification: 7.68,
         numerical_aperture: 0.2,
         ..tissue()
-    };
+    }
+}
+
+/// A simulated stage's configuration, homing and starting at (1000, 1000, 2.5) µm, as
+/// `change` changes it.
+fn carriage(change: &dyn Fn(&mut VirtualStageConfig)) -> VirtualStageConfig {
     let home = StagePos::new(Um(1_000.0), Um(1_000.0), Um(2.5));
-    let stage_config = |change: &dyn Fn(&mut VirtualStageConfig)| {
-        let mut c = VirtualStageConfig {
-            home,
-            start: home,
-            ..VirtualStageConfig::default()
-        };
-        change(&mut c);
-        c
+    let mut config = VirtualStageConfig {
+        home,
+        start: home,
+        ..VirtualStageConfig::default()
     };
+    change(&mut config);
+    config
+}
+
+/// Moves `stage`, on `clock`, to (`x`, `y`) in focus, and waits until it is there.
+fn to(stage: &VirtualStage, clock: &ManualClock, x: f64, y: f64) {
+    (stage.move_to(StagePos::new(Um(x), Um(y), Um(2.5)), None)).unwrap();
+    clock.advance(Duration::from_secs(5));
+    stage.wait(NET, &Cancel::new()).unwrap();
+}
+
+#[test]
+fn on_a_simulated_stage_it_images_where_the_carriage_truly_is() {
+    let settings = on_a_carriage();
     // The camera on one clock, the stage on its own, so that the stage's moves take no
     // frame's time and smear nothing.
     let rig = |config: VirtualStageConfig| {
@@ -1362,13 +1378,8 @@ fn on_a_simulated_stage_it_images_where_the_carriage_truly_is() {
         .unwrap();
         (camera, camera_clock, stage, stage_clock)
     };
-    let to = |stage: &VirtualStage, clock: &ManualClock, x: f64, y: f64| {
-        (stage.move_to(StagePos::new(Um(x), Um(y), Um(2.5)), None)).unwrap();
-        clock.advance(Duration::from_secs(5));
-        stage.wait(NET, &Cancel::new()).unwrap();
-    };
     // x runs the other way about its home, and y's end of travel is 8 steps on from it.
-    let (camera, clock, stage, stage_clock) = rig(stage_config(&|c| {
+    let (camera, clock, stage, stage_clock) = rig(carriage(&|c| {
         c.axes[0].reversed = true;
         c.axes[1].end = Some(tetera_hal::span::Span {
             min: -1_000.0,
@@ -1390,7 +1401,7 @@ fn on_a_simulated_stage_it_images_where_the_carriage_truly_is() {
     assert_eq!(camera.truth().unwrap().stage.y, Um(1_002.5));
     assert_eq!(shift(&at_end, &tiles(&snap_on(&camera, &clock)), 6), (0, 0));
     // Creeping 2.5 µm a minute in y, still: a minute on, the image has moved 8 pixels up.
-    let (camera, clock, _stage, stage_clock) = rig(stage_config(&|c| c.axes[1].creep_um_min = 2.5));
+    let (camera, clock, _stage, stage_clock) = rig(carriage(&|c| c.axes[1].creep_um_min = 2.5));
     let before = tiles(&snap_on(&camera, &clock));
     stage_clock.advance(Duration::from_secs(60));
     assert_eq!(shift(&before, &tiles(&snap_on(&camera, &clock)), 6), (0, 4));
@@ -1403,7 +1414,7 @@ fn on_a_simulated_stage_it_images_where_the_carriage_truly_is() {
         ..settings.clone()
     };
     let (camera_clock, stage_clock) = (ManualClock::default(), ManualClock::default());
-    let config = stage_config(&|c| c.axes[0].reversed = true);
+    let config = carriage(&|c| c.axes[0].reversed = true);
     let stage = Arc::new(VirtualStage::new(Arc::new(stage_clock.clone()), config).unwrap());
     let camera = VirtualCamera::new(
         Arc::new(camera_clock.clone()),
@@ -1416,5 +1427,84 @@ fn on_a_simulated_stage_it_images_where_the_carriage_truly_is() {
     assert_eq!(
         shift(&here, &tiles(&snap_on(&camera, &camera_clock)), 6),
         (0, 4)
+    );
+}
+
+/// A stage of a library's, as the camera meets one that isn't the simulator's, as grblHAL's
+/// driver is: the simulated stage within, each call passed on to it, but of a type of its own,
+/// so that the camera finds no simulated stage behind it.
+struct Library(Arc<VirtualStage>);
+
+impl Stage for Library {
+    fn capabilities(&self) -> StageCapabilities {
+        self.0.capabilities()
+    }
+
+    fn reading(&self) -> Result<StageReading> {
+        self.0.reading()
+    }
+
+    fn move_to(&self, target: StagePos, speed: Option<f64>) -> Result<()> {
+        self.0.move_to(target, speed)
+    }
+
+    fn jog(&self, velocity: Velocity) -> Result<()> {
+        self.0.jog(velocity)
+    }
+
+    fn stop_jog(&self) -> Result<()> {
+        self.0.stop_jog()
+    }
+
+    fn halt(&self) -> Result<()> {
+        self.0.halt()
+    }
+
+    fn home(&self) -> Result<()> {
+        self.0.home()
+    }
+
+    fn wait(&self, timeout: Duration, cancel: &Cancel) -> Result<StageReading> {
+        self.0.wait(timeout, cancel)
+    }
+
+    fn backlash(&self) -> Backlash {
+        self.0.backlash()
+    }
+
+    fn set_backlash(&self, backlash: Backlash) -> Result<()> {
+        self.0.set_backlash(backlash)
+    }
+
+    fn subscribe(&self) -> Receiver<StageEvent> {
+        self.0.subscribe()
+    }
+}
+
+#[test]
+fn on_any_other_stage_it_images_where_the_stage_reads() {
+    // x runs the other way within, so that where the stage reads and where its carriage is
+    // part as it moves.
+    let (camera_clock, stage_clock) = (ManualClock::default(), ManualClock::default());
+    let config = carriage(&|c| c.axes[0].reversed = true);
+    let stage = Arc::new(VirtualStage::new(Arc::new(stage_clock.clone()), config).unwrap());
+    let camera = VirtualCamera::new(
+        Arc::new(camera_clock.clone()),
+        Rig::stage(Arc::new(Library(stage.clone()))),
+        &on_a_carriage(),
+    )
+    .unwrap();
+    let here = tiles(&snap_on(&camera, &camera_clock));
+    to(&stage, &stage_clock, 1_002.5, 1_000.0);
+    // 8 steps on in x: the camera images where the stage reads, and the image moves as x's
+    // own way, though the carriage truly went 8 steps back.
+    assert_eq!(stage.truth().position.x, Um(997.5));
+    assert_eq!(
+        camera.truth().unwrap().stage,
+        stage.reading().unwrap().position
+    );
+    assert_eq!(
+        shift(&here, &tiles(&snap_on(&camera, &camera_clock)), 6),
+        (4, 0)
     );
 }

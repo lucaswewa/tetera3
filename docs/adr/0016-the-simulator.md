@@ -97,7 +97,7 @@ The layers (ADR-0004) let the camera depend on the specimens and on `tetera-comp
 26. **The camera images where the stage reports it is,** through `Stage::reading` at each frame's start and end (P1.13), not its truth. The layers let the camera reach the stage only through the HAL, and the HAL has no truth. So in M1 the stage's play doesn't show in the images.
     - For M3 to see it, the camera will image the stage's truth when the stage is the simulated one. That takes an edge from `tetera-sim-camera` to `tetera-sim-stage` in the layers, and `truth_at` at the exposure's times.
     - P3.08, which owns both crates, decides it.
-    - **P3.08 decided it** (36): a simulated stage's truth, read when the frame's start and end are read; any other stage's reading, as before.
+    - **P3.08 decided it** (36). The camera images a simulated stage's truth, which it reaches through `as_any` by the layers' edge from `tetera-sim-camera` to `tetera-sim-stage`, read when the frame's start and end are read. Any other stage, grblHAL's driver or a library's, it reads through `Stage::reading`, as before.
 
 ### On the GPU (P1.22)
 
@@ -130,6 +130,7 @@ The layers (ADR-0004) let the camera depend on the specimens and on `tetera-comp
 36. **The camera images where a simulated stage's carriage truly is** (resolving 26): its play and conditions and all, through `as_any`, with the layers' edge from `tetera-sim-camera` to `tetera-sim-stage`. Any other stage is read through the HAL, as before.
     - At rest on the defaults, the truth is the reading, so the images are as they were.
     - During a move, the truth runs continuously while the reading takes whole steps, at most half a step apart.
+    - **Through the server too.** The assembly gives the camera the stage itself, before it puts the stage in its frame (`tetera-server`'s `assembly::framed`), and `FramedStage`'s `as_any` gives the stage's own, so either way the camera finds the simulated stage. A kit test sees it image the carriage where the reading differs.
 37. **The focus drifts** at a rate, µm a minute, on the camera's clock from when the camera is made. The z in focus rises by the rate times the minutes, so a `ManualClock` drives it.
 38. **The stage's end of travel is a flexure stage's:** the carriage stops at the end with no alarm, while the motors count on and the reading goes with them. Coming back, the carriage leaves the end once the count passes it again.
     - The end lies within the travel, and the home and the start within the end.
