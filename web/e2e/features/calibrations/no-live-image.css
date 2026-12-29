@@ -1,0 +1,8 @@
+/*
+ * Applied while the calibrations' looks are taken (P3.12): the live image's frames change from one
+ * moment to the next, so it is hidden, as P1.26's tests hide it behind the Control tab's
+ * confirmation.
+ */
+.live-image {
+  visibility: hidden !important;
+}
