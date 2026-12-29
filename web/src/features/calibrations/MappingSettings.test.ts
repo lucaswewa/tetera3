@@ -11,6 +11,7 @@ import MappingSettings from './MappingSettings.vue'
 import {
   CalibrationService,
   button,
+  cameraConfig,
   dialog,
   job,
   notices,
@@ -116,6 +117,20 @@ describe('Settings › Camera–stage mapping', () => {
       expect(notices(m.root)).toContain(
         'The microscope is busy The instrument is held by `autofocus`',
       ),
+    )
+  })
+
+  it('follows the camera’s binning, and takes a mapping of another format as stale', async () => {
+    const binned = await show({ config: cameraConfig({ binning: { x: 2, y: 2 } }) })
+    await until(() => expect(button('Up').disabled).toBe(false))
+    expect(text(binned.m.root)).not.toContain('Measured with another setup')
+    binned.m.unmount()
+    mounted.splice(mounted.indexOf(binned.m), 1)
+    const { m } = await show({
+      config: cameraConfig({ format: { kind: 'bayer8', pattern: 'RGGB' } }),
+    })
+    await until(() =>
+      expect(text(m.root)).toContain('It was measured with its format bayer16 RGGB of 12 bits.'),
     )
   })
 

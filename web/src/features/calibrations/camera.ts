@@ -2,15 +2,23 @@
  * The camera as Settings can tell it is set now, and what follows for the camera's records:
  * whether one is stale, and the calibration set the live view corrects with (P3.06, P3.07).
  *
- * The camera Thing serves its model, its serial and its mode, and an `objective` Thing the
- * objective in place, where the instrument has a turret: with none, a record's objective is
- * none. It doesn't serve its pixel format, binning or region, which a record's setup holds
- * too, so a record measured with another format, binning or region of the same mode isn't
- * told apart here: the workflows, which see the camera's whole configuration, take it as
- * missing all the same.
+ * The camera Thing serves its model, its serial and its modes in `capabilities`, its mode, and
+ * its format, binning and region in `config` (P1.17); an `objective` Thing serves the objective
+ * in place, where the instrument has a turret: with none, a record's objective is none. A record
+ * is stale unless its setup is the camera's now in every part (ADR-0039, 9), but the mapping,
+ * which follows the binning and the region (ADR-0041, 16), as `tetera-calibration` decides.
  */
-import type { CalibrationSet, CalibrationSets, DarkPart, SetVersion, Setup } from './records'
-import { isNumber, isObject } from './records'
+import type {
+  Binning,
+  CalibrationSet,
+  CalibrationSets,
+  DarkPart,
+  PixelFormat,
+  Rect,
+  SetVersion,
+  Setup,
+} from './records'
+import { isBinning, isNumber, isObject, isPixelFormat, isRect } from './records'
 import { formatNumber, listed } from './words'
 
 /** The camera's Thing. */
@@ -45,6 +53,18 @@ export interface CameraNow {
   readonly modes: readonly CameraMode[]
   /** The objective in place, by name: none where the instrument says none, or has no turret. */
   readonly objective: string | null
+  /** Its format, binning and region, from its `config`: undefined where it doesn't serve one. */
+  readonly layout?: Layout | undefined
+}
+
+/** How the camera lays out its frames, besides its mode. */
+export interface Layout {
+  /** Its pixel format. */
+  readonly format: PixelFormat
+  /** Its binning on top of the mode. */
+  readonly binning: Binning
+  /** The region it reads, in the mode's pixels: none for the whole. */
+  readonly roi: Rect | null
 }
 
 /** The formats of a grey camera, which a white balance has no colour to balance. */
@@ -73,17 +93,30 @@ function modesOf(capabilities: Readonly<Record<string, unknown>>): CameraMode[] 
   })
 }
 
+/** The layout `config` gives, the camera Thing's: undefined if it doesn't read as one. */
+function layoutOf(config: unknown): Layout | undefined {
+  if (!isObject(config) || !isPixelFormat(config.format) || !isBinning(config.binning)) {
+    return undefined
+  }
+  const roi = config.roi === null || config.roi === undefined ? null : config.roi
+  return roi === null || isRect(roi)
+    ? { format: config.format, binning: config.binning, roi }
+    : undefined
+}
+
 /**
- * The camera now, from its Thing's `capabilities` and `mode`, and the objective in place, as
- * the `objective` Thing's `current` gives it, `null` for none: undefined until each is known.
+ * The camera now, from its Thing's `capabilities`, `mode` and `config`, and the objective in
+ * place, as the `objective` Thing's `current` gives it, `null` for none: undefined until each
+ * is known. A `config` of `null` is a camera Thing that serves none: its layout isn't known.
  */
 export function cameraNow(
   capabilities: unknown,
   mode: unknown,
   objective: unknown,
+  config: unknown,
 ): CameraNow | undefined {
   if (!isObject(capabilities) || typeof capabilities.model !== 'string') return undefined
-  if (!Number.isInteger(mode) || objective === undefined) return undefined
+  if (!Number.isInteger(mode) || objective === undefined || config === undefined) return undefined
   const named = isObject(objective) && typeof objective.name === 'string' ? objective.name : null
   return {
     model: capabilities.model,
@@ -91,6 +124,7 @@ export function cameraNow(
     mode: mode as number,
     modes: modesOf(capabilities),
     objective: named,
+    layout: layoutOf(config),
   }
 }
 
@@ -105,16 +139,52 @@ export function isMonochrome(now: CameraNow): boolean {
   return formats.length > 0 && formats.every((kind) => GREY.includes(kind))
 }
 
+/** A pixel format, as a sentence names it: `bayer16 RGGB of 12 bits`. */
+export function formatName(format: PixelFormat): string {
+  const pattern = format.pattern === undefined ? '' : ` ${format.pattern}`
+  const bits = format.significant_bits === undefined ? '' : ` of ${format.significant_bits} bits`
+  return `${format.kind}${pattern}${bits}`
+}
+
+function sameFormat(a: PixelFormat, b: PixelFormat): boolean {
+  return a.kind === b.kind && a.pattern === b.pattern && a.significant_bits === b.significant_bits
+}
+
+function sameRoi(a: Rect | null, b: Rect | null): boolean {
+  if (a === null || b === null) return a === b
+  return a.x === b.x && a.y === b.y && a.width === b.width && a.height === b.height
+}
+
+/** Whether a record follows the camera's binning and region, as the mapping does. */
+export type Follows = 'nothing' | 'binning and region'
+
 /**
- * How `setup` differs from the camera now, as far as Settings can tell, each part as a sentence
- * says it: none if it doesn't.
+ * How `setup` differs from the camera now, each part as a sentence says it: none if it doesn't.
+ * A record that `follows` the binning and the region, as the mapping does, isn't stale for them.
  */
-export function differences(setup: Setup, now: CameraNow): string[] {
+export function differences(setup: Setup, now: CameraNow, follows: Follows = 'nothing'): string[] {
   const said: string[] = []
   if (setup.camera !== now.model) said.push(`another camera, the ${setup.camera}`)
   else if (setup.serial !== now.serial)
     said.push(`another ${setup.camera}, ${setup.serial ?? 'one with no serial'}`)
   if (setup.mode !== now.mode) said.push(`its mode ${modeName(now, setup.mode)}`)
+  const layout = now.layout
+  if (layout !== undefined && !sameFormat(setup.format, layout.format)) {
+    said.push(`its format ${formatName(setup.format)}`)
+  }
+  if (layout !== undefined && follows === 'nothing') {
+    const { x, y } = setup.binning
+    if (x !== layout.binning.x || y !== layout.binning.y) {
+      said.push(x === 1 && y === 1 ? 'no binning' : `a binning of ${x} × ${y}`)
+    }
+    if (!sameRoi(setup.roi, layout.roi)) {
+      said.push(
+        setup.roi === null
+          ? 'the whole mode read'
+          : `a region of ${setup.roi.width} × ${setup.roi.height} pixels read`,
+      )
+    }
+  }
   if (setup.objective !== now.objective) {
     said.push(setup.objective === null ? 'no objective' : `the ${setup.objective} objective`)
   }
@@ -122,8 +192,12 @@ export function differences(setup: Setup, now: CameraNow): string[] {
 }
 
 /** What a stale record was measured with, as a sentence says it. */
-export function staleWords(setup: Setup, now: CameraNow): string | undefined {
-  const said = differences(setup, now)
+export function staleWords(
+  setup: Setup,
+  now: CameraNow,
+  follows: Follows = 'nothing',
+): string | undefined {
+  const said = differences(setup, now, follows)
   return said.length === 0 ? undefined : `It was measured with ${listed(said)}.`
 }
 

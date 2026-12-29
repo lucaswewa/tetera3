@@ -16,7 +16,7 @@ import { fieldOfView, leftOut, moveByShare } from './mapping'
 import { MAPPING, type AxisMeasured, type CameraStageMapping } from './records'
 import RecordState from './RecordState.vue'
 import { STAGE, percent } from './stage'
-import { useFollowed, useRecord, useServed } from './use'
+import { useFollowed, useOptional, useRecord, useServed } from './use'
 import WorkflowRun from './WorkflowRun.vue'
 import { counted, formatNumber, formatTime, micrometres, steps, why } from './words'
 
@@ -30,6 +30,7 @@ const stage = useServed(STAGE)
 const objective = useServed(OBJECTIVE)
 const capabilities = useFollowed(CAMERA, 'capabilities')
 const mode = useFollowed(CAMERA, 'mode')
+const config = useOptional(CAMERA, 'config')
 const current = useFollowed(OBJECTIVE, 'current')
 
 const now = computed(() =>
@@ -37,6 +38,7 @@ const now = computed(() =>
     capabilities.value.value,
     mode.value.value,
     objective.value === false ? null : current.value.value,
+    config.value,
   ),
 )
 const record = computed<CameraStageMapping | undefined>(() =>
@@ -45,7 +47,7 @@ const record = computed<CameraStageMapping | undefined>(() =>
 const stale = computed(() =>
   record.value === undefined || now.value === undefined
     ? undefined
-    : staleWords(record.value.setup, now.value),
+    : staleWords(record.value.setup, now.value, 'binning and region'),
 )
 const field = computed(() => (record.value === undefined ? undefined : fieldOfView(record.value)))
 

@@ -194,6 +194,10 @@ export const part = (page: Page, id: string) => page.locator(`[aria-labelledby="
 
 /**
  * How long a calibration may run on the simulator before a test fails: the bound of a failure,
- * never what a test waits. Each ran in well under a minute on the simulator (the notes).
+ * never what a test waits. Each ran in under a minute and a half on the simulator, two tests at
+ * once (the notes), so a loaded machine has room.
  */
-export const RUN_LIMIT = { timeout: 150_000 }
+export const RUN_LIMIT = { timeout: 300_000 }
+
+/** A test's own bound, with a calibration's run in it: the run's, and a start and a page's load. */
+export const WITH_A_RUN = RUN_LIMIT.timeout + 90_000

@@ -1,7 +1,8 @@
 // Settings › Camera's calibration (P3.12), against the service: tetera-server with the simulated
 // camera, stage and light (e2e/api/service.ts), through the dev server. The camera's calibration
 // run from Settings on the simulator's clear glass, and what it found shown, its record of the
-// seeded one's shape; the darks taken with the light switched off and on again after; a colour
+// seeded one's shape; the flat, the white balance and the background, each from its own part;
+// the darks taken with the light switched off and on again after; a colour
 // matrix with no white balance refused, said with why; one fitted on the colour chart, after the
 // exposure the seeded calibration settled on is set again with the user's word; a part taken out
 // of the set; denoising chosen for the live view, and none; from the keyboard; and its looks,
@@ -10,6 +11,7 @@ import type { Page } from '@playwright/test'
 import { expect, test, type Service } from '../../api/service.js'
 import {
   RUN_LIMIT,
+  WITH_A_RUN,
   axe,
   button,
   kept,
@@ -50,7 +52,7 @@ test('runs the camera’s calibration on clear glass, shows what it found, and k
   page,
   service,
 }) => {
-  test.setTimeout(RUN_LIMIT.timeout + 60_000)
+  test.setTimeout(WITH_A_RUN)
   await slide(service, 'glass')
   await open(page, service, 'camera')
   await expect(calibration(page)).toContainText('It isn’t calibrated yet.')
@@ -67,11 +69,30 @@ test('runs the camera’s calibration on clear glass, shows what it found, and k
   expect(shape(record?.values)).toEqual(shape(written('camera').values))
 })
 
+test('takes a flat, a white balance and the background, each from its own part, on clear glass', async ({
+  page,
+  service,
+}) => {
+  test.setTimeout(WITH_A_RUN)
+  await slide(service, 'glass')
+  await open(page, service, 'camera')
+  for (const [id, label, done, found] of [
+    ['flat', 'Take a flat', 'The flat is taken', 'A master flat at'],
+    ['white-balance', 'Take a white balance', 'The white balance is taken', 'Its gains: red ×'],
+    ['background', 'Measure the background', 'The background is measured', 'binned pixels'],
+  ] as const) {
+    await run(page, piece(page, id), label)
+    await expect(piece(page, id).getByText(done)).toBeVisible(RUN_LIMIT)
+    await expect(piece(page, id)).toContainText(found)
+  }
+  await expect(parts(page)).toContainText('The current set is set 1, version 2')
+})
+
 test('takes darks with the light switched off, and on again once they are taken', async ({
   page,
   service,
 }) => {
-  test.setTimeout(RUN_LIMIT.timeout + 60_000)
+  test.setTimeout(WITH_A_RUN)
   await open(page, service, 'camera')
   await button(piece(page, 'dark'), 'Take darks').click()
   const asked = page.getByRole('dialog', { name: 'Take darks' })
@@ -103,7 +124,7 @@ test('fits a colour matrix on the chart, the camera set first as its seeded cali
   page,
   service,
 }) => {
-  test.setTimeout(RUN_LIMIT.timeout + 60_000)
+  test.setTimeout(WITH_A_RUN)
   await seedRecords(service, ['camera', 'background', 'sets'])
   await slide(service, 'colour_chart')
   await open(page, service, 'camera')
