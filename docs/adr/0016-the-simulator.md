@@ -2,8 +2,9 @@
 
 - **Status:** Accepted
 - **Date:** 2026-12-22
-- **Phase:** P1.01, with what P1.02 and P1.13 decided, each named; P1.22 amends it for the GPU
+- **Phase:** P1.01, with what P1.02 and P1.13 decided, each named; P1.22 amends it for the GPU, and P3.08 for the calibration conditions
 - **Amended:** 2026-12-23, by P1.22. The simulator draws on the GPU once the server installs it there, each kernel held to its CPU twin (decisions 27 to 30, On the GPU)
+- **Amended:** 2026-12-28, by P3.08. The conditions a real instrument has, for calibration to find, each off by default and drawn on both renderers, with their truths in the `simulation` Thing; the camera images where a simulated stage's carriage truly is (decisions 31 to 43, The calibration conditions; 26 resolved)
 
 ## Context
 
@@ -96,6 +97,7 @@ The layers (ADR-0004) let the camera depend on the specimens and on `tetera-comp
 26. **The camera images where the stage reports it is,** through `Stage::reading` at each frame's start and end (P1.13), not its truth. The layers let the camera reach the stage only through the HAL, and the HAL has no truth. So in M1 the stage's play doesn't show in the images.
     - For M3 to see it, the camera will image the stage's truth when the stage is the simulated one. That takes an edge from `tetera-sim-camera` to `tetera-sim-stage` in the layers, and `truth_at` at the exposure's times.
     - P3.08, which owns both crates, decides it.
+    - **P3.08 decided it** (36): a simulated stage's truth, read when the frame's start and end are read; any other stage's reading, as before.
 
 ### On the GPU (P1.22)
 
@@ -112,6 +114,39 @@ The layers (ADR-0004) let the camera depend on the specimens and on `tetera-comp
     - **A raw frame:** each count within one of the CPU's. At most 0.01 % of counts differ, or 0.2 % where the GPU draws the tissue's tiles too.
 30. **Each kernel has a fault behind `TETERA_BROKEN`,** built by `Sim::broken`, and its twin test catches it.
 
+### The calibration conditions (P3.08)
+
+31. **Each condition is off by default,** and off, the simulator draws what it drew before, to the bit: every earlier test and baseline keeps its images.
+    - A condition is turned on through its device's settings, as Checkpoint C's configuration does. Each is a top-level setting of its provider's, which stays at version 1: a stored file without the setting takes its default.
+    - Each provider's panel folds them away, in a closed section, "Conditions, for calibration".
+32. **The camera's mount:** a turn θ, from −180° to 180°, and a mirror, before the turn, that runs the image's columns the other way.
+    - A pixel's offset (u, v) from the sensor's middle looks at M·(u, v) on the slide, with M = R(θ)·F, and F = diag(−1, 1) if mirrored, else the identity.
+    - The frame's path is walked a step across and a step down, each a turned vector, so every pixel's site is turned as a whole. Upright, the path is the old one.
+33. **The objectives' true magnification is the nominal times one factor,** for every objective, as Tetera's 10× was ×0.988. A pixel is the site's pitch over the true magnification. The objective's own settings, and what the HAL reports, stay nominal: the factor is what calibration finds.
+34. **The sensor's fixed pattern and crosstalk are settable,** P1.13's model's own (23): each site's offset and response, the share of hot sites and their dark current, and the mosaic's 3 × 3 crosstalk, a row for each colour of the mosaic. Off, the pattern draws nothing and the crosstalk is the identity.
+35. **Dust,** each speck a Gaussian shadow that stops a share of the light at its middle:
+    - **On the optics:** up to 16 specks, seeded, fixed on the sensor's sites. The light at each pixel is multiplied by their shade at the pixel's middle site, so they stay put as the stage moves.
+    - **On the slide:** specks a mm², seeded in cells of the slide, moving with it. They are a wrapper of the specimen, `Dusted`, so both renderers draw them as they draw the specimen. Each is blurred by a pixel's box, as a Gaussian of σ² = r² + p²/12, keeping its shadow's area.
+36. **The camera images where a simulated stage's carriage truly is** (resolving 26): its play and conditions and all, through `as_any`, with the layers' edge from `tetera-sim-camera` to `tetera-sim-stage`. Any other stage is read through the HAL, as before.
+    - At rest on the defaults, the truth is the reading, so the images are as they were.
+    - During a move, the truth runs continuously while the reading takes whole steps, at most half a step apart.
+37. **The focus drifts** at a rate, µm a minute, on the camera's clock from when the camera is made. The z in focus rises by the rate times the minutes, so a `ManualClock` drives it.
+38. **The stage's end of travel is a flexure stage's:** the carriage stops at the end with no alarm, while the motors count on and the reading goes with them. Coming back, the carriage leaves the end once the count passes it again.
+    - The end lies within the travel, and the home and the start within the end.
+    - It is applied after the play, as a drive stretched against the end gives back what it took, so the motors' count stays true.
+39. **An axis that runs the other way,** z among them, moves its carriage against its count, about its home: the carriage is at home − (count − home). The reading is unchanged, so the reversal is what calibration must find.
+40. **The stage creeps,** each axis at a rate in µm a minute, as its motors count, on its clock from when the stage is made.
+    - A homing finds where the carriage is, so the creep starts again from the homing's end. A homing cut short finds nothing, and the creep goes on.
+    - The carriage is found in that order: the count crept, then held at its end, then turned about its home.
+41. **The calibration targets are Tetera's,** flat on the slide, as specimens of `tetera-sim-sample`:
+    - a stage micrometer: lines 10 µm apart and 1 µm wide, across and down, reaching 1 mm either way of its centre;
+    - a colour chart: 24 patches of 150 µm, 180 µm apart, 6 across and 4 down, each its colour's transmittance.
+    - A kernel draws them on the GPU, its twin on the CPU, each blurred by a pixel's box as a Gaussian of σ = p/√12. Tetera's checkerboard is left out.
+42. **The `simulation` Thing's `truths`** gives each condition's truth: the camera's, each axis's, the slide's surface, the target's lines or patches, and the matrix from the image's pixels to the stage's move, −p·D·M, D being the axes that run the other way. All are in the stage's own coordinates, µm, as the camera and stage truths are.
+43. **The GPU draws each condition as the CPU does,** within the twins' bounds (29). The turned path and the optics' dust are drawn in `field.cu`; the slide's dust is the specimen's; the targets are drawn in `targets.cu`.
+    - Each new kernel's work has a fault behind `TETERA_BROKEN` (30): the dust's radius doubled, the micrometer's lines half a pitch off, and the chart's patches shifted.
+    - The turned path is run under the existing faults, which catch it.
+
 ## Consequences
 
 - **A test on a `ManualClock` sees every move take exactly its time,** and every fault come when it is asked for.
@@ -121,6 +156,9 @@ The layers (ADR-0004) let the camera depend on the specimens and on `tetera-comp
 - **The simulated instrument starts near focus,** with z free either side, and homing takes it back there.
 - **With no play by default,** the truth and the report differ only within a step. M3's backlash work sets play in the stage's settings.
 - **A frame drawn on the GPU is its CPU twin's within a count, not to the bit.** A test that compares frames from the two holds them to that bound. A test that compares a frame with an earlier one compares within one renderer: each repeats exactly from its seed and its number.
+- **On the simulated instrument, the images show the stage's play,** since the camera images its carriage (36). Backlash work sees it, as on a real stage. On the defaults, with no play, nothing changes.
+- **Calibration is tested against a truth it can't read through the HAL.** The workflows see the devices as any devices; their tests read `truths`, or the simulators' own types, to check what was found.
+- **One factor for every objective** means a test of the turret's objectives finds the same error in each. A real turret's objectives differ, so a calibration that keeps one magnification for each is tested only on one value.
 
 ## Alternatives considered
 
@@ -131,3 +169,8 @@ The layers (ADR-0004) let the camera depend on the specimens and on `tetera-comp
 - **The GPU found by the simulator's crates themselves,** a device detected as the first specimen or camera is made. Rejected: on a machine with a GPU, every test that makes a camera would draw on the device, against the rule that unit tests never touch one. Their frames would also differ from what they expect by a count. The host installs it instead (27).
 - **The specimen's views resampled on the device,** its tile cache kept there, as Tetera's were. That would save each frame's resampling on the host and its upload, a depth group at a time. Left for later: the views are the CPU's, as P1.02 made them.
 - **Home at an end of the travel, as a real grblHAL's.** Homing would take the stage far from focus, and the suite's homings would take seconds. Home is the origin, by default, and the settings can move it.
+- **A true magnification for each objective,** as Tetera's simulator kept one per objective. One factor (33) is a setting the panel can show in a line, and the calibration phases need one error to find.
+- **The truth at the exposure's times** (`truth_at`), as 26 foresaw. The camera's clock is the stage's in the server, so the truth when the frame's start and end are read is the truth at those times. A test that gives the two their own `ManualClock`s drives each.
+- **An end of travel that alarms,** as a grblHAL's hard limit would. The spec's stage is a flexure stage's, which stops against its end with nothing said; the alarm stays behind the soft limits (9).
+- **The reversal about the origin.** About the home, the carriage stays where it is at the start and at each homing, and only the moves run the other way, as an axis wired backwards does.
+- **A fault of its own for the turned path.** The bilinear fault already breaks every path the field walks, the turned one among them, and its test catches it there.

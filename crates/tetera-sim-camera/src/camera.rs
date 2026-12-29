@@ -1,9 +1,11 @@
 //! The virtual camera (ADR-0016): a [`Camera`] that draws what lies under its objective.
 //!
-//! - **What it images:** the specimen at the stage's place, read through [`Stage::reading`]
-//!   as each frame begins and again once its last row has read out: a frame taken while the
-//!   stage moves is smeared along its way, row by row as a rolling shutter reads them, though
-//!   no further than a frame's own size. It images through the objective the turret says is
+//! - **What it images:** the specimen at the stage's place as each frame begins and again
+//!   once its last row has read out: where a simulated stage's carriage truly is
+//!   ([`VirtualStage::truth`]), through its play and its conditions (P3.08), or any other
+//!   stage's [`Stage::reading`]. A frame taken while the stage moves is smeared along its
+//!   way, row by row as a rolling shutter reads them, though no further than a frame's own
+//!   size. It images through the objective the turret says is
 //!   in place, or its own where there is no turret, and nothing but its own noise while none
 //!   is, or the turret turns; it is lit by the illumination's channel, as it is set, or by its
 //!   own light where there is none. A device that can't be read is taken as last seen.
@@ -60,6 +62,7 @@ use tetera_hal::objective::{Objective, ObjectiveTurret};
 use tetera_hal::span::Span;
 use tetera_hal::stage::Stage;
 use tetera_sim_sample::{Area, Dusted, Nucleus, SlideDust, Specimen, View};
+use tetera_sim_stage::VirtualStage;
 
 /// Buffers in the camera's pool.
 pub const POOL: usize = 4;
@@ -218,7 +221,8 @@ impl Default for Conditions {
 /// What a frame truly sees: the ground truth to measure against.
 #[derive(Debug, Clone, PartialEq)]
 pub struct FieldTruth {
-    /// Where the stage is: the sensor's middle looks at its x and y.
+    /// Where the stage is: the sensor's middle looks at its x and y. A simulated stage's is
+    /// where its carriage truly is, which its reading may not say (P3.08).
     pub stage: StagePos,
     /// The frame on the slide, as the specimen draws it, at the frame's pixel. Turned on its
     /// mount, the frame runs from the view's origin, its first pixel's corner, along the
@@ -423,9 +427,16 @@ struct Taken {
 }
 
 impl Shared {
-    /// Where the stage is, and when it was read: where it was last seen, now, if it can't be
-    /// read.
+    /// Where the stage is, and when it was read: where a simulated stage's carriage truly is,
+    /// connected or not; any other stage's reading; where it was last seen, now, if it can't
+    /// be read.
     fn locate(&self) -> (StagePos, MonoTime) {
+        let simulated = (self.rig.stage.as_any()).and_then(|a| a.downcast_ref::<VirtualStage>());
+        if let Some(stage) = simulated {
+            let truth = stage.truth();
+            lock(&self.state).seen.stage = Some(truth.position);
+            return (truth.position, truth.at.mono);
+        }
         match self.rig.stage.reading() {
             Ok(reading) => {
                 lock(&self.state).seen.stage = Some(reading.position);

@@ -63,6 +63,8 @@ fn sample(picture: Option<&PictureInfo>) -> Vec<Element> {
         ("Tissue", SampleType::Tissue.name()),
         ("Picture", SampleType::Image.name()),
         ("Clear glass", SampleType::Glass.name()),
+        ("Stage micrometer", SampleType::Micrometer.name()),
+        ("Colour chart", SampleType::ColourChart.name()),
     ];
     let shown = match picture {
         Some(p) => {

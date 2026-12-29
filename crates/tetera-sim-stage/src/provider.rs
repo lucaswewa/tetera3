@@ -1,7 +1,9 @@
 //! The device provider `sim-stage` (ADR-0015): its settings, its panel, and the simulated
 //! stage it makes on the instrument's clock.
 
-use crate::config::{MOST_PLAY_UM, MOST_STEPS_PER_UM, VirtualAxis, VirtualStageConfig};
+use crate::config::{
+    MOST_CREEP_UM_MIN, MOST_PLAY_UM, MOST_STEPS_PER_UM, VirtualAxis, VirtualStageConfig,
+};
 use crate::motion::AxisLimits;
 use crate::stage::VirtualStage;
 use schemars::JsonSchema;
@@ -10,7 +12,7 @@ use std::sync::Arc;
 use tetera_ext_api::core::units::{duration_from_ms, duration_ms};
 use tetera_ext_api::hal::span::Span;
 use tetera_ext_api::prelude::*;
-use tetera_ext_api::ui::{Group, Number, Toggle};
+use tetera_ext_api::ui::{Condition, Element, Fold, Group, Number, Toggle};
 
 /// The kind of device it provides.
 pub const KIND: &str = "sim-stage";
@@ -20,7 +22,8 @@ pub const VERSION: u32 = 1;
 
 /// The simulated stage's settings: each axis's travel, speed, acceleration, scale and play;
 /// where it homes, and how; and where it starts. Positions are in µm, speeds in µm/s,
-/// accelerations in µm/s².
+/// accelerations in µm/s². And each axis's conditions, for calibration to find, each off by
+/// default (P3.08): an end of travel within its travel, running the other way, and creep.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(default, deny_unknown_fields)]
 pub struct SimStageSettings {
@@ -78,6 +81,40 @@ pub struct SimStageSettings {
     pub start_z_um: f64,
     /// Whether it starts in alarm, to be homed before it moves.
     pub starts_in_alarm: bool,
+    /// Whether x has an end of travel within its travel, from [`Self::x_end_min_um`] to
+    /// [`Self::x_end_max_um`], where its carriage stops, with no alarm, while its motors count
+    /// on past it, as a flexure stage's does.
+    pub x_end: bool,
+    /// x's end of travel, from, µm as its motors count.
+    pub x_end_min_um: f64,
+    /// x's end of travel, to, µm.
+    pub x_end_max_um: f64,
+    /// Whether x runs the other way: its carriage moves against its motors' count, about its
+    /// home.
+    pub x_reversed: bool,
+    /// How fast x creeps on its own, µm a minute as its motors count, from when it is made or
+    /// last homed: from -100 to 100.
+    pub x_creep_um_min: f64,
+    /// Whether y has an end of travel within its travel.
+    pub y_end: bool,
+    /// y's end of travel, from, µm.
+    pub y_end_min_um: f64,
+    /// y's end of travel, to, µm.
+    pub y_end_max_um: f64,
+    /// Whether y runs the other way.
+    pub y_reversed: bool,
+    /// How fast y creeps on its own, µm a minute.
+    pub y_creep_um_min: f64,
+    /// Whether z has an end of travel within its travel.
+    pub z_end: bool,
+    /// z's end of travel, from, µm.
+    pub z_end_min_um: f64,
+    /// z's end of travel, to, µm.
+    pub z_end_max_um: f64,
+    /// Whether z, the focus, runs the other way.
+    pub z_reversed: bool,
+    /// How fast z creeps on its own, µm a minute.
+    pub z_creep_um_min: f64,
 }
 
 impl Default for SimStageSettings {
@@ -88,9 +125,11 @@ impl Default for SimStageSettings {
 }
 
 impl SimStageSettings {
-    /// The settings that make a stage as `config` says.
+    /// The settings that make a stage as `config` says. An axis with no end of travel has
+    /// its travel's bounds for one, for when it is given one.
     pub fn of(config: &VirtualStageConfig) -> Self {
         let [x, y, z] = config.axes;
+        let end = |a: VirtualAxis| a.end.unwrap_or(a.travel);
         Self {
             x_min_um: x.travel.min,
             x_max_um: x.travel.max,
@@ -119,6 +158,21 @@ impl SimStageSettings {
             start_y_um: config.start.y.um(),
             start_z_um: config.start.z.um(),
             starts_in_alarm: config.starts_in_alarm,
+            x_end: x.end.is_some(),
+            x_end_min_um: end(x).min,
+            x_end_max_um: end(x).max,
+            x_reversed: x.reversed,
+            x_creep_um_min: x.creep_um_min,
+            y_end: y.end.is_some(),
+            y_end_min_um: end(y).min,
+            y_end_max_um: end(y).max,
+            y_reversed: y.reversed,
+            y_creep_um_min: y.creep_um_min,
+            z_end: z.end.is_some(),
+            z_end_min_um: end(z).min,
+            z_end_max_um: end(z).max,
+            z_reversed: z.reversed,
+            z_creep_um_min: z.creep_um_min,
         }
     }
 
@@ -133,7 +187,18 @@ impl SimStageSettings {
             },
             steps_per_um,
             play_um,
+            end: None,
+            reversed: false,
+            creep_um_min: 0.0,
         };
+        // Each axis's conditions.
+        let conditions =
+            |a: VirtualAxis, end: bool, min, max, reversed, creep_um_min| VirtualAxis {
+                end: end.then_some(Span { min, max }),
+                reversed,
+                creep_um_min,
+                ..a
+            };
         let at = |x, y, z| StagePos::new(Um(x), Um(y), Um(z));
         let mut problems = Vec::new();
         let homing_locate = duration_from_ms(self.homing_locate_ms).unwrap_or_else(|e| {
@@ -142,29 +207,50 @@ impl SimStageSettings {
         });
         let config = VirtualStageConfig {
             axes: [
-                axis(
-                    self.x_min_um,
-                    self.x_max_um,
-                    self.x_speed_um_s,
-                    self.x_acceleration_um_s2,
-                    self.x_steps_per_um,
-                    self.x_play_um,
+                conditions(
+                    axis(
+                        self.x_min_um,
+                        self.x_max_um,
+                        self.x_speed_um_s,
+                        self.x_acceleration_um_s2,
+                        self.x_steps_per_um,
+                        self.x_play_um,
+                    ),
+                    self.x_end,
+                    self.x_end_min_um,
+                    self.x_end_max_um,
+                    self.x_reversed,
+                    self.x_creep_um_min,
                 ),
-                axis(
-                    self.y_min_um,
-                    self.y_max_um,
-                    self.y_speed_um_s,
-                    self.y_acceleration_um_s2,
-                    self.y_steps_per_um,
-                    self.y_play_um,
+                conditions(
+                    axis(
+                        self.y_min_um,
+                        self.y_max_um,
+                        self.y_speed_um_s,
+                        self.y_acceleration_um_s2,
+                        self.y_steps_per_um,
+                        self.y_play_um,
+                    ),
+                    self.y_end,
+                    self.y_end_min_um,
+                    self.y_end_max_um,
+                    self.y_reversed,
+                    self.y_creep_um_min,
                 ),
-                axis(
-                    self.z_min_um,
-                    self.z_max_um,
-                    self.z_speed_um_s,
-                    self.z_acceleration_um_s2,
-                    self.z_steps_per_um,
-                    self.z_play_um,
+                conditions(
+                    axis(
+                        self.z_min_um,
+                        self.z_max_um,
+                        self.z_speed_um_s,
+                        self.z_acceleration_um_s2,
+                        self.z_steps_per_um,
+                        self.z_play_um,
+                    ),
+                    self.z_end,
+                    self.z_end_min_um,
+                    self.z_end_max_um,
+                    self.z_reversed,
+                    self.z_creep_um_min,
                 ),
             ],
             home: at(self.home_x_um, self.home_y_um, self.home_z_um),
@@ -203,7 +289,8 @@ impl SimStages {
         )
         .blurb(
             "A stage that moves as a grblHAL one does, in time: trapezoidal moves, homing, \
-             soft limits, whole steps and play in its drive, with its faults on demand.",
+             soft limits, whole steps and play in its drive, with its faults on demand; and, \
+             for calibration to find, an end of travel, an axis reversed, and creep.",
         )
         .panel(panel());
         Ok(Self {
@@ -213,7 +300,8 @@ impl SimStages {
     }
 }
 
-/// Its settings' panel: a section for each axis, then homing and where it starts.
+/// Its settings' panel: a section for each axis, then homing and where it starts, then the
+/// conditions, for calibration, folded away.
 fn panel() -> Panel {
     let axis = |name: &str, title: &str| {
         let bind = |what: &str| format!("{name}_{what}");
@@ -283,7 +371,41 @@ fn panel() -> Panel {
             ],
         )
         .into(),
+        Group::section(
+            "Conditions, for calibration",
+            vec![
+                conditions("x", "X"),
+                conditions("y", "Y"),
+                conditions("z", "Z"),
+            ],
+        )
+        .fold(Fold::Closed)
+        .into(),
     ])
+}
+
+/// An axis's conditions, in a section of their own: its end of travel's bounds shown while
+/// it has one.
+fn conditions(name: &str, title: &str) -> Element {
+    let bind = |what: &str| format!("{name}_{what}");
+    let has_end = Condition::equals(bind("end").as_str(), true);
+    Group::section(
+        title,
+        vec![
+            Toggle::new(bind("end").as_str(), "An end of travel, no alarm").into(),
+            Element::from(Number::new(bind("end_min_um").as_str(), "End from").unit("µm"))
+                .when(has_end.clone()),
+            Element::from(Number::new(bind("end_max_um").as_str(), "End to").unit("µm"))
+                .when(has_end),
+            Toggle::new(bind("reversed").as_str(), "Runs the other way").into(),
+            Number::new(bind("creep_um_min").as_str(), "Creep")
+                .unit("µm/min")
+                .range(-MOST_CREEP_UM_MIN, MOST_CREEP_UM_MIN)
+                .step(0.01)
+                .into(),
+        ],
+    )
+    .into()
 }
 
 impl DeviceProvider for SimStages {
@@ -417,5 +539,92 @@ mod tests {
             .and_then(|any| any.downcast_ref::<VirtualStage>())
             .expect("the simulated stage, as its own type");
         assert!(virtual_stage.config().starts_in_alarm);
+    }
+
+    #[test]
+    fn each_axis_has_its_conditions_off_by_default_and_read_back() {
+        assert!(SimStageSettings::default().config().unwrap().is_plain());
+        let read: SimStageSettings = parse(values(json!({
+            "x_end": true,
+            "x_end_min_um": -20_000.0,
+            "x_end_max_um": 30_000.0,
+            "y_creep_um_min": 1.5,
+            "z_reversed": true,
+            "y_end_min_um": -1.0,
+        })))
+        .unwrap();
+        let config = read.config().unwrap();
+        let [x, y, z] = config.axes;
+        assert_eq!(
+            x.end,
+            Some(Span {
+                min: -20_000.0,
+                max: 30_000.0
+            })
+        );
+        assert_eq!(
+            (y.end, y.creep_um_min, y.reversed),
+            (None, 1.5, false),
+            "no end, unasked"
+        );
+        assert!(z.reversed && z.end.is_none() && z.creep_um_min == 0.0);
+        // And back to the settings: an axis with none keeps its travel's bounds for one.
+        let again = SimStageSettings::of(&config);
+        assert_eq!(again.config().unwrap(), config);
+        assert_eq!(
+            (again.y_end_min_um, again.y_end_max_um),
+            (-37_500.0, 37_500.0)
+        );
+        let bad = SimStageSettings {
+            x_end: true,
+            x_end_min_um: 10.0,
+            x_end_max_um: 60_000.0,
+            z_creep_um_min: f64::NAN,
+            ..SimStageSettings::default()
+        };
+        let said = bad.config().unwrap_err().message().to_owned();
+        assert!(
+            said.contains("x: an end of travel from 10 to 60000 µm"),
+            "{said}"
+        );
+        assert!(said.contains("z: a creep of NaN µm a minute"), "{said}");
+    }
+
+    /// The setting each element of `element`, serialised, binds, wherever it lies.
+    fn binds(element: &Value, into: &mut Vec<String>) {
+        if let Some(bind) = element.get("property").and_then(Value::as_str) {
+            into.push(bind.to_owned());
+        }
+        for child in (element.get("elements").and_then(Value::as_array))
+            .into_iter()
+            .flatten()
+        {
+            binds(child, into);
+        }
+    }
+
+    #[test]
+    fn its_panel_binds_its_settings_and_folds_the_conditions_away() {
+        let provider = SimStages::new().unwrap();
+        let panel = serde_json::to_value(&provider.descriptor().panel).unwrap();
+        let defaults = provider.settings().schema().defaults.clone();
+        let mut all = Vec::new();
+        binds(&panel, &mut all);
+        assert_eq!(all.len(), defaults.len(), "each setting once: {all:?}");
+        for bind in &all {
+            assert!(defaults.contains_key(bind), "{bind} is no setting");
+        }
+        let sections = panel["elements"].as_array().unwrap();
+        let conditions = (sections.iter())
+            .find(|s| s["title"] == "Conditions, for calibration")
+            .expect("the conditions' section");
+        assert_eq!(conditions["fold"], "closed");
+        let mut theirs = Vec::new();
+        binds(conditions, &mut theirs);
+        assert_eq!(theirs.len(), 15, "{theirs:?}");
+        // An end's bounds show only while it has one.
+        let x = &conditions["elements"][0]["elements"];
+        assert_eq!(x[1]["property"], "x_end_min_um");
+        assert_eq!(x[1]["when"]["equals"]["property"], "x_end", "{}", x[1]);
     }
 }

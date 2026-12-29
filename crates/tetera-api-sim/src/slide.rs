@@ -10,6 +10,8 @@
 //!   one is installed, and draws the same on either.
 //! - **A picture is uploaded** ([`Slide::upload`]): one the camera started with, from a
 //!   file its settings named, is shown as it was laid, and can't be laid again here.
+//! - **The calibration targets** (P3.08), a stage micrometer and a colour chart, lie on it
+//!   as the camera's settings placed them, or centred on the origin.
 
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -19,7 +21,7 @@ use tetera_sim_sample::blobs::MOST_COLOURS;
 use tetera_sim_sample::slide::MOST_PICTURE_PIXEL;
 use tetera_sim_sample::{
     BlobConfig, Blobs, Glass, GlassConfig, Kind, LEAST_PIXEL, Layout, Options, Picture, SlideImage,
-    Specimen, SpecimenConfig, Surface, Tissue, TissueConfig,
+    Specimen, SpecimenConfig, Surface, Target, TargetConfig, TargetKind, Tissue, TissueConfig,
 };
 
 /// How far apart repeating blobs repeat, µm, in x and in y: every 2 mm, as microscope's
@@ -47,6 +49,10 @@ pub enum SampleType {
     Image,
     /// Clear glass, with nothing on it.
     Glass,
+    /// A stage micrometer: lines 10 µm apart, across and down (P3.08).
+    Micrometer,
+    /// A colour chart: 24 patches, 6 across and 4 down (P3.08).
+    ColourChart,
 }
 
 impl SampleType {
@@ -57,6 +63,17 @@ impl SampleType {
             SampleType::Tissue => "tissue",
             SampleType::Image => "image",
             SampleType::Glass => "glass",
+            SampleType::Micrometer => "micrometer",
+            SampleType::ColourChart => "colour_chart",
+        }
+    }
+
+    /// The calibration target it is, if it is one.
+    pub fn target(self) -> Option<TargetKind> {
+        match self {
+            SampleType::Micrometer => Some(TargetKind::Micrometer),
+            SampleType::ColourChart => Some(TargetKind::ColourChart),
+            _ => None,
         }
     }
 
@@ -67,6 +84,8 @@ impl SampleType {
             Kind::Tissue => Some(SampleType::Tissue),
             Kind::Image => Some(SampleType::Image),
             Kind::Glass => Some(SampleType::Glass),
+            Kind::Micrometer => Some(SampleType::Micrometer),
+            Kind::ColourChart => Some(SampleType::ColourChart),
             _ => None,
         }
     }
@@ -107,6 +126,8 @@ pub(crate) struct Slide {
     blobs: BlobConfig,
     tissue: TissueConfig,
     glass: GlassConfig,
+    micrometer: TargetConfig,
+    colour_chart: TargetConfig,
     /// The picture, once one is uploaded, or the one the camera started with.
     picture: Option<Source>,
     /// The side of the picture's pixels on the slide, µm.
@@ -129,6 +150,8 @@ impl Slide {
             blobs: BlobConfig::default(),
             tissue: TissueConfig::default(),
             glass: GlassConfig::default(),
+            micrometer: TargetConfig::default(),
+            colour_chart: TargetConfig::default(),
             picture: None,
             pixel: DEFAULT_PICTURE_PIXEL_UM,
             layout: Layout::default(),
@@ -145,6 +168,11 @@ impl Slide {
             slide.blobs = blobs.config().clone();
         } else if let Some(tissue) = any.downcast_ref::<Tissue>() {
             slide.tissue = tissue.config().clone();
+        } else if let Some(target) = any.downcast_ref::<Target>() {
+            match target.target() {
+                TargetKind::Micrometer => slide.micrometer = *target.config(),
+                TargetKind::ColourChart => slide.colour_chart = *target.config(),
+            }
         } else if let Some(image) = any.downcast_ref::<SlideImage>() {
             slide.pixel = image.pixel();
             slide.layout = image.layout();
@@ -188,6 +216,21 @@ impl Slide {
         self.specimen = self.build(kind)?;
         self.kind = kind;
         Ok(())
+    }
+
+    /// The calibration target on the slide, as it lies, if one does: off the stage or not.
+    pub(crate) fn target(&self) -> Option<(TargetKind, TargetConfig)> {
+        let kind = self.kind.target()?;
+        let config = match kind {
+            TargetKind::Micrometer => self.micrometer,
+            TargetKind::ColourChart => self.colour_chart,
+        };
+        Some((kind, config))
+    }
+
+    /// The surface of the slide the specimen on it lies on.
+    pub(crate) fn surface(&self) -> Surface {
+        self.specimen.surface()
     }
 
     /// The blobs' settings.
@@ -318,6 +361,8 @@ impl Slide {
             SampleType::Blobs => SpecimenConfig::Blobs(self.blobs.clone()),
             SampleType::Tissue => SpecimenConfig::Tissue(self.tissue.clone()),
             SampleType::Glass => SpecimenConfig::Glass(self.glass),
+            SampleType::Micrometer => SpecimenConfig::Micrometer(self.micrometer),
+            SampleType::ColourChart => SpecimenConfig::ColourChart(self.colour_chart),
             SampleType::Image => {
                 return match &self.picture {
                     Some(Source::Uploaded { picture, .. }) => self.lay(picture),

@@ -8,6 +8,7 @@ use http_body_util::{BodyExt, Full};
 use hyper_util::client::legacy::Client as HttpClient;
 use hyper_util::rt::TokioExecutor;
 use serde_json::{Value, json};
+use std::path::Path;
 use tetera_client::mjpeg::Frames;
 use tetera_client::{Client, Thing};
 use tetera_core::ErrorKind;
@@ -423,4 +424,59 @@ async fn a_fault_shows_in_the_status_and_clears_as_cleanly_as_it_came() {
     until_level(&status, "healthy").await;
     let faults: Value = simulation.read("faults").await.unwrap();
     assert_eq!(faults["stage"]["alarm"], Value::Null, "{faults}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_devices_settings_turn_the_conditions_on_and_the_truths_say_them() {
+    // As Checkpoint C's configuration does (P3.08): through the simulated devices' own
+    // settings, each owner's file in the data root's `settings`.
+    let camera = json!({"version": 1, "values": {
+        "mount_rotation_deg": 0.6,
+        "magnification_factor": 0.988,
+    }});
+    let stage = json!({"version": 1, "values": {
+        "z_reversed": true,
+        "y_end": true,
+        "y_end_min_um": -2000.0,
+        "y_end_max_um": 3000.0,
+    }});
+    let server = Server::builder()
+        .named("conditions")
+        .simulated()
+        .seed(move |root| {
+            let settings = Path::new("settings");
+            root.write(settings.join("device.sim-camera.json"), camera.to_string())?;
+            root.write(settings.join("device.sim-stage.json"), stage.to_string())?;
+            Ok(())
+        })
+        .start_async()
+        .await
+        .unwrap();
+    let simulation = server.client().thing("simulation").await.unwrap();
+    let truths: Value = simulation.read("truths").await.unwrap();
+    let camera = &truths["camera"];
+    assert_eq!(camera["mount_rotation_deg"], 0.6, "{truths}");
+    assert_eq!(camera["mount_flipped"], false);
+    assert_eq!(camera["magnification_factor"], 0.988);
+    let pixel = camera["pixel"].as_f64().unwrap();
+    assert!((pixel - 0.24 / 0.988).abs() < 1e-9, "{pixel}");
+    // Each other condition still off.
+    assert_eq!(camera["focus_drift_um_min"], 0.0);
+    assert_eq!(camera["optics_dust"], json!([]));
+    let axes = truths["stage"].as_array().unwrap();
+    let named: Vec<&str> = axes.iter().map(|a| a["axis"].as_str().unwrap()).collect();
+    assert_eq!(named, ["x", "y", "z"]);
+    assert_eq!(axes[2]["reversed"], true);
+    assert_eq!(axes[0]["reversed"], false);
+    assert_eq!(axes[1]["end"], json!({"min": -2000.0, "max": 3000.0}));
+    assert_eq!(axes[0]["end"], Value::Null);
+    assert_eq!(truths["target"], Value::Null, "the blobs");
+    // The chart, chosen on the slide: its patches where the truths say.
+    simulation
+        .write("sample_type", "colour_chart")
+        .await
+        .unwrap();
+    let truths: Value = simulation.read("truths").await.unwrap();
+    assert_eq!(truths["target"]["kind"], "colour_chart");
+    assert_eq!(truths["target"]["patches"].as_array().unwrap().len(), 24);
 }
