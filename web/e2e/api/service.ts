@@ -83,8 +83,12 @@ const LISTENING = /^tetera-server: listening on http:\/\/(\S+):(\d+)\s*$/
 /** The cookie that names a test's service to the dev server, by its port on 127.0.0.1. */
 const COOKIE = 'tetera-service'
 
-/** How long the server may take to say it serves: the bound of a failure, never a wait. */
-const START_LIMIT = 30_000
+/**
+ * How long the server may take to say it serves: the bound of a failure, never a wait. It makes a
+ * Python extension's environment before it serves, which took past 30 s while sessions built
+ * beside it (P1.10's notes, "The start's limit, under load").
+ */
+const START_LIMIT = 90_000
 
 /** The lines of its output kept, to say why it failed. */
 const KEPT = 40
