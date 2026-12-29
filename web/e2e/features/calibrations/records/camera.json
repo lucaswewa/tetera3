@@ -1,0 +1,109 @@
+{
+  "version": 1,
+  "values": {
+    "setup": {
+      "camera": "Tetera simulated camera",
+      "serial": null,
+      "mode": 0,
+      "format": {
+        "kind": "bayer16",
+        "pattern": "RGGB",
+        "significant_bits": 12
+      },
+      "binning": {
+        "x": 1,
+        "y": 1
+      },
+      "roi": null,
+      "width": 1600,
+      "height": 1200,
+      "objective": null
+    },
+    "made": "2026-12-29T21:07:35.283351Z",
+    "exposure": {
+      "exposure": 15.57,
+      "gain": 1,
+      "level": 0.683028083028083,
+      "target": 0.7,
+      "tolerance": 0.05,
+      "percentile": 99.9,
+      "camera_auto": false,
+      "frames": 2
+    },
+    "steps": [
+      {
+        "workflow": "white_balance",
+        "outcome": "ran",
+        "summary": "Took a white balance into calibration set 1, as its version 1: red gained 1.000 times, green 1.026 and blue 2.748",
+        "output": {
+          "set": 1,
+          "version": 1,
+          "gains": [1, 1.0262515950554136, 2.747953767492477],
+          "report": {
+            "exposures_ms": [15.57, 7.79],
+            "gain": 1,
+            "frames": 8,
+            "levels": [
+              [0.6356744881969881, 0.6200278207989927, 0.24685987160409037],
+              [0.33024773224460724, 0.3224139048509361, 0.13571289396367522]
+            ],
+            "rates": [160.76125522172234, 156.64896989810947, 58.502168822300774],
+            "offsets": [100.03428536444972, 99.98946485831038, 100.012405655527],
+            "gains": [1, 1.0262515950554136, 2.747953767492477],
+            "balanced": [1.0000074856746999, 0.9999991570033397, 0.9999933573219606]
+          }
+        }
+      },
+      {
+        "workflow": "flat",
+        "outcome": "ran",
+        "summary": "Took a master flat into calibration set 1, as its version 2; it applies once its dark, at 15.57 ms and a gain of 1, is taken: switch the light off, or cover the camera, and run `dark`",
+        "output": {
+          "set": 1,
+          "version": 2,
+          "applies": false,
+          "report": {
+            "exposure_ms": 15.57,
+            "gain": 1,
+            "frames": 16,
+            "levels": [0.6356802676663614, 0.6356778412126068],
+            "less_dark": false,
+            "moved": 0,
+            "uniformity": null
+          }
+        }
+      },
+      {
+        "workflow": "background_detection",
+        "outcome": "ran",
+        "summary": "Measured the background over 400 × 300 binned pixels; the empty view tests as background: 0 % of the field by its texture, no more than 25 %",
+        "output": {
+          "binning": 4,
+          "width": 400,
+          "height": 300,
+          "monochrome": false,
+          "white": [2603.0768770833333, 2539.0050947916666, 1010.8994458333333],
+          "field": {
+            "means": [99.98229109007605, -0.00019367832471096593, -0.0035899951748145074],
+            "deviations": [1.435612045257894, 0.5, 0.7432933446490085]
+          },
+          "texture": [0.5, 0.5, 0.7145515426104296],
+          "detection": {
+            "detector": "texture",
+            "tolerance": 7,
+            "coverage": 25
+          },
+          "verdict": {
+            "sample": false,
+            "coverage": 0,
+            "detection": {
+              "detector": "texture",
+              "tolerance": 7,
+              "coverage": 25
+            }
+          }
+        }
+      }
+    ]
+  }
+}
