@@ -206,6 +206,11 @@ impl Plan {
         self.held
     }
 
+    /// Whether it homes: once it ends, its carriage is where its motors are.
+    pub(crate) fn homes(&self) -> bool {
+        self.homes
+    }
+
     /// The plan held at `t`: a move or a jog slows to rest from there, as a feed hold or a
     /// jog's cancel does, a move in the hold state; any leg after it is dropped. Homing isn't
     /// held. Idle once it is at rest.

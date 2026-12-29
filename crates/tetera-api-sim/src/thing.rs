@@ -6,7 +6,7 @@ use crate::slide::{
     COLOURS_PATTERN, PictureInfo, REPEAT_PERIOD_UM, SampleType, Slide, format_colours,
     parse_colours,
 };
-use crate::truth::{CameraTruthInfo, StageTruthInfo};
+use crate::truth::{CameraTruthInfo, StageTruthInfo, Truths};
 use crate::upload;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -62,6 +62,8 @@ pub(crate) const FAULTS: &str = "faults";
 pub(crate) const STAGE_TRUTH: &str = "stage_truth";
 /// The camera's truth.
 pub(crate) const CAMERA_TRUTH: &str = "camera_truth";
+/// Each condition's truth.
+pub(crate) const TRUTHS: &str = "truths";
 /// Takes the slide off the stage.
 pub(crate) const REMOVE_SAMPLE: &str = "remove_sample";
 /// Puts it back.
@@ -89,6 +91,7 @@ pub(crate) const PROPERTIES: &[&str] = &[
     FAULTS,
     STAGE_TRUTH,
     CAMERA_TRUTH,
+    TRUTHS,
     names::SETTINGS_UI,
 ];
 
@@ -328,6 +331,12 @@ impl Simulation {
         Ok(Some(camera.truth()?.into()))
     }
 
+    /// Each condition's truth, what calibration is to find.
+    pub(crate) fn truths(&self) -> Result<Truths> {
+        let slide = self.slide();
+        Truths::of(self.camera(), self.stage(), &slide)
+    }
+
     /// Whether `affordance` is served: one of this Thing's own, or of a Thing the server
     /// serves.
     fn has(&self, affordance: &Affordance) -> bool {
@@ -406,8 +415,10 @@ impl Thing for Simulation {
     fn definition() -> ThingDefinition<Self> {
         let sample_type = slide_property(|s| s.kind(), |s, kind: SampleType| s.set_kind(kind)).doc(
             "What lies on the slide.\n\nBlobs, tissue, a picture uploaded to \
-                 `sample_image`, or clear glass. Each kind keeps its own settings, so choosing \
-                 one again brings it back as it was set. It shows from the camera's next frame.",
+                 `sample_image`, clear glass, or a calibration target: a stage micrometer or a \
+                 colour chart, whose layout `truths` gives. Each kind keeps its own settings, so \
+                 choosing one again brings it back as it was set. It shows from the camera's \
+                 next frame.",
         );
         let sample_loaded = read_only(|t| t.slide().loaded()).doc(
             "Whether the slide is on the stage.\n\n`remove_sample` takes it off, so that the \
@@ -541,6 +552,21 @@ impl Thing for Simulation {
              the specimen in focus, and every nucleus in view, or blob standing for one, in the \
              stage's own coordinates, µm. Null if the camera isn't the simulator's.",
             );
+        let truths = FunctionalProperty::<Simulation, Truths>::blocking_getter(|t| {
+            t.truths().map_err(|e| error::property(e, None))
+        })
+        .read_only()
+        .doc(
+            "Each condition's truth, what calibration is to find.\n\nThe camera's turn and \
+             mirror on its mount, its objectives' true magnification and pixel, its \
+             vignetting and light's unevenness, its sensor's fixed pattern and crosstalk, the \
+             dust on its optics and on the slide, and its focus's drift; each stage axis's end \
+             of travel, whether it runs the other way, its creep and its play; the slide's \
+             tilt; the calibration target's lines or patches; and how far the stage moves for \
+             the image to move a pixel. Each is off unless the devices' settings turn it on. \
+             In the stage's own coordinates, µm; null for a device that isn't the \
+             simulator's.",
+        );
         let settings_ui = read_only(|t| t.served_panel()).doc(
             "The simulation's panel.\n\nThe slide, the camera's noise, and the faults, as the \
              Settings tab draws them: `tetera-ui-api`'s `schema/panel.schema.json`, each element \
@@ -590,6 +616,7 @@ impl Thing for Simulation {
             .property(FAULTS, faults)
             .property(STAGE_TRUTH, stage_truth)
             .property(CAMERA_TRUTH, camera_truth)
+            .property(TRUTHS, truths)
             .property(names::SETTINGS_UI, settings_ui)
             .action(REMOVE_SAMPLE, remove_sample)
             .action(LOAD_SAMPLE, load_sample)
@@ -640,10 +667,19 @@ mod tests {
         }
 
         fn with(stage: bool, camera: bool, settings: &SimCameraSettings) -> Self {
+            Self::made(stage, camera, VirtualStageConfig::default(), settings)
+        }
+
+        /// Its stage made as `config` says, its camera as `settings` do.
+        fn made(
+            stage: bool,
+            camera: bool,
+            config: VirtualStageConfig,
+            settings: &SimCameraSettings,
+        ) -> Self {
             let fakes = FakeInstrument::new();
             let clock: Arc<dyn Clock> = Arc::new(fakes.clock.clone());
-            let simulated =
-                Arc::new(VirtualStage::new(clock.clone(), VirtualStageConfig::default()).unwrap());
+            let simulated = Arc::new(VirtualStage::new(clock.clone(), config).unwrap());
             let imaging = Arc::new(
                 VirtualCamera::new(clock.clone(), Rig::stage(simulated.clone()), settings).unwrap(),
             );
@@ -1030,5 +1066,191 @@ mod tests {
         let (_, missing) = panels::serve(&wrong, |a| simulation.has(a));
         let missing: Vec<String> = missing.iter().map(ToString::to_string).collect();
         assert_eq!(missing, ["the property sample_colour", "the action drop"]);
+    }
+
+    #[test]
+    fn each_conditions_truth_is_off_on_the_defaults() {
+        let bench = Bench::new(true, true);
+        let truths = bench.simulation().truths().unwrap();
+        let camera = truths.camera.unwrap();
+        assert_eq!(
+            (camera.mount_rotation_deg, camera.mount_flipped),
+            (0.0, false)
+        );
+        assert_eq!(
+            (camera.magnification_factor, camera.magnification),
+            (1.0, Some(10.0))
+        );
+        assert!((camera.pixel - 0.24).abs() < 1e-12);
+        assert_eq!(camera.crosstalk, tetera_sim_camera::sensor::IDENTITY);
+        assert_eq!(camera.fixed_pattern.offset_e, 0.0);
+        assert!(camera.optics_dust.is_empty() && camera.slide_dust.is_empty());
+        assert_eq!((camera.focus_drift_um_min, camera.focus_drift), (0.0, 0.0));
+        let light = tetera_sim_camera::light::Light::default();
+        assert_eq!(camera.light_unevenness, light.unevenness);
+        let stage = truths.stage.unwrap();
+        assert_eq!(stage.len(), 3);
+        assert!(
+            stage
+                .iter()
+                .all(|a| a.end.is_none() && !a.reversed && a.creep_um_min == 0.0)
+        );
+        assert_eq!(truths.surface, Some(tetera_sim_sample::Surface::FLAT));
+        assert_eq!(truths.target, None, "blobs");
+        let m = truths.image_to_stage.unwrap();
+        assert!((m[0][0] + 0.24).abs() < 1e-12 && (m[1][1] + 0.24).abs() < 1e-12);
+        assert!(m[0][1].abs() < 1e-15 && m[1][0].abs() < 1e-15);
+        // A device that isn't the simulator's has none.
+        let alone = Bench::new(true, false).simulation().truths().unwrap();
+        assert!(
+            alone.camera.is_none() && alone.surface.is_none() && alone.image_to_stage.is_none()
+        );
+        assert!(alone.stage.is_some());
+        let alone = Bench::new(false, true).simulation().truths().unwrap();
+        assert!(alone.stage.is_none() && alone.camera.is_some());
+    }
+
+    #[test]
+    fn each_condition_turned_on_says_its_truth() {
+        let settings = SimCameraSettings {
+            mount_rotation_deg: 30.0,
+            mount_flipped: true,
+            magnification_factor: 0.988,
+            fixed_offset_e: 3.0,
+            fixed_response: 0.01,
+            hot_fraction: 2e-4,
+            crosstalk: tetera_sim_camera::provider::COLOUR_SENSOR,
+            optics_dust: 4,
+            slide_dust_per_mm2: 100.0,
+            focus_drift_um_min: 1.5,
+            vignetting: 0.3,
+            light_unevenness: 0.2,
+            specimen: tetera_sim_sample::SpecimenConfig::Glass(tetera_sim_sample::GlassConfig {
+                surface: tetera_sim_sample::Surface {
+                    tilt: [5.0, -2.0],
+                    ..tetera_sim_sample::Surface::FLAT
+                },
+            }),
+            ..SimCameraSettings::default()
+        };
+        let mut config = VirtualStageConfig::default();
+        config.axes[0].reversed = true;
+        config.axes[1].end = Some(tetera_ext_api::hal::span::Span {
+            min: -5_000.0,
+            max: 5_000.0,
+        });
+        config.axes[2].creep_um_min = -0.25;
+        config.axes[2].play_um = 2.0;
+        let bench = Bench::made(true, true, config, &settings);
+        let simulation = bench.simulation();
+        let truths = simulation.truths().unwrap();
+        let camera = truths.camera.unwrap();
+        assert_eq!(
+            (camera.mount_rotation_deg, camera.mount_flipped),
+            (30.0, true)
+        );
+        assert_eq!(camera.magnification_factor, 0.988);
+        let p = 0.24 / 0.988;
+        assert!((camera.pixel - p).abs() < 1e-12, "{}", camera.pixel);
+        assert_eq!((camera.vignetting, camera.light_unevenness), (0.3, 0.2));
+        assert_eq!(
+            (
+                camera.fixed_pattern.offset_e,
+                camera.fixed_pattern.hot_fraction
+            ),
+            (3.0, 2e-4)
+        );
+        assert_eq!(camera.crosstalk, tetera_sim_camera::provider::COLOUR_SENSOR);
+        assert_eq!(camera.optics_dust.len(), 4);
+        assert_eq!(camera.slide_dust_per_mm2, 100.0);
+        assert_eq!(camera.focus_drift_um_min, 1.5);
+        let surface = truths.surface.unwrap();
+        assert_eq!(surface.tilt, [5.0, -2.0]);
+        let stage = truths.stage.unwrap();
+        assert!(stage[0].reversed && !stage[1].reversed);
+        assert_eq!(
+            stage[1].end.map(|e| (e.min, e.max)),
+            Some((-5_000.0, 5_000.0))
+        );
+        assert_eq!((stage[2].creep_um_min, stage[2].play_um), (-0.25, 2.0));
+        // The image's pixel to the stage's move: −p·D·R(30°)·F, x running the other way, D
+        // diag(−1, 1), and F mirroring the columns, diag(−1, 1): −p·[[cos, sin], [−sin, cos]].
+        let (sin, cos) = 30f64.to_radians().sin_cos();
+        let want = [[-p * cos, -p * sin], [p * sin, -p * cos]];
+        let m = truths.image_to_stage.unwrap();
+        for r in 0..2 {
+            for c in 0..2 {
+                assert!(
+                    (m[r][c] - want[r][c]).abs() < 1e-12,
+                    "{m:?} against {want:?}"
+                );
+            }
+        }
+        // As JSON, by name.
+        let json = serde_json::to_value(simulation.truths().unwrap()).unwrap();
+        assert_eq!(json["stage"][1]["axis"], "y");
+        assert_eq!(
+            json["stage"][1]["end"],
+            json!({"min": -5000.0, "max": 5000.0})
+        );
+        assert_eq!(json["camera"]["mount_flipped"], true);
+    }
+
+    #[test]
+    fn the_targets_lie_on_the_slide_and_their_truths_say_where_their_lines_and_patches_are() {
+        let bench = Bench::new(true, true);
+        let simulation = bench.simulation();
+        simulation
+            .change(|s| s.set_kind(SampleType::Micrometer))
+            .unwrap();
+        assert_eq!(seen(&bench.camera), Some(Kind::Micrometer));
+        let target = simulation.truths().unwrap().target.unwrap();
+        assert_eq!(target.kind, SampleType::Micrometer);
+        let lines = target.lines.unwrap();
+        assert_eq!(
+            (lines.pitch, lines.width, lines.reach),
+            (10.0, 1.0, 1_000.0)
+        );
+        assert!(target.patches.is_empty());
+        simulation
+            .change(|s| s.set_kind(SampleType::ColourChart))
+            .unwrap();
+        assert_eq!(seen(&bench.camera), Some(Kind::ColourChart));
+        let chart = simulation.truths().unwrap().target.unwrap();
+        assert_eq!((chart.kind, &chart.lines), (SampleType::ColourChart, &None));
+        assert_eq!(chart.patches.len(), 24);
+        let (first, last) = (&chart.patches[0], &chart.patches[23]);
+        assert_eq!(
+            (first.column, first.row, last.column, last.row),
+            (0, 0, 5, 3)
+        );
+        assert_eq!(
+            first.centre,
+            tetera_sim_sample::targets::patch_centre([0.0, 0.0], 0, 0)
+        );
+        assert_eq!(last.transmittance, tetera_sim_sample::targets::CHART[23]);
+        // Each patch's middle is where the chart draws its colour.
+        let specimen = bench.camera.specimen().unwrap();
+        let drawn = specimen
+            .as_any()
+            .downcast_ref::<tetera_sim_sample::Target>()
+            .unwrap();
+        for patch in &chart.patches {
+            let t = drawn.transmittance(patch.centre.x, patch.centre.y, 0.0);
+            for (seen, said) in t.iter().zip(patch.transmittance) {
+                assert!(
+                    (seen - said).abs() < 1e-6,
+                    "({}, {})",
+                    patch.column,
+                    patch.row
+                );
+            }
+        }
+        // Off the stage, the slide still holds it.
+        simulation.change(|s| s.set_loaded(false)).unwrap();
+        assert!(simulation.truths().unwrap().target.is_some());
+        // As JSON, by name.
+        let json = serde_json::to_value(&chart).unwrap();
+        assert_eq!(json["kind"], "colour_chart");
     }
 }

@@ -782,3 +782,161 @@ fn its_home_and_start_are_on_whole_steps_and_it_may_start_in_alarm() {
         (StageState::Idle, at(0.3125, 0.0, 0.0))
     );
 }
+
+// Its conditions, for calibration to find (P3.08).
+
+/// The default stage with `change` made to it.
+fn with(change: impl FnOnce(&mut VirtualStageConfig)) -> VirtualStageConfig {
+    let mut config = VirtualStageConfig::default();
+    change(&mut config);
+    config
+}
+
+/// The default stage, x's end of travel from -100 to 200 µm.
+fn ended() -> VirtualStageConfig {
+    with(|c| {
+        c.axes[0].end = Some(Span {
+            min: -100.0,
+            max: 200.0,
+        })
+    })
+}
+
+#[test]
+fn the_simulated_stage_keeps_the_hals_contract_with_each_condition_on() {
+    // None of them shows in what it says, so the HAL's suite sees the stage it always did.
+    let reversed = with(|c| {
+        c.axes[0].reversed = true;
+        c.axes[2].reversed = true;
+    });
+    let creeping = with(|c| c.axes[1].creep_um_min = 5.0);
+    for config in [ended(), reversed, creeping] {
+        contract::all(&|| Box::new(system(config.clone())), WAIT);
+    }
+}
+
+#[test]
+fn an_end_of_travel_holds_the_carriage_while_its_motors_count_on_with_no_alarm() {
+    let (stage, clock) = manual(ended());
+    let events = stage.subscribe();
+    stage.move_to(at(500.0, 0.0, 0.0), None).unwrap();
+    // On its way, it follows its motors until its end, and stays there.
+    let start = now(&stage);
+    let end = stage.shared.lock().plan.end();
+    let mut held_from = None;
+    for k in 1..=50u32 {
+        let t = start.saturating_add(end.saturating_since(start) * k / 50);
+        let then = stage.truth_at(t);
+        let motor = stage.shared.lock().plan.position(t).x.um();
+        if motor <= 200.0 {
+            assert_eq!((then.position.x.um(), then.at_end[0]), (motor, false));
+        } else {
+            assert_eq!((then.position.x.um(), then.at_end[0]), (200.0, true));
+            held_from.get_or_insert(k);
+        }
+    }
+    assert!(held_from.is_some_and(|k| k < 50), "{held_from:?}");
+    // Its motors are where they were sent, and say so; it is idle, in no alarm.
+    let r = finish(&stage, &clock);
+    assert_eq!(
+        (r.position, r.state),
+        (at(500.0, 0.0, 0.0), StageState::Idle)
+    );
+    stage.wait(WAIT, &Cancel::new()).unwrap();
+    let truth = stage.truth();
+    assert_eq!(truth.reported, at(500.0, 0.0, 0.0));
+    assert_eq!(truth.position, at(200.0, 0.0, 0.0));
+    assert_eq!((truth.at_end, truth.alarm), ([true, false, false], None));
+    assert!(errors(&events).is_empty(), "no error said");
+    // Back to 300, its motors still past the end: it stays. Back to 150: it follows.
+    for (to, truly, held) in [(300.0, 200.0, true), (150.0, 150.0, false)] {
+        stage.move_to(at(to, 0.0, 0.0), None).unwrap();
+        finish(&stage, &clock);
+        let truth = stage.truth();
+        assert_eq!(
+            (truth.position.x.um(), truth.at_end[0]),
+            (truly, held),
+            "{to}"
+        );
+    }
+    // Its other end holds it too.
+    stage.move_to(at(-2_000.0, 0.0, 0.0), None).unwrap();
+    finish(&stage, &clock);
+    assert_eq!(stage.truth().position.x.um(), -100.0);
+}
+
+#[test]
+fn an_axis_that_runs_the_other_way_moves_its_carriage_against_its_count_about_its_home() {
+    let config = with(|c| {
+        c.axes[0].reversed = true;
+        c.axes[2].reversed = true;
+        c.home = at(0.0, 0.0, 100.0);
+        c.start = at(0.0, 0.0, 100.0);
+    });
+    let (stage, clock) = manual(config);
+    assert_eq!(
+        stage.truth().position,
+        at(0.0, 0.0, 100.0),
+        "at its home, as it says"
+    );
+    stage.move_to(at(1_000.0, 500.0, 160.0), None).unwrap();
+    let r = finish(&stage, &clock);
+    assert_eq!(r.position, at(1_000.0, 500.0, 160.0));
+    // x the other way about 0; y its own way; z the other way about 100.
+    assert_eq!(stage.truth().position, at(-1_000.0, 500.0, 40.0));
+    stage.home().unwrap();
+    finish(&stage, &clock);
+    assert_eq!(stage.truth().position, at(0.0, 0.0, 100.0));
+}
+
+#[test]
+fn an_axis_creeps_on_the_clock_and_each_homing_finds_where_it_is() {
+    let config = with(|c| {
+        c.axes[1].creep_um_min = 2.0;
+        c.axes[2].creep_um_min = -0.5;
+    });
+    let (stage, clock) = manual(config);
+    clock.advance(Duration::from_secs(180));
+    // Three minutes on, still: 6 µm on in y and 1.5 back in z; its motors where they were.
+    let truth = stage.truth();
+    assert_eq!(truth.reported, at(0.0, 0.0, 0.0));
+    assert_eq!(truth.position, at(0.0, 6.0, -1.5));
+    // It creeps from where its moves take it.
+    stage.move_to(at(0.0, 1_000.0, 0.0), None).unwrap();
+    let r = finish(&stage, &clock);
+    let minutes = r.at.mono.saturating_since(MonoTime::ZERO).as_secs_f64() / 60.0;
+    let truth = stage.truth();
+    assert!(
+        (truth.position.y.um() - (1_000.0 + 2.0 * minutes)).abs() < 1e-9,
+        "{truth:?}"
+    );
+    // A homing ends where its switches are: its creep starts again from there.
+    stage.home().unwrap();
+    let homed = finish(&stage, &clock).at.mono;
+    let ahead = stage.truth_at(homed);
+    assert_eq!(ahead.position, at(0.0, 0.0, 0.0), "{ahead:?}");
+    clock.advance(Duration::from_secs(60));
+    assert_eq!(stage.truth().position, at(0.0, 2.0, -0.5));
+}
+
+#[test]
+fn a_homing_cut_short_finds_nothing_and_its_creep_goes_on() {
+    let (stage, clock) = manual(with(|c| c.axes[0].creep_um_min = 6.0));
+    stage.move_to(at(3_000.0, 0.0, 0.0), None).unwrap();
+    finish(&stage, &clock);
+    stage.home().unwrap();
+    clock.advance(ms(20));
+    stage.halt().unwrap();
+    clock.advance(Duration::from_secs(10));
+    let truth = stage.truth();
+    let t = truth.at.mono;
+    let minutes = t.saturating_since(MonoTime::ZERO).as_secs_f64() / 60.0;
+    // Its play alone puts it where its motors stopped: the rest is its creep, from its start.
+    let carriage = stage.shared.lock().plan.carriage(t);
+    let crept = truth.position.x.um() - carriage.x.um();
+    assert!(
+        (crept - 6.0 * minutes).abs() < 1e-9,
+        "{crept} after {minutes} minutes"
+    );
+    assert_eq!(truth.alarm, Some(Alarm::HomingReset));
+}

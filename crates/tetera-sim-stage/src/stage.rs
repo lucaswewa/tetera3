@@ -14,12 +14,20 @@
 //! truly is follows the motors through each axis's play, and [`VirtualStage::truth`] says
 //! it, beside the report, so that backlash can be measured against it (M3).
 //!
+//! **Its conditions, for calibration to find** (P3.08), each off by default and none in its
+//! reading: an axis's end of travel holds its carriage while its motors count on past it,
+//! with no alarm, as a flexure stage's does; an axis may run the other way about its home;
+//! and an axis may creep on the clock, from when the stage is made and from when each
+//! homing ends. Where it truly is says each ([`VirtualAxis::truly`]).
+//!
 //! **Soft limits.** The HAL refuses a target beyond the travel before anything moves
 //! ([`StageCapabilities::check_target`], ADR-0024), so no target reaches the controller's
 //! own check. The controller keeps that check behind the HAL's, as grblHAL does, and
 //! [`StageFault::SoftLimit`] sends the next move into it: the stage alarms where it is,
 //! grblHAL's alarm 2, keeping its position.
 
+#[cfg(doc)]
+use crate::config::VirtualAxis;
 use crate::config::VirtualStageConfig;
 use crate::grbl::{Alarm, GrblState};
 use crate::motion::Profile;
@@ -66,8 +74,10 @@ pub struct StageTruth {
     /// Where it says it is, as its reading does: its motors' position, on whole steps.
     pub reported: StagePos,
     /// Where its carriage, and the slide on it, truly is: its motors' position through each
-    /// axis's play.
+    /// axis's play, and through its conditions where it has them.
     pub position: StagePos,
+    /// Whether each axis, x, y and z, is held at its end of travel, its motors past it.
+    pub at_end: [bool; 3],
     /// What its controller is doing.
     pub state: GrblState,
     /// Why it is in alarm, if it is.
@@ -90,6 +100,8 @@ struct State {
     refuse_next: bool,
     stall_next: bool,
     soft_limit_next: bool,
+    /// Since when its axes creep: when it was made, or when its last homing ended.
+    creep_since: MonoTime,
 }
 
 fn disconnected() -> Error {
@@ -169,11 +181,15 @@ impl Shared {
         });
     }
 
-    /// Brings `s` to `now`: a motion whose time is up ends as its plan says, and says so.
+    /// Brings `s` to `now`: a motion whose time is up ends as its plan says, and says so. A
+    /// homing that ends finds where the carriage is: its creep starts again from there.
     fn settle(&self, s: &mut State, now: MonoTime) {
         let end = s.plan.end();
         if s.said.is_still() || now < end {
             return;
+        }
+        if s.plan.homes() {
+            s.creep_since = end;
         }
         s.finisher.cancel();
         let state = s.plan.state(end);
@@ -229,7 +245,7 @@ impl VirtualStage {
         Ok(Self {
             capabilities: config.capabilities(),
             shared: Arc::new(Shared {
-                clock,
+                clock: clock.clone(),
                 config,
                 state: Mutex::new(State {
                     plan,
@@ -241,6 +257,7 @@ impl VirtualStage {
                     refuse_next: false,
                     stall_next: false,
                     soft_limit_next: false,
+                    creep_since: clock.now(),
                 }),
                 events: Events::default(),
             }),
@@ -312,10 +329,19 @@ impl VirtualStage {
 
     fn truth_of(&self, s: &State, at: Timestamp) -> StageTruth {
         let t = at.mono;
+        // A homing whose time is up has found where the carriage is, settled or not.
+        let since = if s.plan.homes() && t >= s.plan.end() {
+            s.plan.end()
+        } else {
+            s.creep_since
+        };
+        let minutes = t.saturating_since(since).as_secs_f64() / 60.0;
+        let (position, at_end) = self.shared.config.truly(s.plan.carriage(t), minutes);
         StageTruth {
             at,
             reported: self.shared.reported(s, t),
-            position: s.plan.carriage(t),
+            position,
+            at_end,
             state: s.plan.state(t),
             alarm: s.plan.alarm(t),
             connected: s.connected,

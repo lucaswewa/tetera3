@@ -1,6 +1,12 @@
 //! What the simulated stage is made of: three axes, each with its travel, its fastest speed
 //! and acceleration, its scale in steps per µm and the play in its drive; where it homes and
 //! where it starts; and how it homes.
+//!
+//! **Its conditions, for calibration to find** (P3.08), each off by default: an axis may have
+//! an end of travel within its travel, as a flexure stage's, which holds its carriage while
+//! its motors count on past it; may run the other way, its carriage moving against its
+//! motors' count; and may creep, its carriage moving on its own on the clock. None of them
+//! shows in its reading: only in where it truly is ([`VirtualAxis::truly`]).
 
 use crate::motion::AxisLimits;
 use std::time::Duration;
@@ -20,6 +26,9 @@ pub const MOST_PLAY_UM: f64 = 1_000.0;
 /// The longest its homing takes to locate its switches, once there.
 pub const LONGEST_LOCATE: Duration = Duration::from_secs(60);
 
+/// The fastest an axis creeps, in µm a minute, either way.
+pub const MOST_CREEP_UM_MIN: f64 = 100.0;
+
 /// One axis of the simulated stage.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct VirtualAxis {
@@ -33,6 +42,18 @@ pub struct VirtualAxis {
     /// The play in its drive, in µm: how far its motor turns, once it turns back, before the
     /// carriage follows. None is 0.
     pub play_um: f64,
+    /// Its end of travel, if it has one within its travel, µm as its motors count: there its
+    /// carriage stops, as a flexure stage's does against its end, with no alarm, while its
+    /// motors count on past it; and it stays until they come back within it, as a drive that
+    /// stretches against the end and gives back what it took. None has none.
+    pub end: Option<Span>,
+    /// Whether it runs the other way: its carriage moves against its motors' count, about its
+    /// home, where the two agree.
+    pub reversed: bool,
+    /// How fast its carriage creeps on its own, µm a minute as its motors count, on the
+    /// clock: from when the stage is made, and from when each homing ends, which finds where
+    /// it is. 0 is still.
+    pub creep_um_min: f64,
 }
 
 impl VirtualAxis {
@@ -52,6 +73,29 @@ impl VirtualAxis {
         } else {
             snapped
         }
+    }
+
+    /// Where its carriage truly is, from where its play alone would put it, `carriage`, µm as
+    /// its motors count, once it has crept for `minutes`, `home` its home: crept, held at its
+    /// end, and the other way about its home if it runs so. And whether its end holds it.
+    pub fn truly(&self, carriage: f64, minutes: f64, home: f64) -> (f64, bool) {
+        let crept = carriage + self.creep_um_min * minutes;
+        let (held, at_end) = match self.end {
+            Some(end) if crept > end.max => (end.max, true),
+            Some(end) if crept < end.min => (end.min, true),
+            _ => (crept, false),
+        };
+        let truly = if self.reversed {
+            home - (held - home)
+        } else {
+            held
+        };
+        (truly, at_end)
+    }
+
+    /// Whether each of its conditions is off: no end within its travel, its own way, still.
+    pub fn is_plain(&self) -> bool {
+        self.end.is_none() && !self.reversed && self.creep_um_min == 0.0
     }
 
     /// Everything wrong with it, as `axis`.
@@ -83,6 +127,22 @@ impl VirtualAxis {
         if !(0.0..=MOST_PLAY_UM).contains(&play) {
             problems.push(format!(
                 "{name}: a play of {play} µm: from 0 to {MOST_PLAY_UM}"
+            ));
+        }
+        if let Some(Span { min: from, max: to }) = self.end {
+            let within = from.is_finite() && to.is_finite() && from < to;
+            if !(within && (!travels || (min <= from && to <= max))) {
+                problems.push(format!(
+                    "{name}: an end of travel from {from} to {to} µm: from below to above, \
+                     within its travel"
+                ));
+            }
+        }
+        let creep = self.creep_um_min;
+        if !(creep.is_finite() && creep.abs() <= MOST_CREEP_UM_MIN) {
+            problems.push(format!(
+                "{name}: a creep of {creep} µm a minute: from -{MOST_CREEP_UM_MIN} to \
+                 {MOST_CREEP_UM_MIN}"
             ));
         }
     }
@@ -123,6 +183,9 @@ impl Default for VirtualStageConfig {
             },
             steps_per_um: 3.2,
             play_um: 0.0,
+            end: None,
+            reversed: false,
+            creep_um_min: 0.0,
         };
         Self {
             axes: [
@@ -157,6 +220,26 @@ impl VirtualStageConfig {
     /// Each axis's play, in µm.
     pub fn play(&self) -> [f64; 3] {
         self.axes.map(|a| a.play_um)
+    }
+
+    /// Where its carriage truly is, from where its play alone would put it, `carriage`, once
+    /// it has crept for `minutes`: each axis as [`VirtualAxis::truly`] says. And whether each
+    /// axis's end holds it.
+    pub fn truly(&self, carriage: StagePos, minutes: f64) -> (StagePos, [bool; 3]) {
+        let mut at_end = [false; 3];
+        let mut truly = carriage;
+        for (k, &axis) in Axis::ALL.iter().enumerate() {
+            let a = self.axis(axis);
+            let (at, held) = a.truly(axis.of(&carriage).um(), minutes, axis.of(&self.home).um());
+            truly = axis.with(truly, Um(at));
+            at_end[k] = held;
+        }
+        (truly, at_end)
+    }
+
+    /// Whether every axis's conditions are off: where it truly is, its play alone says.
+    pub fn is_plain(&self) -> bool {
+        self.axes.iter().all(VirtualAxis::is_plain)
     }
 
     /// `pos` on each axis's nearest whole step, kept within its travel: where its motors stop
@@ -198,6 +281,18 @@ impl VirtualStageConfig {
             for (what, at) in [("its home", self.home), ("where it starts", self.start)] {
                 if let Err(e) = caps.check_target(&at) {
                     problems.push(format!("{what}: {}", e.message()));
+                }
+                // Its carriage is where its motors are as it homes, and where it starts.
+                for (&axis, a) in Axis::ALL.iter().zip(&self.axes) {
+                    let um = axis.of(&at).um();
+                    if let Some(end) = a.end.filter(|end| !(end.min..=end.max).contains(&um)) {
+                        problems.push(format!(
+                            "{what}: {}: {um} µm is past its end of travel, {} to {} µm",
+                            axis.name(),
+                            end.min,
+                            end.max
+                        ));
+                    }
                 }
             }
         }
@@ -338,5 +433,110 @@ mod tests {
             said.contains("z: a travel of 0.1 µm, shorter than a step of 0.3125 µm"),
             "{said}"
         );
+    }
+
+    #[test]
+    fn its_conditions_are_off_by_default_and_its_play_alone_says_where_it_is() {
+        let config = VirtualStageConfig::default();
+        assert!(config.is_plain());
+        let carriage = at(1_234.5, -77.0, 3.25);
+        assert_eq!(config.truly(carriage, 60.0), (carriage, [false; 3]));
+    }
+
+    #[test]
+    fn an_axis_creeps_then_stops_at_its_end_and_runs_the_other_way_about_its_home() {
+        let x = VirtualAxis {
+            end: Some(Span {
+                min: -100.0,
+                max: 200.0,
+            }),
+            ..VirtualStageConfig::default().axes[0]
+        };
+        assert!(!x.is_plain());
+        // Within its end: where its play puts it. Past it: held there, however far.
+        assert_eq!(x.truly(150.0, 0.0, 0.0), (150.0, false));
+        assert_eq!(x.truly(200.0, 0.0, 0.0), (200.0, false));
+        assert_eq!(x.truly(250.0, 0.0, 0.0), (200.0, true));
+        assert_eq!(x.truly(9_000.0, 0.0, 0.0), (200.0, true));
+        assert_eq!(x.truly(-101.0, 0.0, 0.0), (-100.0, true));
+        // Creeping 2 µm a minute, for 30 minutes: 60 µm on, and held at its end too.
+        let creeping = VirtualAxis {
+            creep_um_min: 2.0,
+            ..x
+        };
+        assert_eq!(creeping.truly(100.0, 30.0, 0.0), (160.0, false));
+        assert_eq!(creeping.truly(190.0, 30.0, 0.0), (200.0, true));
+        // The other way about its home, at 50: 50 + d as its motors count is 50 - d truly.
+        let reversed = VirtualAxis {
+            reversed: true,
+            ..creeping
+        };
+        assert_eq!(reversed.truly(50.0, 0.0, 50.0), (50.0, false));
+        assert_eq!(reversed.truly(80.0, 0.0, 50.0), (20.0, false));
+        assert_eq!(
+            reversed.truly(250.0, 0.0, 50.0),
+            (-100.0, true),
+            "its end, mirrored"
+        );
+        assert_eq!(
+            reversed.truly(50.0, 10.0, 50.0),
+            (30.0, false),
+            "its creep, as counted"
+        );
+        let mut config = VirtualStageConfig::default();
+        config.axes[2] = VirtualAxis {
+            reversed: true,
+            ..config.axes[2]
+        };
+        assert_eq!(
+            config.truly(at(1.0, 2.0, 3.0), 0.0),
+            (at(1.0, 2.0, -3.0), [false; 3])
+        );
+    }
+
+    #[test]
+    fn an_end_past_its_travel_a_creep_too_fast_and_a_home_past_its_end_are_refused() {
+        let mut bad = VirtualStageConfig::default();
+        bad.axes[0].end = Some(Span {
+            min: -60_000.0,
+            max: 0.0,
+        });
+        bad.axes[1].end = Some(Span { min: 5.0, max: 5.0 });
+        bad.axes[2].creep_um_min = 101.0;
+        let said = bad.check().unwrap_err().message().to_owned();
+        for each in [
+            "x: an end of travel from -60000 to 0 µm",
+            "y: an end of travel from 5 to 5 µm",
+            "z: a creep of 101 µm a minute",
+        ] {
+            assert!(said.contains(each), "{each:?} in {said:?}");
+        }
+        let mut astray = VirtualStageConfig {
+            start: at(0.0, 100.0, 0.0),
+            ..VirtualStageConfig::default()
+        };
+        astray.axes[0].end = Some(Span {
+            min: 10.0,
+            max: 40_000.0,
+        });
+        astray.axes[1].end = Some(Span {
+            min: -50.0,
+            max: 50.0,
+        });
+        let said = astray.check().unwrap_err().message().to_owned();
+        assert!(
+            said.contains("its home: x: 0 µm is past its end of travel, 10 to 40000 µm"),
+            "{said}"
+        );
+        assert!(
+            said.contains("where it starts: y: 100 µm is past its end of travel"),
+            "{said}"
+        );
+        astray.axes[0].end = Some(Span {
+            min: -10.0,
+            max: 40_000.0,
+        });
+        astray.start = at(0.0, 0.0, 0.0);
+        astray.check().unwrap();
     }
 }

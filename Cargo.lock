@@ -2797,6 +2797,7 @@ dependencies = [
  "tetera-ext-api",
  "tetera-hal",
  "tetera-sim-sample",
+ "tetera-sim-stage",
 ]
 
 [[package]]

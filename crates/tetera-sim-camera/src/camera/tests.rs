@@ -1316,3 +1316,105 @@ fn the_focus_drifts_on_the_clock_and_the_truth_follows_it() {
     let again = sharpness(&tiles(&b.snap()));
     assert!(again > 0.8 * sharp, "{again} against {sharp}");
 }
+
+// On a simulated stage, where its carriage truly is (P3.08).
+
+/// A snap by `camera` on `clock`, the clock stepped through its exposure and read-out.
+fn snap_on(camera: &VirtualCamera, clock: &ManualClock) -> Frame {
+    let span = camera.timing().expect("its timing").span();
+    std::thread::scope(|s| {
+        let shot = s.spawn(|| camera.snap(NET, &Cancel::new()));
+        assert!(clock.wait_for_waiters(1, NET), "a snap waits on its clock");
+        clock.advance(span);
+        shot.join().expect("the snap").expect("a frame")
+    })
+}
+
+#[test]
+fn on_a_simulated_stage_it_images_where_the_carriage_truly_is() {
+    use tetera_sim_stage::{VirtualStage, VirtualStageConfig};
+    // A pixel of 0.3125 µm, a step of the stage's: a step moves the image a pixel.
+    let settings = SimCameraSettings {
+        magnification: 7.68,
+        numerical_aperture: 0.2,
+        ..tissue()
+    };
+    let home = StagePos::new(Um(1_000.0), Um(1_000.0), Um(2.5));
+    let stage_config = |change: &dyn Fn(&mut VirtualStageConfig)| {
+        let mut c = VirtualStageConfig {
+            home,
+            start: home,
+            ..VirtualStageConfig::default()
+        };
+        change(&mut c);
+        c
+    };
+    // The camera on one clock, the stage on its own, so that the stage's moves take no
+    // frame's time and smear nothing.
+    let rig = |config: VirtualStageConfig| {
+        let (camera_clock, stage_clock) = (ManualClock::default(), ManualClock::default());
+        let stage = Arc::new(VirtualStage::new(Arc::new(stage_clock.clone()), config).unwrap());
+        let camera = VirtualCamera::new(
+            Arc::new(camera_clock.clone()),
+            Rig::stage(stage.clone()),
+            &settings,
+        )
+        .unwrap();
+        (camera, camera_clock, stage, stage_clock)
+    };
+    let to = |stage: &VirtualStage, clock: &ManualClock, x: f64, y: f64| {
+        (stage.move_to(StagePos::new(Um(x), Um(y), Um(2.5)), None)).unwrap();
+        clock.advance(Duration::from_secs(5));
+        stage.wait(NET, &Cancel::new()).unwrap();
+    };
+    // x runs the other way about its home, and y's end of travel is 8 steps on from it.
+    let (camera, clock, stage, stage_clock) = rig(stage_config(&|c| {
+        c.axes[0].reversed = true;
+        c.axes[1].end = Some(tetera_hal::span::Span {
+            min: -1_000.0,
+            max: 1_002.5,
+        });
+    }));
+    let here = tiles(&snap_on(&camera, &clock));
+    // 8 steps on in x: the slide truly goes the other way, and the image with it.
+    to(&stage, &stage_clock, 1_002.5, 1_000.0);
+    assert_eq!(camera.truth().unwrap().stage.x, Um(997.5));
+    assert_eq!(shift(&here, &tiles(&snap_on(&camera, &clock)), 6), (-4, 0));
+    // 8 steps on in y, to its end: the image moves up, as y's own way.
+    to(&stage, &stage_clock, 1_000.0, 1_002.5);
+    let at_end = tiles(&snap_on(&camera, &clock));
+    assert_eq!(shift(&here, &at_end, 6), (0, 4));
+    // 8 more: its motors count on, its carriage stays, and so does the image.
+    to(&stage, &stage_clock, 1_000.0, 1_005.0);
+    assert_eq!(stage.reading().unwrap().position.y, Um(1_005.0));
+    assert_eq!(camera.truth().unwrap().stage.y, Um(1_002.5));
+    assert_eq!(shift(&at_end, &tiles(&snap_on(&camera, &clock)), 6), (0, 0));
+    // Creeping 2.5 µm a minute in y, still: a minute on, the image has moved 8 pixels up.
+    let (camera, clock, _stage, stage_clock) = rig(stage_config(&|c| c.axes[1].creep_um_min = 2.5));
+    let before = tiles(&snap_on(&camera, &clock));
+    stage_clock.advance(Duration::from_secs(60));
+    assert_eq!(shift(&before, &tiles(&snap_on(&camera, &clock)), 6), (0, 4));
+    // x the other way and the camera turned a quarter and mirrored, together: a move d of the
+    // stage moves the image -(1/p)·M⁻¹·D·d, M = R(90°)·F = [[0, -1], [-1, 0]] its own
+    // inverse and D = diag(-1, 1): 8 steps on in x move it 8 pixels up.
+    let mounted = SimCameraSettings {
+        mount_rotation_deg: 90.0,
+        mount_flipped: true,
+        ..settings.clone()
+    };
+    let (camera_clock, stage_clock) = (ManualClock::default(), ManualClock::default());
+    let config = stage_config(&|c| c.axes[0].reversed = true);
+    let stage = Arc::new(VirtualStage::new(Arc::new(stage_clock.clone()), config).unwrap());
+    let camera = VirtualCamera::new(
+        Arc::new(camera_clock.clone()),
+        Rig::stage(stage.clone()),
+        &mounted,
+    )
+    .unwrap();
+    let here = tiles(&snap_on(&camera, &camera_clock));
+    to(&stage, &stage_clock, 1_002.5, 1_000.0);
+    assert_eq!(
+        shift(&here, &tiles(&snap_on(&camera, &camera_clock)), 6),
+        (0, 4)
+    );
+}
