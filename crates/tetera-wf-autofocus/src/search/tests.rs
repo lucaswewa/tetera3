@@ -1,0 +1,449 @@
+//! The search through synthetic probes (Tetera's, P1.16a): known curves with noise, a stage
+//! with backlash and steps, flat curves and peaks beyond the range, refusals, progress and
+//! its error, each by steps and by sweeps.
+
+use super::*;
+use crate::synthetic::{Shape, Synthetic};
+use tetera_ext_api::core::ErrorKind;
+
+const TRAVEL: (f64, f64) = (0.0, 10_000.0);
+
+/// Tetera's search in µm for a depth of field `d`: ±8 d in steps of d, then ±2 d in halves,
+/// taking up 10 µm.
+fn tetera(d: f64, mode: Mode) -> AutofocusSettings {
+    AutofocusSettings {
+        mode,
+        range_um: 16.0 * d,
+        step_um: d,
+        fine_range_um: 4.0 * d,
+        fine_step_um: d / 2.0,
+        take_up_um: 10.0,
+        ..AutofocusSettings::default()
+    }
+}
+
+/// The search, 100 times at 50×'s depth of field through the virtual stage's steps and 2 µm
+/// of backlash, from starts within ±6 d, on Gaussian and Lorentzian peaks of `widths` depths
+/// of field and `noise`: the trials within a quarter of the depth of field, and the worst
+/// error, µm. The backlash shifts the window the carriage sees by its own size, so ±8 d
+/// leaves room for 1.5 d; a sweep's frames lie from half a step within its ends, so a fast
+/// search's starts are within ±5 d.
+fn trials(widths: &[f64], noise: f64, mode: Mode) -> (usize, f64) {
+    let d = 1.9;
+    let reach = match mode {
+        Mode::Looping => 6.0,
+        Mode::Fast => 5.0,
+    };
+    let mut within = 0;
+    let mut worst = 0.0f64;
+    for trial in 0..100u64 {
+        let mut offsets = Synthetic::new(0.0, 0.0, 1_000 + trial);
+        let offset = (offsets.uniform() * 2.0 - 1.0) * reach * d;
+        let mut probe = Synthetic::new(1_000.0, 1_000.0 + offset, trial);
+        probe.backlash = 2.0;
+        probe.resolution = 0.3125;
+        probe.noise = noise;
+        probe.width = d * widths[trial as usize % widths.len()];
+        probe.shape = match trial % 2 {
+            0 => Shape::Gaussian,
+            _ => Shape::Lorentzian,
+        };
+        let focus = search(&mut probe, &tetera(d, mode), TRAVEL).unwrap();
+        let z = focus.found().unwrap();
+        assert_eq!(
+            probe.z().unwrap(),
+            (z / 0.3125).round() * 0.3125,
+            "the stage at the focus"
+        );
+        let error = (probe.carriage() - probe.focus).abs();
+        worst = worst.max(error);
+        within += usize::from(error <= d / 4.0);
+        assert!(
+            probe.measured_rising.iter().all(|&r| r),
+            "every still measure from below"
+        );
+        if mode == Mode::Looping {
+            assert_eq!(focus.of(Pass::Coarse).len(), 17);
+            assert!(focus.of(Pass::Fine).len() <= 9);
+        }
+    }
+    (within, worst)
+}
+
+#[test]
+fn the_search_finds_a_known_peak_within_a_quarter_of_the_depth_of_field_in_99_of_100() {
+    for mode in [Mode::Looping, Mode::Fast] {
+        // As sharp as the gradient measures' on the simulator, with 1 % noise.
+        let (within, worst) = trials(&[0.75, 1.0, 1.25], 0.01, mode);
+        assert!(
+            within >= 99,
+            "{mode:?}: {within} of 100 within d / 4; the worst {worst:.3} µm"
+        );
+        // As broad as the normalised variance's, and broader, with its smaller noise: the fine
+        // pass's reach and its fit of the top half see the flat top's fall.
+        let (within, worst) = trials(&[2.5, 4.0, 5.0, 6.0], 0.002, mode);
+        assert!(
+            within >= 99,
+            "{mode:?}: {within} of 100 within d / 4; the worst {worst:.3} µm"
+        );
+    }
+}
+
+#[test]
+fn backlash_is_taken_up_before_each_pass_and_the_focus() {
+    let d = 7.9;
+    for mode in [Mode::Looping, Mode::Fast] {
+        let mut probe = Synthetic::new(2_000.0, 2_013.0, 7);
+        probe.backlash = 6.0;
+        probe.width = d;
+        probe.base = 2.0;
+        let settings = tetera(d, mode);
+        let focus = search(&mut probe, &settings, TRAVEL).unwrap();
+        // The carriage lags the screw by the backlash, measured and final alike.
+        let carriage = probe.carriage();
+        assert!(
+            (carriage - 2_013.0).abs() <= d / 20.0,
+            "{mode:?}: {carriage}"
+        );
+        let z = focus.z_um.unwrap();
+        assert!((z - 2_019.0).abs() <= d / 20.0, "{mode:?}: {focus:?}");
+        // Each pass and the focus: down by the take-up, then up.
+        let downs: Vec<(f64, f64)> = (probe.moves.iter().copied())
+            .filter(|(from, to)| to < from)
+            .collect();
+        assert_eq!(
+            downs.len(),
+            3,
+            "{mode:?}: the coarse pass, the fine, the focus: {downs:?}"
+        );
+        for (i, &(from, to)) in probe.moves.iter().enumerate() {
+            if to < from {
+                let (up_from, up_to) = probe.moves[i + 1];
+                assert_eq!(up_from, to);
+                assert!(
+                    (up_to - to - settings.take_up_um).abs() < 1e-9,
+                    "taken up by 10 µm"
+                );
+            }
+        }
+        assert!(probe.measured_rising.iter().all(|&r| r));
+        assert_eq!((focus.start_um, focus.mode), (2_000.0, mode));
+        // The coarse pass through the range, then the fine about its focus.
+        let coarse: Vec<f64> = focus.of(Pass::Coarse).iter().map(|s| s.0).collect();
+        let fine: Vec<f64> = focus.of(Pass::Fine).iter().map(|s| s.0).collect();
+        match mode {
+            Mode::Looping => {
+                assert_eq!(coarse.len(), 17);
+                assert!((coarse[0] - (2_000.0 - 8.0 * d)).abs() < 1e-9);
+                assert!((coarse[16] - (2_000.0 + 8.0 * d)).abs() < 1e-9);
+                assert_eq!(fine.len(), 9);
+                assert!(
+                    fine.windows(2)
+                        .all(|w| (w[1] - w[0] - d / 2.0).abs() < 1e-9)
+                );
+            }
+            Mode::Fast => {
+                // A frame each step, as the sweep's speed is a step a frame time.
+                assert!(coarse.windows(2).all(|w| (w[1] - w[0] - d).abs() < 1e-6));
+                assert!(coarse[0] > 2_000.0 - 8.0 * d && coarse[0] < 2_000.0 - 7.0 * d);
+                // The coarse sweep goes a step past the range's top, the fine one a fine
+                // step past its own, and neither keeps a frame beyond it.
+                let top = 2_000.0 + 8.0 * d;
+                assert!(coarse[coarse.len() - 1] > top - d && coarse[coarse.len() - 1] <= top);
+                let ups: Vec<f64> = (probe.moves.iter())
+                    .filter(|(from, to)| to - from > settings.take_up_um + 1e-9)
+                    .map(|&(_, to)| to)
+                    .collect();
+                assert_eq!(ups.len(), 2, "the two sweeps: {:?}", probe.moves);
+                assert!((ups[0] - (top + d)).abs() < 1e-9, "{ups:?}");
+                let fine_top = (centroid(&focus.of(Pass::Coarse)).unwrap() + 2.0 * d).min(top);
+                assert!((ups[1] - (fine_top + d / 2.0)).abs() < 1e-9, "{ups:?}");
+                assert!(fine.iter().all(|&z| z <= fine_top), "{fine:?}");
+                assert!(
+                    fine.windows(2)
+                        .all(|w| (w[1] - w[0] - d / 2.0).abs() < 1e-6)
+                );
+                let speeds = &probe.speeds;
+                // 1/15 s is a whole number of nanoseconds only to within one.
+                assert!((speeds[0] / (d * 15.0) - 1.0).abs() < 1e-7, "{speeds:?}");
+                assert!((speeds[1] / (d * 7.5) - 1.0).abs() < 1e-7, "{speeds:?}");
+            }
+        }
+        // The fine pass is about the coarse pass's centroid.
+        let centre = centroid(&focus.of(Pass::Coarse)).unwrap();
+        assert!(
+            fine[0] >= centre - 2.0 * d - 1e-9 && fine[fine.len() - 1] <= centre + 2.0 * d + 1e-9
+        );
+        // The rise: the coarse pass's sharpest over its least sharp.
+        assert!((focus.rise - rise(&focus.of(Pass::Coarse))).abs() < 1e-12);
+        // The focus: the fine pass's vertex.
+        assert_eq!(focus.z_um, Some(vertex(&focus.of(Pass::Fine))));
+    }
+}
+
+#[test]
+fn a_flat_curve_finds_no_focus_and_the_stage_goes_back_to_its_start_from_below() {
+    for mode in [Mode::Looping, Mode::Fast] {
+        let mut probe = Synthetic::new(1_500.0, 1_500.0, 3);
+        probe.shape = Shape::Flat;
+        probe.noise = 0.005;
+        probe.backlash = 4.0;
+        let focus = search(&mut probe, &tetera(3.4, mode), TRAVEL).unwrap();
+        assert_eq!(focus.z_um, None);
+        let why = focus.why_not.clone().unwrap();
+        assert!(why.contains("nothing to focus on"), "{why}");
+        assert_eq!(probe.z().unwrap(), 1_500.0, "back at the start");
+        assert!(
+            probe.moves.last().is_some_and(|(from, to)| to > from),
+            "from below"
+        );
+        assert!(focus.of(Pass::Fine).is_empty(), "no fine pass");
+        assert!(focus.rise < MIN_RISE, "{}", focus.rise);
+        let e = focus.found().unwrap_err();
+        assert_eq!(e.kind(), ErrorKind::NotFound);
+        assert!(e.to_string().contains("nothing to focus on"), "{e}");
+    }
+    // A curve rising just past the least rise is a focus; one just short isn't.
+    for (height, found) in [(0.04, true), (0.02, false)] {
+        let mut probe = Synthetic::new(1_500.0, 1_500.0, 3);
+        probe.height = height;
+        probe.width = 3.4;
+        let focus = search(&mut probe, &tetera(3.4, Mode::Looping), TRAVEL).unwrap();
+        assert_eq!(focus.z_um.is_some(), found, "{height}: {focus:?}");
+    }
+    // Nothing measured but 0: no rise.
+    let mut probe = Synthetic::new(1_500.0, 1_500.0, 3);
+    probe.base = 0.0;
+    probe.shape = Shape::Flat;
+    let focus = search(&mut probe, &tetera(3.4, Mode::Looping), TRAVEL).unwrap();
+    assert_eq!((focus.z_um, focus.rise), (None, 0.0));
+}
+
+#[test]
+fn a_peak_at_the_ranges_end_finds_no_focus() {
+    for mode in [Mode::Looping, Mode::Fast] {
+        for (focus_at, end) in [
+            (1_500.0 + 14.0 * 3.4, "top"),
+            (1_500.0 - 14.0 * 3.4, "bottom"),
+        ] {
+            let mut probe = Synthetic::new(1_500.0, focus_at, 5);
+            probe.width = 4.0 * 3.4;
+            let focus = search(&mut probe, &tetera(3.4, mode), TRAVEL).unwrap();
+            assert_eq!(focus.z_um, None, "{mode:?}, {end}");
+            let why = focus.why_not.unwrap();
+            assert!(why.contains("range's end"), "{why}");
+            assert_eq!(probe.z().unwrap(), 1_500.0);
+            // A peak well inside is found.
+            let inside = match focus_at > 1_500.0 {
+                true => 1_500.0 + 6.0 * 3.4,
+                false => 1_500.0 - 6.0 * 3.4,
+            };
+            let mut probe = Synthetic::new(1_500.0, inside, 5);
+            probe.width = 3.4;
+            let focus = search(&mut probe, &tetera(3.4, mode), TRAVEL).unwrap();
+            let z = focus.z_um.unwrap();
+            assert!((z - inside).abs() < 3.4 / 4.0, "{mode:?}, {end}: {focus:?}");
+        }
+    }
+}
+
+#[test]
+fn bad_settings_and_a_range_beyond_the_travel_are_refused_before_a_move() {
+    let base = tetera(2.0, Mode::Looping);
+    for bad in [
+        AutofocusSettings {
+            range_um: 0.0,
+            ..base.clone()
+        },
+        AutofocusSettings {
+            step_um: 0.0,
+            ..base.clone()
+        },
+        AutofocusSettings {
+            fine_step_um: 9.0,
+            ..base.clone()
+        },
+        AutofocusSettings {
+            take_up_um: -1.0,
+            ..base.clone()
+        },
+    ] {
+        let mut probe = Synthetic::new(1_000.0, 1_000.0, 1);
+        let e = search(&mut probe, &bad, TRAVEL).unwrap_err();
+        assert_eq!(e.kind(), ErrorKind::InvalidArgument, "{bad:?}");
+        assert!(probe.moves.is_empty());
+    }
+    // ±8 d of 3 µm by steps, and the take-up below: 1,000 − 24 − 10 = 966, and 1,024; a
+    // sweep a step past the top, 1,027.
+    for mode in [Mode::Looping, Mode::Fast] {
+        let top = match mode {
+            Mode::Looping => 1_024.0,
+            Mode::Fast => 1_027.0,
+        };
+        for (limits, fits) in [
+            ((966.0, top), true),
+            ((966.1, top), false),
+            ((966.0, top - 0.1), false),
+        ] {
+            let mut probe = Synthetic::new(1_000.0, 1_000.0, 1);
+            probe.width = 3.0;
+            let r = search(&mut probe, &tetera(3.0, mode), limits);
+            assert_eq!(r.is_ok(), fits, "{mode:?}, {limits:?}: {r:?}");
+            assert_eq!(probe.moves.is_empty(), !fits);
+            if let Err(e) = r {
+                assert!(e.message().contains("beyond the stage's z travel"), "{e}");
+            }
+        }
+    }
+}
+
+#[test]
+fn the_step_says_where_the_search_is_and_its_error_stops_it() {
+    let mut probe = Synthetic::new(1_000.0, 1_006.0, 2);
+    probe.width = 3.0;
+    search(&mut probe, &tetera(3.0, Mode::Looping), TRAVEL).unwrap();
+    let seen = &probe.steps;
+    assert_eq!(seen.len(), 17 + 9 + 1);
+    assert_eq!(seen[0].0, 0.0);
+    assert!(seen.windows(2).all(|w| w[1].0 >= w[0].0));
+    assert!((seen[17].0 - 17.0 / 26.0).abs() < 1e-12, "{:?}", seen[17]);
+    assert_eq!(seen[26].0, 1.0);
+    assert!(
+        seen[0].1.starts_with("Coarse steps: 1 of 17"),
+        "{}",
+        seen[0].1
+    );
+    assert!(
+        seen[17].1.starts_with("Fine steps: 1 of 9"),
+        "{}",
+        seen[17].1
+    );
+    assert!(seen[26].1.starts_with("To the focus"), "{}", seen[26].1);
+    // A fast one: the coarse sweep, the fine, the focus.
+    let mut probe = Synthetic::new(1_000.0, 1_006.0, 2);
+    probe.width = 3.0;
+    search(&mut probe, &tetera(3.0, Mode::Fast), TRAVEL).unwrap();
+    let said: Vec<&str> = probe.steps.iter().map(|s| s.1.as_str()).collect();
+    assert_eq!(said.len(), 3, "{said:?}");
+    assert!(said[0].starts_with("Sweeping up") && said[1].starts_with("Sweeping finely"));
+    // Stopped at the fifth position: no more moves.
+    let mut probe = Synthetic::new(1_000.0, 1_004.0, 2);
+    probe.fail_at = Some(5);
+    let e = search(&mut probe, &tetera(2.0, Mode::Looping), TRAVEL).unwrap_err();
+    assert_eq!(e.kind(), ErrorKind::Cancelled);
+    assert_eq!(probe.measured_rising.len(), 4);
+    // Stopped before the fine sweep: no fine sweep.
+    let mut probe = Synthetic::new(1_000.0, 1_004.0, 2);
+    probe.fail_at = Some(2);
+    let e = search(&mut probe, &tetera(2.0, Mode::Fast), TRAVEL).unwrap_err();
+    assert_eq!(e.kind(), ErrorKind::Cancelled);
+    assert_eq!(probe.speeds.len(), 1);
+}
+
+#[test]
+fn a_sweep_moves_a_step_for_each_frame_as_frames_come() {
+    // Frames every 1/5 s, where the camera's frame time is 1/15 s: two of every three lost.
+    let d = 3.0;
+    let mut probe = Synthetic::new(1_000.0, 1_006.0, 2);
+    probe.width = d;
+    probe.pace = Some(std::time::Duration::from_secs(1) / 5);
+    let focus = search(&mut probe, &tetera(d, Mode::Fast), TRAVEL).unwrap();
+    assert_eq!(focus.mode, Mode::Fast);
+    assert!((focus.z_um.unwrap() - 1_006.0).abs() < 0.75, "{focus:?}");
+    // A third as fast as at the camera's frame time, each pass.
+    let speeds = &probe.speeds;
+    assert!((speeds[0] / (d * 5.0) - 1.0).abs() < 1e-7, "{speeds:?}");
+    assert!(
+        (speeds[1] / (d / 2.0 * 5.0) - 1.0).abs() < 1e-7,
+        "{speeds:?}"
+    );
+    // So a frame a step still: 16 through the range's 16 steps.
+    let coarse: Vec<f64> = focus.of(Pass::Coarse).iter().map(|s| s.0).collect();
+    assert!(
+        coarse.windows(2).all(|w| (w[1] - w[0] - d).abs() < 1e-6),
+        "{coarse:?}"
+    );
+    assert_eq!(coarse.len(), 16, "{coarse:?}");
+}
+
+#[test]
+fn a_fast_search_steps_where_the_camera_doesnt_stream() {
+    let mut probe = Synthetic::new(1_000.0, 1_006.0, 2);
+    probe.width = 3.0;
+    probe.frame_time = None;
+    let focus = search(&mut probe, &tetera(3.0, Mode::Fast), TRAVEL).unwrap();
+    assert_eq!(focus.mode, Mode::Looping);
+    assert!((focus.z_um.unwrap() - 1_006.0).abs() < 0.75);
+    assert!(probe.speeds.is_empty(), "no sweep");
+    assert_eq!(focus.of(Pass::Coarse).len(), 17);
+}
+
+#[test]
+fn the_synthetic_stage_has_backlash_and_steps_and_its_noise_is_normal() {
+    let mut p = Synthetic::new(10.0, 0.0, 9);
+    p.backlash = 2.0;
+    p.resolution = 0.5;
+    p.move_to(13.2).unwrap();
+    assert_eq!(
+        (p.z().unwrap(), p.carriage()),
+        (13.0, 11.0),
+        "up: the carriage 2 µm behind"
+    );
+    p.move_to(12.4).unwrap();
+    assert_eq!(
+        (p.z().unwrap(), p.carriage()),
+        (12.5, 11.0),
+        "down, within the play: still"
+    );
+    p.move_to(10.0).unwrap();
+    assert_eq!(p.carriage(), 10.0, "down past it: pushed");
+    p.move_to(10.0).unwrap();
+    assert_eq!(p.moves.len(), 4);
+    let _ = p.measure().unwrap();
+    // Up, then nowhere: still risen.
+    p.move_to(11.0).unwrap();
+    p.move_to(11.0).unwrap();
+    let _ = p.measure().unwrap();
+    assert_eq!(
+        p.measured_rising,
+        [false, true],
+        "nowhere keeps the last direction"
+    );
+    assert_eq!(p.carriage(), 10.0, "within the play");
+    // A sweep: a frame each frame time, half a frame time in, the carriage behind the screw.
+    let samples = p.sweep(13.0, 15.0).unwrap();
+    assert_eq!(samples.len(), 2, "{samples:?}");
+    assert!((samples[0].0 - 11.5).abs() < 1e-6 && (samples[1].0 - 12.5).abs() < 1e-6);
+    assert_eq!((p.z().unwrap(), p.carriage()), (13.0, 11.0));
+    assert!(p.sweep(12.0, 15.0).is_err(), "a sweep goes up");
+    // The sharpness: (1 + 3 · shape) at the carriage, 2 µm wide.
+    let mut p = Synthetic::new(1.0, 0.0, 9);
+    assert!((p.measure().unwrap() - (1.0 + 3.0 * (-0.125f64).exp())).abs() < 1e-12);
+    p.shape = Shape::Lorentzian;
+    assert!((p.measure().unwrap() - (1.0 + 3.0 / 1.25)).abs() < 1e-12);
+    p.shape = Shape::Flat;
+    assert_eq!(p.measure().unwrap(), 1.0);
+    assert_eq!(p.measured_rising, [false, false, false]);
+    // SplitMix64: its first output from a seed of 0 is 0xE220A8397B1DCDAF; the noise is Box
+    // and Muller's from the two that follow it.
+    let mut q = Synthetic::new(0.0, 0.0, 0);
+    let first = (0xE220_A839_7B1D_CDAFu64 >> 11) as f64 / (1u64 << 53) as f64;
+    assert_eq!(q.uniform(), first);
+    let mut r = q.clone();
+    let (u, v) = (r.uniform(), r.uniform());
+    q.noise = 1.0;
+    q.shape = Shape::Flat;
+    let n = (-2.0 * u.ln()).sqrt() * (std::f64::consts::TAU * v).cos();
+    assert!((q.measure().unwrap() - (1.0 + n)).abs() < 1e-12);
+    // Its noise: mean 0, standard deviation 1, from numbers in [0, 1).
+    p.noise = 1.0;
+    let n = 20_000;
+    let draws: Vec<f64> = (0..n).map(|_| p.measure().unwrap() - 1.0).collect();
+    let mean = draws.iter().sum::<f64>() / n as f64;
+    let sd = (draws.iter().map(|d| (d - mean).powi(2)).sum::<f64>() / n as f64).sqrt();
+    assert!(mean.abs() < 0.03 && (sd - 1.0).abs() < 0.03, "{mean} {sd}");
+    let u: Vec<f64> = (0..n).map(|_| p.uniform()).collect();
+    assert!(u.iter().all(|&x| (0.0..1.0).contains(&x)));
+    let below = u.iter().filter(|&&x| x < 0.25).count() as f64 / n as f64;
+    assert!((below - 0.25).abs() < 0.02, "{below}");
+}
