@@ -134,6 +134,14 @@ describe('Settings › Camera–stage mapping', () => {
     )
   })
 
+  it('blocks the check once the camera tells of another format', async () => {
+    const { service, m } = await show()
+    await until(() => expect(button('Up').disabled).toBe(false))
+    await service.configure({ format: { kind: 'bayer8', pattern: 'RGGB' } })
+    await until(() => expect(button('Up').disabled).toBe(true))
+    expect(text(m.root)).toContain('It was measured with its format bayer16 RGGB of 12 bits.')
+  })
+
   it('says a mapping of another setup is stale, and blocks the check', async () => {
     const { m } = await show({ mode: 2 })
     await until(() => expect(text(m.root)).toContain('Measured with another setup'))

@@ -16,7 +16,7 @@ import { fieldOfView, leftOut, moveByShare } from './mapping'
 import { MAPPING, type AxisMeasured, type CameraStageMapping } from './records'
 import RecordState from './RecordState.vue'
 import { STAGE, percent } from './stage'
-import { useFollowed, useOptional, useRecord, useServed } from './use'
+import { useCameraConfig, useFollowed, useRecord, useServed } from './use'
 import WorkflowRun from './WorkflowRun.vue'
 import { counted, formatNumber, formatTime, micrometres, steps, why } from './words'
 
@@ -30,7 +30,7 @@ const stage = useServed(STAGE)
 const objective = useServed(OBJECTIVE)
 const capabilities = useFollowed(CAMERA, 'capabilities')
 const mode = useFollowed(CAMERA, 'mode')
-const config = useOptional(CAMERA, 'config')
+const config = useCameraConfig()
 const current = useFollowed(OBJECTIVE, 'current')
 
 const now = computed(() =>
