@@ -22,6 +22,7 @@ serde_json.workspace = true
 # The simulator in the tests' own process: its stage's ends, play, creep and reversed axes
 # (P3.08), and its camera imaging where the carriage truly is.
 tetera-sim-camera.workspace = true
+tetera-sim-sample.workspace = true
 tetera-sim-stage.workspace = true
 # The server, through P1.16's kit, for each workflow run through its Thing.
 tetera-testkit.workspace = true

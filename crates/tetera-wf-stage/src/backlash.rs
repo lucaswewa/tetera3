@@ -3,11 +3,11 @@
 //! `stage` owner's `backlash_steps`, with the user's word (ADR-0039, 10).
 //!
 //! Along each axis, a probe ([`crate::probe`]) sizes a move of [`MOVE_SHARE`] of the image's
-//! shorter side. The slack is taken up moving up, by a move made and not measured. Then each
-//! turn moves the other way, a move at a time, each registered against the frame before,
-//! until a move shows all of itself in the image again: the motion lost on that turn is the
-//! moves' sum less the image's. Turns go down the axis and up it in turn, and their median
-//! is the axis's backlash.
+//! shorter side. Each turn moves one way, a move at a time, each registered against the
+//! frame before, until a move shows all of itself in the image: the motion lost on that turn
+//! is the moves' sum less the image's. The first, up the axis, takes up the slack, and isn't
+//! counted, as its loss depends on where the drive stood. Then turns go down the axis and up
+//! it in turn, and their median is the axis's backlash.
 
 use crate::probe::{Probe, probe};
 use crate::range::{MAX_SIDESTEPS, put_back, trusted};
@@ -30,15 +30,17 @@ pub const BACKLASH: &str = "backlash";
 /// The settings' version.
 pub const VERSION: u32 = 1;
 
-/// A move, as a share of the image's shorter side.
+/// A move, as a share of the image's shorter side: or less, within registration's reach
+/// ([`REACH_USE`](crate::REACH_USE)).
 pub const MOVE_SHARE: f64 = 0.10;
 
 /// The share of a move the image must show for the slack to have been taken up before it:
 /// all of it, to a tenth, as the image's noise allows.
 pub const FULL: f64 = 0.9;
 
-/// The most moves a turn makes: a backlash longer than twice the image's shorter side is
-/// refused.
+/// The most moves a turn makes: one the image never follows in as many is refused, as the
+/// stage may be against an end of its travel, or lose more turning than twice the image's
+/// shorter side.
 pub const MAX_TURN_MOVES: usize = 20;
 
 /// The most turns each way.
@@ -214,18 +216,29 @@ fn axis_backlash(
     let total = 2 * settings.turns as usize;
     progress(0, total, "probing how the image moves");
     let probe = probe(rig, axis, start, settings.probe_um)?;
-    let step = probe.share_um(MOVE_SHARE);
+    let step = probe.measured_um(MOVE_SHARE);
     let side = probe.share_um(1.0);
     rig.move_to(start)?;
-    // The slack taken up moving up.
-    rig.move_by(axis, step)?;
+    // The slack taken up moving up, by a turn not counted; then down and up in turn. A turn
+    // the image can't follow is made again from a fresh field, after the slack is taken up
+    // the other way there, also not counted.
     let (mut turns, mut sidesteps) = (Vec::new(), 0);
+    let (mut direction, mut counted) = (1.0, false);
     while turns.len() < total {
-        let direction = if turns.len() % 2 == 0 { -1.0 } else { 1.0 };
         let way = if direction > 0.0 { "up" } else { "down" };
-        progress(turns.len(), total, &format!("turning {way}"));
+        let said = if counted {
+            format!("turning {way}")
+        } else {
+            format!("taking up the slack, moving {way}")
+        };
+        progress(turns.len(), total, &said);
         match turn(rig, axis, &probe, direction, step)? {
-            Some(lost) => turns.push(lost),
+            Some(lost) => {
+                if counted {
+                    turns.push(lost);
+                }
+                (direction, counted) = (-direction, true);
+            }
             None => {
                 if sidesteps == MAX_SIDESTEPS {
                     let here = rig.reading()?.position;
@@ -236,12 +249,13 @@ fn axis_backlash(
                         um(here.y.0)
                     )));
                 }
-                // From a fresh field, the slack taken up the other way again.
+                // To a fresh field, there to take up the slack the other way, then to
+                // make this turn again.
                 sidesteps += 1;
                 let offset = |k: i64| if k % 2 == 1 { (k + 1) / 2 } else { -k / 2 };
                 let sides = offset(sidesteps) - offset(sidesteps - 1);
                 rig.move_by(across(axis), sides as f64 * side)?;
-                rig.move_by(axis, -direction * step)?;
+                (direction, counted) = (-direction, false);
             }
         }
     }
@@ -250,8 +264,8 @@ fn axis_backlash(
 
 /// One turn: moves by `step` µm in `direction`, each move registered against the frame
 /// before, until a move shows all of itself in the image: the motion lost, µm, the moves'
-/// sum less the image's. None if a registration isn't trusted, or if no move showed all of
-/// itself in [`MAX_TURN_MOVES`].
+/// sum less the image's. None if a registration isn't trusted. Refused if no move showed
+/// all of itself in [`MAX_TURN_MOVES`].
 fn turn(rig: &Rig, axis: Axis, probe: &Probe, direction: f64, step: f64) -> Result<Option<f64>> {
     let (mut asked, mut seen) = (0.0, 0.0);
     let mut before = rig.frame()?;
@@ -284,7 +298,17 @@ fn turn(rig: &Rig, axis: Axis, probe: &Probe, direction: f64, step: f64) -> Resu
         }
         (before, from) = (after, at);
     }
-    Ok(None)
+    let here = rig.reading()?.position;
+    let way = if direction > 0.0 { "up" } else { "down" };
+    Err(Error::invalid_argument(format!(
+        "the image never showed the whole of a move along {} in {MAX_TURN_MOVES} moves of {} \
+         turning {way}, at x {}, y {}: the stage may be against an end of its travel; move it \
+         away from its ends, as recentring does",
+        axis.name(),
+        um(step),
+        um(here.x.0),
+        um(here.y.0)
+    )))
 }
 
 /// The stage's backlash compensation off, until it is put back, or this is dropped.

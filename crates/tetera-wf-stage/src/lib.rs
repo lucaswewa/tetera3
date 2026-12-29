@@ -30,7 +30,7 @@ mod rig;
 mod z_direction;
 
 pub use backlash::{BACKLASH, BacklashSettings, FULL, MAX_TURN_MOVES, MOVE_SHARE};
-pub use probe::{PROBE_DOUBLINGS, PROBE_SHARE};
+pub use probe::{AGREE, PROBE_CONFIRMS, PROBE_DOUBLINGS, PROBE_SHARE, REACH_USE};
 pub use range::{
     BIG_STEP, CHECK_SHARE, MAX_BIG_STEPS, MAX_SIDESTEPS, MAX_STEPS_BACK, MOVING_AGAIN,
     RANGE_OF_MOTION, RangeSettings, STILL_MOVING, TRUSTED_NEAR,

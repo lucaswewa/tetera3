@@ -31,7 +31,8 @@ pub const RANGE_OF_MOTION: &str = "range_of_motion";
 pub const VERSION: u32 = 1;
 
 /// A check step, as a share of the image's shorter side: small enough for the frames before
-/// and after it to overlap well, and within a quarter of registration's square (ADR-0040).
+/// and after it to overlap well, and no more than [`REACH_USE`](crate::REACH_USE) of
+/// registration's reach, a quarter of its square (ADR-0040).
 pub const CHECK_SHARE: f64 = 0.15;
 
 /// A big step, in check steps.
@@ -304,7 +305,7 @@ impl<'r, 'a> Search<'r, 'a> {
             rig,
             axis,
             scale: probe.scale,
-            check: probe.share_um(CHECK_SHARE),
+            check: probe.measured_um(CHECK_SHARE),
             side: probe.share_um(1.0),
             start,
         }

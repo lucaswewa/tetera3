@@ -2990,6 +2990,7 @@ dependencies = [
  "tetera-ext-api",
  "tetera-imaging",
  "tetera-sim-camera",
+ "tetera-sim-sample",
  "tetera-sim-stage",
  "tetera-testkit",
  "tokio",
