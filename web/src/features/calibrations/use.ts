@@ -93,3 +93,19 @@ export function useFollowed(thing: string, property: string, every?: number): Fo
     write: (value) => followed.write(value),
   }
 }
+
+/**
+ * Property `property` of Thing `thing`, followed, where the Thing has it: `null` where it hasn't,
+ * as a service from before it has none, or where it can't be read, and undefined until it is.
+ * For what a part can go without: it goes on as if it weren't served.
+ */
+export function useOptional(thing: string, property: string, every?: number): ComputedRef<unknown> {
+  const connection = useConnectionStore()
+  const followed = useFollowed(thing, property, every)
+  return computed(() => {
+    const td = connection.descriptions?.[thing]
+    if (td === undefined) return undefined
+    if (td.properties?.[property] === undefined || followed.unread.value !== undefined) return null
+    return followed.value.value
+  })
+}

@@ -41,7 +41,7 @@ import {
 } from './records'
 import RecordState from './RecordState.vue'
 import { percent } from './stage'
-import { useFollowed, useRecord, useServed } from './use'
+import { useFollowed, useOptional, useRecord, useServed } from './use'
 import WorkflowRun from './WorkflowRun.vue'
 import { formatNumber, formatTime, why } from './words'
 
@@ -69,6 +69,7 @@ const background = useRecord(BACKGROUND_RECORD)
 const sets = useRecord(SETS_RECORD)
 const capabilities = useFollowed(CAMERA, 'capabilities', 10_000)
 const mode = useFollowed(CAMERA, 'mode')
+const config = useOptional(CAMERA, 'config')
 const exposure = useFollowed(CAMERA, 'exposure')
 const gain = useFollowed(CAMERA, 'gain')
 const objective = useServed(OBJECTIVE)
@@ -82,6 +83,7 @@ const now = computed(() =>
     capabilities.value.value,
     mode.value.value,
     objective.value === false ? null : current.value.value,
+    config.value,
   ),
 )
 

@@ -8,6 +8,7 @@ import { expect, test } from '../../api/service.js'
 import {
   NO_LIVE_IMAGE,
   RUN_LIMIT,
+  WITH_A_RUN,
   axe,
   button,
   kept,
@@ -37,7 +38,7 @@ test('calibrates from Settings, shows what it found, and keeps a record of the s
   page,
   service,
 }) => {
-  test.setTimeout(RUN_LIMIT.timeout + 60_000)
+  test.setTimeout(WITH_A_RUN)
   await open(page, service, 'camera-stage-mapping')
   await expect(section(page)).toContainText('It isn’t calibrated yet.')
   await expect(button(section(page), 'Right')).toBeDisabled()

@@ -13,6 +13,7 @@ import {
   CalibrationService,
   MONOCHROME,
   button,
+  cameraConfig,
   dialog,
   job,
   notices as noticesIn,
@@ -254,6 +255,23 @@ describe('Settings › Camera’s calibration', () => {
     expect(text(m.root)).toContain('It was measured with its mode full.')
     expect(text(m.root)).toContain('No set is kept for the camera as it is now')
     expect(piece(m, 'settings-camera-background')).toContain('Measured with another setup')
+  })
+
+  it('says a record of another binning is stale, from the camera’s config', async () => {
+    const { m } = await show({ config: cameraConfig({ binning: { x: 2, y: 2 } }) })
+    await until(() => expect(text(m.root)).toContain('It was measured with no binning.'))
+    expect(text(m.root)).toContain('No set is kept for the camera as it is now')
+  })
+
+  it('goes on without the camera’s config where it can’t be read, told by the rest', async () => {
+    const service = new CalibrationService({ config: cameraConfig({ binning: { x: 2, y: 2 } }) })
+    service.server.routes.set('GET /api/v1/camera/config', () =>
+      problem(500, 'Internal Server Error', 'the camera is gone'),
+    )
+    const m = mountWith(service, CameraCalibration)
+    mounted.push(m)
+    await until(() => expect(text(m.root)).toContain('The current set is set 1, version 4'))
+    expect(text(m.root)).not.toContain('It was measured with')
   })
 
   it('takes a grey camera’s white balance and colour matrix as having nothing to do', async () => {

@@ -8,6 +8,7 @@ import type { Page } from '@playwright/test'
 import { expect, test, type Service } from '../../api/service.js'
 import {
   RUN_LIMIT,
+  WITH_A_RUN,
   axe,
   button,
   open,
@@ -49,7 +50,7 @@ test('measures the range of motion within its bound, each end at the bound said 
   page,
   service,
 }) => {
-  test.setTimeout(RUN_LIMIT.timeout + 60_000)
+  test.setTimeout(WITH_A_RUN)
   // The search's bound, as Settings › Calibration sets it: the simulated stage travels 100 mm.
   await write(service, 'range_of_motion', 'bound_um', 1200)
   await open(page, service, 'stage')
@@ -88,7 +89,7 @@ test('measures the backlash of a stage with play, and applies it from the keyboa
   page,
   service,
 }) => {
-  test.setTimeout(RUN_LIMIT.timeout + 60_000)
+  test.setTimeout(WITH_A_RUN)
   await withPlay(service)
   await open(page, service, 'stage')
   await run(page, backlash(page), 'Measure the backlash')

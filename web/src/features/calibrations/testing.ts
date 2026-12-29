@@ -68,6 +68,19 @@ export function cameraCapabilities(formats: readonly unknown[] = FORMATS) {
   }
 }
 
+/** The simulated camera's `config` as it starts, in part, with `changes`. */
+export function cameraConfig(changes: Readonly<Record<string, unknown>> = {}) {
+  return {
+    mode: 0,
+    format: FORMATS[0],
+    binning: { x: 1, y: 1 },
+    roi: null,
+    exposure: 15.57,
+    gain: 1,
+    ...changes,
+  }
+}
+
 /** A monochrome camera's formats. */
 export const MONOCHROME = [{ kind: 'mono16', significant_bits: 12 }, { kind: 'mono8' }]
 
@@ -139,6 +152,8 @@ export interface CalibrationParts {
   /** The camera's formats, the simulator's unless told; and its mode, exposure and gain. */
   readonly formats?: readonly unknown[]
   readonly mode?: number
+  /** Its `config`: the simulator's unless told; none served if `null`. */
+  readonly config?: unknown
   readonly exposure?: number
   readonly gain?: number | null
   /** The stage's x travel either way, µm; its compensation, in steps. */
@@ -166,12 +181,14 @@ function things(parts: CalibrationParts): Record<string, ServedThing> {
     properties: {
       capabilities: { type: 'object', readOnly: true },
       mode: { type: 'integer' },
+      ...(parts.config === null ? {} : { config: { type: 'object', readOnly: true } }),
       exposure: { type: 'number' },
       gain: { type: 'number' },
     },
     values: {
       capabilities: cameraCapabilities(parts.formats),
       mode: parts.mode ?? 0,
+      config: parts.config ?? cameraConfig({ mode: parts.mode ?? 0 }),
       exposure: parts.exposure ?? 15.57,
       gain: parts.gain === undefined ? 1 : parts.gain,
     },

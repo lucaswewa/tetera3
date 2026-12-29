@@ -139,7 +139,8 @@ export interface Setup {
   readonly objective: string | null
 }
 
-function isRect(value: unknown): value is Rect {
+/** Whether `value` is a region. */
+export function isRect(value: unknown): value is Rect {
   return (
     isObject(value) &&
     isCount(value.x) &&
@@ -149,6 +150,21 @@ function isRect(value: unknown): value is Rect {
   )
 }
 
+/** Whether `value` is a pixel format. */
+export function isPixelFormat(value: unknown): value is PixelFormat {
+  return (
+    isObject(value) &&
+    isText(value.kind) &&
+    (value.pattern === undefined || isText(value.pattern)) &&
+    (value.significant_bits === undefined || isCount(value.significant_bits))
+  )
+}
+
+/** Whether `value` is a binning. */
+export function isBinning(value: unknown): value is Binning {
+  return isObject(value) && isCount(value.x) && isCount(value.y)
+}
+
 /** Whether `value` is a setup. */
 export function isSetup(value: unknown): value is Setup {
   return (
@@ -156,11 +172,8 @@ export function isSetup(value: unknown): value is Setup {
     isText(value.camera) &&
     (value.serial === null || isText(value.serial)) &&
     isCount(value.mode) &&
-    isObject(value.format) &&
-    isText(value.format.kind) &&
-    isObject(value.binning) &&
-    isCount(value.binning.x) &&
-    isCount(value.binning.y) &&
+    isPixelFormat(value.format) &&
+    isBinning(value.binning) &&
     (value.roi === null || isRect(value.roi)) &&
     isCount(value.width) &&
     isCount(value.height) &&
