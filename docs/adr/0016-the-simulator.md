@@ -2,9 +2,10 @@
 
 - **Status:** Accepted
 - **Date:** 2026-12-22
-- **Phase:** P1.01, with what P1.02 and P1.13 decided, each named; P1.22 amends it for the GPU, and P3.08 for the calibration conditions
+- **Phase:** P1.01, with what P1.02 and P1.13 decided, each named; P1.22 amends it for the GPU, P3.08 for the calibration conditions, and P3.13 for the simulator's light
 - **Amended:** 2026-12-23, by P1.22. The simulator draws on the GPU once the server installs it there, each kernel held to its CPU twin (decisions 27 to 30, On the GPU)
 - **Amended:** 2026-12-28, by P3.08. The conditions a real instrument has, for calibration to find, each off by default and drawn on both renderers, with their truths in the `simulation` Thing; the camera images where a simulated stage's carriage truly is (decisions 31 to 43, The calibration conditions; 26 resolved)
+- **Amended:** 2026-12-28, by P3.13. A light for the simulated instrument, `sim-light`, beside the camera in `tetera-sim-camera`, which starts on at full, so that the camera draws in it what it draws without one, and off draws its dark signal alone (decisions 44 to 47, The simulator's light)
 
 ## Context
 
@@ -15,7 +16,7 @@ M1's first wave writes it in three crates, side by side:
 - **`tetera-sim-sample`,** the specimens on the slide (P1.02);
 - **`tetera-sim-camera`,** the camera that draws the slide under the stage (P1.13).
 
-Later phases build on them. P1.22 renders on the GPU, P1.25 serves the simulation's controls as a Thing, and P3.08 adds tilt, vignetting, dust and drift.
+Later phases build on them. P1.22 renders on the GPU, P1.25 serves the simulation's controls as a Thing, P3.08 adds tilt, vignetting, dust and drift, and P3.13 a light to switch off.
 
 Each crate ports Tetera's simulator (`crates/tetera-sim` at `407aeb6`) and, for the stage, microscope's (`crates/microscope-sim`). Both ran on a simulated clock of their own. Tetera's also reported the stage's position at a rate, as a serial link does.
 
@@ -148,6 +149,15 @@ The layers (ADR-0004) let the camera depend on the specimens and on `tetera-comp
     - Each new kernel's work has a fault behind `TETERA_BROKEN` (30): the dust's radius doubled, the micrometer's lines half a pitch off, and the chart's patches shifted.
     - The turned path is run under the existing faults, which catch it.
 
+### The simulator's light (P3.13)
+
+44. **A light of its own, `sim-light`,** which `tetera-sim-camera`'s `register` installs beside `sim-camera`: Tetera's simulated light, kept on the HAL's manual light. It has one channel, `transmitted`, dimmable, its colour temperature from 2,700 to 6,500 K or unset. It doesn't flash, and it passes the HAL's illumination suite.
+45. **It starts on, at full, its colour temperature unset.** The camera follows the instrument's light as P1.13 made it: its own light at the channel's level, none while the channel is off, and its own colour where the channel sets none (`Light::as_set`).
+    - So a server with the light draws what one without it draws, to the bit, until the light is changed.
+    - Off, the camera's frames are its sensor's dark signal alone: its offset, dark current and noise, with the fixed pattern where it is on (34).
+46. **What the light gives stays the camera's to say.** Its brightness, colour and evenness are the camera's settings (P1.13), so the light's provider has no settings: the light is a switch and a dimmer, as a real instrument's is to its camera. Tetera's light turned its state into the field's light itself. Here the camera does that for any light, so that part isn't ported.
+47. **The host makes it before the camera** (`Role::ORDER`), and the camera's provider finds it among the devices made before it: its first channel, unless the camera's settings name another. A configuration names it as it names any device, `illumination = "sim-light"`, where a light is wanted.
+
 ## Consequences
 
 - **A test on a `ManualClock` sees every move take exactly its time,** and every fault come when it is asked for.
@@ -160,6 +170,8 @@ The layers (ADR-0004) let the camera depend on the specimens and on `tetera-comp
 - **On the simulated instrument, the images show the stage's play,** since the camera images its carriage (36). Backlash work sees it, as on a real stage. On the defaults, with no play, nothing changes.
 - **Calibration is tested against a truth it can't read through the HAL.** The workflows see the devices as any devices; their tests read `truths`, or the simulators' own types, to check what was found.
 - **One factor for every objective** means a test of the turret's objectives finds the same error in each. A real turret's objectives differ, so a calibration that keeps one magnification for each is tested only on one value.
+- **The simulated instrument takes darks once it has the light,** as a real one does: off, its camera sees none. Without the light, the camera is always lit, so a dark is refused there, as it should be.
+- **With the light at full, nothing changes:** the frames of a server with it are those of a server without it, so a configuration can add it without changing any image a test compares.
 
 ## Alternatives considered
 
@@ -175,3 +187,6 @@ The layers (ADR-0004) let the camera depend on the specimens and on `tetera-comp
 - **An end of travel that alarms,** as a grblHAL's hard limit would. The spec's stage is a flexure stage's, which stops against its end with nothing said; the alarm stays behind the soft limits (9).
 - **The reversal about the origin.** About the home, the carriage stays where it is at the start and at each homing, and only the moves run the other way, as an axis wired backwards does.
 - **A fault of its own for the turned path.** The bilinear fault already breaks every path the field walks, the turned one among them, and its test catches it there.
+- **The camera's own light switched off through the `simulation` Thing,** with no device. The `illumination` Thing, the app's light controls and a dark's check would still see no light. A light in the illumination's role is what a real instrument has, and what they read.
+- **The light starting off,** as Tetera's and the HAL's manual light do. Every server with it would be dark until the light was turned on, and its frames would differ from a server's without it.
+- **The light's brightness and colour in its own settings,** as Tetera's light held its irradiance. The camera's settings already hold them (P1.13), and two settings for one thing could disagree.
