@@ -10,6 +10,24 @@ publish.workspace = true
 
 [dependencies]
 tetera-ext-api.workspace = true
+# The sharpness of each frame, by P3.01's measures (ADR-0040).
+tetera-imaging.workspace = true
+# The workflows' settings and results.
+serde.workspace = true
+serde_json.workspace = true
+schemars.workspace = true
+
+[dev-dependencies]
+# The simulator in the tests' own process, on a ManualClock: the stage's true position, and
+# the camera's frames of a slide in focus at z = 0.
+tetera-sim-camera.workspace = true
+tetera-sim-stage.workspace = true
+# A slide that tilts, for autofocus on it.
+tetera-sim-sample.workspace = true
+# The server, through P1.16's kit, for the three workflows as the app runs them.
+tetera-testkit.workspace = true
+tetera-client.workspace = true
+tokio.workspace = true
 
 [lints]
 workspace = true

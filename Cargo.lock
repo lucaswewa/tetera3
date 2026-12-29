@@ -2924,7 +2924,17 @@ dependencies = [
 name = "tetera-wf-autofocus"
 version = "0.1.0"
 dependencies = [
+ "schemars",
+ "serde",
+ "serde_json",
+ "tetera-client",
  "tetera-ext-api",
+ "tetera-imaging",
+ "tetera-sim-camera",
+ "tetera-sim-sample",
+ "tetera-sim-stage",
+ "tetera-testkit",
+ "tokio",
 ]
 
 [[package]]
