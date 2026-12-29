@@ -430,23 +430,40 @@ export function sameStage(kept: StageId, now: StageId): boolean {
   )
 }
 
+/** How the camera reads out now, as its `config` says (P1.17): the parts a setup keeps. */
+export interface Applied {
+  readonly format: unknown
+  readonly binning: unknown
+  /** The region read out: the whole mode where null. */
+  readonly roi: unknown
+}
+
 /** The camera as the app sees it now: the parts of its setup its Thing serves. */
 export interface CameraNow {
   readonly camera: string
   readonly serial: string | null
   readonly mode: number
+  /** Its format, binning and region, where the service serves the configuration it applied. */
+  readonly applied?: Applied
 }
 
-/** The camera now, from its capabilities and its mode; none until both are read. */
-export function cameraNowOf(capabilities: unknown, mode: unknown): CameraNow | undefined {
+/**
+ * The camera now, from its capabilities, its mode, and the configuration it applied where the
+ * service serves it; none until its capabilities and mode are read.
+ */
+export function cameraNowOf(
+  capabilities: unknown,
+  mode: unknown,
+  config?: unknown,
+): CameraNow | undefined {
   if (!isRecord(capabilities) || !isString(capabilities.model) || !isNumber(mode)) return undefined
   const serial = capabilities.serial ?? null
-  return { camera: capabilities.model, serial: isString(serial) ? serial : null, mode }
-}
-
-/** Whether `setup` is of the camera as it is now, as far as the app can see it. */
-export function sameCamera(setup: Setup, now: CameraNow): boolean {
-  return setup.camera === now.camera && setup.serial === now.serial && setup.mode === now.mode
+  const now = { camera: capabilities.model, serial: isString(serial) ? serial : null, mode }
+  if (!isRecord(config) || config.format === undefined || config.binning === undefined) return now
+  return {
+    ...now,
+    applied: { format: config.format, binning: config.binning, roi: config.roi ?? null },
+  }
 }
 
 /** `value` as JSON whose objects' keys are in order: one text for one value. */
@@ -459,9 +476,40 @@ function canonical(value: unknown): string {
   return JSON.stringify(value) ?? 'null'
 }
 
+/** Whether two values are one, whatever the order of their objects' keys. */
+const same = (a: unknown, b: unknown) => canonical(a) === canonical(b)
+
+/**
+ * Whether `setup` is of the camera now in its model, serial, mode and format, as far as the
+ * app can see them: what a mapping holds for, whatever the binning and region, as
+ * `CameraStageMapping::is_stale` judges it. The format is judged where the service serves it.
+ */
+export function sameFormat(setup: Setup, now: CameraNow): boolean {
+  return (
+    setup.camera === now.camera &&
+    setup.serial === now.serial &&
+    setup.mode === now.mode &&
+    (now.applied === undefined || same(setup.format, now.applied.format))
+  )
+}
+
+/**
+ * Whether `setup` is of the camera as it is now, in every part the app can see: its model,
+ * serial, mode and format, and its binning and region, as `Setup::is_stale` judges the camera's
+ * calibration and the empty view. The frame's size follows from them; no Thing serves the
+ * objective, so it isn't judged here.
+ */
+export function sameCamera(setup: Setup, now: CameraNow): boolean {
+  return (
+    sameFormat(setup, now) &&
+    (now.applied === undefined ||
+      (same(setup.binning, now.applied.binning) && same(setup.roi ?? null, now.applied.roi)))
+  )
+}
+
 /** Whether two setups are one, in every part: as a set is found for a setup. */
 export function sameSetup(a: Setup, b: Setup): boolean {
-  return canonical(a) === canonical(b)
+  return same(a, b)
 }
 
 /** The set kept for `setup`, if there is one. */

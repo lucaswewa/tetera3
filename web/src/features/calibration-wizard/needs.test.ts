@@ -18,6 +18,7 @@ import {
   everyRecord,
   setsRecord,
   stageRecord,
+  config,
 } from './testing'
 
 /** The records as the wizard reads them, from what the service keeps. */
@@ -125,6 +126,25 @@ describe('the camera’s task', () => {
     expect(taskState('mapping', records(), now({ camera: cameraNowOf(other, 0) })).need).toBe(
       'stale',
     )
+  })
+
+  it('is stale where the camera bins or reads out otherwise, where the mapping holds', () => {
+    const binned = now({ camera: cameraNowOf(CAMERA_CAPABILITIES, 0, config(2)) })
+    expect(taskState('camera', records(), binned)).toEqual({
+      need: 'stale',
+      why: 'It was calibrated with another camera, or the camera set up otherwise.',
+    })
+    expect(taskState('mapping', records(), binned).need).toBe('done')
+    const mono = now({ camera: cameraNowOf(CAMERA_CAPABILITIES, 0, config(1, { kind: 'mono8' })) })
+    expect(taskState('camera', records(), mono).need).toBe('stale')
+    expect(taskState('mapping', records(), mono)).toEqual({
+      need: 'stale',
+      why: 'It was mapped with another camera, or in another mode or pixel format.',
+    })
+    // Set as it was calibrated, its configuration served: calibrated.
+    const set = now({ camera: cameraNowOf(CAMERA_CAPABILITIES, 0, config()) })
+    expect(taskState('camera', records(), set).need).toBe('done')
+    expect(taskState('mapping', records(), set).need).toBe('done')
   })
 
   it('is missing its empty view where the service measures one', () => {

@@ -7,6 +7,7 @@
 import {
   currentVersion,
   sameCamera,
+  sameFormat,
   sameStage,
   setFor,
   type CameraNow,
@@ -124,8 +125,9 @@ function cameraTask(records: Records, now: Instrument): TaskState {
 function mappingTask(records: Records, now: Instrument): TaskState {
   const record = records.mapping
   if (record === undefined) return missing('The camera isn’t mapped to the stage yet.')
-  if (now.camera !== undefined && !sameCamera(record.setup, now.camera)) {
-    return stale('It was mapped with another camera, or the camera set up otherwise.')
+  // A mapping follows the binning and region, scaled (P3.02).
+  if (now.camera !== undefined && !sameFormat(record.setup, now.camera)) {
+    return stale('It was mapped with another camera, or in another mode or pixel format.')
   }
   return done('The camera is mapped to the stage.')
 }

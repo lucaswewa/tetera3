@@ -1,7 +1,7 @@
 /**
  * The calibrations as the app knows them (P3.09): each record read through the `settings`
  * Thing's `read`, and the instrument as it is now, the stage's capabilities and `axis_inverted`,
- * the camera's capabilities and mode, and when the service started; and from them, each task's
+ * the camera's capabilities, mode and configuration, and when the service started; and from them, each task's
  * state. Read when the wizard asks, as it opens and after each run, and when Settings ›
  * Calibration is shown: nothing is followed meanwhile.
  */
@@ -33,7 +33,12 @@ export const NO_RECORDS: Records = {
 export interface Read {
   readonly records: Records
   readonly stage: { readonly capabilities: unknown; readonly inverted: unknown }
-  readonly camera: { readonly capabilities: unknown; readonly mode: unknown }
+  readonly camera: {
+    readonly capabilities: unknown
+    readonly mode: unknown
+    /** The configuration it applied (P1.17), where the service serves it. */
+    readonly config: unknown
+  }
   readonly started: string | undefined
 }
 
@@ -58,19 +63,21 @@ export async function readAll(client: Client, all: Descriptions): Promise<Read> 
     const kept = await settings.run<Kept | null>('read', { owner: OWNERS[name] })
     return parseRecord(name, kept)
   }
-  const [read, capabilities, inverted, cameraCapabilities, mode, started] = await Promise.all([
-    Promise.all(RECORDS.map((name) => record(name))),
-    property(client, all, 'stage', 'capabilities'),
-    property(client, all, 'stage', 'axis_inverted'),
-    property(client, all, 'camera', 'capabilities'),
-    property(client, all, 'camera', 'mode'),
-    property(client, all, 'system', 'started'),
-  ])
+  const [read, capabilities, inverted, cameraCapabilities, mode, config, started] =
+    await Promise.all([
+      Promise.all(RECORDS.map((name) => record(name))),
+      property(client, all, 'stage', 'capabilities'),
+      property(client, all, 'stage', 'axis_inverted'),
+      property(client, all, 'camera', 'capabilities'),
+      property(client, all, 'camera', 'mode'),
+      property(client, all, 'camera', 'config'),
+      property(client, all, 'system', 'started'),
+    ])
   const records = Object.fromEntries(RECORDS.map((name, n) => [name, read[n]])) as Records
   return {
     records,
     stage: { capabilities, inverted },
-    camera: { capabilities: cameraCapabilities, mode },
+    camera: { capabilities: cameraCapabilities, mode, config },
     started: typeof started === 'string' ? started : undefined,
   }
 }
@@ -84,7 +91,7 @@ export function instrumentOf(read: Read | undefined, served: ReadonlySet<string>
     served,
     stage: stageIdOf(read?.stage.capabilities),
     zInverted: typeof z === 'boolean' ? z : undefined,
-    camera: cameraNowOf(read?.camera.capabilities, read?.camera.mode),
+    camera: cameraNowOf(read?.camera.capabilities, read?.camera.mode, read?.camera.config),
   }
 }
 

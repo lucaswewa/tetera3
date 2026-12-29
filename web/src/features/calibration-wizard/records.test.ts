@@ -11,6 +11,7 @@ import {
   currentVersion,
   parseRecord,
   sameCamera,
+  sameFormat,
   sameSetup,
   sameStage,
   setFor,
@@ -29,6 +30,7 @@ import {
   setsRecord,
   setup,
   stageRecord,
+  config,
 } from './testing'
 
 const kept = (values: unknown, version = 1) => ({
@@ -124,6 +126,33 @@ describe('the camera', () => {
     expect(cameraNowOf(CAMERA_CAPABILITIES, undefined)).toBeUndefined()
   })
 
+  it('is judged by its format, binning and region too, where its configuration is served', () => {
+    const made = setup() as Setup
+    const now = cameraNowOf(CAMERA_CAPABILITIES, 0, config())!
+    expect(now.applied).toEqual({ format: setup().format, binning: setup().binning, roi: null })
+    expect(sameCamera(made, now)).toBe(true)
+    const binned = cameraNowOf(CAMERA_CAPABILITIES, 0, config(2))!
+    expect(sameCamera(made, binned)).toBe(false)
+    expect(sameFormat(made, binned)).toBe(true)
+    const roi = { x: 0, y: 0, width: 640, height: 480 }
+    const region = cameraNowOf(CAMERA_CAPABILITIES, 0, { ...config(), roi })!
+    expect(sameCamera(made, region)).toBe(false)
+    expect(sameFormat(made, region)).toBe(true)
+    const mono = cameraNowOf(CAMERA_CAPABILITIES, 0, config(1, { kind: 'mono8' }))!
+    expect(sameFormat(made, mono)).toBe(false)
+    expect(sameCamera(made, mono)).toBe(false)
+    // The order of a format's keys is no part of it.
+    const reordered = cameraNowOf(
+      CAMERA_CAPABILITIES,
+      0,
+      config(1, { pattern: 'RGGB', kind: 'bayer8' }),
+    )!
+    expect(sameCamera(made, reordered)).toBe(true)
+    // Where it isn't served, the camera is judged by what is.
+    expect(cameraNowOf(CAMERA_CAPABILITIES, 0, undefined)?.applied).toBeUndefined()
+    expect(sameCamera(made, cameraNowOf(CAMERA_CAPABILITIES, 0)!)).toBe(true)
+  })
+
   it('finds its set by its whole setup, whatever the order of its keys', () => {
     const sets = parseRecord('sets', kept(setsRecord()))
     const reordered = Object.fromEntries(Object.entries(setup()).reverse()) as Setup
@@ -159,6 +188,12 @@ const SIMULATED_STAGE = {
   resolution: 0.3125,
 }
 const SIMULATED_CAMERA = { model: 'Tetera simulated camera', serial: null }
+const SIMULATED_CONFIG = {
+  mode: 0,
+  format: { kind: 'bayer16', pattern: 'RGGB', significant_bits: 12 },
+  binning: { x: 1, y: 1 },
+  roi: null,
+}
 
 describe('the records a server wrote', () => {
   it('read as their types, of the instrument they were made on', () => {
@@ -178,7 +213,7 @@ describe('the records a server wrote', () => {
       stage: stageIdOf(SIMULATED_STAGE),
       zInverted: (WRITTEN.stage as { values: { axis_inverted: { z: boolean } } }).values
         .axis_inverted.z,
-      camera: cameraNowOf(SIMULATED_CAMERA, 0),
+      camera: cameraNowOf(SIMULATED_CAMERA, 0, SIMULATED_CONFIG),
     }
     expect(sameStage(records.stage!.stage, now.stage!)).toBe(true)
     const states = taskStates(records, {
