@@ -858,7 +858,11 @@ paths = ["web/src/features/calibration-wizard/", "web/e2e/features/calibration-w
 
 [phases."P3.10"]
 title = "Control: double-click to move, `a` and `c`"
-paths = ["web/src/features/control/", "web/e2e/features/control/"]
+paths = [
+    "web/src/features/control/",
+    "web/e2e/features/control/",
+    "web/e2e/checkpoint-b/*-snapshots/control-*",
+]
 
 [phases."P3.11"]
 title = "Checkpoint C"
