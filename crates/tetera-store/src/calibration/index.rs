@@ -14,7 +14,7 @@ pub const EXPOSURE_TOLERANCE: f64 = 0.02;
 
 /// The sets' index, kept whole in the settings store as `calibration.sets`: written by the
 /// `dark` and `flat` workflows once a run succeeds, after the masters' files, and by P3.07's
-/// white balance. Nothing else writes it.
+/// `white_balance` and `colour_matrix`. Nothing else writes it.
 ///
 /// A field added with a default keeps [`Record::VERSION`]; any other change to its shape
 /// takes the next, and a record of another version is taken as missing (ADR-0039).
@@ -71,6 +71,13 @@ pub struct Version {
     /// Its master flat, less its dark.
     #[serde(default)]
     pub flat: Option<FlatPart>,
+    /// Its white balance (P3.07): left out of the index while it has none, as an index
+    /// written before P3.07 has none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub white_balance: Option<WhiteBalancePart>,
+    /// Its colour matrix (P3.07), left out as its white balance is.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub colour_matrix: Option<ColourMatrixPart>,
 }
 
 impl Version {
@@ -87,11 +94,14 @@ impl Version {
         match part {
             Part::Darks => !self.darks.is_empty(),
             Part::Flat => self.flat.is_some(),
+            Part::WhiteBalance => self.white_balance.is_some(),
+            Part::ColourMatrix => self.colour_matrix.is_some(),
         }
     }
 
     /// Every master it names: its darks', then its flat's, then the flat's dark's, which is
-    /// one of its darks' or one its darks no longer have.
+    /// one of its darks' or one its darks no longer have. Its colour parts name none: each is
+    /// a few numbers, kept in the index itself.
     pub fn masters(&self) -> impl Iterator<Item = &Master> {
         let darks = self.darks.iter().map(|d| &d.master);
         let flat = self
@@ -110,6 +120,10 @@ pub enum Part {
     Darks,
     /// The master flat.
     Flat,
+    /// The white balance (P3.07).
+    WhiteBalance,
+    /// The colour matrix (P3.07).
+    ColourMatrix,
 }
 
 impl std::fmt::Display for Part {
@@ -117,6 +131,8 @@ impl std::fmt::Display for Part {
         f.write_str(match self {
             Part::Darks => "darks",
             Part::Flat => "flat",
+            Part::WhiteBalance => "white balance",
+            Part::ColourMatrix => "colour matrix",
         })
     }
 }
@@ -165,6 +181,35 @@ pub struct FlatPart {
     /// The master dark it is less: its set's dark of its exposure and gain when it was
     /// taken, or the first taken since. None until then, and its correction is off.
     pub dark: Option<Master>,
+    /// How it was measured.
+    pub measured: Measured,
+}
+
+/// A white balance (P3.07): each colour's gain, which brings an empty, lit view's colours
+/// to one level. The ISP's step `white_balance` applies it to the mosaic, after the dark and
+/// the flat, or to an RGB camera's image.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct WhiteBalancePart {
+    /// Red's, green's and blue's gains, as factors, the least of them 1: so no colour is
+    /// lessened, and a colour at full scale stays there.
+    pub gains: [f64; 3],
+    /// How it was measured.
+    pub measured: Measured,
+}
+
+/// A colour matrix (P3.07): the corrected red, green and blue, each a row over the balanced
+/// red, green and blue, fitted to a colour chart's patches. The ISP's step `colour_matrix`
+/// applies it to the image demosaicing makes, or to an RGB camera's, after its white
+/// balance.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ColourMatrixPart {
+    /// Its rows: the corrected red's, green's and blue's, each of the balanced red, green and
+    /// blue.
+    pub matrix: [[f64; 3]; 3],
+    /// The gains of the white balance its chart was balanced by, as it was fitted: the set's
+    /// then. It applies after whatever white balance the set has now, which keeps a white
+    /// white, as its rows each sum to about 1.
+    pub white_balance: [f64; 3],
     /// How it was measured.
     pub measured: Measured,
 }

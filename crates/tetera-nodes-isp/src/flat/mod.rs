@@ -31,7 +31,7 @@ use tetera_ext_api::core::{Error, Result};
 use tetera_ext_api::node::node::{parameters, wrong_at};
 use tetera_ext_api::node::{
     AnyImage, Backends, Channels, Descriptor, DeviceValue, Image, Mosaic, NoParameters, Node,
-    PortSpec, PortType, RasterKind, Recipe, Sample, SampleType, Sites, Step, Value,
+    PortSpec, PortType, Raster, RasterKind, Recipe, Sample, SampleType, Sites, Step, Value,
     Version as NodeVersion,
 };
 use tetera_imaging::correct;
@@ -170,13 +170,19 @@ impl Flat {
 }
 
 impl Correction for Flat {
+    type Picked = Vec<Master>;
+
     fn pick(&self, version: &Version, _now: &crate::Now) -> Option<Vec<Master>> {
         let flat = version.flat.as_ref()?;
         Some(vec![flat.master, flat.dark?])
     }
 
-    fn prepare(&self, sets: &Calibrations, set: u32, picked: &[Master]) -> Result<Value> {
-        let [flat, dark] = picked else {
+    fn fits(&self, picked: &Vec<Master>, raster: Raster) -> bool {
+        step::of_raster(picked, raster)
+    }
+
+    fn prepare(&self, sets: &Calibrations, set: u32, picked: &Vec<Master>) -> Result<Value> {
+        let [flat, dark] = picked.as_slice() else {
             return Err(Error::internal("a flat is its master and its dark"));
         };
         let flat = sets.master(set, flat)?;

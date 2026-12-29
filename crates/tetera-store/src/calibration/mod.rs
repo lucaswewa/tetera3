@@ -5,7 +5,11 @@
 //! masters are files.
 //!
 //! - **The index** is the record `calibration.sets` ([`Sets`]), kept whole, written by the
-//!   `dark` and `flat` workflows once a run succeeds (ADR-0039).
+//!   `dark` and `flat` workflows once a run succeeds (ADR-0039), and by `white_balance` and
+//!   `colour_matrix` (P3.07, ADR-0046).
+//! - **The colour part** is a white balance's gains and a colour matrix, each a few numbers
+//!   kept in the index itself, with no file: each version keeps them from the one before,
+//!   as it keeps its masters.
 //! - **The masters** are files in the data root's `calibration\<set>\<version>\`, each
 //!   written whole and flushed to the disk before the index names it. So a stop between the
 //!   two leaves files unused, never an index without its files: the next version of that
@@ -66,11 +70,14 @@
 //! # Ok::<(), tetera_core::Error>(())
 //! ```
 
+#[cfg(test)]
+mod colour_tests;
 mod files;
 mod index;
 
 pub use index::{
-    DarkPart, EXPOSURE_TOLERANCE, FlatPart, Master, Measured, Part, Set, Sets, Version, same_gain,
+    ColourMatrixPart, DarkPart, EXPOSURE_TOLERANCE, FlatPart, Master, Measured, Part, Set, Sets,
+    Version, WhiteBalancePart, same_gain,
 };
 
 use std::collections::{HashMap, HashSet};
@@ -113,6 +120,21 @@ pub enum Measurement {
     /// A master flat, and the run's report: it is less the set's dark of its exposure and
     /// gain, if it has one, and waits for one if not.
     Flat(MasterFlat, serde_json::Value),
+    /// A white balance's gains, red's, green's and blue's, and the run's report (P3.07): it
+    /// replaces the set's, and the colour matrix stays.
+    WhiteBalance([f64; 3], serde_json::Value),
+    /// A colour matrix, and the run's report (P3.07): it replaces the set's.
+    ColourMatrix(ColourMatrix, serde_json::Value),
+}
+
+/// A colour matrix a run fitted (P3.07): its rows, the corrected red, green and blue, each of
+/// the balanced red, green and blue; and the gains of the white balance it was fitted after.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ColourMatrix {
+    /// Its rows.
+    pub matrix: [[f64; 3]; 3],
+    /// The white balance's gains its chart was balanced by.
+    pub white_balance: [f64; 3],
 }
 
 /// A set's current version, and the set's number, which a master's file is found by.
@@ -267,6 +289,16 @@ impl Calibrations {
                 fits(setup, &flat.pixels, "a master flat")?;
                 taken_at("a master flat", flat.exposure_ms, flat.gain)?;
             }
+            Measurement::WhiteBalance(gains, _) => gained("a white balance", gains)?,
+            Measurement::ColourMatrix(colour, _) => {
+                gained("a colour matrix's white balance", &colour.white_balance)?;
+                let entries = colour.matrix.iter().flatten();
+                if let Some(e) = entries.copied().find(|e| !e.is_finite()) {
+                    return Err(Error::invalid_argument(format!(
+                        "a colour matrix's entries are finite, not {e}"
+                    )));
+                }
+            }
         }
         self.next(setup, kept, |making| match measurement {
             Measurement::Darks(darks) => {
@@ -314,6 +346,20 @@ impl Calibrations {
                 });
                 Ok(())
             }
+            Measurement::WhiteBalance(gains, report) => {
+                let measured = making.measured(report);
+                making.version.white_balance = Some(WhiteBalancePart { gains, measured });
+                Ok(())
+            }
+            Measurement::ColourMatrix(colour, report) => {
+                let measured = making.measured(report);
+                making.version.colour_matrix = Some(ColourMatrixPart {
+                    matrix: colour.matrix,
+                    white_balance: colour.white_balance,
+                    measured,
+                });
+                Ok(())
+            }
         })
     }
 
@@ -336,6 +382,8 @@ impl Calibrations {
             match part {
                 Part::Darks => making.version.darks.clear(),
                 Part::Flat => making.version.flat = None,
+                Part::WhiteBalance => making.version.white_balance = None,
+                Part::ColourMatrix => making.version.colour_matrix = None,
             }
             Ok(())
         })
@@ -377,6 +425,8 @@ impl Calibrations {
             created: at,
             darks: Vec::new(),
             flat: None,
+            white_balance: None,
+            colour_matrix: None,
         });
         version.version = number;
         version.created = at;
@@ -513,6 +563,16 @@ fn taken_at(what: &str, exposure_ms: f64, gain: f64) -> Result<()> {
         return Err(Error::invalid_argument(format!("{what}'s gain of {gain}")));
     }
     Ok(())
+}
+
+/// Checks `gains`, which `what` names, are each finite and above 0.
+fn gained(what: &str, gains: &[f64; 3]) -> Result<()> {
+    if gains.iter().all(|g| g.is_finite() && *g > 0.0) {
+        return Ok(());
+    }
+    Err(Error::invalid_argument(format!(
+        "{what}'s gains are each finite and above 0, not {gains:?}"
+    )))
 }
 
 /// Checks `pixels`, which `what` names, are a master of `setup`'s frames' size.

@@ -24,7 +24,7 @@ use tetera_ext_api::core::{Error, Result};
 use tetera_ext_api::node::node::parameters;
 use tetera_ext_api::node::{
     AnyImage, Backends, Descriptor, DeviceValue, Image, Mosaic, NoParameters, Node, PortSpec,
-    PortType, Recipe, Sample, SampleType, Sites, Step, Value, Version as NodeVersion,
+    PortType, Raster, Recipe, Sample, SampleType, Sites, Step, Value, Version as NodeVersion,
 };
 use tetera_imaging::Integer;
 use tetera_imaging::correct;
@@ -117,13 +117,19 @@ impl Node for DarkNode {
 pub(crate) struct Dark;
 
 impl Correction for Dark {
+    type Picked = Vec<Master>;
+
     fn pick(&self, version: &Version, now: &crate::Now) -> Option<Vec<Master>> {
         let dark = version.dark_for(now.exposure_ms, now.gain)?;
         Some(vec![dark.master])
     }
 
-    fn prepare(&self, sets: &Calibrations, set: u32, picked: &[Master]) -> Result<Value> {
-        let [master] = picked else {
+    fn fits(&self, picked: &Vec<Master>, raster: Raster) -> bool {
+        step::of_raster(picked, raster)
+    }
+
+    fn prepare(&self, sets: &Calibrations, set: u32, picked: &Vec<Master>) -> Result<Value> {
+        let [master] = picked.as_slice() else {
             return Err(Error::internal("a dark is one master"));
         };
         sets.master(set, master)
