@@ -1,10 +1,14 @@
 //! The simulated camera (plan §4.3, ADR-0016): a [`Camera`](tetera_ext_api::hal::camera::Camera)
 //! that draws the simulated specimen lying under the stage, through the objective in place,
 //! in the instrument's light, onto a Bayer sensor with its noise, paced on the clock, with
-//! faults on demand and its ground truth beside each frame.
+//! faults on demand and its ground truth beside each frame; and the simulated light it can
+//! be lit by.
 //!
 //! - [`camera`]: [`VirtualCamera`], its stream, its faults and its truth.
 //! - [`provider`]: the device `sim-camera`, its settings and its panel.
+//! - [`illumination`]: the device `sim-light`, [`VirtualIllumination`], a dimmable light the
+//!   camera images in, which starts on at full, so that the camera draws in it what it draws
+//!   without one until it is changed (P3.13).
 //! - [`field`]: what reaches the sensor, the light through the specimen, focused or not,
 //!   smeared as the stage moves, through a camera upright or turned on its mount;
 //!   [`levels`], the heights a tilted slide is drawn at; [`dust`], the specks on the optics.
@@ -44,6 +48,7 @@ pub mod camera;
 pub mod dust;
 pub mod field;
 pub mod gpu;
+pub mod illumination;
 pub mod levels;
 pub mod light;
 pub mod optics;
@@ -53,6 +58,7 @@ pub mod sensor;
 
 pub use camera::{CameraFault, Conditions, FieldTruth, Rig, Timing, VirtualCamera};
 pub use field::Mount;
+pub use illumination::{SimLights, VirtualIllumination};
 pub use provider::{KIND, SimCameraSettings, SimCameras};
 
 use std::sync::Arc;
@@ -60,7 +66,8 @@ use tetera_ext_api::Registrar;
 use tetera_ext_api::core::Result;
 
 /// Registers what this crate provides, as the server installs it: as the extension
-/// `tetera.sim-camera` (ADR-0015), the device `sim-camera`.
+/// `tetera.sim-camera` (ADR-0015), the devices `sim-camera` and `sim-light`.
 pub fn register(r: &mut Registrar) -> Result<()> {
-    r.device(Arc::new(SimCameras::new()?))
+    r.device(Arc::new(SimCameras::new()?))?;
+    r.device(Arc::new(SimLights::new()?))
 }
