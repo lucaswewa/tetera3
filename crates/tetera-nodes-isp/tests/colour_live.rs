@@ -1,13 +1,16 @@
 //! Through the test kit (P1.16): the workspace's own server, simulated, with its colour
-//! conditions on, P3.08's crosstalk, and its colour chart on the slide, a dark seeded, as the
-//! simulator has no light to switch off yet (P3.13). `white_balance` on the glass beside the
-//! chart and `colour_matrix` on it, run through their Things: the live view then shows each
-//! of the chart's patches true, within ΔE00 3 of its reference; each denoising node runs in it
-//! as its node (P2.24), after the ISP's steps, which the colour's nodes are no choice for; and
-//! each part taken out of the set is off. Each preview judged is `grab_jpeg`'s, of a frame
-//! exposed after the call: after the stage is still where it was moved, and after a run that
-//! set the camera otherwise has set it back. In real time, on the simulated camera's own
-//! clock: every wait is for a condition, the kit's net only catching what would otherwise hang.
+//! conditions on, P3.08's crosstalk, and its colour chart on the slide, a dark seeded, as
+//! the kit's simulated server has no light to switch off (P3.13's is named in a
+//! configuration). `white_balance` on the glass beside the chart and `colour_matrix` on it,
+//! run through their Things: the live view then shows each of the chart's patches true,
+//! within ΔE00 3 of its reference; each denoising node runs in it as its node (P2.24),
+//! after the ISP's steps, which the colour's nodes are no choice for; and each part taken
+//! out of the set is off. Each preview judged is `grab_jpeg`'s, of a frame exposed after
+//! the call: after the stage is still where it was moved, and after a run that set the
+//! camera otherwise has set it back; through the temporal mean, once its window has passed
+//! the frames in flight as the stage stopped. In real time, on the simulated camera's own
+//! clock: every wait is for a condition, the kit's net only catching what would otherwise
+//! hang.
 
 use serde_json::{Value as Json, json};
 use std::path::Path;
@@ -249,8 +252,14 @@ async fn after_white_balance_and_colour_matrix_the_live_view_shows_the_charts_pa
             "{nodes:?}"
         );
         preview.write("live_node", &chosen).await.unwrap();
-        // Two previews through it, the second's frame exposed once the first was shown.
-        grabbed(&client, &preview).await;
+        // As many previews through it as its window, or one, then the one judged, each of a
+        // frame exposed once the last was shown: so that the temporal mean's window holds
+        // only frames exposed since the move. The frames in flight as the stage stopped go
+        // into it, and on a loaded machine one from before the move among them (ADR-0046).
+        let window = chosen["parameters"]["window"].as_u64().unwrap_or(1);
+        for _ in 0..window {
+            grabbed(&client, &preview).await;
+        }
         let red = grabbed(&client, &preview).await.map(|v| v * scale);
         let kept: Json = preview.read("live_node").await.unwrap();
         assert_eq!(kept, chosen, "it runs, and isn't taken out");

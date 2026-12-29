@@ -85,7 +85,7 @@
     - the camera set otherwise (`Isp::now`);
     - the stage starting or ending a move, coming back, or seen at a new place.
 
-    While the stage moves, each frame passes through as it came, so a move never smears.
+    While the stage is seen moving, each frame passes through as it came. A step isn't told when its frame was exposed, though: the frames in flight as a move ends, exposed before it but run after, go into the window.
 22. **The ISP follows the stage** as it follows the camera: it subscribes to its events once attached, and `Isp::stage` says how often it was seen to change and whether it is still. A step asks the stage nothing as a frame comes.
 
 ## Consequences
@@ -94,17 +94,19 @@
   - The live view's colour is true on the simulator with its crosstalk on, through the server: every patch of the chart within ΔE00 3 of its reference.
   - Each part turns on and off by the set alone, from the next frame.
   - The chart is walked without a mapping, and measured without an objective where none is known.
-  - Denoising costs nothing until chosen, and a temporal mean never blends two views of the slide.
+  - Denoising costs nothing until chosen, and a temporal mean starts again as the view moves.
 - **Costs:**
   - **The colour matrix is fitted on the white balance of its run.** A white balance taken again leaves the matrix fitted on the old one. The record keeps the gains it was fitted on, so a later phase can say so, or refit.
   - **A chart turned on the stage, or mirrored,** is refused by its ΔE, not corrected: the walk takes the stage's axes as the chart's.
   - **The middle quarter of the view** may reach past a small patch at a low magnification. The run is then refused by its ΔE, and an objective in place sets the square in µm.
   - **The temporal mean holds `window` frames,** 64 words a sample at most, on the host or the device.
   - **Two exposures for each offset:** a run takes twice the frames a dark-based one would.
+  - **The frames in flight as a move ends** go into the temporal mean's window, as many as the pipeline holds then: on a loaded machine, one exposed before the move began. The view shows them faintly until the window has passed them.
 - **To watch:**
   - the matrix and a white balance taken after it, as above;
   - whether the colour matrix should take a chart's mount angle, from P3.02's mapping, once it is in;
-  - the bilateral filter's range on a real camera's noise, which the default's 2 % of full scale may not suit.
+  - the bilateral filter's range on a real camera's noise, which the default's 2 % of full scale may not suit;
+  - a frame's exposure time given to a node, so that the temporal mean could start from the first frame exposed after the stage stopped.
 
 ## Alternatives considered
 
