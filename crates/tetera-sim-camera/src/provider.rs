@@ -12,7 +12,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 use tetera_ext_api::prelude::*;
-use tetera_ext_api::ui::{Fold, Group, Integer, Number, Select, TextField, Toggle};
+use tetera_ext_api::ui::{Group, Integer, Number, Select, TextField, Toggle};
 use tetera_sim_sample::dust::MOST_DUST;
 use tetera_sim_sample::{
     BlobConfig, GlassConfig, SlideDust, SpecimenConfig, TargetConfig, TissueConfig,
@@ -330,7 +330,9 @@ impl SimCameras {
     }
 }
 
-/// Its settings' panel.
+/// Its settings' panel: the conditions, for calibration, in a section of their own at its
+/// end. Not folded: the app draws a fold as an accordion whose items are `section`s, which
+/// the settings view's end-to-end tests would take for the view's own section.
 fn panel() -> Result<Panel> {
     let specimen = |label, config: SpecimenConfig| {
         serde_json::to_value(config)
@@ -480,7 +482,6 @@ fn panel() -> Result<Panel> {
                     .into(),
             ],
         )
-        .fold(Fold::Closed)
         .into(),
     ]))
 }
@@ -742,7 +743,7 @@ mod tests {
     }
 
     #[test]
-    fn its_panel_binds_its_settings_and_folds_the_conditions_away() {
+    fn its_panel_binds_its_settings_and_ends_with_the_conditions() {
         let provider = SimCameras::new().unwrap();
         let panel = serde_json::to_value(&provider.descriptor().panel).unwrap();
         let defaults = provider.settings().schema().defaults.clone();
@@ -753,10 +754,9 @@ mod tests {
             assert!(defaults.contains_key(bind), "{bind} is no setting");
         }
         let sections = panel["elements"].as_array().unwrap();
-        let conditions = (sections.iter())
-            .find(|s| s["title"] == "Conditions, for calibration")
-            .expect("the conditions' section");
-        assert_eq!(conditions["fold"], "closed");
+        let conditions = sections.last().unwrap();
+        assert_eq!(conditions["title"], "Conditions, for calibration");
+        assert_eq!(conditions.get("fold"), None, "{conditions}");
         let mut theirs = Vec::new();
         binds(conditions, &mut theirs);
         let each = [

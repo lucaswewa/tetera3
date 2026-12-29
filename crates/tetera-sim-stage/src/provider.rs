@@ -12,7 +12,7 @@ use std::sync::Arc;
 use tetera_ext_api::core::units::{duration_from_ms, duration_ms};
 use tetera_ext_api::hal::span::Span;
 use tetera_ext_api::prelude::*;
-use tetera_ext_api::ui::{Condition, Element, Fold, Group, Number, Toggle};
+use tetera_ext_api::ui::{Condition, Element, Group, Number, Toggle};
 
 /// The kind of device it provides.
 pub const KIND: &str = "sim-stage";
@@ -301,7 +301,9 @@ impl SimStages {
 }
 
 /// Its settings' panel: a section for each axis, then homing and where it starts, then the
-/// conditions, for calibration, folded away.
+/// conditions, for calibration, at its end. Not folded: the app draws a fold as an accordion
+/// whose items are `section`s, which the settings view's end-to-end tests would take for the
+/// view's own section.
 fn panel() -> Panel {
     let axis = |name: &str, title: &str| {
         let bind = |what: &str| format!("{name}_{what}");
@@ -374,18 +376,18 @@ fn panel() -> Panel {
         Group::section(
             "Conditions, for calibration",
             vec![
-                conditions("x", "X"),
-                conditions("y", "Y"),
-                conditions("z", "Z"),
+                conditions("x", "The x axis"),
+                conditions("y", "The y axis"),
+                conditions("z", "The z axis"),
             ],
         )
-        .fold(Fold::Closed)
         .into(),
     ])
 }
 
-/// An axis's conditions, in a section of their own: its end of travel's bounds shown while
-/// it has one.
+/// An axis's conditions, in a section of their own, titled apart from the axis's own section,
+/// "X", as the app's tests find that by its title: its end of travel's bounds shown while it
+/// has one.
 fn conditions(name: &str, title: &str) -> Element {
     let bind = |what: &str| format!("{name}_{what}");
     let has_end = Condition::equals(bind("end").as_str(), true);
@@ -603,8 +605,21 @@ mod tests {
         }
     }
 
+    /// Each section's title in `element`, serialised, wherever it lies.
+    fn titles(element: &Value, into: &mut Vec<String>) {
+        if let Some(title) = element.get("title").and_then(Value::as_str) {
+            into.push(title.to_owned());
+        }
+        for child in (element.get("elements").and_then(Value::as_array))
+            .into_iter()
+            .flatten()
+        {
+            titles(child, into);
+        }
+    }
+
     #[test]
-    fn its_panel_binds_its_settings_and_folds_the_conditions_away() {
+    fn its_panel_binds_its_settings_and_ends_with_the_conditions() {
         let provider = SimStages::new().unwrap();
         let panel = serde_json::to_value(&provider.descriptor().panel).unwrap();
         let defaults = provider.settings().schema().defaults.clone();
@@ -615,10 +630,16 @@ mod tests {
             assert!(defaults.contains_key(bind), "{bind} is no setting");
         }
         let sections = panel["elements"].as_array().unwrap();
-        let conditions = (sections.iter())
-            .find(|s| s["title"] == "Conditions, for calibration")
-            .expect("the conditions' section");
-        assert_eq!(conditions["fold"], "closed");
+        let conditions = sections.last().unwrap();
+        assert_eq!(conditions["title"], "Conditions, for calibration");
+        assert_eq!(conditions.get("fold"), None, "{conditions}");
+        // No two sections share a title, as the app's tests find the axes' by theirs.
+        let mut all = Vec::new();
+        titles(&panel, &mut all);
+        let mut each = all.clone();
+        each.sort();
+        each.dedup();
+        assert_eq!(each.len(), all.len(), "{all:?}");
         let mut theirs = Vec::new();
         binds(conditions, &mut theirs);
         assert_eq!(theirs.len(), 15, "{theirs:?}");

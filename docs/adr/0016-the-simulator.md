@@ -118,7 +118,7 @@ The layers (ADR-0004) let the camera depend on the specimens and on `tetera-comp
 
 31. **Each condition is off by default,** and off, the simulator draws what it drew before, to the bit: every earlier test and baseline keeps its images.
     - A condition is turned on through its device's settings, as Checkpoint C's configuration does. Each is a top-level setting of its provider's, which stays at version 1: a stored file without the setting takes its default.
-    - Each provider's panel folds them away, in a closed section, "Conditions, for calibration".
+    - Each provider's panel gathers them at its end, in a section of their own, "Conditions, for calibration". It isn't folded: the app draws a fold as an accordion whose items the settings view's tests take for its own section.
 32. **The camera's mount:** a turn θ, from −180° to 180°, and a mirror, before the turn, that runs the image's columns the other way.
     - A pixel's offset (u, v) from the sensor's middle looks at M·(u, v) on the slide, with M = R(θ)·F, and F = diag(−1, 1) if mirrored, else the identity.
     - The frame's path is walked a step across and a step down, each a turned vector, so every pixel's site is turned as a whole. Upright, the path is the old one.
