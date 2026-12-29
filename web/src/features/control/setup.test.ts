@@ -1,7 +1,6 @@
 // The camera as it is set now, as the double-click holds the mapping against it: its mode's
 // frames cut to its region and binned, whole bins only and a Bayer mosaic kept even, as
-// tetera-hal's layout makes them; what it last said it was configured with, if of its mode, and
-// else the record's format, binning and region.
+// tetera-hal's layout makes them; and its setup as it is configured, its `config`.
 import { describe, expect, it } from 'vitest'
 import type { Setup } from './mapping'
 import { frameSize, setupNow, type Camera, type Configured } from './setup'
@@ -44,14 +43,15 @@ describe('the camera as it is set now', () => {
     expect(frameSize(CAMERA, 0, beyond, one, BAYER), 'beyond the mode').toBeUndefined()
   })
 
-  it('is as the camera last said it was configured, if in its mode, and else the record’s', () => {
+  it('is as the camera is configured, its frames made from its mode, region and binning', () => {
+    const one = { x: 1, y: 1 }
     const configured: Configured = {
       mode: 0,
       format: MONO,
       binning: { x: 2, y: 2 },
       roi: { x: 0, y: 0, width: 800, height: 600 },
     }
-    expect(setupNow(CAMERA, 0, configured, '10x', THEN)).toEqual({
+    expect(setupNow(CAMERA, configured, '10x')).toEqual({
       ...THEN,
       format: MONO,
       binning: { x: 2, y: 2 },
@@ -60,15 +60,18 @@ describe('the camera as it is set now', () => {
       height: 300,
       objective: '10x',
     })
-    // Told of another mode than the camera is in now: what it said is of no use.
-    expect(setupNow(CAMERA, 1, configured, null, THEN)).toEqual({
+    // Its binned mode, whole: no region is none.
+    expect(setupNow(CAMERA, { mode: 1, format: BAYER, binning: one }, null)).toEqual({
       ...THEN,
       mode: 1,
       width: 800,
       height: 600,
     })
-    expect(setupNow(CAMERA, 0, undefined, null, THEN)).toEqual(THEN)
-    expect(setupNow({ ...CAMERA, serial: 'SN-7' }, 0, undefined, null, THEN)?.serial).toBe('SN-7')
-    expect(setupNow(CAMERA, 3, undefined, null, THEN)).toBeUndefined()
+    expect(setupNow(CAMERA, { mode: 0, format: BAYER, binning: one, roi: null }, null)).toEqual(
+      THEN,
+    )
+    const named = { ...CAMERA, serial: 'SN-7' }
+    expect(setupNow(named, { mode: 0, format: BAYER, binning: one }, null)?.serial).toBe('SN-7')
+    expect(setupNow(CAMERA, { mode: 3, format: BAYER, binning: one }, null)).toBeUndefined()
   })
 })

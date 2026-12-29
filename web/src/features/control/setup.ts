@@ -1,13 +1,9 @@
 /**
  * The camera as it is set now (P3.10), as the double-click holds the mapping's record against it
- * (ADR-0039, 4; ADR-0041, 7): its model, serial number and modes, from its capabilities; its mode,
- * pixel format, binning and region, as it is configured; the size of its frames, which those make;
- * and the objective in place. Pure: the tab reads the camera and the objective.
- *
- * The camera serves its configuration only as it changes, in its `configured` event, so the tab
- * knows it once the camera has told one while the tab is shown. Until then its format, binning and
- * region are taken as the record's: the double-click then holds for the camera's model, serial
- * number, mode and objective, which are read.
+ * (ADR-0039, 9; ADR-0041, 5): its model, serial number and modes, from its capabilities; its mode,
+ * pixel format, binning and region, from the configuration it applied, its `config` (P1.17); the
+ * size of its frames, which those make; and the objective in place. Pure: the tab reads the camera
+ * and the objective.
  */
 import type { Binning, PixelFormat, Region, Setup } from './mapping'
 
@@ -25,7 +21,7 @@ export interface Camera {
   readonly modes: readonly Mode[]
 }
 
-/** A configuration of the camera, as its `configured` event tells it, as far as a setup reads. */
+/** The configuration the camera applied, as its `config` gives it, as far as a setup reads it. */
 export interface Configured {
   readonly mode: number
   readonly format: PixelFormat
@@ -34,21 +30,16 @@ export interface Configured {
 }
 
 /**
- * The camera set up now: `camera` in `mode`, configured as `configured` says if that is known and
- * of that mode, and else in `then`'s format, binning and region; through `objective`. Undefined
- * where the mode isn't one of the camera's, or the region doesn't lie in it.
+ * The camera set up now: `camera` configured as `configured` says, through `objective`. Undefined
+ * where its mode isn't one of the camera's, or its region doesn't lie in it.
  */
 export function setupNow(
   camera: Camera,
-  mode: number,
-  configured: Configured | undefined,
+  configured: Configured,
   objective: string | null,
-  then: Setup,
 ): Setup | undefined {
-  const known = configured?.mode === mode ? configured : undefined
-  const format = known?.format ?? then.format
-  const binning = known?.binning ?? then.binning
-  const roi = known === undefined ? then.roi : (known.roi ?? null)
+  const { mode, format, binning } = configured
+  const roi = configured.roi ?? null
   const size = frameSize(camera, mode, roi, binning, format)
   if (size === undefined) return undefined
   return {

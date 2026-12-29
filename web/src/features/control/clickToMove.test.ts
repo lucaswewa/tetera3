@@ -1,8 +1,9 @@
 // Double-click to move, on the Control tab: the point double-clicked on the live image brought to
 // the middle by the camera–stage mapping kept, through the stage's `move_relative`, following the
-// binning and region the camera last said; without a mapping, or with one that is stale, of
-// another version, or of no use, the stage not moved, why said, and the wizard's mapping offered;
-// a failed move and the busy instrument said; and a double-click let be while a move runs.
+// binning and region the camera is configured with, read at each double-click; without a mapping,
+// or with one that is stale, of another version, or of no use, the stage not moved, why said, and
+// the wizard's mapping offered; a camera whose configuration can't be read, a failed move and the
+// busy instrument said; and a double-click let be while a move runs.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { nextTick } from 'vue'
 import { LONGEST_POLL } from '../../api'
@@ -11,7 +12,7 @@ import Control from '../../views/Control.vue'
 import { closeWizard, useAsked } from '../calibration-wizard'
 import { Decoder, Observers } from '../live-image/testing'
 import { MAPPING_OWNER, type Matrix, type Setup } from './mapping'
-import { ControlService, button, mountControl } from './testing'
+import { CAMERA_CONFIG, ControlService, button, mountControl } from './testing'
 import type { ControlParts, MountedControl } from './testing'
 
 const mounted: MountedControl[] = []
@@ -136,19 +137,11 @@ describe('a double-click on the live image', () => {
     expect(m.all('.image .notice')).toEqual([])
   })
 
-  it('follows the binning and the region the camera last said it was configured with', async () => {
+  it('follows the binning and the region the camera is configured with, as its config says', async () => {
     const service = serviceWith(record())
     const m = await framed(service)
-    await until(() => expect(service.hears('camera')).toBe(true))
     const region = { x: 400, y: 300, width: 800, height: 600 }
-    service.event('camera', 'configured', {
-      mode: 0,
-      format: SETUP.format,
-      binning: { x: 2, y: 2 },
-      roi: region,
-      exposure: 10,
-    })
-    await vi.advanceTimersByTimeAsync(0)
+    service.tell('camera', 'config', { ...CAMERA_CONFIG, binning: { x: 2, y: 2 }, roi: region })
     // A quarter of the image right, and a quarter up: 187.5 px above the middle of 750.
     doubleClick(m, 760, 332.5)
     const moved = await moveRun(service)
@@ -194,20 +187,53 @@ describe('a double-click on the live image', () => {
       m.unmount()
       mounted.splice(mounted.indexOf(m), 1)
     }
-    // Another format, as the camera said it was configured.
+    // Another format, as the camera is configured.
     const service = serviceWith(record())
     const m = await framed(service)
-    await until(() => expect(service.hears('camera')).toBe(true))
-    service.event('camera', 'configured', {
-      mode: 0,
+    service.tell('camera', 'config', {
+      ...CAMERA_CONFIG,
       format: { kind: 'bayer8', pattern: 'RGGB' },
-      binning: { x: 1, y: 1 },
-      roi: null,
     })
-    await vi.advanceTimersByTimeAsync(0)
     doubleClick(m)
     expect((await said(m)).textContent).toContain('It was measured in another pixel format.')
     expect(service.runsOf('stage', 'move_relative')).toEqual([])
+  })
+
+  it('reads how the camera is configured at each double-click', async () => {
+    const service = serviceWith(record())
+    const m = await framed(service)
+    doubleClick(m)
+    const first = await moveRun(service)
+    first.end('completed', { x: 0, y: 0, z: 0 })
+    await polled()
+    // The same point of the image, the camera now reading out its middle quarter alone: half as
+    // far from the middle in the pixels measured.
+    const region = { x: 400, y: 300, width: 800, height: 600 }
+    service.tell('camera', 'config', { ...CAMERA_CONFIG, roi: region })
+    doubleClick(m)
+    const second = await moveRun(service, 1)
+    const [one, two] = [first, second].map((run) => run.input as { x: number; y: number })
+    const [want1, want2] = [times(IMAGE_TO_STAGE, -400, 0), times(IMAGE_TO_STAGE, -200, 0)]
+    expect([one!.x, one!.y, two!.x, two!.y].map((v) => v.toFixed(9))).toEqual(
+      [want1.x, want1.y, want2.x, want2.y].map((v) => v.toFixed(9)),
+    )
+  })
+
+  it('doesn’t move where how the camera is configured can’t be read, and says so', async () => {
+    const configs = [{ mode: 0 }, { ...CAMERA_CONFIG, mode: 5 }, null]
+    for (const config of configs) {
+      const service = serviceWith(record())
+      service.tell('camera', 'config', config)
+      const m = await framed(service)
+      doubleClick(m)
+      const notice = await said(m)
+      expect(notice.textContent).toContain('The stage didn’t move')
+      expect(notice.textContent).toContain('How the camera is configured can’t be read')
+      expect(() => button('Measure the mapping', notice), JSON.stringify(config)).toThrow()
+      expect(service.runsOf('stage', 'move_relative')).toEqual([])
+      m.unmount()
+      mounted.splice(mounted.indexOf(m), 1)
+    }
   })
 
   it('doesn’t move by the objective the record names where the turret has none in place', async () => {
