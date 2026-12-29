@@ -1,7 +1,8 @@
-// Capturing from the Control tab: a run of the `capture` workflow as it is set, the live image
-// flashing as it is pressed; once it is taken, its name and first download from the Gallery, or
-// that it is kept if the Gallery can't say; the busy instrument and a failed capture said; and a
-// microscope that can't capture, said.
+// Capturing from the Control tab: a run of the `capture` workflow as it is set, from its button or
+// `c`, the live image flashing as it is pressed, the button keeping the focus as it captures; once
+// it is taken, its name and first download from the Gallery, or that it is kept if the Gallery
+// can't say; the busy instrument and a failed capture said; and a microscope that can't capture,
+// said.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { nextTick } from 'vue'
 import { LONGEST_POLL } from '../../api'
@@ -9,7 +10,16 @@ import { ROOT } from '../../api/testing'
 import { until } from '../../ui/testing'
 import Control from '../../views/Control.vue'
 import { Decoder, Observers } from '../live-image/testing'
-import { ControlService, button, captureJob, datasetId, details, mountControl } from './testing'
+import {
+  ControlService,
+  button,
+  captureJob,
+  datasetId,
+  details,
+  field,
+  key,
+  mountControl,
+} from './testing'
 import type { MountedControl } from './testing'
 
 const mounted: MountedControl[] = []
@@ -60,9 +70,14 @@ describe('capturing', () => {
     await nextTick()
     expect(m.all('.live-image [data-flash]')).toHaveLength(1)
     expect(capture.textContent?.trim()).toBe('Capturing…')
-    expect(capture.disabled).toBe(true)
+    // It takes no press, but stays enabled: a disabled button would drop the focus.
+    expect(capture.getAttribute('aria-disabled')).toBe('true')
+    expect(capture.disabled).toBe(false)
     const taken = await run(service)
     expect(taken.input).toEqual({ settings: {} })
+    capture.click()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(service.runsOf('capture', 'run'), 'pressed while it captures').toHaveLength(1)
 
     taken.end('completed', captureJob(1))
     await polled()
@@ -79,10 +94,44 @@ describe('capturing', () => {
       { dataset: datasetId(1) },
     ])
     expect(button('Capture', part(m)).disabled).toBe(false)
+    expect(button('Capture', part(m)).hasAttribute('aria-disabled')).toBe(false)
 
     button('Dismiss: Captured', part(m)).click()
     await nextTick()
     expect(part(m).querySelector('.notice')).toBeNull()
+  })
+
+  it('captures by `c` as Capture does, the button keeping the focus as it captures', async () => {
+    const service = new ControlService()
+    service.described.set(datasetId(3), details(3))
+    const m = open(service)
+    const capture = await until(() => {
+      const found = button('Capture', part(m))
+      expect(found.disabled).toBe(false)
+      return found
+    })
+    capture.focus()
+    key('keydown', 'c', capture)
+    await nextTick()
+    expect(m.all('.live-image [data-flash]')).toHaveLength(1)
+    const taken = await run(service)
+    expect(taken.input).toEqual({ settings: {} })
+    expect(capture.disabled).toBe(false)
+    expect(document.activeElement).toBe(capture)
+    key('keydown', 'c', capture)
+    await vi.advanceTimersByTimeAsync(0)
+    expect(service.runsOf('capture', 'run'), '`c` while it captures').toHaveLength(1)
+    taken.end('completed', captureJob(3))
+    await polled()
+    await until(() =>
+      expect(part(m).querySelector('.notice')?.textContent).toContain('Capture 3 is kept'),
+    )
+    expect(document.activeElement).toBe(capture)
+    // Typed in a field, `c` is a letter.
+    const x = field('Move to', 'x')
+    key('keydown', 'c', x)
+    await vi.advanceTimersByTimeAsync(0)
+    expect(service.runsOf('capture', 'run')).toHaveLength(1)
   })
 
   it('says the capture is kept when the Gallery can’t say what it is', async () => {

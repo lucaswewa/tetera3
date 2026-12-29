@@ -1,9 +1,10 @@
 // The stage's part of the Control tab, after microscope's test of its position: where the stage is
-// as it moves, and what it is doing, in a line that is always there; the fields filled in with
-// where it is, and a move to what they say, by Move or Enter, once every field takes what is
-// typed; Move as Stop while a move runs, its cancel no failure; Set home; Move home and homing
-// only once confirmed; the busy instrument and a failed move said; and a stage in alarm, homed,
-// or, if it can't home, unlocked where it stands, each once confirmed.
+// as it moves, and what it is doing, in a line that is always there; the fields following where
+// it is, each until it is typed in, and a move to what they say, by Move or Enter, once every
+// field takes what is typed; Move as Stop while a move runs, its cancel no failure; Set home; Move
+// home and homing only once confirmed; the busy instrument and a failed move said; and a stage in
+// alarm, homed, or, if it can't home, unlocked where it stands, each once confirmed, the focus
+// kept on the way.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { nextTick } from 'vue'
 import { LONGEST_POLL } from '../../api'
@@ -144,14 +145,14 @@ describe('the stage', () => {
     expect(m.all('.notice')).toEqual([])
   })
 
-  it('leaves the fields as typed as the stage moves, until asked to fill them in', async () => {
+  it('keeps a field as typed as the stage moves, the others following it, until asked to fill them in', async () => {
     const service = new ControlService()
     const m = await ready(service)
     type(field('Move to', 'x'), '250')
     field('Move to', 'x').dispatchEvent(new FocusEvent('blur'))
     service.at({ x: 10, y: 20, z: 30 })
     await until(() => expect(where(m)).toEqual(['x 10.0', 'y 20.0', 'z 30.0']))
-    expect(fields()).toEqual(['250', '0', '0'])
+    expect(fields()).toEqual(['250', '20', '30'])
     const fill = button('Fill in where it is')
     key('keydown', 'Enter', fill)
     await vi.advanceTimersByTimeAsync(0)
@@ -159,6 +160,36 @@ describe('the stage', () => {
     fill.click()
     await nextTick()
     expect(fields()).toEqual(['10', '20', '30'])
+  })
+
+  it('follows the stage in its fields however it moves, a jog too, so that a move moves only what is typed', async () => {
+    const service = new ControlService()
+    const m = await ready(service)
+    await until(() => expect(fields()).toEqual(['0', '0', '0']))
+    key('keydown', 'ArrowUp')
+    key('keyup', 'ArrowUp')
+    await until(() => expect(service.jogs()).toHaveLength(1))
+    service.at({ x: 0, y: -100, z: 4.5 })
+    await until(() => expect(where(m)).toEqual(['x 0.0', 'y \u2212100.0', 'z 4.5']))
+    expect(fields()).toEqual(['0', '-100', '4.5'])
+    const x = field('Move to', 'x')
+    type(x, '1500')
+    key('keydown', 'Enter', x)
+    await until(() => expect(service.runsOf('stage', 'move_absolute')).toHaveLength(1))
+    expect(service.runsOf('stage', 'move_absolute')[0]?.input).toEqual({ x: 1500, y: -100, z: 4.5 })
+  })
+
+  it('changes no field under the reader’s hands: one with the focus follows once it is left', async () => {
+    const service = new ControlService()
+    const m = await ready(service)
+    const y = field('Move to', 'y')
+    y.focus()
+    service.at({ x: 5, y: 6, z: 7 })
+    await until(() => expect(where(m)).toEqual(['x 5.0', 'y 6.0', 'z 7.0']))
+    expect(fields()).toEqual(['5', '0', '7'])
+    y.blur()
+    await nextTick()
+    expect(fields()).toEqual(['5', '6', '7'])
   })
 
   it('stops a move asked to stop before it has started', async () => {
@@ -273,23 +304,59 @@ describe('the stage', () => {
     await until(() => expect(m.all('.notice')).toEqual([]))
   })
 
-  it('says it is in alarm, and homes it once that is confirmed', async () => {
+  it('says it is in alarm, and homes it once that is confirmed, the focus kept on the way', async () => {
     const service = new ControlService()
     const m = await ready(service)
     expect(m.all('.notice')).toEqual([])
     service.doing('alarm')
     const alarm = await until(() => m.find('.notice.warning'))
     expect(alarm.textContent).toContain('The stage is in alarm')
-    button('Home the stage', alarm).click()
+    const out = button('Home the stage', alarm)
+    out.focus()
+    out.click()
     const dialog = await until(() => m.find('[role="dialog"]'))
     expect(dialog.textContent).toContain('Home the stage?')
     button('Home', dialog).click()
     await until(() => expect(service.runsOf('stage', 'home')).toHaveLength(1))
+    // Busy, the way out takes no press, but keeps the focus the dialog gave back.
+    await until(() => expect(m.all('[role="dialog"]')).toEqual([]))
+    expect(out.disabled).toBe(false)
+    expect(out.getAttribute('aria-disabled')).toBe('true')
+    expect(document.activeElement).toBe(out)
+    out.click()
+    await nextTick()
+    expect(m.all('[role="dialog"]'), 'pressed while busy').toEqual([])
+    // Out of alarm, its notice goes, and the focus goes on to Stop, Move as the stage homes.
     service.doing('homing')
+    await until(() => expect(m.all('.notice')).toEqual([]))
+    await until(() => expect(document.activeElement).toBe(button('Stop')))
     service.runsOf('stage', 'home')[0]?.end('completed', { x: 0, y: 0, z: 0 })
     service.doing('idle')
     await polled()
+    await until(() => expect(document.activeElement).toBe(button('Move')))
+  })
+
+  it('leaves the focus where it is as the alarm ends, unless it was in the alarm’s notice or dialog', async () => {
+    const service = new ControlService()
+    const m = await ready(service)
+    service.doing('alarm')
+    const alarm = await until(() => m.find('.notice.warning'))
+    const z = field('Move to', 'z')
+    z.focus()
+    service.doing('idle')
     await until(() => expect(m.all('.notice')).toEqual([]))
+    await nextTick()
+    expect(document.activeElement).toBe(z)
+    // Asked, and the alarm ended by itself meanwhile: the question goes, the focus on to Move.
+    service.doing('alarm')
+    const again = await until(() => m.find('.notice.warning'))
+    expect(again).not.toBe(alarm)
+    button('Home the stage', again).click()
+    await until(() => m.find('[role="dialog"]'))
+    service.doing('idle')
+    await until(() => expect(m.all('[role="dialog"]')).toEqual([]))
+    await until(() => expect(document.activeElement).toBe(button('Move')))
+    expect(service.runsOf('stage', 'home')).toEqual([])
   })
 
   it('unlocks a stage in alarm that can’t home, where it stands, once that is confirmed', async () => {
@@ -313,14 +380,19 @@ describe('the stage', () => {
     await until(() => expect(m.all('[role="dialog"]')).toEqual([]))
     expect(service.runsOf('stage', 'home')).toEqual([])
     // Confirmed: `home`, which unlocks it.
-    button('Unlock the stage', alarm).click()
+    const unlock = button('Unlock the stage', alarm)
+    unlock.focus()
+    unlock.click()
     dialog = await until(() => m.find('[role="dialog"]'))
     button('Unlock', dialog).click()
     await until(() => expect(service.runsOf('stage', 'home')).toHaveLength(1))
+    await until(() => expect(document.activeElement).toBe(unlock))
     service.runsOf('stage', 'home')[0]?.end('completed', { x: 0, y: 0, z: 0 })
     service.doing('idle')
     await polled()
     await until(() => expect(m.all('.notice')).toEqual([]))
+    // Its notice gone, the focus went on to Move.
+    await until(() => expect(document.activeElement).toBe(button('Move')))
   })
 
   it('says why a stage that can’t home didn’t unlock, and is still in alarm', async () => {

@@ -1,14 +1,23 @@
 // The Control tab in a unit test (P1.26): the fake service of P1.12's panels' tests
 // (src/server-ui/testing.ts), with the instrument's Things as P1.17, P1.24 and P1.19 serve them,
 // in the parts the tab uses: the stage, whose jogs end as they are asked unless a test holds
-// them, and which homes unless told; the camera and its panel, as the simulated camera serves it; the light, if asked for; the
-// capture workflow, whose runs a test ends; and the Gallery's details, answered at once. Each
-// Thing's stream of events, which a test writes to; and the tab mounted as the app has it, with
-// Pinia, the fake service's client and the shell's shortcuts.
+// them, and which homes unless told; the camera, its capabilities and its panel, as the simulated
+// camera serves them; the light, if asked for; the objective in place, if asked for; the capture
+// and autofocus workflows, whose runs a test ends; the Gallery's details, and the settings
+// store's records (P3.10), answered at once; and the instrument's status, its lock free unless a
+// test takes it. Each Thing's stream of events, which a test writes to; and the tab mounted as
+// the app has it, with Pinia, the fake service's client and the shell's shortcuts.
 import { createPinia, setActivePinia } from 'pinia'
 import { createApp, defineComponent, h, type Component } from 'vue'
 import { provideClient, useConnectionStore } from '../../api'
-import { invocationRecord, json, type FakeEventStream, type Received } from '../../api/testing'
+import {
+  invocationRecord,
+  jpeg,
+  json,
+  type FakeEventStream,
+  type FakeMjpegStream,
+  type Received,
+} from '../../api/testing'
 import { provideShortcuts, type ShortcutRegistry } from '../../app/shortcuts'
 import { Service, type Run, type ServedThing } from '../../server-ui/testing'
 import type { CaptureJob, Details } from './capture'
@@ -63,6 +72,59 @@ export const CAMERA_PANEL = {
   ],
 }
 
+/** The simulated camera's capabilities, as far as the tab reads them: its modes' sizes. */
+export const CAMERA_CAPABILITIES = {
+  model: 'Tetera simulated camera',
+  serial: null,
+  modes: [
+    { id: 0, name: 'full', width: 1600, height: 1200, field: { kind: 'full' }, formats: [] },
+    {
+      id: 1,
+      name: 'binned 2 × 2',
+      width: 800,
+      height: 600,
+      field: { kind: 'binned', binning: { x: 2, y: 2 } },
+      formats: [],
+    },
+  ],
+}
+
+/** The instrument's status: healthy, its lock held for a job called `holder`, or free. */
+export function statusHeldBy(holder?: string): unknown {
+  const at = '2026-12-29T10:00:00Z'
+  const work = { type: 'job', id: '01940000-0000-7000-8000-000000000009' }
+  return {
+    level: 'healthy',
+    at,
+    devices: [],
+    jobs:
+      holder === undefined
+        ? []
+        : [
+            {
+              id: work.id,
+              kind: 'z_stack',
+              title: holder,
+              owner: 'app',
+              state: 'running',
+              submitted: at,
+              started: at,
+            },
+          ],
+    lock:
+      holder === undefined
+        ? { holder: null, waiting: [] }
+        : {
+            holder: {
+              claim: { work, kind: 'z_stack', title: holder, owner: 'app' },
+              since: { mono: 1, utc: at },
+              depth: 1,
+            },
+            waiting: [],
+          },
+  }
+}
+
 /** The light's capabilities: one channel, which dims unless told. */
 export function lightCapabilities(dimmable = true): unknown {
   return { model: 'A light', channels: [{ name: 'transmitted', dimmable }] }
@@ -85,6 +147,12 @@ export interface ControlParts {
   readonly light?: { readonly dimmable: boolean } | false
   /** The capture workflow and the Gallery: there unless told. */
   readonly capture?: boolean
+  /** The autofocus workflow: there unless told. */
+  readonly autofocus?: boolean
+  /** The objective in place, by its name, served by a turret: no turret unless told. */
+  readonly objective?: string | null
+  /** The preview's MJPEG stream, which the live image watches: none unless told. */
+  readonly preview?: boolean
   /** Jogs run until the test ends them; else each ends as it is asked. */
   readonly holdJogs?: boolean
 }
@@ -105,6 +173,7 @@ function things(parts: ControlParts): Record<string, ServedThing> {
       actions: {
         jog: { input: object, output: object },
         move_absolute: { input: object, output: object },
+        move_relative: { input: object, output: object },
         move_to_origin: { output: object },
         set_zero_position: { output: object },
         home: { output: object },
@@ -127,10 +196,18 @@ function things(parts: ControlParts): Record<string, ServedThing> {
         gain: { type: 'number' },
         mode: { type: 'integer' },
         width: { type: 'integer' },
+        capabilities: { ...object, readOnly: true },
         manual_camera_settings: { ...object, readOnly: true },
       },
       events: { configured: { data: object }, feature_set: { data: object } },
-      values: { exposure: 10, gain: 1, mode: 0, width: 2048, manual_camera_settings: CAMERA_PANEL },
+      values: {
+        exposure: 10,
+        gain: 1,
+        mode: 0,
+        width: 2048,
+        capabilities: CAMERA_CAPABILITIES,
+        manual_camera_settings: CAMERA_PANEL,
+      },
     }
   }
   if (parts.light !== undefined && parts.light !== false) {
@@ -161,6 +238,33 @@ function things(parts: ControlParts): Record<string, ServedThing> {
       actions: { details: { input: object, output: object } },
       events: { changed: { data: object } },
     }
+  }
+  if (parts.autofocus !== false) {
+    served.autofocus = {
+      title: 'Autofocus',
+      properties: { range_um: { type: 'number' } },
+      actions: { run: { input: object, output: object } },
+      values: { range_um: 120 },
+    }
+  }
+  if (parts.objective !== undefined) {
+    served.objective = {
+      title: 'Objective',
+      properties: { current: { ...object, observable: true, readOnly: true } },
+      values: { current: parts.objective === null ? null : { name: parts.objective } },
+    }
+  }
+  if (parts.preview === true) {
+    served.preview = { title: 'Preview', streams: ['mjpeg_stream'] }
+  }
+  served.settings = {
+    title: 'Settings',
+    actions: { read: { input: object, output: object } },
+  }
+  served.status = {
+    title: 'Status',
+    properties: { status: { ...object, readOnly: true } },
+    values: { status: statusHeldBy() },
   }
   return served
 }
@@ -232,6 +336,10 @@ export class ControlService extends Service {
   #answered = 0
   /** What the Gallery's details say, by dataset. */
   readonly described = new Map<string, Details>()
+  /** The settings store's records, by owner: `{ version, values }`. */
+  readonly kept = new Map<string, { version: number; values: unknown }>()
+  /** The preview's MJPEG streams the page asked for, in order. */
+  readonly #mjpeg: FakeMjpegStream[] = []
 
   constructor(parts: ControlParts = {}) {
     const served = things(parts)
@@ -247,6 +355,18 @@ export class ControlService extends Service {
     if (parts.stage !== false && parts.holdJogs !== true) {
       this.answer('stage', 'jog', () => this.#ended('stage', 'jog', this.values.stage?.position))
     }
+    if (parts.preview === true) {
+      this.server.routes.set('GET /api/v1/preview/mjpeg_stream', (request: Received) => {
+        const stream = this.server.mjpegStream(request)
+        this.#mjpeg.push(stream)
+        return stream.response
+      })
+    }
+    this.answer('settings', 'read', () => {
+      const asked = this.server.requests('POST /api/v1/settings/read').at(-1)
+      const { owner } = JSON.parse(asked?.body ?? '{}') as { owner?: string }
+      return this.#ended('settings', 'read', (owner && this.kept.get(owner)) ?? null)
+    })
     if (parts.capture !== false) {
       this.answer('gallery', 'details', () => {
         const asked = this.server.requests('POST /api/v1/gallery/details').at(-1)
@@ -284,6 +404,23 @@ export class ControlService extends Service {
   /** The stage at `position`, as it tells it. */
   at(position: Position): void {
     this.tell('stage', 'position', position)
+  }
+
+  /** Whether the live image watches the preview's stream. */
+  watched(): boolean {
+    return this.#mjpeg.some((stream) => stream.open)
+  }
+
+  /** Frame `n` on the preview's stream that is open: a JPEG the fake decoder reads as 640 × 480. */
+  frame(n = 1): void {
+    const open = this.#mjpeg.filter((stream) => stream.open).at(-1)
+    if (open === undefined) throw new Error('no preview stream is open')
+    open.push(jpeg(n))
+  }
+
+  /** The instrument's lock held for a job called `holder`, or free again. */
+  holds(holder?: string): void {
+    this.tell('status', 'status', statusHeldBy(holder))
   }
 
   /** The stage doing `state`, as it tells it. */

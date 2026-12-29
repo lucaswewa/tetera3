@@ -1,7 +1,7 @@
 // The camera's and the light's parts of the Control tab: the exposure and the gain drawn from the
-// panel the camera serves, and nothing else of it, written as they are typed, and drawn again as
-// the camera is configured or a vendor feature is set; a panel that couldn't be read, read again;
-// no camera, said. The LED
+// panel the camera serves, and nothing else of it, shown to the camera's step, written as they are
+// typed, and drawn again as the camera is configured or a vendor feature is set; a panel that
+// couldn't be read, read again; no camera, said. The LED
 // turned on and off, what was asked shown at once and taken back if refused; its level sent once
 // the slider stops, or as it is let go, one change at a time; a light that doesn't dim, with no
 // level; and no light, said.
@@ -14,6 +14,7 @@ import { type } from '../../server-ui/testing'
 import { until } from '../../ui/testing'
 import Control from '../../views/Control.vue'
 import { Decoder, Observers } from '../live-image/testing'
+import { decimalsOf, toStep } from './camera'
 import { CAMERA_PANEL, ControlService, button, key, mountControl } from './testing'
 import type { MountedControl } from './testing'
 
@@ -71,6 +72,36 @@ function panelUpTo(max: number) {
   return panel
 }
 
+describe('a number shown to its step', () => {
+  it('is shown to as many decimals as its step is written with', () => {
+    const cases: [number | null | undefined, number | undefined][] = [
+      [0.013495, 6],
+      [0.027232, 6],
+      [0.01, 2],
+      [0.1 + 0.2, 1],
+      [2.5, 1],
+      [1, 0],
+      [100, 0],
+      [5e-7, 7],
+      [0, undefined],
+      [-1, undefined],
+      [NaN, undefined],
+      [Infinity, undefined],
+      [null, undefined],
+      [undefined, undefined],
+    ]
+    for (const [step, decimals] of cases) expect(decimalsOf(step), String(step)).toBe(decimals)
+  })
+
+  it('is the value to those decimals, or the value as it is with no step', () => {
+    expect(toStep(10.000036999999999, 0.013495)).toBe(10.000037)
+    expect(toStep(0.30000000000000004, 0.1)).toBe(0.3)
+    expect(toStep(12.5, 1)).toBe(13)
+    expect(toStep(1.23456789, undefined)).toBe(1.23456789)
+    expect(toStep(NaN, 0.01)).toBeNaN()
+  })
+})
+
 describe('the camera', () => {
   it('draws its exposure and gain from the panel it serves, and nothing else of it', async () => {
     const m = open(new ControlService())
@@ -91,6 +122,28 @@ describe('the camera', () => {
     type(exposure, '25')
     key('keydown', 'Enter', exposure)
     await until(() => expect(service.writes('camera', 'exposure')).toEqual([25]))
+  })
+
+  it('shows the exposure to the camera’s step, as the Alvium’s 10 ms is 10.000036999999999', async () => {
+    const service = new ControlService()
+    const panel = structuredClone(CAMERA_PANEL)
+    const group = panel.elements[0] as { elements: { property?: string; step?: number }[] }
+    const shown = group.elements.find((element) => element.property === 'exposure')
+    if (shown !== undefined) shown.step = 0.013495
+    service.tell('camera', 'manual_camera_settings', panel)
+    service.tell('camera', 'exposure', 10.000036999999999)
+    const m = open(service)
+    const camera = part(m, 'Camera')
+    const exposure = await until(() => control(camera, 'Exposure'))
+    await until(() => expect(exposure.value).toBe('10.000037'))
+    expect(exposure.getAttribute('aria-valuenow')).toBe('10.000037')
+    // Left as it is shown, nothing is written; typed, what was typed is.
+    key('keydown', 'Enter', exposure)
+    await vi.advanceTimersByTimeAsync(DEBOUNCE)
+    expect(service.writes('camera', 'exposure')).toEqual([])
+    type(exposure, '20.000001')
+    key('keydown', 'Enter', exposure)
+    await until(() => expect(service.writes('camera', 'exposure')).toEqual([20.000001]))
   })
 
   it('draws the panel again as the camera is configured', async () => {
