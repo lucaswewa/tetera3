@@ -2,12 +2,13 @@
  * Double-click to move (P3.10), after microscope's `web/src/control/clickToMove.ts`: a point of
  * the live image brought to its middle through the camera–stage mapping (ADR-0041, 16), by the
  * stage's `move_relative`. The record is read from the settings store as the point is
- * double-clicked, and the camera as it is set then (`setup.ts`). Without a record, or with one
+ * double-clicked, and the camera as it is configured then, its `config` (`setup.ts`). Without a
+ * record, or with one
  * that is stale or can't be read or used, the stage doesn't move: the tab says why, and offers
  * the calibration wizard's mapping. A move that fails is said too. While a move runs, further
  * double-clicks are let be: the move lock.
  */
-import { computed, shallowRef, watch, type ShallowRef } from 'vue'
+import { shallowRef, type ShallowRef } from 'vue'
 import { ApiError, messageOf, useThing, useThingsStore } from '../../api'
 import { openWizard } from '../calibration-wizard'
 import type { Point } from '../live-image'
@@ -49,6 +50,11 @@ export const UNMOVED = {
     message: `What it measured doesn’t make a move. ${AGAIN}`,
     measure: true,
   },
+  unconfigured: {
+    title: 'The stage didn’t move',
+    message: 'How the camera is configured can’t be read, so the mapping can’t be held to it.',
+    measure: false,
+  },
 } as const satisfies Record<string, Unmoved>
 
 /** What a double-click says where the record is stale, for `why`. */
@@ -88,20 +94,6 @@ export function useClickToMove(): ClickToMove {
   const unmoved = shallowRef<Unmoved>()
   let moving = false
 
-  // The camera's configuration, as it last told it while the tab is shown.
-  const configured = shallowRef<Configured>()
-  const liveCamera = computed(() => things.thing('camera'))
-  watch(
-    liveCamera,
-    (found, _, onCleanup) => {
-      if (found === undefined) return
-      onCleanup(
-        found.onEvent('configured', (event) => (configured.value = configuredOf(event.data))),
-      )
-    },
-    { immediate: true },
-  )
-
   /** The objective in place: none where the microscope has no turret, or doesn't know. */
   async function objective(): Promise<string | null> {
     const turret = things.thing('objective')
@@ -125,14 +117,15 @@ export function useClickToMove(): ClickToMove {
     const record = mappingOf(kept)
     if (record === undefined) return UNMOVED.missing
     if (record === 'unreadable') return UNMOVED.unreadable
-    const [capabilities, mode, turret] = await Promise.all([
+    const [capabilities, config, turret] = await Promise.all([
       found.read('capabilities'),
-      found.read('mode'),
+      found.read('config'),
       objective(),
     ])
     const described: Camera = capabilities
-    const now = setupNow(described, mode, configured.value, turret, record.setup)
-    if (now === undefined) return UNMOVED.unusable
+    const configured = configuredOf(config)
+    const now = configured === undefined ? undefined : setupNow(described, configured, turret)
+    if (now === undefined) return UNMOVED.unconfigured
     const why = staleness(record.setup, now)
     if (why !== undefined) return staleSaid(why)
     return toMiddle(record, now, point) ?? UNMOVED.unusable
@@ -172,7 +165,7 @@ export function useClickToMove(): ClickToMove {
   }
 }
 
-/** A `configured` event's data, as far as a setup reads it; undefined where it isn't one. */
+/** The camera's `config`, as far as a setup reads it; undefined where it can't be read. */
 export function configuredOf(data: unknown): Configured | undefined {
   if (typeof data !== 'object' || data === null) return undefined
   const { mode, format, binning, roi } = data as Record<string, unknown>

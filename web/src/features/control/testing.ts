@@ -1,12 +1,13 @@
 // The Control tab in a unit test (P1.26): the fake service of P1.12's panels' tests
 // (src/server-ui/testing.ts), with the instrument's Things as P1.17, P1.24 and P1.19 serve them,
 // in the parts the tab uses: the stage, whose jogs end as they are asked unless a test holds
-// them, and which homes unless told; the camera, its capabilities and its panel, as the simulated
-// camera serves them; the light, if asked for; the objective in place, if asked for; the capture
-// and autofocus workflows, whose runs a test ends; the Gallery's details, and the settings
-// store's records (P3.10), answered at once; and the instrument's status, its lock free unless a
-// test takes it. Each Thing's stream of events, which a test writes to; and the tab mounted as
-// the app has it, with Pinia, the fake service's client and the shell's shortcuts.
+// them, and which homes unless told; the camera, its configuration, capabilities and panel, as
+// the simulated camera serves them; the light, if asked for; the objective in place, if asked
+// for; the preview's stream, if asked for; the capture and autofocus workflows, whose runs a test
+// ends; the Gallery's details, and the settings store's records (P3.10), answered at once; and
+// the instrument's status, its lock free unless a test takes it. Each Thing's stream of events,
+// which a test writes to; and the tab mounted as the app has it, with Pinia, the fake service's
+// client and the shell's shortcuts.
 import { createPinia, setActivePinia } from 'pinia'
 import { createApp, defineComponent, h, type Component } from 'vue'
 import { provideClient, useConnectionStore } from '../../api'
@@ -87,6 +88,22 @@ export const CAMERA_CAPABILITIES = {
       formats: [],
     },
   ],
+}
+
+/** The simulated camera's configuration as it starts, as its `config` gives it. */
+export const CAMERA_CONFIG = {
+  mode: 0,
+  format: { kind: 'bayer16', pattern: 'RGGB', significant_bits: 12 },
+  binning: { x: 1, y: 1 },
+  binning_mode: 'sum',
+  roi: null,
+  exposure: 10,
+  auto_exposure: false,
+  gain: 1,
+  white_balance: null,
+  auto_white_balance: false,
+  frame_rate: null,
+  trigger: { kind: 'free_run' },
 }
 
 /** The instrument's status: healthy, its lock held for a job called `holder`, or free. */
@@ -196,6 +213,7 @@ function things(parts: ControlParts): Record<string, ServedThing> {
         gain: { type: 'number' },
         mode: { type: 'integer' },
         width: { type: 'integer' },
+        config: { ...object, readOnly: true },
         capabilities: { ...object, readOnly: true },
         manual_camera_settings: { ...object, readOnly: true },
       },
@@ -205,6 +223,7 @@ function things(parts: ControlParts): Record<string, ServedThing> {
         gain: 1,
         mode: 0,
         width: 2048,
+        config: CAMERA_CONFIG,
         capabilities: CAMERA_CAPABILITIES,
         manual_camera_settings: CAMERA_PANEL,
       },
