@@ -10,7 +10,7 @@
 // client and the shell's shortcuts.
 import { createPinia, setActivePinia } from 'pinia'
 import { createApp, defineComponent, h, type Component } from 'vue'
-import { provideClient, useConnectionStore } from '../../api'
+import { provideClient, useConnectionStore, type ValueOf } from '../../api'
 import {
   invocationRecord,
   jpeg,
@@ -90,7 +90,7 @@ export const CAMERA_CAPABILITIES = {
   ],
 }
 
-/** The simulated camera's configuration as it starts, as its `config` gives it. */
+/** The simulated camera's configuration as it starts, as its `config` gives it (P1.17). */
 export const CAMERA_CONFIG = {
   mode: 0,
   format: { kind: 'bayer16', pattern: 'RGGB', significant_bits: 12 },
@@ -98,13 +98,13 @@ export const CAMERA_CONFIG = {
   binning_mode: 'sum',
   roi: null,
   exposure: 10,
-  auto_exposure: false,
+  exposure_auto: 'off',
   gain: 1,
   white_balance: null,
-  auto_white_balance: false,
+  white_balance_auto: 'off',
   frame_rate: null,
-  trigger: { kind: 'free_run' },
-}
+  trigger: 'free_run',
+} as const satisfies ValueOf<'camera', 'config'>
 
 /** The instrument's status: healthy, its lock held for a job called `holder`, or free. */
 export function statusHeldBy(holder?: string): unknown {
