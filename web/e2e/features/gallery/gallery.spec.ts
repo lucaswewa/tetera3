@@ -288,8 +288,15 @@ test.describe('a seeded gallery', () => {
     // Its raw Bayer pixels, as the service gives them, drawn: no preview, and not a blank.
     await expect(viewer.locator('img')).toHaveCount(0)
     await expect.poll(() => painted(page)).toEqual({ width: 256, height: 192, blank: false })
+    // Each frame shown for 2 s. At the default half second, a machine under load could check for
+    // frame 3 before it came and again after it went, and playing stops at the last frame
+    // (P1.27's notes, "Under load").
+    const each = viewer.getByRole('spinbutton', { name: 'Each for' })
+    await each.fill('2')
+    await each.press('Enter')
+    await expect(each).toHaveAttribute('aria-valuenow', '2')
     await tool(viewer, 'Play the frames').click()
-    await expect(viewer.getByText('Frame 3 of 6', { exact: true })).toBeVisible()
+    await expect(viewer.getByText('Frame 3 of 6', { exact: true })).toBeVisible({ timeout: 15_000 })
     await tool(viewer, 'Pause').click()
     await expect(tool(viewer, 'Play the frames')).toBeVisible()
     await tool(viewer, 'Close the viewer').click()
@@ -320,6 +327,9 @@ for (const theme of ['light', 'dark'] as const) {
       page,
       service,
     }) => {
+      // It seeds 18 datasets and checks four looks with axe: about 8 s alone, but past a test's
+      // 30 s while sessions build beside it (P1.27's notes, "Under load").
+      test.slow()
       await seed(service, DATASETS)
       await open(page, theme)
       await expect(cards(page)).toHaveCount(18)
