@@ -2939,6 +2939,7 @@ dependencies = [
  "tetera-client",
  "tetera-compute",
  "tetera-ext-api",
+ "tetera-imaging",
  "tetera-pipeline",
  "tetera-sim-camera",
  "tetera-sim-sample",

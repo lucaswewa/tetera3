@@ -11,8 +11,11 @@ publish.workspace = true
 [dependencies]
 # The contracts, through the extension API's re-exports: core, hal, job, ui and workflow.
 tetera-ext-api.workspace = true
-# The records the calibrations keep, and the background's test (ADR-0039, ADR-0043).
+# The records the calibrations keep, the background's test and the mapping's arithmetic
+# (ADR-0039, ADR-0043, ADR-0041).
 tetera-calibration.workspace = true
+# Registration, to follow the image as the stage moves for the mapping (ADR-0040).
+tetera-imaging.workspace = true
 schemars.workspace = true
 serde.workspace = true
 serde_json.workspace = true
