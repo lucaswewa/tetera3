@@ -51,6 +51,30 @@ export function setup(mode = 0, binning = 1): Record<string, unknown> {
   }
 }
 
+/**
+ * The configuration the camera applied, as its `config` serves it (P1.17): `setup()`'s, binned
+ * `binning` times and in `format` where told.
+ */
+export function config(
+  binning = 1,
+  format: unknown = { kind: 'bayer8', pattern: 'RGGB' },
+): Record<string, unknown> {
+  return {
+    mode: 0,
+    format,
+    binning: { x: binning, y: binning },
+    binning_mode: 'sum',
+    roi: null,
+    exposure: 10,
+    exposure_auto: 'off',
+    gain: 1,
+    white_balance: null,
+    white_balance_auto: 'off',
+    frame_rate: null,
+    trigger: 'free_run',
+  }
+}
+
 /** The stage as a record keeps it, for the capabilities above. */
 export const STAGE_ID = {
   model: 'Simulated stage',
@@ -304,10 +328,17 @@ function things(parts: WizardParts): Record<string, ServedThing> {
       properties: {
         capabilities: { ...object, readOnly: true },
         mode: { type: 'integer' },
+        config: { ...object, readOnly: true },
         exposure: { type: 'number' },
         gain: { type: 'number' },
       },
-      values: { capabilities: CAMERA_CAPABILITIES, mode: 0, exposure: 10, gain: 1 },
+      values: {
+        capabilities: CAMERA_CAPABILITIES,
+        mode: 0,
+        config: config(),
+        exposure: 10,
+        gain: 1,
+      },
     },
   }
   for (const name of parts.workflows ?? WORKFLOWS) {

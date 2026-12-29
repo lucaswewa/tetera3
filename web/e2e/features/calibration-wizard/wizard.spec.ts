@@ -29,6 +29,13 @@ test.use({
 })
 
 /**
+ * How long a test may take before it fails: the bound of a failure, never a wait. Each seeds its
+ * service, starting it again, and waits on runs on the simulator, which take seconds alone and
+ * longer beside other work. The tests that calibrate whole are given longer.
+ */
+test.describe.configure({ timeout: 300_000 })
+
+/**
  * The first wait after the page opens: the dev server may be transforming the app's modules for
  * the first time, and the service starting its devices, so it is never the tightest.
  */
