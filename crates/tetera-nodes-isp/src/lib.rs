@@ -29,7 +29,7 @@
 //! **The ISP's order in the preview** is a camera's: the dark, the flat and the white
 //! balance on the mosaic, then demosaicing, the colour matrix, and P1.14's resize and display.
 //! Denoising is the live view's node to choose (ADR-0034), after the resize: its temporal
-//! mean follows the stage too, [`Isp::stage`], so that it never blends two views.
+//! mean follows the stage too, [`Isp::stage`], starting again as the view moves.
 //!
 //! ```
 //! use std::sync::Arc;

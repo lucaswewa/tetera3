@@ -7,8 +7,10 @@
 //!
 //! **The temporal mean starts again** whenever what it averages would change: the stage
 //! starting or ending a move, or seen at a new place ([`Isp::stage`]); the camera set
-//! otherwise ([`Isp::now`]); and a frame of another size or kind. While the stage moves,
-//! each frame passes through as it came: so the view never smears a move.
+//! otherwise ([`Isp::now`]); and a frame of another size or kind. While the stage is seen
+//! moving, each frame passes through as it came. A step isn't told when its frame was
+//! exposed, though: the frames in flight as a move ends, exposed before but run after, go
+//! into the window, and the view shows them faintly until the window has passed them.
 //!
 //! **The bilateral filter's range σ** is a share of the image's full scale: that of the bits
 //! its node is told its samples carry; else the camera's, while the ISP is attached to it,

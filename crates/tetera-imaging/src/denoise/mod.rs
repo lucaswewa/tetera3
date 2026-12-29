@@ -7,8 +7,7 @@
 //! - **The temporal mean** is the exact mean of the last `min(n, window)` frames since its
 //!   window last started: a 32-bit sum of each sample over the window, and its mean rounded
 //!   halves up, `(s + n/2) / n`. A frame of another size or channels starts it again, and so
-//!   does whatever its caller says, such as the stage moving, so that it never blends two
-//!   views.
+//!   does whatever its caller says, such as the stage moving, as its view changes.
 //! - **The bilateral filter** weighs each neighbour, within ⌈2σs⌉ of the pixel either way,
 //!   by a spatial weight and a range weight, each from a table made here once, in
 //!   1/32768ths ([`BILATERAL_ONE`]): the spatial by the neighbour's distance, the range by
