@@ -4,9 +4,12 @@
 // once it is taken the tab says so, with its first download; what failed is said instead. A
 // microscope that can't capture says so. On one that asks for its token, the download is fetched
 // with it (P2.22, ADR-0033), saying meanwhile that it downloads, and one that fails is said as a
-// failure.
+// failure. `c` captures too, while the tab is shown (P3.10). While a capture runs, the button
+// says so and takes no press, but stays where the focus can be, so that a capture by keyboard
+// leaves the focus on it.
 import { computed, ref, shallowRef, watch } from 'vue'
 import { ApiError, messageOf, useConnectionStore, useDownloads, useThing } from '../../api'
+import { useShortcut } from '../../app/shortcuts'
 import { flashLiveImages } from '../live-image'
 import Button from '../../ui/Button.vue'
 import Notice from '../../ui/Notice.vue'
@@ -49,6 +52,11 @@ async function take(): Promise<void> {
   }
 }
 
+/** The heading the `?` dialog lists `c` under. */
+const SHORTCUTS_GROUP = 'Capture'
+
+useShortcut({ keys: 'c', description: 'Capture', group: SHORTCUTS_GROUP, run: () => void take() })
+
 /** What the Gallery says of `dataset`: the capture is kept whether or not it can say. */
 async function describe(dataset: string): Promise<Captured> {
   try {
@@ -65,7 +73,8 @@ async function describe(dataset: string): Promise<Captured> {
     <Button
       kind="primary"
       :label="running ? 'Capturing…' : 'Capture'"
-      :disabled="capture === undefined || running"
+      :disabled="capture === undefined"
+      :aria-disabled="running ? 'true' : undefined"
       @click="take"
     />
     <p v-if="described && capture === undefined" class="said">
@@ -113,6 +122,16 @@ async function describe(dataset: string): Promise<Captured> {
 
 .capture > :deep(.notice) {
   align-self: stretch;
+}
+
+/* Capturing: as a button that is disabled looks, though it keeps the focus. */
+.capture .button[aria-disabled='true'],
+.capture .button[aria-disabled='true']:hover,
+.capture .button[aria-disabled='true']:active {
+  border-color: var(--line-hairline);
+  background: var(--surface-pane);
+  color: var(--text-muted);
+  cursor: progress;
 }
 
 .said {

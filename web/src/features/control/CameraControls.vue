@@ -4,13 +4,15 @@
 // steps of the camera's mode. The panel is read when it is drawn, when the service describes the
 // camera again, and each time the camera says it was configured, as a new mode changes them, or
 // that a vendor feature was set, as one can change what the camera can do (ADR-0038). A camera
-// the service doesn't serve, a panel that couldn't be read, and one with neither, are said.
+// the service doesn't serve, a panel that couldn't be read, and one with neither, are said. Each
+// number is shown to the camera's step (P3.10, `CameraNumber.vue`).
 import { computed, watch } from 'vue'
 import { useConnectionStore, useThingsStore } from '../../api'
-import { PanelView, readPanel } from '../../server-ui'
+import { PanelView, keyOf, readPanel } from '../../server-ui'
 import Button from '../../ui/Button.vue'
 import Notice from '../../ui/Notice.vue'
-import { CAMERA, CONFIGURED, DRAWN, FEATURE_SET, MANUAL, picked } from './camera'
+import CameraNumber from './CameraNumber.vue'
+import { CAMERA, CONFIGURED, DRAWN, FEATURE_SET, MANUAL, drawnToStep, picked } from './camera'
 
 const connection = useConnectionStore()
 const things = useThingsStore()
@@ -49,7 +51,12 @@ const shown = computed(() => {
 </script>
 
 <template>
-  <PanelView v-if="shown === 'panel' && panel !== undefined" :panel="panel" :own="CAMERA" />
+  <div v-if="shown === 'panel' && panel !== undefined" class="panel">
+    <template v-for="(element, n) in panel.elements" :key="keyOf(element, n)">
+      <CameraNumber v-if="drawnToStep(element)" :element="element" :own="CAMERA" />
+      <PanelView v-else :panel="{ elements: [element] }" :own="CAMERA" />
+    </template>
+  </div>
   <p v-else-if="shown === 'reading'" class="said" role="status">Reading the camera’s settings…</p>
   <p v-else-if="shown === 'missing'" class="said">This microscope has no camera.</p>
   <p v-else-if="shown === 'none'" class="said">The camera has no exposure or gain to set.</p>
@@ -63,6 +70,14 @@ const shown = computed(() => {
 </template>
 
 <style scoped>
+/* As the panel's own renderer lays a panel out. */
+.panel {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  min-width: 0;
+}
+
 .said {
   margin: 0;
   color: var(--text-muted);

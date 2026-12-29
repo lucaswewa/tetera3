@@ -1,14 +1,25 @@
 <script setup lang="ts">
 // The stage (P1.26), after microscope's PositionSection.vue: where it is, kept up as it moves, and
 // what it is doing, in a line that is always there; the D-pad, whose presses jog it; fields to
-// send it somewhere, filled in with where it is once that is known and after each move or home
-// set; Move, which becomes Stop while a move runs; Set home, which makes where it is the origin;
-// and Move home, once the reader confirms it. A stage in alarm says so, and homes once the reader
-// confirms that too; one whose capabilities say it can't home is unlocked where it stands instead,
-// through the same `home`, once the reader has confirmed that its position may be off (P2.28).
-// What failed is said in a notice: a jog's until the next runs, a move's until the next is asked
-// for.
-import { computed, nextTick, reactive, ref, shallowRef, useTemplateRef, watch } from 'vue'
+// send it somewhere, each following the stage as it moves, however it moves, until it is typed in,
+// and all filled in again after each move or home set (P3.10); Move, which becomes Stop while a
+// move runs; Set home, which makes where it is the origin; and Move home, once the reader confirms
+// it. A stage in alarm says so, and homes once the reader confirms that too; one whose
+// capabilities say it can't home is unlocked where it stands instead, through the same `home`,
+// once the reader has confirmed that its position may be off (P2.28). The alarm's buttons take no
+// press while the stage is busy, but keep the focus; and as the alarm ends, the focus in its
+// notice goes on to Move, which stays (P3.10). What failed is said in a notice: a jog's until the
+// next runs, a move's until the next is asked for.
+import {
+  computed,
+  nextTick,
+  reactive,
+  ref,
+  shallowRef,
+  useTemplateRef,
+  watch,
+  type ComponentPublicInstance,
+} from 'vue'
 import {
   ApiError,
   messageOf,
@@ -85,23 +96,42 @@ const status = computed(() =>
 
 /** Where to move to, µm: NaN where nothing is typed. */
 const target = reactive<Record<Axis, number>>({ x: NaN, y: NaN, z: NaN })
+/** The fields typed in since they were filled in: they keep what was typed as the stage moves. */
+const typed = reactive<Record<Axis, boolean>>({ x: false, y: false, z: false })
+/** The field with the focus, which isn't changed under the reader's hands. */
+const editing = ref<Axis>()
 
-/** Fills the fields in with where the stage is. */
+/** Fills the fields in with where the stage is, and forgets what was typed. */
 function fill(): void {
   const at = position.value
   if (at === undefined) return
-  for (const axis of AXES) target[axis] = at[axis]
+  for (const axis of AXES) {
+    target[axis] = at[axis]
+    typed[axis] = false
+  }
 }
-let filled = false
-watch(
-  position,
-  (at) => {
-    if (filled || at === undefined) return
-    filled = true
-    fill()
-  },
-  { immediate: true },
-)
+
+/** Fills in the fields that follow the stage: each not typed in, nor being. */
+function follow(): void {
+  const at = position.value
+  if (at === undefined) return
+  for (const axis of AXES) {
+    if (!typed[axis] && editing.value !== axis) target[axis] = at[axis]
+  }
+}
+watch(position, follow, { immediate: true })
+
+/** What the reader typed in the field for `axis`, once it is read. */
+function typedIn(axis: Axis, value: number): void {
+  target[axis] = value
+  typed[axis] = true
+}
+
+/** The field for `axis` left: one not typed in follows the stage again from where it is now. */
+function left(axis: Axis): void {
+  if (editing.value === axis) editing.value = undefined
+  follow()
+}
 
 /** Reads where the stage is, and fills the fields in with it. */
 async function refresh(): Promise<void> {
@@ -126,7 +156,10 @@ function say(title: string, error: unknown): void {
 }
 
 /** Starts a move, and follows it to its end; then the fields show where it stopped. */
-async function follow(failed: string, start: () => Promise<Invocation> | undefined): Promise<void> {
+async function followMove(
+  failed: string,
+  start: () => Promise<Invocation> | undefined,
+): Promise<void> {
   if (busy.value) return
   problem.value = undefined
   starting.value = true
@@ -157,7 +190,7 @@ async function move(): Promise<void> {
   const given = (axis: Axis) => (Number.isNaN(target[axis]) ? null : target[axis])
   const to = { x: given('x'), y: given('y'), z: given('z') }
   if (to.x === null && to.y === null && to.z === null) return
-  await follow('The stage didn’t move', () => stage.value?.invoke('move_absolute', to))
+  await followMove('The stage didn’t move', () => stage.value?.invoke('move_absolute', to))
 }
 
 /** Enter in a field moves. */
@@ -215,14 +248,40 @@ function confirmed(): void {
   const asked = asking.value
   asking.value = undefined
   if (asked === 'origin') {
-    void follow('The stage didn’t move home', () => stage.value?.invoke('move_to_origin'))
+    void followMove('The stage didn’t move home', () => stage.value?.invoke('move_to_origin'))
   } else if (asked === 'home') {
-    void follow('The stage didn’t home', () => stage.value?.invoke('home'))
+    void followMove('The stage didn’t home', () => stage.value?.invoke('home'))
   } else if (asked === 'unlock') {
     // A stage that can't home leaves alarm through `home` too, where it stands.
-    void follow('The stage didn’t unlock', () => stage.value?.invoke('home'))
+    void followMove('The stage didn’t unlock', () => stage.value?.invoke('home'))
   }
 }
+
+/** Asks to home or unlock the stage in alarm: not while it is busy. */
+function askOut(question: 'home' | 'unlock'): void {
+  if (!busy.value) asking.value = question
+}
+
+const alarm = useTemplateRef<ComponentPublicInstance>('alarm')
+const moveButton = useTemplateRef<ComponentPublicInstance>('moveButton')
+// As the alarm ends, its notice goes, and with it the focus that was in it, or in the dialog it
+// opened, which has nothing to ask now: the focus goes on to Move, or Stop while the stage homes.
+watch(
+  () => stageState.value === 'alarm',
+  (inAlarm, was) => {
+    if (inAlarm || !was) return
+    const notice: unknown = alarm.value?.$el
+    const held = notice instanceof Element && notice.contains(document.activeElement)
+    const askedOut = asking.value === 'home' || asking.value === 'unlock'
+    if (askedOut) asking.value = undefined
+    if (!held && !askedOut) return
+    void nextTick(() => {
+      const button: unknown = moveButton.value?.$el
+      if (button instanceof HTMLElement) button.focus()
+    })
+  },
+  { flush: 'pre' },
+)
 </script>
 
 <template>
@@ -241,14 +300,15 @@ function confirmed(): void {
       <p class="doing" role="status">{{ status }}</p>
     </div>
 
-    <Notice v-if="stageState === 'alarm'" tone="warning" title="The stage is in alarm">
+    <Notice v-if="stageState === 'alarm'" ref="alarm" tone="warning" title="The stage is in alarm">
       <template v-if="homes">
         <p>It may have lost its place: home it before moving it again.</p>
         <Button
           class="way-out"
           label="Home the stage"
-          :disabled="!stage || busy"
-          @click="asking = 'home'"
+          :disabled="!stage"
+          :aria-disabled="busy ? 'true' : undefined"
+          @click="askOut('home')"
         />
       </template>
       <template v-else>
@@ -259,8 +319,9 @@ function confirmed(): void {
         <Button
           class="way-out"
           label="Unlock the stage"
-          :disabled="!stage || busy"
-          @click="asking = 'unlock'"
+          :disabled="!stage"
+          :aria-disabled="busy ? 'true' : undefined"
+          @click="askOut('unlock')"
         />
       </template>
     </Notice>
@@ -274,7 +335,14 @@ function confirmed(): void {
       <legend>Move to</legend>
       <div class="axes">
         <Field v-for="axis in AXES" :key="axis" :label="axis">
-          <NumberField v-model="target[axis]" unit="µm" :disabled="!stage" />
+          <NumberField
+            :model-value="target[axis]"
+            unit="µm"
+            :disabled="!stage"
+            @update:model-value="typedIn(axis, $event)"
+            @focusin="editing = axis"
+            @focusout="left(axis)"
+          />
         </Field>
       </div>
       <Button
@@ -287,6 +355,7 @@ function confirmed(): void {
     </fieldset>
     <div class="moves">
       <Button
+        ref="moveButton"
         :kind="moving ? 'danger' : 'primary'"
         :label="moving ? 'Stop' : 'Move'"
         :disabled="!stage || setting"
@@ -353,6 +422,16 @@ function confirmed(): void {
 
 .way-out {
   margin-block-start: var(--space-2);
+}
+
+/* Busy: as a button that is disabled looks, though it keeps the focus. */
+.stage .way-out[aria-disabled='true'],
+.stage .way-out[aria-disabled='true']:hover,
+.stage .way-out[aria-disabled='true']:active {
+  border-color: var(--line-hairline);
+  background: var(--surface-pane);
+  color: var(--text-muted);
+  cursor: not-allowed;
 }
 
 .pad {

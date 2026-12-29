@@ -62,6 +62,7 @@ describe('the Control tab', () => {
     const parts = m.all('.pane > section')
     expect(parts.map((part) => part.querySelector('h2')?.textContent)).toEqual([
       'Stage',
+      'Focus',
       'Capture',
       'Camera',
       'Light',
@@ -73,7 +74,7 @@ describe('the Control tab', () => {
     expect(m.find('.image .live-image')).toBeDefined()
   })
 
-  it('lists its keys for the ? dialog, under Stage', async () => {
+  it('lists its keys for the ? dialog: the stage’s and autofocus under Stage, then capture', async () => {
     const m = await ready()
     const listed = m.shortcuts.shortcuts.value.map((s) => [s.group, s.keys, s.description])
     expect(listed).toEqual([
@@ -83,6 +84,8 @@ describe('the Control tab', () => {
       ['Stage', 'ArrowRight', 'Move right; hold to keep moving'],
       ['Stage', 'PageUp', 'Focus up; hold to keep moving'],
       ['Stage', 'PageDown', 'Focus down; hold to keep moving'],
+      ['Stage', 'a', 'Autofocus'],
+      ['Capture', 'c', 'Capture'],
     ])
     mounted.splice(mounted.indexOf(m), 1)
     m.unmount()

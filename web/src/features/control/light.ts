@@ -1,8 +1,9 @@
 /**
  * The light's part of the Control tab (P1.26): the `illumination` Thing as P1.17 serves it, in
  * what the tab reads of it. Its LED is its first channel: `led_on` says whether it is on, `light`
- * how each channel is set, and `capabilities` whether the LED dims. The simulated instrument has
- * no light, so the service's document types none of it: these types are the Thing's own.
+ * how each channel is set, and `capabilities` whether the LED dims. The service's document, which
+ * the app's types are generated from, is the simulated configuration's, which has no light, so it
+ * types none of it: these types are the Thing's own.
  */
 
 /** The light's Thing. */
