@@ -1022,6 +1022,40 @@ async fn the_cameras_exposure_gain_and_mode_are_its_configurations_and_one_refus
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn the_cameras_config_is_the_configuration_it_applied_as_configured_last_told_it() {
+    let bench = Bench::start(Pace::Instant).await;
+    let mut configured = Sse::open(bench.at, "/camera/configured").await;
+    // As a page that has just loaded reads it, before anything is told: on its defaults, the
+    // whole of it, the region the whole mode's.
+    let config = bench.get("/camera/config").await;
+    assert_eq!(config["mode"], 0, "{config}");
+    assert_eq!(config["exposure"], 10.0, "{config}");
+    assert_eq!(config["gain"], 1.0, "{config}");
+    assert!(config["roi"].is_null(), "{config}");
+    for part in [
+        "format",
+        "binning",
+        "binning_mode",
+        "exposure_auto",
+        "white_balance_auto",
+        "trigger",
+    ] {
+        assert!(config.get(part).is_some(), "{part}: {config}");
+    }
+    // After each change, what `configured` told.
+    assert_eq!(bench.put("/camera/mode", json!(1)).await.0, 201);
+    let told = configured.until(|c| c["mode"] == 1).await;
+    assert_eq!(bench.get("/camera/config").await, told);
+    assert_eq!(bench.put("/camera/exposure", json!(20.0)).await.0, 201);
+    let told = configured
+        .until(|c| c["exposure"].as_f64() > Some(19.0))
+        .await;
+    assert_eq!(bench.get("/camera/config").await, told);
+    assert_eq!(told["mode"], 1, "{told}");
+    bench.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn manual_camera_settings_is_a_panel_of_its_settings_and_vendor_features() {
     let bench = Bench::start(Pace::Instant).await;
     let panel = bench.get("/camera/manual_camera_settings").await;
@@ -1391,6 +1425,7 @@ async fn their_descriptions_and_the_openapi_document_have_every_affordance() {
         "exposure",
         "gain",
         "mode",
+        "config",
         "capabilities",
         "manual_camera_settings",
     ] {
@@ -1399,6 +1434,7 @@ async fn their_descriptions_and_the_openapi_document_have_every_affordance() {
             "camera's {name}: {camera}"
         );
     }
+    assert_eq!(camera["properties"]["config"]["readOnly"], true, "{camera}");
     let light = td("illumination");
     for name in ["set_led", "flash"] {
         assert!(
@@ -1420,6 +1456,7 @@ async fn their_descriptions_and_the_openapi_document_have_every_affordance() {
         "/api/v1/stage/jog",
         "/api/v1/stage/position",
         "/api/v1/camera/manual_camera_settings",
+        "/api/v1/camera/config",
         "/api/v1/illumination/flash",
         "/api/v1/objective/select",
     ] {

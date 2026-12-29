@@ -8,6 +8,10 @@
 //!   keeps the pixel format where the mode gives it, takes the mode's first otherwise, reads
 //!   out the whole mode, and takes the exposure nearest the one it had. While the camera
 //!   streams, a change of mode is busy, a 409: the acquisition owns the stream (P1.15).
+//! - **`config`** is the configuration the camera applied, whole: its mode, format, binning,
+//!   region, exposure, gain, white balance, frame rate and trigger, as `configured` last
+//!   told it. A client reads it as it starts, and follows `configured` after; a record kept
+//!   with the camera's setup is checked against it (ADR-0039).
 //! - **`manual_camera_settings`** is a panel of the exposure, the gain and the mode, the
 //!   camera's vendor features, and its provider's panel, each element bound to what isn't
 //!   served marked broken, as `settings_ui` is the provider's alone.
@@ -47,6 +51,7 @@ const PROPERTIES: &[&str] = &[
     "exposure",
     "gain",
     "mode",
+    "config",
     "capabilities",
     names::SETTINGS_UI,
     MANUAL,
@@ -377,6 +382,13 @@ impl Thing for CameraThing {
              nearest the one it had is taken. While the camera streams, a change of mode is \
              busy. Setting it takes the instrument lock.",
         );
+        let config = device::read_only(|t: &CameraThing| t.camera.config()).doc(
+            "The configuration the camera applied.\n\nWhole: its mode, pixel format, binning and \
+             how it bins, the region read out (the whole mode when null), its exposure in ms \
+             and whether it sets it itself, its gain, its white balance and whether it sets it \
+             itself, the frame rate it is held to, and its trigger. The same as `configured` \
+             last told: a client reads it as it starts, and follows `configured` after.",
+        );
         let capabilities = device::read_only(|t: &CameraThing| t.camera.capabilities()).doc(
             "What the camera can do.\n\nIts model, its modes and their formats, exposures in ms \
              and frame rates, its binnings, its region of interest, gain, white balance, frame \
@@ -407,6 +419,7 @@ impl Thing for CameraThing {
             .property("exposure", exposure)
             .property("gain", gain)
             .property("mode", mode)
+            .property("config", config)
             .property("capabilities", capabilities)
             .property(names::SETTINGS_UI, settings_ui)
             .property(MANUAL, manual)
