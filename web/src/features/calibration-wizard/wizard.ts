@@ -2,7 +2,10 @@
  * The calibration wizard's model (P3.09): the tasks it runs, in order, and how it is asked to
  * open, from the shell, from Settings › Calibration, or from a tab that needs a calibration made,
  * as Control's double-click does without a mapping. Placed by M3's kickoff, so that the phases
- * that open it don't wait for it; P3.09 fills the dialog in. Pure, so it is tested without a page.
+ * that open it don't wait for it. And what the wizard was told to put off: the tasks it was
+ * closed on, or skipped, while it opened by itself, which it doesn't open for again until the
+ * service's next start, kept as the app's preference in this browser. Pure, so it is tested
+ * without a page.
  */
 import { readonly, ref, type DeepReadonly, type Ref } from 'vue'
 
@@ -12,9 +15,20 @@ export const TASKS = ['z-direction', 'range', 'camera', 'mapping'] as const
 /** One of the wizard's tasks. */
 export type WizardTask = (typeof TASKS)[number]
 
+/** Who asked the wizard to open. */
+export type Opener =
+  /** It opened by itself, on connecting, with the tasks that need it. */
+  | 'itself'
+  /** Settings › Calibration, with every task. */
+  | 'settings'
+  /** Another tab, with the tasks it needs, as Control's double-click without a mapping. */
+  | 'tab'
+
 /** What the wizard is asked to show: every task, or the ones named, in its order. */
 export interface Asked {
   readonly tasks: readonly WizardTask[]
+  /** Who asked. */
+  readonly by: Opener
 }
 
 /**
@@ -27,14 +41,20 @@ export const OPENS_BY_ITSELF = 'tetera.calibration-wizard'
 /** What {@link OPENS_BY_ITSELF} holds while the wizard never opens by itself. */
 export const OFF = 'off'
 
+/**
+ * The key under which this browser keeps the tasks put off, and the service's start they were
+ * put off in, its `system.started`: `{"started": "…", "tasks": ["camera"]}`.
+ */
+export const PUT_OFF = 'tetera.calibration-wizard.put-off'
+
 const asked = ref<Asked>()
 
 /**
- * Opens the wizard: with `tasks` alone, in its order, or with every task. Until P3.09, the wizard
- * shows nothing.
+ * Opens the wizard: with `tasks` alone, in its order, or with every task; asked by `by`, another
+ * tab unless told.
  */
-export function openWizard(tasks: readonly WizardTask[] = TASKS): void {
-  asked.value = { tasks: TASKS.filter((task) => tasks.includes(task)) }
+export function openWizard(tasks: readonly WizardTask[] = TASKS, by: Opener = 'tab'): void {
+  asked.value = { tasks: TASKS.filter((task) => tasks.includes(task)), by }
 }
 
 /** Closes the wizard. */
@@ -50,4 +70,49 @@ export function useAsked(): DeepReadonly<Ref<Asked | undefined>> {
 /** Whether `storage`, this browser's, lets the wizard open by itself. */
 export function opensByItself(storage: Pick<Storage, 'getItem'>): boolean {
   return storage.getItem(OPENS_BY_ITSELF) !== OFF
+}
+
+/** What was put off, as {@link PUT_OFF} keeps it. */
+export interface PutOff {
+  /** The service's start it was put off in: its `system.started`. */
+  readonly started: string
+  readonly tasks: readonly WizardTask[]
+}
+
+function isTask(value: unknown): value is WizardTask {
+  return (TASKS as readonly unknown[]).includes(value)
+}
+
+/** What `storage` says was put off; none if it says nothing that reads as it. */
+export function readPutOff(storage: Pick<Storage, 'getItem'>): PutOff | undefined {
+  let kept: unknown
+  try {
+    kept = JSON.parse(storage.getItem(PUT_OFF) ?? 'null')
+  } catch {
+    return undefined
+  }
+  if (typeof kept !== 'object' || kept === null) return undefined
+  const { started, tasks } = kept as { started?: unknown; tasks?: unknown }
+  if (typeof started !== 'string' || !Array.isArray(tasks)) return undefined
+  return { started, tasks: TASKS.filter((task) => tasks.filter(isTask).includes(task)) }
+}
+
+/**
+ * The tasks put off in the service's start `started`: none once it has started again. A service
+ * that doesn't say when it started keeps none past the page.
+ */
+export function putOffNow(storage: Pick<Storage, 'getItem'>, started: string): WizardTask[] {
+  const kept = readPutOff(storage)
+  return kept === undefined || kept.started !== started ? [] : [...kept.tasks]
+}
+
+/** Puts `tasks` off until the service starts again, with those put off already in this start. */
+export function putOff(
+  storage: Pick<Storage, 'getItem' | 'setItem'>,
+  started: string,
+  tasks: readonly WizardTask[],
+): void {
+  const all = [...putOffNow(storage, started), ...tasks]
+  const kept: PutOff = { started, tasks: TASKS.filter((task) => all.includes(task)) }
+  storage.setItem(PUT_OFF, JSON.stringify(kept))
 }
