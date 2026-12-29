@@ -10,6 +10,7 @@
 // service, in the script's seventh step (P2.16's notes). By pointer, by keyboard alone, and the
 // looks in both themes, with axe on the tab and on each dialog the step opens. Each wait is for
 // what the page shows, or for what the service says, never for a time.
+import { fileURLToPath } from 'node:url'
 import type { Locator, Page } from '@playwright/test'
 import {
   API_PREFIX,
@@ -41,6 +42,12 @@ import {
 
 /** The devices the step runs on: the simulated instrument's, as Checkpoint A's configuration has. */
 const DEVICES = devicesOf('simulated.toml')
+
+/**
+ * The stylesheet applied while the status dialog's screenshot is taken: the live image hidden, as the
+ * dialog's rounded corners are drawn over its frames, which change (P2.19's notes, "Under load").
+ */
+const NO_LIVE_IMAGE = fileURLToPath(new URL('no-live-image.css', import.meta.url))
 
 test.use({ ...USE, serviceDevices: DEVICES })
 
@@ -285,6 +292,7 @@ for (const theme of THEMES) {
     await away(page)
     await expect(details).toHaveScreenshot(`status-host-${theme}.png`, {
       mask: [details.locator('.when')],
+      stylePath: NO_LIVE_IMAGE,
     })
     await button(details, 'Close').click()
 
