@@ -880,3 +880,13 @@ paths = [
     "web/e2e/features/calibrations/",
     "web/e2e/features/settings/",
 ]
+
+
+# The simulator's light, added after wave 1 (P0.01's notes, "P3.13: the simulator's light"):
+# a provider in the simulated camera's crate, which P3.08 owned whole and has finished.
+[phases."P3.13"]
+title = "The simulator's light"
+paths = [
+    "crates/tetera-sim-camera/",
+    "docs/adr/0016-*",
+]

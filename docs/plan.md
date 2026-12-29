@@ -285,7 +285,7 @@ A contract crate (L1) changes only in a phase of its own, run while no phase tha
 | **M0** Foundations and contracts | The workspace and gates; every interface frozen; the SDKs and stand-ins measured | 15 | 6 | 0: the doctor, the gates, the measurements, the frozen APIs, the app's components. Without the camera, which isn't attached yet: its measurements join once it is (P0.04) |
 | **M1** The virtual microscope | OpenFlexure's View, Control, Gallery, Settings, Logging and About on the simulator, through the extension API | 31 | 12 | A: live view, jogging, capture, the Gallery. On the simulator |
 | **M2** Real devices, extensions and the service | The four drivers; Rust and Python extensions, and devices from libraries; the Windows service and the lab's network | 31 | 10 | B: Basler's and Allied Vision's simulated cameras live, and the Alvium, a real camera; the stage jogged on grblHAL's simulator; packages installed, with a library's camera live and a Python node in the live view; the lab's network with a token; the service at boot. The MIChrome 20 joins once it is attached (P2.01, P2.02) |
-| **M3** Calibration and focus | Camera–stage mapping, autofocus, camera and stage calibration, darks and flats, the ISP; the wizard, and Settings' calibrations | 13 | 4 | C: calibrated from the wizard; double-click to move; autofocus; each calibration again from Settings. On the simulator and on grblHAL's, and the camera's own calibration on the Alvium, with the owner's word; everything again once the stage is connected |
+| **M3** Calibration and focus | Camera–stage mapping, autofocus, camera and stage calibration, darks and flats, the ISP; the wizard, and Settings' calibrations | 14 | 4 | C: calibrated from the wizard; double-click to move; autofocus; each calibration again from Settings. On the simulator and on grblHAL's, and the camera's own calibration on the Alvium, with the owner's word; everything again once the stage is connected |
 | **M4** Slide scanning, stitching and sequences | OpenFlexure's Slide Scan and Sequence tabs; stitching to deep zoom | 11 | 3 | D: a histo scan stitched and viewed in deep zoom; a timelapse. On the simulator, and on the instrument once the stage is connected |
 | **M5** Analysis and the Workspace | The goal's extension nodes and workflows; the Workspace | 11 | 8 | E: a z-stack to depth and 3D; nuclei counted; a report. With the camera |
 | **M6** Release 1.0 | Installer, performance, a 24-hour soak, the user's guide | 6 | 3 | Release. With the camera and the stage |
@@ -416,7 +416,7 @@ The kickoff measured the phases against what M1's landed at ([m2.md's sizes](pha
 
 Detailed specs: [phases/m3.md](phases/m3.md).
 
-The kickoff measured the phases against what M1's and M2's landed at ([m3.md's sizes](phases/m3.md#sizes)). It added one, P3.12, as the wizard and Settings' calibrations would together have come to about 8,300 lines, past 7,500. It moved P3.05 to wave 2, as P3.05 measures the stage by the image. M3 comes to about 42,700 lines in 13 phases, at most four at once, none estimated past 7,500. **The critical path** is the ISP's, by the work in it: P3.06, P3.07 and P3.12, then P3.11. The mapping's is as long in waves: P3.08 or P3.01, then P3.02, P3.09 and P3.11.
+The kickoff measured the phases against what M1's and M2's landed at ([m3.md's sizes](phases/m3.md#sizes)). It added one, P3.12, as the wizard and Settings' calibrations would together have come to about 8,300 lines, past 7,500. It moved P3.05 to wave 2, as P3.05 measures the stage by the image. M3 comes to about 42,700 lines in 13 phases, at most four at once, none estimated past 7,500. **The critical path** is the ISP's, by the work in it: P3.06, P3.07 and P3.12, then P3.11. The mapping's is as long in waves: P3.08 or P3.01, then P3.02, P3.09 and P3.11. After wave 1, M3 gained P3.13, the simulator's light, so that darks are taken on the simulator through the server: about 900 lines more, in 14 phases ([P0.01's notes](notes/P0.01.md#p313-the-simulators-light)).
 
 | ID | Phase | Owns | Needs | Size | Wave | Where | Spec |
 |---|---|---|---|---|---|---|---|
@@ -429,10 +429,11 @@ The kickoff measured the phases against what M1's and M2's landed at ([m3.md's s
 | P3.06 | Darks, flats and calibration sets | `tetera-nodes-isp/src/{dark,flat}`, `tetera-store/src/calibration`, `tetera-imaging/src/correct`, `tetera-compute/src/kernels/correct/` | P3.00 | L | 1 | L | |
 | P3.07 | The ISP: white balance, colour matrix, denoising | `tetera-nodes-isp`, `tetera-imaging/src/{colour,denoise}`, `tetera-compute/src/kernels/isp/`, the sets' colour part | P3.06, P3.08 | L | 2 | L | |
 | P3.08 | The simulator's calibration conditions: tilt, vignetting, dust, drift | `tetera-sim-camera`, `tetera-sim-stage`, `tetera-sim-sample`, `tetera-api-sim`, `tetera-compute/src/kernels/sim/` | P3.00 | L | 1 | L | |
-| P3.09 | The calibration wizard | `web/src/features/calibration-wizard` | P3.02, P3.04, P3.05, P3.06 | L | 3 | L | |
+| P3.09 | The calibration wizard | `web/src/features/calibration-wizard` | P3.02, P3.04, P3.05, P3.06, P3.13 | L | 3 | L | |
 | P3.10 | Control: double-click to move, `a` and `c` | `web/src/features/control` | P3.02, P3.03 | M | 3 | L | |
 | P3.11 | Checkpoint C | `configs/`, `web/e2e/checkpoint-c/`, the indexes, the demo | All of M3 | M | 4 | H | |
-| P3.12 | Settings: the calibrations | `web/src/features/calibrations` | P3.02, P3.04, P3.05, P3.07 | L | 3 | L | |
+| P3.12 | Settings: the calibrations | `web/src/features/calibrations` | P3.02, P3.04, P3.05, P3.07, P3.13 | L | 3 | L | |
+| P3.13 | The simulator's light | `tetera-sim-camera` (its light) | P3.06, P3.08 | S | 2 | L | |
 
 ### M4: Slide scanning, stitching and sequences
 
