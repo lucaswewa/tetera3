@@ -194,6 +194,22 @@ mod tests {
     }
 
     #[test]
+    fn a_colour_off_the_backgrounds_in_u_or_in_v_alone_is_sample() {
+        let (means, deviations) = colour(&image(slide));
+        for channel in [1, 2] {
+            // The left quarter moved ten of the background's deviations in u* or v* alone.
+            let mut tinted = image(slide);
+            for (i, value) in tinted.values.iter_mut().enumerate() {
+                if i % 64 < 16 {
+                    value[channel] += 10.0 * deviations[channel];
+                }
+            }
+            let coverage = colour_coverage(&tinted, means, deviations, 7.0);
+            assert_eq!(coverage, 25.0, "channel {channel}");
+        }
+    }
+
+    #[test]
     fn texture_coverage_is_the_share_of_cells_more_varied_than_the_background() {
         let background = texture(&image(slide));
         // Coarse dark stripes in the top half's cells: 32 of the 64.
