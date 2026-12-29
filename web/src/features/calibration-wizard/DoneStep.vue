@@ -9,6 +9,14 @@ import type { WizardTask } from './wizard'
 defineProps<{ tasks: readonly WizardTask[] }>()
 const store = useCalibrationStore()
 
+/** Where `task`'s calibration stands, in a line: what it found follows where it is made. */
+function stateLine(task: WizardTask): string {
+  const state = store.states[task]
+  if (needed(state)) return `Not calibrated: ${state.why}`
+  if (state.need !== 'done') return state.why
+  return findings(task, store.records).length > 0 ? 'Calibrated:' : 'Calibrated.'
+}
+
 onMounted(() => void store.refresh())
 </script>
 
@@ -17,18 +25,10 @@ onMounted(() => void store.refresh())
     <ul class="calibrations">
       <li v-for="task in tasks" :key="task" class="calibration">
         <h3 class="name">{{ TASK_NAMES[task] }}</h3>
-        <p v-if="needed(store.states[task])" class="state">
-          Not calibrated: {{ store.states[task].why }}
-        </p>
-        <template v-else-if="store.states[task].need === 'done'">
-          <p class="state">
-            Calibrated<template v-if="findings(task, store.records).length > 0">:</template>
-          </p>
-          <ul class="found">
-            <li v-for="line in findings(task, store.records)" :key="line">{{ line }}</li>
-          </ul>
-        </template>
-        <p v-else class="state">{{ store.states[task].why }}</p>
+        <p class="state">{{ stateLine(task) }}</p>
+        <ul v-if="store.states[task].need === 'done'" class="found">
+          <li v-for="line in findings(task, store.records)" :key="line">{{ line }}</li>
+        </ul>
       </li>
     </ul>
     <p class="said">
@@ -65,6 +65,10 @@ onMounted(() => void store.refresh())
 .found {
   padding-inline-start: var(--space-6);
   font-size: var(--font-size-small);
+}
+
+.found:empty {
+  display: none;
 }
 
 .said {

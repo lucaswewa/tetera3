@@ -1,0 +1,8 @@
+/*
+ * Applied while the calibration wizard's screenshots are taken (P3.09): the camera's and the
+ * mapping's steps show the live image, and the dialog's rounded corners are drawn over the
+ * Control tab's, whose frames change from one moment to the next, so every live image is hidden.
+ */
+.live-image {
+  visibility: hidden !important;
+}

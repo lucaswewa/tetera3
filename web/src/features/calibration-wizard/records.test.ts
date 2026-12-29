@@ -3,7 +3,10 @@
 // model, step and travel, to half a step; the camera by its model, serial and mode; and a set
 // found by its setup, whatever the order of its keys.
 import { describe, expect, it } from 'vitest'
+import { RUNS, findings, taskStates, type Instrument } from './needs'
 import {
+  OWNERS,
+  RECORDS,
   cameraNowOf,
   currentVersion,
   parseRecord,
@@ -12,6 +15,8 @@ import {
   sameStage,
   setFor,
   stageIdOf,
+  type Kept,
+  type Records,
   type Setup,
 } from './records'
 import {
@@ -126,5 +131,66 @@ describe('the camera', () => {
     expect(setFor(sets, reordered)?.id).toBe(1)
     expect(setFor(sets, setup(0, 2) as Setup)).toBeUndefined()
     expect(setFor(undefined, reordered)).toBeUndefined()
+  })
+})
+
+/**
+ * The records a server wrote, as a run of every calibration on the simulator left them in its
+ * settings store (P3.09's notes), kept for the end-to-end tests' seeds: each by its owner.
+ */
+const WRITTEN = Object.fromEntries(
+  Object.entries(
+    import.meta.glob<string>('../../../e2e/features/calibration-wizard/records/*.json', {
+      eager: true,
+      query: '?raw',
+      import: 'default',
+    }),
+  ).map(([path, text]) => [path.replace(/^.*\/(.+)\.json$/, '$1'), JSON.parse(text) as unknown]),
+)
+
+/** The simulated instrument the records were made on, as its server described it. */
+const SIMULATED_STAGE = {
+  model: 'Tetera simulated stage (grblHAL-like)',
+  axes: [
+    { axis: 'x', travel: { min: -50000, max: 50000 } },
+    { axis: 'y', travel: { min: -37500, max: 37500 } },
+    { axis: 'z', travel: { min: -5000, max: 5000 } },
+  ],
+  resolution: 0.3125,
+}
+const SIMULATED_CAMERA = { model: 'Tetera simulated camera', serial: null }
+
+describe('the records a server wrote', () => {
+  it('read as their types, of the instrument they were made on', () => {
+    const records = Object.fromEntries(
+      RECORDS.map((name) => [name, parseRecord(name, WRITTEN[OWNERS[name]] as Kept)]),
+    ) as unknown as Records
+    for (const name of RECORDS) expect(records[name], name).toBeDefined()
+    expect(records.stage?.z_direction).toMatchObject({ seen: 'down', inverted: true })
+    expect(records.stage?.range?.x.max.found).toBe('image')
+    expect(records.camera?.steps.map((step) => step.workflow)).toEqual([
+      'white_balance',
+      'flat',
+      'background_detection',
+    ])
+    const now: Instrument = {
+      served: new Set(Object.values(RUNS).flat().concat(['white_balance', 'flat', 'dark'])),
+      stage: stageIdOf(SIMULATED_STAGE),
+      zInverted: (WRITTEN.stage as { values: { axis_inverted: { z: boolean } } }).values
+        .axis_inverted.z,
+      camera: cameraNowOf(SIMULATED_CAMERA, 0),
+    }
+    expect(sameStage(records.stage!.stage, now.stage!)).toBe(true)
+    const states = taskStates(records, {
+      ...now,
+      served: new Set([...now.served, 'background_detection']),
+    })
+    expect(Object.values(states).map((state) => state.need)).toEqual([
+      'done',
+      'done',
+      'done',
+      'done',
+    ])
+    expect(findings('mapping', records)[0]).toBe('A pixel is 0.240 µm on the stage.')
   })
 })

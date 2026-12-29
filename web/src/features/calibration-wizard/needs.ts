@@ -242,9 +242,18 @@ export function findings(task: WizardTask, records: Records): string[] {
         if (step.outcome === 'skipped') return `${name}: ${SKIPPED[step.reason] ?? 'skipped'}.`
         return step.summary === '' ? `${name}: done.` : `${name}: ${step.summary}`
       })
+      // Its set as it is now: the flat's summary was said before its dark was taken.
       const version = currentVersion(setFor(records.sets, camera.setup))
       const darks = version?.darks.length ?? 0
       const taken = darks === 0 ? [] : [darks === 1 ? 'One master dark.' : `${darks} master darks.`]
+      const flat = version?.flat
+      if (flat !== undefined && flat !== null) {
+        taken.push(
+          flat.dark === null
+            ? `The flat waits for a dark at ${formatNumber(flat.exposure_ms, 2)} ms.`
+            : 'The flat applies, with its dark.',
+        )
+      }
       return [settled, ...steps, ...taken]
     }
     case 'mapping': {
