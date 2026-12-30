@@ -22,6 +22,20 @@ function freePort(): Promise<number> {
 process.env.TETERA_WEB_PORT ??= String(await freePort())
 const url = `http://127.0.0.1:${process.env.TETERA_WEB_PORT}`
 
+/**
+ * The specs that calibrate, focus and map through the service on the simulator. Each of their
+ * tests renders the simulated camera's frames on the CPU for a minute or more, and two at once
+ * starved each other of frames: an autofocus sweep lost the frames by its focus, and the wizard's
+ * range ran past its bound (P1.10's notes, "The simulator's specs, one at a time"). They run one
+ * at a time, beside the rest.
+ */
+const SIMULATOR = [
+  /[\\/]e2e[\\/]features[\\/]calibration-wizard[\\/]wizard\.spec\.ts$/,
+  /[\\/]e2e[\\/]features[\\/]calibrations[\\/][^\\/]+\.spec\.ts$/,
+  /[\\/]e2e[\\/]features[\\/]control[\\/](autofocus|double-click)\.spec\.ts$/,
+  /[\\/]e2e[\\/]checkpoint-c[\\/][^\\/]+\.spec\.ts$/,
+]
+
 export default defineConfig({
   testDir: 'e2e',
   forbidOnly: true,
@@ -32,7 +46,17 @@ export default defineConfig({
   // A pixel may be off by a level or two and no more; Playwright's own 0.2 let a hairline made a
   // shade darker pass (OScope's finding).
   expect: { toHaveScreenshot: { threshold: 0.01 } },
-  projects: [{ name: 'chromium' }],
+  projects: [
+    { name: 'chromium', testIgnore: SIMULATOR },
+    {
+      name: 'simulator',
+      testMatch: SIMULATOR,
+      workers: 1,
+      // Its baselines are named as every other's, by browser and system.
+      snapshotPathTemplate:
+        '{snapshotDir}/{testFileDir}/{testFileName}-snapshots/{arg}-chromium{-snapshotSuffix}{ext}',
+    },
+  ],
   webServer: {
     command: 'npx vite --host 127.0.0.1',
     url,
