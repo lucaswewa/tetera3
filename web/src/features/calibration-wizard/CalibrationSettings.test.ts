@@ -21,7 +21,7 @@ import {
   stageRecord,
   type MountedWizard,
 } from './testing'
-import { OFF, OPENS_BY_ITSELF, closeWizard, useAsked } from './wizard'
+import { OFF, OPENS_BY_ITSELF, closeWizard, useAsked, useOpener } from './wizard'
 
 const mounted: MountedWizard[] = []
 
@@ -85,7 +85,8 @@ describe('Settings › Calibration', () => {
       'This microscope doesn’t calibrate it.',
     )
     button('Calibrate…', m.root).click()
-    expect(useAsked().value).toEqual({ tasks: ['z-direction', 'range', 'camera'], by: 'settings' })
+    expect(useAsked().value).toEqual({ tasks: ['z-direction', 'range', 'camera'] })
+    expect(useOpener().value).toBe('settings')
   })
 
   it('sets the camera’s exposure and gain again, on the user’s word, where they differ', async () => {

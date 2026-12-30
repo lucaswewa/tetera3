@@ -14,6 +14,7 @@ import {
   putOffNow,
   readPutOff,
   useAsked,
+  useOpener,
 } from './wizard'
 
 afterEach(() => {
@@ -28,13 +29,22 @@ describe('the calibration wizard', () => {
 
   it('opens with every task, or with those named, in its order, asked by another tab unless told', () => {
     openWizard()
-    expect(useAsked().value).toEqual({ tasks: TASKS, by: 'tab' })
+    expect(useAsked().value).toEqual({ tasks: TASKS })
+    expect(useOpener().value).toBe('tab')
     openWizard(['mapping', 'z-direction'])
     expect(useAsked().value?.tasks).toEqual(['z-direction', 'mapping'])
     openWizard(TASKS, 'settings')
-    expect(useAsked().value?.by).toBe('settings')
+    expect(useOpener().value).toBe('settings')
     closeWizard()
     expect(useAsked().value).toBeUndefined()
+  })
+
+  it('keeps what it is asked in the shape M3’s kickoff gave it, whoever asks', () => {
+    // P3.10's tests read it whole, as JSON: who asked isn't in it.
+    openWizard(['mapping'])
+    expect(JSON.parse(JSON.stringify(useAsked().value))).toEqual({ tasks: ['mapping'] })
+    openWizard(TASKS, 'itself')
+    expect(JSON.parse(JSON.stringify(useAsked().value))).toEqual({ tasks: TASKS })
   })
 
   it('opens by itself unless this browser says it is off', () => {

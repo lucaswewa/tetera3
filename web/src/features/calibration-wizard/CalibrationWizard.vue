@@ -30,6 +30,7 @@ import {
   putOff,
   putOffNow,
   useAsked,
+  useOpener,
   type WizardTask,
 } from './wizard'
 
@@ -39,6 +40,7 @@ type Shown = 'welcome' | WizardTask | 'done'
 const connection = useConnectionStore()
 const store = useCalibrationStore()
 const asked = useAsked()
+const opener = useOpener()
 
 /** The tasks asked for that the service serves what they run for. */
 const tasks = computed(() =>
@@ -118,7 +120,7 @@ watch(
 const title = computed(() => {
   const now = shown.value
   if (now === 'welcome') {
-    return asked.value?.by === 'itself' ? 'Welcome to your microscope' : 'Calibrate the microscope'
+    return opener.value === 'itself' ? 'Welcome to your microscope' : 'Calibrate the microscope'
   }
   if (now === 'done') return 'Calibration: what was found'
   return now === undefined ? '' : `Calibration: ${TASK_NAMES[now].toLowerCase()}`
@@ -178,11 +180,7 @@ function closing(now: boolean): void {
           </span>
         </li>
       </ol>
-      <WelcomeStep
-        v-if="shown === 'welcome' && asked !== undefined"
-        :tasks="tasks"
-        :by="asked.by"
-      />
+      <WelcomeStep v-if="shown === 'welcome' && asked !== undefined" :tasks="tasks" :by="opener" />
       <ZDirectionStep v-else-if="shown === 'z-direction'" @busy="busy = $event" />
       <RangeStep v-else-if="shown === 'range'" @busy="busy = $event" />
       <CameraStep v-else-if="shown === 'camera'" @busy="busy = $event" />
