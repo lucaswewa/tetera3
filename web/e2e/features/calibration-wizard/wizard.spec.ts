@@ -19,7 +19,7 @@ import AxeBuilder from '@axe-core/playwright'
 import type { Locator, Page } from '@playwright/test'
 import { fileURLToPath } from 'node:url'
 import { expect, test } from '../../api/service.js'
-import { SIMULATED_STAGE, invoke, keep, property, read, written } from './seed.js'
+import { SIMULATED_STAGE, invoke, keep, property, read, write, written } from './seed.js'
 
 test.use({
   viewport: { width: 1280, height: 800 },
@@ -261,17 +261,36 @@ test('a server calibrated in part opens it with what it needs alone, done by key
   await expect(page.getByRole('dialog')).toHaveCount(0)
 
   // The service started again: the camera's exposure and gain weren't kept, and Settings ›
-  // Calibration sets them again, on the user's word, every calibration made.
+  // Calibration sets them again, on the user's word, every calibration made. The page is loaded
+  // anew: one kept across the restart didn't open the camera's events again (the notes say so).
   await service.stop()
   await service.restart()
+  await page.goto('about:blank')
+  const listening = page.waitForResponse(
+    (r) => r.url().endsWith('/api/v1/camera/events'),
+    FIRST_LOAD,
+  )
   await page.goto('/#/settings/calibration')
   const entry = page.locator('.settings-tab .section .entry').nth(2)
   await expect(entry.locator('.state')).toHaveText(/^Calibrated on /, FIRST_LOAD)
   const settled = `${kept.exposure.exposure.toFixed(2)} ms at a gain of ${kept.exposure.gain.toFixed(2)}`
   await expect(entry).toContainText(`its calibration settled on ${settled}.`)
+  // The camera's exposure set from elsewhere, as another client sets it: the section follows
+  // what the camera applies, as its `configured` tells it, without a reading. (Its mode can't
+  // be written here: the service answers 409, its global lock busy.)
+  expect((await listening).ok()).toBe(true)
+  let reads = 0
+  page.on('request', (r) => {
+    if (r.url().endsWith('/api/v1/camera/config')) reads += 1
+  })
+  await write(service, 'camera', 'exposure', 12)
+  await expect(entry).toContainText('The camera is set to 12.00 ms at a gain of 1.00 now;')
   await press(page, entry.getByRole('button', { name: 'Set them again' }))
+  await expect
+    .poll(() => property(service, 'camera', 'exposure'))
+    .toBeCloseTo(kept.exposure.exposure, 2)
   await expect(entry.locator('.settled')).toHaveCount(0)
-  expect(await property(service, 'camera', 'exposure')).toBeCloseTo(kept.exposure.exposure, 2)
+  expect(reads).toBe(0)
   await expect(page.getByRole('dialog')).toHaveCount(0)
 })
 

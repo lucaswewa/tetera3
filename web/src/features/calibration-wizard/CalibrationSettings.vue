@@ -4,7 +4,9 @@
 // missing or stale; and the wizard opened again with every task the microscope serves. The
 // camera's exposure and gain aren't kept across the service's restart: where they differ from
 // what its calibration settled on, the section says so, and sets them again on the user's word.
-import { computed, ref, shallowRef, watch } from 'vue'
+// While it is shown, what the camera applies is followed: the camera's state, and its exposure
+// and gain, follow the camera, wherever it is set.
+import { computed, onScopeDispose, ref, watch } from 'vue'
 import { messageOf, useConnectionStore, useThing } from '../../api'
 import Button from '../../ui/Button.vue'
 import Notice from '../../ui/Notice.vue'
@@ -20,31 +22,27 @@ const connection = useConnectionStore()
 const camera = useThing('camera')
 const store = useCalibrationStore()
 
-/** The camera's exposure, ms, and gain now, as read with the records. */
-const now = shallowRef<{ exposure: number; gain: number | null }>()
+/** The camera's exposure, ms, and gain now, as it last told what it applied. */
+const now = computed(() => {
+  const config = store.config
+  if (typeof config !== 'object' || config === null) return undefined
+  const { exposure, gain } = config as { readonly exposure?: unknown; readonly gain?: unknown }
+  if (typeof exposure !== 'number') return undefined
+  return { exposure, gain: typeof gain === 'number' ? gain : null }
+})
 const setting = ref(false)
 const failure = ref<string>()
-
-async function readCamera(): Promise<void> {
-  const thing = camera.value
-  if (thing === undefined) return
-  try {
-    now.value = { exposure: await thing.read('exposure'), gain: await thing.read('gain') }
-  } catch {
-    now.value = undefined
-  }
-}
 
 // Read as the section is shown, and again at each contact, the descriptions read anew.
 watch(
   () => connection.descriptions,
   (all) => {
-    if (all === undefined) return
-    void store.refresh()
-    void readCamera()
+    if (all !== undefined) void store.refresh()
   },
   { immediate: true },
 )
+// Followed once that reading is on its way: it reads what the camera applied with the rest.
+onScopeDispose(store.followConfig())
 
 const served = computed(() => TASKS.filter((task) => store.states[task].need !== 'unserved'))
 
@@ -99,8 +97,8 @@ async function setAgain(): Promise<void> {
   } catch (error) {
     failure.value = messageOf(error)
   } finally {
+    // What the camera made of them, it tells as it applies them.
     setting.value = false
-    await readCamera()
   }
 }
 </script>

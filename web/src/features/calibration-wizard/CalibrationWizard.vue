@@ -88,6 +88,15 @@ watch(
   { flush: 'sync' },
 )
 
+// While it is open, what the camera applies is followed: a step's state follows the camera's.
+watch(
+  open,
+  (now, _, onCleanup) => {
+    if (now) onCleanup(store.followConfig())
+  },
+  { immediate: true },
+)
+
 // On each contact, the descriptions read anew: whether it opens by itself.
 let checked: Descriptions | undefined
 watch(
