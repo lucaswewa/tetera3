@@ -90,7 +90,7 @@ Copy-Item configs\checkpoint-c\device.sim-camera.json, configs\checkpoint-c\devi
 cargo run -p tetera-server -- --config configs/checkpoint-c.toml
 ```
 
-**Shows** the server's log at Info: the stage, the camera and the light made, each a simulator's, then `tetera-server: listening on http://127.0.0.1:5000`.
+**Shows** the server's log at Info: the stage, the light and the camera made, each a simulator's, then `tetera-server: listening on http://127.0.0.1:5000`.
 
 Open `http://localhost:5000/` in the private window. The wizard opens at once, **Welcome to your microscope**, over the View tab, and lists its four tasks: **The stage’s z direction**, **The stage’s range**, **The camera** and **Camera to stage**.
 
@@ -110,7 +110,7 @@ Open `http://localhost:5000/` in the private window. The wizard opens at once, *
 
 - **Before the camera's calibration,** the empty slide in the camera step's live image is uneven and cast warm: darker towards the corners and to one side, yellower than white, with six dark specks that stay where they are as the stage moves, the dust on the optics. A frame's darkest part is about a fifth darker than its mean.
 - **Each task** says it is done: `Confirming the z direction: done`, `Measuring the range: done` and `The zero is set at the middle.`, `Calibrating the camera: done`, then `Autofocus: done` and `Mapping the camera to the stage: done`.
-- **What was found:** each of the four tasks **Calibrated**, and what it found: `A move up went down.` and `The stage’s z is inverted.`; x and y each from an end found in the image to the other, about 1,200 and 1,000 µm of travel; the camera's exposure, about 15.9 ms at a gain of 1, each of its steps, `One master dark.` and `The flat applies, with its dark.`; `A pixel is 0.24x µm on the stage.`, `The image is turned 30.0° against the stage, and mirrored.`, and the fit's residual, with a move left out where it took up the stage's play.
+- **What was found:** each of the four tasks **Calibrated**, and what it found: `A move up went down.` and `The stage’s z is inverted.`; x and y each from an end found in the image to the other, about 1,200 and 1,000 µm of travel; the camera's exposure, about 15.9 ms at a gain of 1, each of its steps, `One master dark.` and `The flat applies, with its dark.`; `A pixel is 0.24x µm on the stage.`, `The image is turned 30.0° against the stage, and mirrored.`, and the fit's residual, with the moves it left out where they took up the stage's play, such as `3 moves were left out: it took up the stage’s play.`
 - **Settings › Calibration** shows each of the four `Calibrated on <date>, <time>.`, when it was made, and what it found.
 - **The live view is even and white:** the vignetting, the light's unevenness, the warm cast and the dust on the optics are gone, the empty slide a flat light grey to the eye. The end-to-end test measures it: no part of the frame more than 2 % from its mean, and red and blue each within 2 % of green ([The end-to-end tests](#the-end-to-end-tests)).
 
@@ -122,7 +122,7 @@ On Control, the live image of the sample, the camera turned 30° on its mount an
 
 **By keyboard:** a double-click has no key. The arrow keys jog the stage, 100 µm a press, a quarter of the view, which brings a blob near the middle but no nearer; to bring it within 2 %, its move has to be worked out from the mapping and typed into **Move to**, as the end-to-end test works it out from the mapping's record ([P3.11's notes](../notes/P3.11.md#left) leave a key for it to a later phase). **Tab** to **Fill in where it is**, **Enter**, then **Tab** to x and y in turn, type each new value, and **Enter** in the field moves. Then **Tab** out of the fields, to **Move**, as the app's own keys are typed in a field rather than acted on; then `c`, and **Shift+↓** to Gallery.
 
-**Shows:** the stage moves, and the blob double-clicked comes to the image's middle, within 2 % of the image's width, 32 pixels, though the camera is turned and mirrored against the stage. The position under the image follows. `c` takes a capture, as **Capture** does: the Capture part says `Captured <name> is kept in the Gallery.`. In the Gallery, the capture's card is first, its Size `1600 × 1200 px` and its Position where the stage stood.
+**Shows:** the stage moves, and the blob double-clicked comes to the image's middle, within 2 % of the image's width, 32 pixels, though the camera is turned and mirrored against the stage. The position under the image follows. `c` takes a capture, as **Capture** does: the Capture part says `Captured`, and `<name> is kept in the Gallery.`, its name `Capture` and the time it was taken, in UTC. In the Gallery, the capture's card is first, its Size `1600 × 1200 px` and its Position where the stage stood.
 
 ## 3. Autofocus and the stacks
 
@@ -140,7 +140,7 @@ Invoke-RestMethod -Method Post -Uri http://localhost:5000/api/v1/smart_stack/run
 
 Then **Shift+↓** to Gallery.
 
-**Shows:** while it focuses, **Autofocus** is **Stop**. Then the Focus part says `In focus`, and how far it moved, `µm from where it started.`; the image is sharp again, the stage within half the simulator's depth of field, about 4 µm, of its focus. Each stack's run answers `201` with its invocation, and the Gallery shows each, by its name, `Checkpoint C z-stack` and `Checkpoint C smart stack`, each a **Z-stack**: the basic one's planes 2 µm apart about where it stood, the smart one's about the plane it found sharpest.
+**Shows:** while it focuses, **Autofocus** is **Stop**. Then the Focus part says `In focus`, and how far it moved, `µm from where it started.`; the image is sharp again, the stage within half the simulator's depth of field, about 4 µm, of its focus. Each stack's run answers `201` with its invocation, and the Gallery shows each, by its name, `Checkpoint C z-stack` and `Checkpoint C smart stack`, each a **Z-stack**: the basic one's 9 planes 2 µm apart about where it stood, and the smart one's 1 plane, the one it found sharpest, as its settings keep one by default.
 
 ## 4. Settings
 
@@ -150,9 +150,9 @@ Each calibration again, on its own, from its part of Settings. Each that changes
 
 1. **Settings › Simulation:** choose **Clear glass** in **Sample**.
 2. **Settings › Camera:** in **Calibration**, click **Run the camera’s calibration**, and **Run the camera’s calibration** in its dialog; then, each in its part, **Take a flat**, **Take a white balance** and **Measure the background**, each with its dialog's button; then **Take darks**: its dialog says the light is switched off for them, and on again after.
-3. **Settings › Simulation:** choose **Colour chart**. On **Control**, the chart is near the image's top edge: double-click its middle, between its middle four patches, to bring it to the image's middle. Then **Settings › Camera**, **Fit a colour matrix**.
+3. **Settings › Simulation:** choose **Colour chart**. On **Control**, the chart's middle, where its four middle patches meet, is in the image's upper right, about seven tenths of the way across and three tenths of the way down, where step 2's double-click moved it; with the stage at its zero it is at the image's top edge. Its patches are 150 µm squares, each wider than a third of the view, so only two or three of the gaps between them show: double-click where four patches meet there, to bring the chart's middle to the image's middle. Then **Settings › Camera**, **Fit a colour matrix**, and the same in its dialog. The dialog says that on the simulator the chart's middle is at the stage's (0, 0): it is at the stage's own zero, but the wizard set the zero at the middle of the range, so it isn't at (0, 0) now ([P3.11's notes](../notes/P3.11.md#left)).
 4. **Settings › Simulation:** choose **Blobs**.
-5. **Settings › Stage:** **Measure the range of motion**; then **Recentre**, and **Set the zero** in **Set the zero here?**; then **Measure the backlash**, and **Apply it** in **Compensate for the backlash?**.
+5. **Settings › Stage:** **Measure the range of motion**, and the same in its dialog; then **Recentre**, the same in its dialog, and **Set the zero** in **Set the zero here?**; then **Measure the backlash**, and the same in its dialog; then **Apply it**, and **Apply it** in **Compensate for the backlash?**.
 6. **Settings › Camera–stage mapping:** **Calibrate**, and **Calibrate** in its dialog, which asks for a sample with plenty of detail under the objective.
 7. **Settings › Calibration:** **Calibrate…**. The wizard opens as **Calibrate the microscope**, with every task again, in order. Take its first, the z direction, then **Next** past the rest, each calibrated, or take them all; then **Finish**.
 
@@ -162,10 +162,10 @@ Each calibration again, on its own, from its part of Settings. Each that changes
 
 - **The camera:** `The camera is calibrated`, `The flat is taken`, `The white balance is taken`, `The background is measured` and `The darks are taken`, each in its part, and the light on again after the darks. The flat on clear glass takes the slide's dust out of it, as it is taken in two places and the dust moves with the slide.
 - **The colour matrix** is fitted on the chart's patches: `The colour matrix is fitted`, the fit within a fraction of a ΔE.
-- **The stage:** `The range of motion is measured`, the same ends as the wizard found; `The zero is set`; `The backlash is measured`, about 4 µm in x and 2 µm in y, then `The backlash is compensated`, the stage's settings holding 13 steps in x and 6 in y.
-- **The mapping:** `The camera–stage mapping is calibrated`, as the wizard found it.
+- **The stage:** `The range of motion is measured`, the travel the wizard found, within a few µm, its ends now either side of the zero, x from −598 to 598 µm; `The stage is recentred` and `The zero is set`; `The backlash is measured`, `Turning back, x loses 4.0 µm, 13 steps; y loses 2.0 µm, 6 steps`, then `The backlash is compensated`, the stage compensating by 13 steps in x and 6 in y.
+- **The mapping:** `The camera–stage mapping is calibrated`, and nearer the simulator's 0.2429 µm a pixel than the wizard was, with every move kept, as the backlash is compensated now: on the hand run, 0.2429 µm from 40 of 40 moves, where the wizard's was 0.2440 µm from 37.
 - **The wizard,** from Settings, lists every task, `every calibration again, in order:`. On the z direction it says `its carriage went up by 100 µm.`, as the z is inverted now: answer **Up**.
-- **The live view** is still even and white on the empty slide.
+- **The live view** is still even and white on the empty slide, with one exception. The flat leaves out a speck of the slide's dust where the other place has none, but where specks at its two places overlap in the image, it keeps the overlap. The empty view then shows a brighter spot there: the hand run's showed one, a cell 15.5 % off its mean. Take the flat again with the stage elsewhere, as in item 2, and the spot goes ([P3.11's notes](../notes/P3.11.md#checkpoint-c)).
 
 ## Again by keyboard
 
@@ -203,7 +203,7 @@ Set-Content -Encoding ascii target\grblhal-simulated\settings\device.grbl.json '
 cargo run -p tetera-server -- --config configs/grblhal-simulated.toml
 ```
 
-Open `http://localhost:5000/#/control`. The simulator as built starts at x, y and z 0, at the end of its travel, which runs from there towards minus: first move a millimetre into it, x and y `-1000` in **Move to**.
+Open `http://localhost:5000/#/control`. The wizard opens by itself, as nothing is calibrated in this configuration's folder: press **Escape**, and **Close the wizard** in **Close the calibration wizard?**. The simulator as built starts at x, y and z 0, at the end of its travel, which runs from there towards minus: first move a millimetre into it, x and y `-1000` in **Move to**.
 
 The backlash's first probe move is 2 µm, half of one of the simulator's steps of 4 µm, so the probe would see the stage not move, either way, and the backlash would be refused, `Couldn’t measure the backlash`. The app has no field for it: set it to two steps, 8 µm, by a request, in a second window, before measuring:
 
@@ -215,7 +215,7 @@ Invoke-RestMethod -Method Put -Uri http://localhost:5000/api/v1/backlash/probe_u
 
 **By keyboard:** as by pointer, by **Tab** and **Enter**, and the point brought to the middle by **Move to**, as in step 2.
 
-**Shows:** `The camera–stage mapping is calibrated`, its pixel within 2 % of the simulated camera's, 0.24 µm, as this configuration sets none of Checkpoint C's conditions; `The backlash is measured`, near nothing in x and y, as grblHAL's simulator has no play; and the blob double-clicked comes to the image's middle, within 2 % of the image's width. Then **Ctrl+C** in the server's window, and in the simulator's.
+**Shows:** `The camera–stage mapping is calibrated`, its pixel within 2 % of the simulated camera's, 0.24 µm, as this configuration sets none of Checkpoint C's conditions; `The backlash is measured`, 0 steps in x and in y, as grblHAL's simulator has no play, though it says `-0.0 µm` for each; and the blob double-clicked comes to the image's middle, within 2 % of the image's width. Then **Ctrl+C** in the server's window, and in the simulator's.
 
 ## 6. The camera's own calibration on the Alvium
 
