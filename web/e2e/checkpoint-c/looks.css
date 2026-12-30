@@ -1,0 +1,12 @@
+/*
+ * Applied while Checkpoint C's screenshots are taken (P3.11): every live image hidden, as its
+ * frames change from one moment to the next; and the calibrations' findings taken out, as their
+ * numbers, and so how many lines they take, change from one run to the next.
+ */
+.live-image {
+  visibility: hidden !important;
+}
+
+.calibration-wizard .found {
+  display: none !important;
+}

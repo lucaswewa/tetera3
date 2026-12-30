@@ -82,3 +82,17 @@ One file per phase, `<id>.md`, in the shape [CLAUDE.md](../../CLAUDE.md) gives: 
 | P2.26 | [A real camera: Allied Vision's Alvium 1800 U-507m, on Vimba X](P2.26.md) |
 | P2.27 | [The camera's contract, as a real camera keeps it](P2.27.md). Added on 2026-12-27, from P2.26's findings |
 | P2.28 | [A way out of alarm for a stage that can't home](P2.28.md). Added on 2026-12-27, by the owner's word on P2.07's question |
+| P3.00 | [Kickoff: M3's specs, skeletons and entry points](P3.00.md) |
+| P3.01 | [Registration and sharpness](P3.01.md) |
+| P3.02 | [The camera–stage mapping](P3.02.md) |
+| P3.03 | [Autofocus, and basic and smart z-stacks](P3.03.md) |
+| P3.04 | [Camera calibration and background detection](P3.04.md) |
+| P3.05 | [The stage measured: range of motion, recentring, the z direction, backlash](P3.05.md) |
+| P3.06 | [Darks, flats and calibration sets](P3.06.md) |
+| P3.07 | [The ISP: white balance, colour matrix, denoising](P3.07.md) |
+| P3.08 | [The simulator's calibration conditions: tilt, vignetting, dust, drift](P3.08.md) |
+| P3.09 | [The calibration wizard](P3.09.md) |
+| P3.10 | [Control: double-click to move, `a` and `c`](P3.10.md) |
+| P3.11 | [Checkpoint C](P3.11.md) |
+| P3.12 | [Settings: the calibrations](P3.12.md) |
+| P3.13 | [The simulator's light](P3.13.md). Added after M3's first wave, as P3.09 and P3.12 needed a light to switch off for the darks |
