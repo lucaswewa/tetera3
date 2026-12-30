@@ -1,6 +1,7 @@
 //! `camera_calibration` on an instrument of the tests' own, as the server runs it: the
-//! simulator's camera, or the HAL's fake, on the system's clock, the calibration's workflows
-//! installed as the server installs them, and fakes of the steps P3.06 and P3.07 write,
+//! simulator's camera, or the HAL's fake, on one system clock that the whole instrument
+//! shares, the calibration's workflows installed as the server installs them, and fakes of
+//! the steps P3.06 and P3.07 write,
 //! `white_balance` and `flat`, which say when they ran and with what. Each test waits for
 //! what it looks for, never for a time, and asserts no time taken.
 
@@ -166,9 +167,14 @@ fn background_id() -> &'static str {
     tetera_wf_calibration::background::ID
 }
 
-/// An instrument of `camera`, on `stage`, on the system's clock, with the calibration's
-/// workflows and `steps`, each a fake by its ID; its frames from `acquisition`'s preview,
-/// if it streams.
+/// An instrument of `camera`, on `stage`, on `clock`, with the calibration's workflows and
+/// `steps`, each a fake by its ID; its frames from `acquisition`'s preview, if it streams.
+///
+/// The camera, the preview and the jobs share the one clock, as the server's do. The
+/// calibration asks the preview for the first frame exposed since a time on the jobs' clock,
+/// and the camera stamps each exposure by its own. On two system clocks, each counting from
+/// when it was made, a frame exposed before the camera was last set would pass for one
+/// exposed after: the exposure's loop, a frame behind, never settles.
 struct Bench {
     settings: Arc<MemorySettings>,
     jobs: FakeJobService,
@@ -180,12 +186,12 @@ struct Bench {
 
 impl Bench {
     fn new(
+        clock: Arc<dyn Clock>,
         camera: Arc<dyn Camera>,
         stage: Option<Arc<dyn Stage>>,
         steps: &[(&str, Does)],
         acquisition: Option<Arc<Acquisition>>,
     ) -> Bench {
-        let clock: Arc<dyn Clock> = Arc::new(SystemClock::new());
         let ran = Arc::new(Ran::default());
         let mut workflows: Vec<Arc<dyn Workflow>> = (installed().into_iter())
             .filter(|w| steps.iter().all(|(id, _)| w.descriptor().id != *id))
@@ -225,8 +231,9 @@ impl Bench {
     /// The simulator's camera, as `settings` make it, on its stage, not streaming, with
     /// `steps`.
     fn sim(settings: &SimCameraSettings, steps: &[(&str, Does)]) -> (Bench, Arc<VirtualCamera>) {
-        let (camera, stage) = simulator(settings);
-        let bench = Bench::new(camera.clone(), Some(stage), steps, None);
+        let clock = clock();
+        let (camera, stage) = simulator(&clock, settings);
+        let bench = Bench::new(clock, camera.clone(), Some(stage), steps, None);
         (bench, camera)
     }
 
@@ -265,12 +272,19 @@ impl Bench {
     }
 }
 
-/// The simulator, as `settings` make it, on the system's clock: its camera on its stage.
-fn simulator(settings: &SimCameraSettings) -> (Arc<VirtualCamera>, Arc<VirtualStage>) {
-    let clock: Arc<dyn Clock> = Arc::new(SystemClock::new());
+/// A system clock, for one bench's camera, preview and jobs to share: see [`Bench`].
+fn clock() -> Arc<dyn Clock> {
+    Arc::new(SystemClock::new())
+}
+
+/// The simulator, as `settings` make it, on `clock`: its camera on its stage.
+fn simulator(
+    clock: &Arc<dyn Clock>,
+    settings: &SimCameraSettings,
+) -> (Arc<VirtualCamera>, Arc<VirtualStage>) {
     let stage = VirtualStage::new(clock.clone(), VirtualStageConfig::default()).unwrap();
     let stage = Arc::new(stage);
-    let camera = VirtualCamera::new(clock, Rig::stage(stage.clone()), settings).unwrap();
+    let camera = VirtualCamera::new(clock.clone(), Rig::stage(stage.clone()), settings).unwrap();
     (Arc::new(camera), stage)
 }
 
@@ -471,7 +485,8 @@ fn a_monochrome_camera_skips_the_white_balance_and_its_own_automatic_exposure_ru
     // whatever its exposure: its own automatic exposure settles on its scene's, and the
     // bright end is then set at once. A fake background stands in for the real one, which
     // a pattern that doesn't vary can't be measured from.
-    let fake = FakeCamera::new(Arc::new(SystemClock::new()), 30.0);
+    let clock = clock();
+    let fake = FakeCamera::new(clock.clone(), 30.0);
     fake.set_feature("TestPattern", &json!("Flat")).unwrap();
     let mono = CameraConfig {
         mode: 1,
@@ -486,7 +501,7 @@ fn a_monochrome_camera_skips_the_white_balance_and_its_own_automatic_exposure_ru
         (FLAT, Does::Succeed),
         (background_id(), Does::Succeed),
     ];
-    let bench = Bench::new(camera.clone(), None, &steps, None);
+    let bench = Bench::new(clock, camera.clone(), None, &steps, None);
     let job = bench.calibrate(json!({"level": 0.5, "tolerance": 0.05}));
     succeeded(&job);
     assert_eq!(
@@ -591,19 +606,20 @@ fn a_view_that_never_settles_is_said_once_its_tries_are_spent() {
 
 #[test]
 fn the_calibration_takes_the_previews_frames_while_the_camera_streams() {
-    let (camera, stage) = simulator(&glass());
-    let clock: Arc<dyn Clock> = Arc::new(SystemClock::new());
+    // The camera, the preview and the jobs on one clock, as the server has them: see `Bench`.
+    let clock = clock();
+    let (camera, stage) = simulator(&clock, &glass());
     let compute = Arc::new(Compute::cpu_only().unwrap());
     let engine = Arc::new(Engine::new(Registrar::new().nodes().clone(), compute));
     let streamed: Arc<dyn Camera> = camera.clone();
-    let acquisition = Acquisition::start(Some(streamed), engine, clock).unwrap();
+    let acquisition = Acquisition::start(Some(streamed), engine, clock.clone()).unwrap();
     let acquisition = Arc::new(acquisition);
     assert!(
         acquisition.is_streaming(),
         "{:?}",
         acquisition.stream_error()
     );
-    let bench = Bench::new(camera.clone(), Some(stage), &[], Some(acquisition));
+    let bench = Bench::new(clock, camera.clone(), Some(stage), &[], Some(acquisition));
     set(&*camera, ms(2.0), Some(1.0));
     let job = bench.calibrate(json!({}));
     succeeded(&job);
@@ -678,8 +694,9 @@ fn on_the_simulators_defaults_the_exposure_settles_from_too_dark_and_from_too_br
         specimen: SpecimenConfig::Glass(GlassConfig::default()),
         ..SimCameraSettings::default()
     };
-    let (sim, stage) = simulator(&settings);
-    let bench = Bench::new(sim.clone(), Some(stage.clone()), &[], None);
+    let clock = clock();
+    let (sim, stage) = simulator(&clock, &settings);
+    let bench = Bench::new(clock, sim.clone(), Some(stage.clone()), &[], None);
     let target = tetera_ext_api::core::StagePos::new(Um(1_500.0), Um(-900.0), Um(0.0));
     stage.move_to(target, None).unwrap();
     stage.wait(SAFETY, &Cancel::new()).unwrap();
