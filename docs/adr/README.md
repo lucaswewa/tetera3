@@ -18,8 +18,8 @@ Only for decisions that are hard to undo (ADR-0001). Each number is assigned to 
 | [0012](0012-jobs-and-the-instrument-lock.md) | Jobs and the instrument lock | P0.12 | Accepted; amended for P1.06 and P1.08 |
 | [0013](0013-the-extension-api-and-its-registries.md) | The extension API and its registries | P0.13 | Accepted; amended for P0.14 and 1.0.0-alpha.2, and after P2.23 |
 | [0014](0014-workflows.md) | Workflows | P0.13 | Accepted; amended for P0.14 |
-| [0015](0015-assembly-and-wiring.md) | Assembly and wiring | P1.00 | Accepted; amended for P1.08, after wave 1, for P1.15 and P1.18, for the stage's frame, and for P1.22 and P1.24; for M2, after P2.21, and after P2.15 |
-| [0016](0016-the-simulator.md) | The simulator | P1.01, with P1.02, P1.13 and P1.22 | Accepted; amended by P1.22 |
+| [0015](0015-assembly-and-wiring.md) | Assembly and wiring | P1.00 | Accepted; amended for P1.08, after wave 1, for P1.15 and P1.18, for the stage's frame, and for P1.22 and P1.24; for M2, after P2.21, and after P2.15; and by P3.00, for M3 |
+| [0016](0016-the-simulator.md) | The simulator | P1.01, with P1.02, P1.13 and P1.22 | Accepted; amended by P1.22; by P3.08, for the calibration conditions, decisions 31 to 43; and by P3.13, for the simulator's light, decisions 44 to 47 |
 | [0017](0017-compute-backends-and-cuda-on-windows.md) | Compute backends, and CUDA on Windows | P1.03 | Accepted; amended after P1.10's fix for the crash at start |
 | [0018](0018-jpeg-encoding.md) | JPEG encoding | P1.05 | Accepted |
 | [0019](0019-datasets-on-disk.md) | Datasets on disk | P1.07 | Accepted; amended for 1.0.0-alpha.2, and by P1.07 after it |
@@ -42,3 +42,11 @@ Only for decisions that are hard to undo (ADR-0001). Each number is assigned to 
 | 0036 | The Tucsen driver | P2.01 | Not written: P2.01 waits for the MIChrome 20 |
 | [0037](0037-devices-from-libraries.md) | Devices from libraries | P2.25 | Accepted; amended after P2.23, and by P2.27 |
 | [0038](0038-the-cameras-contract-as-a-real-camera-keeps-it.md) | The camera's contract, as a real camera keeps it | P2.27 | Accepted |
+| [0039](0039-calibration-what-is-measured-where-it-is-kept-and-who-reads-it.md) | Calibration: what is measured, where it is kept, and who reads it | P3.00 | Accepted |
+| [0040](0040-image-registration-and-sharpness.md) | Image registration and sharpness | P3.01 | Accepted |
+| [0041](0041-the-camera-stage-mapping.md) | The camera–stage mapping | P3.02 | Accepted |
+| [0042](0042-autofocus-and-z-stacks.md) | Autofocus and z-stacks | P3.03 | Accepted |
+| [0043](0043-camera-calibration-and-background-detection.md) | Camera calibration and background detection | P3.04 | Accepted |
+| [0044](0044-the-stage-measured.md) | The stage measured | P3.05 | Accepted |
+| [0045](0045-darks-flats-and-calibration-sets.md) | Darks, flats and calibration sets | P3.06 | Accepted |
+| [0046](0046-the-isp.md) | The ISP | P3.07 | Accepted |

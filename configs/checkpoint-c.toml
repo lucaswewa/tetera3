@@ -1,0 +1,46 @@
+# Checkpoint C's instrument (P3.11, docs/demos/checkpoint-c.md): the simulated stage, the
+# simulated camera imaging through it, and the simulator's light, with the conditions a real
+# instrument has turned on for calibration to find (P3.08): the camera turned and mirrored on its
+# mount, its objective's magnification off by a little, its sensor's fixed pattern and hot pixels,
+# crosstalk between its colours, dust on its optics and on the slide, uneven light, and a focus
+# that drifts; the stage with an end of travel short of its middle on x and y, z running the
+# other way, and play in x and y. It keeps its data, settings, log and jobs in a folder of its
+# own, target\checkpoint-c, as checkpoint-a.toml does, so that step 1 starts with nothing
+# calibrated each time that folder is removed, and leaves C:\ProgramData\Tetera alone.
+#
+# The conditions are the devices' own settings, which the settings store keeps, not this file:
+# configs\checkpoint-c\device.sim-camera.json and device.sim-stage.json, as the store keeps them.
+# Copy them into the data root's settings\ before the server's first start:
+#
+#   New-Item -ItemType Directory -Force target\checkpoint-c\settings
+#   Copy-Item configs\checkpoint-c\device.*.json target\checkpoint-c\settings\
+#   cargo run -p tetera-server -- --config configs/checkpoint-c.toml
+#
+# and open http://127.0.0.1:5000/ once `npm run build` in web/ has built the app. Every key the
+# server reads is in crates/tetera-server/src/config.rs, with its default.
+
+[server]
+# On 127.0.0.1 alone: configs/lab.toml is the one on the lab's network.
+port = 5000
+
+[data]
+# From this file's folder, as every relative path here is.
+root = '..\target\checkpoint-c'
+
+[log]
+# Info, so that Logging shows what each calibration did; and to logs\ in the data root.
+filter = "info"
+file = true
+
+[devices]
+stage = "sim-stage"
+camera = "sim-camera"
+# The simulator's light (P3.13), which the wizard switches off for the camera's darks.
+illumination = "sim-light"
+
+[web]
+root = '..\web\dist'
+
+[power]
+# Every power action a dry run, as checkpoint-b.toml has it: nothing here restarts the laptop.
+dry_run = true
