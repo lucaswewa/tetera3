@@ -2,9 +2,12 @@
 // record, as the section is shown, with when it was made and what it found, or why it is missing
 // or stale; the wizard opened again with every task the microscope serves; the camera's
 // exposure and gain set again, on the user's word, where they differ from what its calibration
-// settled on; and records that couldn't be read, said.
+// settled on; what the camera applies, followed while the section is shown, as the camera tells
+// it; and records that couldn't be read, said.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { problem } from '../../api/testing'
+import { defineComponent, h, ref } from 'vue'
+import { useConnectionStore } from '../../api'
+import { json, problem } from '../../api/testing'
 import { until } from '../../ui/testing'
 import CalibrationSettings from './CalibrationSettings.vue'
 import {
@@ -12,6 +15,7 @@ import {
   WizardService,
   button,
   cameraRecord,
+  config,
   everyRecord,
   mountWizard,
   stageRecord,
@@ -53,7 +57,7 @@ describe('Settings › Calibration', () => {
     const service = new WizardService({
       records: { ...everyRecord(), stage: stageRecord({ z: null }), mapping: undefined },
     })
-    service.values.camera!.mode = 1
+    service.configure({ mode: 1 })
     const m = open(service)
     const shown = await entries(m)
     const state = (name: string) => shown.get(name)!.querySelector('.state')!.textContent
@@ -102,13 +106,96 @@ describe('Settings › Calibration', () => {
 
   it('says nothing to set again where the camera is set as it was calibrated', async () => {
     const service = new WizardService({ records: { ...everyRecord(), camera: cameraRecord() } })
-    service.values.camera!.exposure = 25.00004
-    service.values.camera!.gain = 1.5
+    service.configure({ exposure: 25.00004, gain: 1.5 })
     const m = open(service)
     const camera = (await entries(m)).get('The camera')!
-    await until(() => expect(service.reads('camera', 'gain')).toBe(1))
+    await until(() => expect(service.reads('camera', 'config')).toBeGreaterThan(0))
     await vi.advanceTimersByTimeAsync(10)
     expect(camera.querySelector('.settled')).toBeNull()
+  })
+
+  it('follows what the camera applies while shown, as the camera tells it', async () => {
+    const service = new WizardService({ records: everyRecord() })
+    const m = open(service)
+    const shown = await entries(m)
+    const state = (name: string) => shown.get(name)!.querySelector('.state')!.textContent
+    const camera = shown.get('The camera')!
+    await until(() => expect(service.hears('camera')).toBe(true))
+    await until(() => expect(camera.querySelector('.settled')).not.toBeNull())
+    const reads = service.reads('camera', 'config')
+    // Binned otherwise: the camera's calibration is stale, the mapping, which scales, isn't.
+    service.configure({ binning: { x: 2, y: 2 } })
+    await until(() =>
+      expect(state('The camera')).toBe(
+        'To calibrate again: It was calibrated with another camera, or the camera set up otherwise.',
+      ),
+    )
+    expect(state('Camera to stage')).toMatch(/^Calibrated on /)
+    // In another mode: the mapping's is too, the mode as the camera applied it.
+    service.configure({ mode: 1 })
+    await until(() =>
+      expect(state('Camera to stage')).toBe(
+        'To calibrate again: It was mapped with another camera, or in another mode or pixel format.',
+      ),
+    )
+    service.configure({ mode: 0, binning: { x: 1, y: 1 } })
+    await until(() => expect(state('The camera')).toMatch(/^Calibrated on /))
+    expect(state('Camera to stage')).toMatch(/^Calibrated on /)
+    // Set as its calibration settled, from elsewhere: nothing to set again.
+    service.configure({ exposure: 25, gain: 1.5 })
+    await until(() => expect(camera.querySelector('.settled')).toBeNull())
+    // None of it was read: the camera told it.
+    expect(service.reads('camera', 'config')).toBe(reads)
+  })
+
+  it('reads what the camera applied once, shown with the service already known', async () => {
+    const service = new WizardService({ records: everyRecord() })
+    // Shown as the user goes to it from another section: its descriptions are read already.
+    const section = defineComponent(() => {
+      const connection = useConnectionStore()
+      return () =>
+        connection.descriptions === undefined ? h('p', 'Connecting') : h(CalibrationSettings)
+    })
+    const m = mountWizard(service, section)
+    mounted.push(m)
+    await entries(m)
+    await until(() => expect(service.hears('camera')).toBe(true))
+    await vi.advanceTimersByTimeAsync(10)
+    expect(service.reads('camera', 'config')).toBe(1)
+  })
+
+  it('lets a reading of what the camera applied go, where the camera told it since', async () => {
+    const service = new WizardService({ records: everyRecord() })
+    const held: (() => void)[] = []
+    service.server.routes.set(
+      'GET /api/v1/camera/config',
+      () => new Promise<Response>((answer) => held.push(() => answer(json(config())))),
+    )
+    const m = open(service)
+    await until(() => expect(service.hears('camera')).toBe(true))
+    await until(() => expect(held.length).toBeGreaterThan(0))
+    // Binned otherwise, as the readings were on their way: they read it as it was.
+    service.configure({ binning: { x: 2, y: 2 } })
+    for (const answer of held.splice(0)) answer()
+    const camera = (await entries(m)).get('The camera')!
+    await vi.advanceTimersByTimeAsync(10)
+    expect(camera.querySelector('.state')!.textContent).toBe(
+      'To calibrate again: It was calibrated with another camera, or the camera set up otherwise.',
+    )
+  })
+
+  it('follows what the camera applies no more once the section is gone', async () => {
+    const service = new WizardService({ records: everyRecord() })
+    const showing = ref(true)
+    const section = defineComponent(
+      () => () => (showing.value ? h(CalibrationSettings) : h('p', 'Another section')),
+    )
+    mounted.push(mountWizard(service, section))
+    await until(() => expect(service.hears('camera')).toBe(true))
+    showing.value = false
+    // The stream of the camera's events stays a second after its last listener leaves.
+    await vi.advanceTimersByTimeAsync(1_100)
+    expect(service.hears('camera')).toBe(false)
   })
 
   it('says why the calibrations couldn’t be read', async () => {

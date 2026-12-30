@@ -92,6 +92,21 @@ export function property(service: Service, thing: string, name: string): Promise
   return ask(service, `${thing}/${name}`)
 }
 
+/** Writes `value` to property `name` of `thing`, as another client of `service` would. */
+export async function write(
+  service: Service,
+  thing: string,
+  name: string,
+  value: unknown,
+): Promise<void> {
+  const response = await fetch(`${service.url}${API_PREFIX}/${thing}/${name}`, {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(value),
+  })
+  if (!response.ok) throw new Error(`${thing}/${name}: ${response.status} ${await response.text()}`)
+}
+
 /**
  * `owner`'s settings as `service` keeps them, read through its `settings` Thing's `read`, as the
  * app reads a calibration's record: `{version, values}`, or null where it keeps none.

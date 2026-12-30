@@ -2,13 +2,14 @@
 // (src/server-ui/testing.ts), with the Things the wizard uses as the service serves them, in the
 // parts it uses: the settings store's `read`, answered at once from the records a test keeps;
 // `system`'s start; the stage, whose moves end as they are asked, its `axis_inverted` written;
-// the camera; the calibrations' workflows and `autofocus`, whose runs a test ends; the light, if
+// the camera, which tells each configuration it applies, as its `configured` does (P1.17); the
+// calibrations' workflows and `autofocus`, whose runs a test ends; the light, if
 // asked for, switched at once; and the simulator's truth, if asked for. And the records, built
 // as the service writes them, and the wizard mounted as the shell has it.
 import { createPinia, setActivePinia } from 'pinia'
 import { createApp, defineComponent, h, type Component } from 'vue'
 import { provideClient, useConnectionStore } from '../../api'
-import { invocationRecord, json, type Received } from '../../api/testing'
+import { invocationRecord, json, type FakeEventStream, type Received } from '../../api/testing'
 import { Service, type Run, type ServedThing } from '../../server-ui/testing'
 import { OWNERS, type RecordName } from './records'
 
@@ -332,6 +333,7 @@ function things(parts: WizardParts): Record<string, ServedThing> {
         exposure: { type: 'number' },
         gain: { type: 'number' },
       },
+      events: { configured: { data: object } },
       values: {
         capabilities: CAMERA_CAPABILITIES,
         mode: 0,
@@ -386,9 +388,31 @@ export class WizardService extends Service {
   readonly kept = new Map<string, { version: number; values: unknown }>()
   readonly #zReversed: boolean
   #answered = 0
+  /** Each Thing's streams of events, by Thing. */
+  readonly #events = new Map<string, FakeEventStream[]>()
 
   constructor(parts: WizardParts = {}) {
-    super(things(parts))
+    const served = things(parts)
+    super(served)
+    for (const [name, thing] of Object.entries(served)) {
+      if (Object.keys(thing.events ?? {}).length === 0) continue
+      this.server.routes.set(`GET /api/v1/${name}/events`, (request: Received) => {
+        const stream = this.server.eventStream(request)
+        this.#events.set(name, [...(this.#events.get(name) ?? []), stream])
+        return stream.response
+      })
+    }
+    // The camera's exposure, gain and mode are written through its configuration, as the
+    // service writes them: a write taken is applied, and told.
+    for (const name of ['mode', 'exposure', 'gain']) {
+      const key = `PUT /api/v1/camera/${name}`
+      const write = this.server.routes.get(key) as (request: Received) => Response
+      this.server.routes.set(key, (request: Received) => {
+        const answer = write(request)
+        if (answer.ok) this.configure({ [name]: this.values.camera![name] })
+        return answer
+      })
+    }
     const simulation = parts.simulation
     this.#zReversed = typeof simulation === 'object' && simulation.zReversed
     for (const [name, values] of Object.entries(parts.records ?? {})) {
@@ -438,6 +462,30 @@ export class WizardService extends Service {
       output,
     })
     return json(record, 201)
+  }
+
+  /**
+   * Applies `changes` to the camera's configuration, as the camera does: `config`, and the
+   * properties read from it, are what it applied, and its `configured` tells it, whole.
+   */
+  configure(changes: Readonly<Record<string, unknown>>): void {
+    const camera = this.values.camera!
+    const applied = { ...(camera.config as Record<string, unknown>), ...changes }
+    camera.config = applied
+    for (const name of ['mode', 'exposure', 'gain']) camera[name] = applied[name]
+    this.event('camera', 'configured', applied)
+  }
+
+  /** Tells `event` of `thing`, with `data`, on its open streams of events. */
+  event(thing: string, event: string, data: unknown = {}): void {
+    for (const stream of this.#events.get(thing) ?? []) {
+      if (stream.open) stream.send(data, event)
+    }
+  }
+
+  /** Whether a stream of `thing`'s events is open. */
+  hears(thing: string): boolean {
+    return (this.#events.get(thing) ?? []).some((stream) => stream.open)
   }
 
   /** Keeps record `name` with `values`, of `version`, 1 unless told. */

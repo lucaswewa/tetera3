@@ -448,22 +448,29 @@ export interface CameraNow {
 }
 
 /**
- * The camera now, from its capabilities, its mode, and the configuration it applied where the
- * service serves it; none until its capabilities and mode are read.
+ * The camera now, from its capabilities, and the configuration it applied where the service
+ * serves it, which gives its mode with the rest; else from its `mode`. None until its
+ * capabilities are read, with one or the other.
  */
 export function cameraNowOf(
   capabilities: unknown,
   mode: unknown,
   config?: unknown,
 ): CameraNow | undefined {
-  if (!isRecord(capabilities) || !isString(capabilities.model) || !isNumber(mode)) return undefined
+  if (!isRecord(capabilities) || !isString(capabilities.model)) return undefined
   const serial = capabilities.serial ?? null
-  const now = { camera: capabilities.model, serial: isString(serial) ? serial : null, mode }
-  if (!isRecord(config) || config.format === undefined || config.binning === undefined) return now
-  return {
-    ...now,
-    applied: { format: config.format, binning: config.binning, roi: config.roi ?? null },
+  const camera = { camera: capabilities.model, serial: isString(serial) ? serial : null }
+  if (
+    isRecord(config) &&
+    isNumber(config.mode) &&
+    config.format !== undefined &&
+    config.binning !== undefined
+  ) {
+    // The mode as it applied it, with its format: `mode`, read with the records, may be older.
+    const applied = { format: config.format, binning: config.binning, roi: config.roi ?? null }
+    return { ...camera, mode: config.mode, applied }
   }
+  return isNumber(mode) ? { ...camera, mode } : undefined
 }
 
 /** `value` as JSON whose objects' keys are in order: one text for one value. */

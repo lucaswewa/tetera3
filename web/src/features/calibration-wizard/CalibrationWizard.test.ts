@@ -153,11 +153,37 @@ describe('opening by itself', () => {
 
   it('opens with a task whose record is stale: of the camera in another mode', async () => {
     const service = new WizardService({ records: everyRecord() })
-    service.values.camera!.mode = 1
+    service.configure({ mode: 1 })
     open(service)
     const wizard = await shown('Welcome to your microscope')
     const listed = [...wizard.querySelectorAll('.tasks .name')].map((n) => n.textContent)
     expect(listed).toEqual(['The camera', 'Camera to stage'])
+  })
+
+  it('follows what the camera applies while it is open, and not once it closes', async () => {
+    localStorage.setItem(OPENS_BY_ITSELF, OFF)
+    const service = new WizardService({ records: everyRecord() })
+    open(service)
+    await connected(service)
+    expect(service.hears('camera')).toBe(false)
+    openWizard(['camera', 'mapping'])
+    const wizard = await shown('Calibrate the microscope')
+    await until(() => expect(service.hears('camera')).toBe(true))
+    const why = () => [...wizard.querySelectorAll('.why')].map((n) => n.textContent?.trim())
+    await until(() => expect(wizard.querySelectorAll('.tasks .name')).toHaveLength(2))
+    expect(why()).toEqual([])
+    // Read once, as it opened, with the records.
+    expect(service.reads('camera', 'config')).toBe(1)
+    service.configure({ binning: { x: 2, y: 2 } })
+    await until(() =>
+      expect(why()).toEqual([
+        'It was calibrated with another camera, or the camera set up otherwise.',
+      ]),
+    )
+    closeWizard()
+    // The stream of the camera's events stays a second after its last listener leaves.
+    await vi.advanceTimersByTimeAsync(1_100)
+    expect(service.hears('camera')).toBe(false)
   })
 
   it('stays closed while this browser says off, reading nothing', async () => {
