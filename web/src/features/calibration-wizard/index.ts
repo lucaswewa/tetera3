@@ -15,6 +15,7 @@ export {
   openWizard,
   opensByItself,
   useAsked,
+  useOpener,
   type Asked,
   type Opener,
   type WizardTask,

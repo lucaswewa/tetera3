@@ -27,8 +27,6 @@ export type Opener =
 /** What the wizard is asked to show: every task, or the ones named, in its order. */
 export interface Asked {
   readonly tasks: readonly WizardTask[]
-  /** Who asked. */
-  readonly by: Opener
 }
 
 /**
@@ -50,11 +48,20 @@ export const PUT_OFF = 'tetera.calibration-wizard.put-off'
 const asked = ref<Asked>()
 
 /**
+ * Who asked the wizard to open, the last time it opened. It is kept apart from what the wizard
+ * was asked to show, so that {@link Asked} keeps the shape M3's kickoff gave it: P3.10's tests
+ * read it whole.
+ */
+const opener = ref<Opener>('tab')
+
+/**
  * Opens the wizard: with `tasks` alone, in its order, or with every task; asked by `by`, another
  * tab unless told.
  */
 export function openWizard(tasks: readonly WizardTask[] = TASKS, by: Opener = 'tab'): void {
-  asked.value = { tasks: TASKS.filter((task) => tasks.includes(task)), by }
+  // Told first, so that who asked is right as soon as it opens.
+  opener.value = by
+  asked.value = { tasks: TASKS.filter((task) => tasks.includes(task)) }
 }
 
 /** Closes the wizard. */
@@ -65,6 +72,11 @@ export function closeWizard(): void {
 /** What the wizard is asked to show, while it is open; undefined while it is closed. */
 export function useAsked(): DeepReadonly<Ref<Asked | undefined>> {
   return readonly(asked)
+}
+
+/** Who asked the wizard to open, the last time it opened: another tab, unless told. */
+export function useOpener(): DeepReadonly<Ref<Opener>> {
+  return readonly(opener)
 }
 
 /** Whether `storage`, this browser's, lets the wizard open by itself. */
