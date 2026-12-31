@@ -53,12 +53,16 @@ tetera-pipeline.workspace = true
 tetera-pylon.workspace = true
 tetera-sim-camera.workspace = true
 tetera-sim-stage.workspace = true
+# M4's: the scans and their stitching, given the calibration sets, and the sequences.
+tetera-stitch.workspace = true
 tetera-store.workspace = true
 tetera-tucsen.workspace = true
 tetera-vimba.workspace = true
 tetera-wf-autofocus.workspace = true
 tetera-wf-calibration.workspace = true
 tetera-wf-capture.workspace = true
+tetera-wf-scan.workspace = true
+tetera-wf-sequence.workspace = true
 tetera-wf-stage.workspace = true
 tokio.workspace = true
 toml.workspace = true

@@ -95,7 +95,7 @@ and that the device `pylon` opens the camera its settings name, of the class the
 Vimba X's, through the transport layers its `VmbC.xml` names, which find the Alvium on USB and the Camera Simulator TL's cameras:
 
 ```powershell
-cargo run -p tetera-vimba --example list
+cargo run -p tetera-vimba --example cameras
 ```
 
 **Shows** Vimba X's version, `1.3.2` and its build, its transport layers as `VmbC.xml` names them, each with its version, its maker and its file, then each camera: its Vimba X ID, its model, its serial number, its name, and the transport layer that found it. The Alvium is the one whose model is `1800 U-507m` and whose serial number is `01494`, through the USB transport layer, listed before the simulator's three, `DEV_Cam1` to `DEV_Cam3`:
@@ -109,7 +109,7 @@ DEV_1AB22C00CBC8: 1800 U-507m, serial number 01494, Allied Vision 1800 U-507m, t
 The same, given the simulator's own transport layer alone:
 
 ```powershell
-cargo run -p tetera-vimba --example list -- "C:\Program Files\Allied Vision\Vimba X\cti\VimbaCameraSimulatorTL.cti"
+cargo run -p tetera-vimba --example cameras -- "C:\Program Files\Allied Vision\Vimba X\cti\VimbaCameraSimulatorTL.cti"
 ```
 
 **Shows** one transport layer, `Camera Simulator TL 1.0.1, by Allied Vision`, and three cameras, the first:

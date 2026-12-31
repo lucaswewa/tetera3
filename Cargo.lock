@@ -2366,6 +2366,8 @@ dependencies = [
  "tetera-nodes-isp",
  "tetera-nodes-stock",
  "tetera-pipeline",
+ "tetera-stitch",
+ "tetera-store",
  "tetera-testkit",
  "tokio",
  "tracing",
@@ -2782,12 +2784,15 @@ dependencies = [
  "tetera-pylon",
  "tetera-sim-camera",
  "tetera-sim-stage",
+ "tetera-stitch",
  "tetera-store",
  "tetera-tucsen",
  "tetera-vimba",
  "tetera-wf-autofocus",
  "tetera-wf-calibration",
  "tetera-wf-capture",
+ "tetera-wf-scan",
+ "tetera-wf-sequence",
  "tetera-wf-stage",
  "tokio",
  "toml",
@@ -2849,6 +2854,27 @@ dependencies = [
  "tetera-core",
  "tetera-ext-api",
  "tetera-hal",
+]
+
+[[package]]
+name = "tetera-stitch"
+version = "0.1.0"
+dependencies = [
+ "proptest",
+ "rayon",
+ "schemars",
+ "serde",
+ "serde_json",
+ "tetera-client",
+ "tetera-ext-api",
+ "tetera-imaging",
+ "tetera-jpeg",
+ "tetera-sim-camera",
+ "tetera-sim-sample",
+ "tetera-sim-stage",
+ "tetera-store",
+ "tetera-testkit",
+ "tokio",
 ]
 
 [[package]]
@@ -2976,6 +3002,21 @@ dependencies = [
  "tetera-sim-stage",
  "tetera-store",
  "tetera-workflow-api",
+]
+
+[[package]]
+name = "tetera-wf-scan"
+version = "0.1.0"
+dependencies = [
+ "tetera-ext-api",
+ "tetera-store",
+]
+
+[[package]]
+name = "tetera-wf-sequence"
+version = "0.1.0"
+dependencies = [
+ "tetera-ext-api",
 ]
 
 [[package]]

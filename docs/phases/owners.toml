@@ -921,3 +921,173 @@ paths = [
     "web/e2e/features/calibration-wizard/wizard.spec.ts",
     "docs/adr/0022-*",
 ]
+
+# M4: Slide scanning, stitching and sequences (docs/phases/m4.md). Each phase's ADR is its own,
+# as in M0 to M3. A crate M4's phases share is each one's folder within it, as `tetera-stitch`'s
+# `dzi/` is P4.04's: the kickoff declared each module empty. A crate or file two phases share is
+# theirs one after the other, never at once: `tetera-wf-scan`, P4.01's `plan/` and manifest and
+# then P4.02's whole; `tetera-stitch`, P4.03's whole in wave 1 and then P4.04's and P4.05's
+# folders; and the server's configurations' test, the kickoff's and then P4.10's.
+
+# The kickoff runs alone, before wave 1, as P1.00 to P3.00 did. Besides its skeletons it puts
+# OpenSeadragon in the app's manifest for P4.09, and fixes three things M3 left (P0.01's notes,
+# "M3's close"): Checkpoint C's tie, the configurations' test, and the `list` examples' one file.
+[phases."P4.00"]
+title = "Kickoff: M4's specs, skeletons and entry points"
+paths = [
+    "docs/phases/m4.md",
+    "docs/phases/owners.toml",
+    "docs/adr/0015-*",
+    # The skeletons, each crate's entry point a stub.
+    "crates/tetera-wf-scan/",
+    "crates/tetera-stitch/",
+    "crates/tetera-wf-sequence/",
+    # The module M4's phases share in the media crate, declared empty, and its root.
+    "crates/tetera-api-media/src/lib.rs",
+    "crates/tetera-api-media/src/mosaic/",
+    "crates/tetera-api-media/Cargo.toml",
+    # P1.23's test that with no camera there is no `preview`, which said the crate serves
+    # nothing at all, where the mosaics' routes are served all the same.
+    "crates/tetera-api-media/tests/preview.rs",
+    "crates/tetera-api-core/src/names.rs",
+    # The assembly.
+    "crates/tetera-server/",
+    "Cargo.toml",
+    "xtask/layers.toml",
+    # OpenSeadragon, and its notice.
+    "web/package.json",
+    "web/package-lock.json",
+    "THIRD_PARTY_NOTICES.md",
+    "licenses/openseadragon/",
+    # What M3 left: Checkpoint C's tie (P3.11's file), and Vimba X's example `list`, renamed
+    # (P2.05's), with Checkpoint B's script, which runs it, and the Alvium's configuration,
+    # which names it (P2.19's).
+    "web/e2e/checkpoint-c/steps.ts",
+    "crates/tetera-vimba/examples/",
+    "docs/demos/checkpoint-b.md",
+    "configs/allied-vision-alvium.toml",
+]
+
+[phases."P4.01"]
+title = "Scan planners: snake, raster, positions, histo"
+paths = [
+    "crates/tetera-wf-scan/src/plan/",
+    "crates/tetera-wf-scan/tests/plan*",
+    "crates/tetera-wf-scan/Cargo.toml",
+    "docs/adr/0048-*",
+]
+
+# `tetera-stitch` is P4.03's in wave 1, all of it but P4.04's `dzi` and `stitched` and P4.05's
+# `live`, which a path can't say; they start once it has finished.
+[phases."P4.03"]
+title = "Stitching: placement, correlation, blending"
+paths = ["crates/tetera-stitch/", "docs/adr/0049-*"]
+
+[phases."P4.06"]
+title = "Sequences: timelapse"
+paths = ["crates/tetera-wf-sequence/", "docs/adr/0050-*"]
+
+# A contract phase (plan §7.5): it may touch every caller its changes reach. Its crates are the
+# data and workflow APIs, and the extension API's version.
+[phases."P4.11"]
+title = "The data and workflow APIs at 1.1: artifacts in parts, and a category for processing"
+paths = [
+    "crates/tetera-data-api/",
+    "crates/tetera-workflow-api/",
+    "crates/tetera-ext-api/",
+    "docs/adr/0047-*",
+]
+contract = true
+
+# What Checkpoint C's runs found in finished phases' paths (P3.11's notes, Left, and P0.01's,
+# "M3's wave 4" and "M3's close").
+[phases."P4.12"]
+title = "What Checkpoint C left"
+paths = [
+    "crates/tetera-wf-stage/",
+    # The smart stack's card.
+    "crates/tetera-wf-autofocus/src/stacks.rs",
+    "web/src/features/calibration-wizard/",
+    "web/src/features/calibrations/",
+    "web/src/features/control/",
+    "web/e2e/features/calibration-wizard/",
+    "web/e2e/features/calibrations/",
+    "web/e2e/features/control/",
+    # The dev server's streams.
+    "web/vite.config.ts",
+    # The flaky looks, and Checkpoint B's looks on grblHAL's simulator.
+    "web/e2e/server-ui/panel.spec.ts",
+    "web/e2e/server-ui/panel.spec.ts-snapshots/",
+    "web/e2e/checkpoint-b/power.spec.ts",
+    "web/e2e/checkpoint-b/power.spec.ts-snapshots/",
+    "web/e2e/checkpoint-b/grbl.spec.ts",
+    "web/e2e/checkpoint-b/grbl.spec.ts-snapshots/",
+]
+
+# `tetera-wf-scan` is P4.02's after P4.01's, all of it but P4.01's `plan`, which a path can't say.
+[phases."P4.02"]
+title = "The scan engine, smart stacks and the scan log"
+paths = ["crates/tetera-wf-scan/", "docs/adr/0051-*"]
+
+# The kit's seeding binary, for P4.09's end-to-end tests, with its manifest, as P1.27's was.
+[phases."P4.04"]
+title = "Deep-zoom pyramids and the `stitch` workflow"
+paths = [
+    "crates/tetera-stitch/src/dzi/",
+    "crates/tetera-stitch/src/stitched/",
+    "crates/tetera-stitch/tests/dzi*",
+    "crates/tetera-stitch/tests/stitched*",
+    "crates/tetera-testkit/src/bin/seed.rs",
+    "crates/tetera-testkit/tests/seed.rs",
+    "crates/tetera-testkit/Cargo.toml",
+    "docs/adr/0052-*",
+]
+
+[phases."P4.05"]
+title = "The live stitching preview"
+paths = [
+    "crates/tetera-stitch/src/live/",
+    "crates/tetera-stitch/tests/live*",
+    "crates/tetera-api-media/src/mosaic/",
+    "crates/tetera-api-media/tests/mosaic*",
+]
+
+[phases."P4.08"]
+title = "The Sequence tab"
+paths = [
+    "web/src/features/sequence/",
+    "web/src/views/Sequence.vue",
+    "web/e2e/features/sequence/",
+]
+
+[phases."P4.07"]
+title = "The Slide Scan tab"
+paths = [
+    "web/src/features/slide-scan/",
+    "web/src/views/SlideScan.vue",
+    "web/e2e/features/slide-scan/",
+]
+
+# The deep-zoom viewer is the Gallery's own, so P1.27's page, viewer and end-to-end folder are
+# P4.09's in M4.
+[phases."P4.09"]
+title = "The deep-zoom viewer"
+paths = [
+    "web/src/features/viewer/",
+    "web/e2e/features/viewer/",
+    "web/src/features/gallery/",
+    "web/src/views/Gallery.vue",
+    "web/e2e/features/gallery/",
+]
+
+# The server's test of the configurations shipped, which names each (P3.11's notes, Left).
+[phases."P4.10"]
+title = "Checkpoint D"
+paths = [
+    "configs/",
+    "web/e2e/checkpoint-d/",
+    "docs/notes/README.md",
+    "docs/adr/README.md",
+    "docs/demos/checkpoint-d.md",
+    "crates/tetera-server/src/config.rs",
+]

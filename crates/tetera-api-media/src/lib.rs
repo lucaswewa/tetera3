@@ -27,9 +27,15 @@
 //! until its first bytes, as Vite's does, passes them on at once. The capture buffer's
 //! captures are saved as datasets by P1.24's capture, and datasets' thumbnails are P1.19's
 //! `captures/{id}/thumbnail` (P1.23's notes).
+//!
+//! Beside the Thing, the routes of the scans' live mosaics, [`mosaic`] (P4.05), under the root
+//! `mosaics`: a scan's frames placed by the stage as it is written, whether the instrument has
+//! a camera or not.
 
 mod feed;
 mod live;
+// Declared here by M4's kickoff, so that P4.05 owns only its own folder (plan §7.3).
+pub mod mosaic;
 mod preview;
 mod socket;
 
@@ -40,18 +46,23 @@ pub use feed::{BOUNDARY, LORES_SIZE, MJPEG_RATE, StreamName};
 pub use live::{LIVE_STEP, LiveNode, LiveNodeError, LiveNodeInfo};
 pub use preview::{CAPTURE_MARGIN, Capture, GRAB_TIMEOUT, StreamInfo};
 
-/// The Things this crate serves for `host`: [`names::PREVIEW`], over the acquisition among
-/// its services, if the instrument has a camera; none otherwise, as with no camera there is
-/// no live image.
+/// The Things and routes this crate serves for `host`: [`names::PREVIEW`], over the
+/// acquisition among its services, if the instrument has a camera, and none otherwise, as with
+/// no camera there is no live image; and the live mosaics' routes ([`mosaic`]), with a camera
+/// or without.
 pub fn things(host: &Host) -> ThingSet {
+    let mut set = ThingSet::new();
+    if let Some(routes) = mosaic::routes(host) {
+        set = set.routes(routes);
+    }
     let Some(acquisition) = host.services().get::<Acquisition>() else {
         tracing::info!("no `{}`: the host holds no acquisition", names::PREVIEW);
-        return ThingSet::new();
+        return set;
     };
     if acquisition.camera().is_none() {
         tracing::info!("no `{}`: the instrument has no camera", names::PREVIEW);
-        return ThingSet::new();
+        return set;
     }
     let thing = preview::PreviewThing::new(host, acquisition);
-    ThingSet::new().thing(names::PREVIEW, thing)
+    set.thing(names::PREVIEW, thing)
 }

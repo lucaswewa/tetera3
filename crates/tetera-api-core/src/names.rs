@@ -95,11 +95,15 @@ pub fn given_by(name: &str) -> Option<&'static str> {
 }
 
 /// The roots of the routes the API crates merge beside their Things, under the API's prefix,
-/// where these aren't a Thing's own name: `captures`, tetera-api-data's datasets (P1.19). A
+/// where these aren't a Thing's own name: `captures`, tetera-api-data's datasets (P1.19), and
+/// `mosaics`, tetera-api-media's live mosaics of the scans being written (P4.05). A
 /// workflow's Thing of that name would answer some of their paths and share the rest, so
 /// none may take one (P1.19's notes; M2's kickoff). A crate whose routes take a new root adds
 /// it here first.
-pub const ROUTES: &[Given] = &[given("captures", "tetera-api-data")];
+pub const ROUTES: &[Given] = &[
+    given("captures", "tetera-api-data"),
+    given("mosaics", "tetera-api-media"),
+];
 
 /// The names the server keeps for its own routes, which no Thing may have, as teta-wot
 /// refuses them: its routes', and those a configuration file can't give.
@@ -223,6 +227,11 @@ mod tests {
         assert!(kept.contains("keeps it"), "{kept}");
         let routes = workflow_name_problem("captures").unwrap();
         assert_eq!(routes, "`captures` is the root of tetera-api-data's routes");
+        let mosaics = workflow_name_problem("mosaics").unwrap();
+        assert_eq!(
+            mosaics,
+            "`mosaics` is the root of tetera-api-media's routes"
+        );
         // Each root is a Thing's name, and no crate's own Thing has it.
         for root in ROUTES {
             assert_eq!(thing_name_problem(root.name), None, "{root:?}");

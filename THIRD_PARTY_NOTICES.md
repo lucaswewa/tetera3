@@ -61,6 +61,17 @@ Compiled into Tetera3's binaries with Swagger UI, above, for `/redoc`.
 | `LICENSE` | `d3026d549cf68ab7355bcfa85877bf8f845b3334a7efbfdc63936432fb34ff0e` |
 | `redoc.standalone.js.LICENSE.txt` | `eed602ec32e00b2b9df1984fbcc26a687b1b3193ec01961389c4b8439e6edf73` |
 
+## OpenSeadragon 6.1.1
+
+From M4, the app's deep-zoom viewer shows a stitched image with OpenSeadragon, which Vite builds into the app (P4.09). Its licence asks for its notice to go with the documentation of what is built from it, so the notice is here, beside the release's list of the app's packages.
+
+- **From:** the npm package `openseadragon@6.1.1` ([openseadragon/openseadragon](https://github.com/openseadragon/openseadragon)), released on 2026-09-09, with no dependencies of its own. Added to `web/package.json` by M4's kickoff (P4.00).
+- **Licence:** BSD-3-Clause, copyright 2009 CodePlex Foundation and 2010–2025 OpenSeadragon contributors. Its text is in `licenses/openseadragon/LICENSE.txt`, the package's own `LICENSE.txt`, byte for byte.
+
+| File | SHA-256 |
+|---|---|
+| `LICENSE.txt` | `17da96b26ac706d2cbd06d4555dedb43026782f4943faf0156fe7acf89454228` |
+
 ## grblHAL's texts, in two commits of the history
 
 Not part of Tetera3, nor used by it, but held by two commits of its history.

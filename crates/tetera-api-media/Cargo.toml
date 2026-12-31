@@ -25,6 +25,10 @@ tetera-ext-api.workspace = true
 # steps in it, as the server's has them (ADR-0039).
 tetera-nodes-isp.workspace = true
 tetera-nodes-stock.workspace = true
+# The scans' live mosaics (P4.05): each drawn by the stitching's `live`, its frames developed
+# through the calibration sets among the host's services (docs/phases/m4.md).
+tetera-stitch.workspace = true
+tetera-store.workspace = true
 tokio.workspace = true
 tracing.workspace = true
 
