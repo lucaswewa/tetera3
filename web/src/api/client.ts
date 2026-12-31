@@ -2,12 +2,14 @@
  * The client of the service's API (ADR-0022), after microscope's WoT client (its ADR-0014) and
  * Tetera's typed client (its ADR-0039). It sends JSON, or bytes as they are, through `fetch`, with
  * a time limit on each call merged with its caller's abort; follows server-sent events and MJPEG
- * streams through `fetch` too, so that one header hook covers every request; and fails one way,
- * as an `ApiError`.
+ * streams through `fetch` too, so that one header hook covers every request; follows a Thing's
+ * changes and events over the Thing's own WebSocket, where its description gives one, as a socket
+ * holds none of the six connections a browser makes to the service (`socket.ts`); and fails one
+ * way, as an `ApiError`.
  *
- * On the lab's network it gives the service's token (ADR-0033, `token.ts`) on every call and
- * stream. A call or a stream the service refuses with 401 waits for the token to be given, and is
- * tried again with it.
+ * On the lab's network it gives the service's token (ADR-0033, `token.ts`) on every call, stream
+ * and socket. A call or a stream the service refuses with 401 waits for the token to be given, and
+ * is tried again with it; and so does a socket it closes with 1008.
  *
  * Its URLs are the Things' descriptions' (`td.ts`), resolved against its root, `/api/v1/` on
  * the page's own origin. Only the entry points are written here: `thing_descriptions/` and
@@ -16,6 +18,8 @@
 import { markRaw } from 'vue'
 import { ApiError, fromResponse, unanswered } from './errors'
 import { parseMultipart, multipartBoundary } from './mjpeg'
+import { FIRST_RETRY, LONGEST_RETRY, STEADY } from './retry'
+import { ThingSocket, type Followed, type SocketHost, type SocketListener } from './socket'
 import { byteChunks, parseEventStream, textChunks, type SseMessage } from './sse'
 import type { ThingDescription } from './td'
 import { Token, tokenOf } from './token'
@@ -26,14 +30,7 @@ export const API_ROOT = '/api/v1/'
 /** How long a call waits for its answer, unless told, ms. */
 export const TIME_LIMIT = 10_000
 
-/** The first wait before a stream that broke is followed again, ms: each is twice the last. */
-export const FIRST_RETRY = 250
-
-/** The longest wait before a stream is followed again, ms. */
-export const LONGEST_RETRY = 5_000
-
-/** How long a stream must stay open for the wait after it breaks to be the first again, ms. */
-export const STEADY = 5_000
+export { FIRST_RETRY, LONGEST_RETRY, STEADY }
 
 /** What opens a WebSocket: the browser's own, or a test's fake. */
 export type Opener = (url: string) => SocketLike
@@ -187,6 +184,12 @@ interface Shared {
   closing: ReturnType<typeof setTimeout> | undefined
 }
 
+/** One Thing's socket, shared by its followers, and its closing once none is left. */
+interface SharedSocket {
+  readonly socket: ThingSocket
+  closing: ReturnType<typeof setTimeout> | undefined
+}
+
 /**
  * The name `header`, a `Content-Disposition`, gives a file: RFC 6266's `filename*`, in UTF-8, or
  * its `filename`. Undefined if it gives none.
@@ -230,6 +233,8 @@ export class Client {
   readonly #troubled = new Set<(error: ApiError) => void>()
   readonly #waking = new Set<() => void>()
   readonly #shared = new Map<string, Shared>()
+  readonly #sockets = new Map<string, SharedSocket>()
+  readonly #socketHost: SocketHost
   #open = 0
 
   constructor(options: ClientOptions = {}) {
@@ -241,6 +246,12 @@ export class Client {
     this.token = options.token ?? new Token()
     this.#timeLimit = options.timeLimit ?? TIME_LIMIT
     this.openSocket = options.openSocket ?? ((url) => new WebSocket(url))
+    this.#socketHost = {
+      openSocket: (url) => this.openSocket(url),
+      token: this.token,
+      pause: (ms, signal) => this.pause(ms, signal),
+      trouble: (error) => this.#trouble(error),
+    }
     // Never made reactive: a proxy can't reach its private fields.
     markRaw(this)
   }
@@ -262,6 +273,13 @@ export class Client {
   /** How many streams are open: each holds one of the browser's six connections to the service. */
   get openStreams(): number {
     return this.#open
+  }
+
+  /** How many Things' sockets are open: they hold none of the browser's six connections. */
+  get openSockets(): number {
+    let open = 0
+    for (const { socket } of this.#sockets.values()) if (socket.open) open += 1
+    return open
   }
 
   /**
@@ -396,8 +414,8 @@ export class Client {
   }
 
   /**
-   * Tells `listener` of each call that had no answer, or an answer of 5xx, and of each stream
-   * that broke: the connection checks the service at once. Returns the function that stops.
+   * Tells `listener` of each call that had no answer, or an answer of 5xx, and of each stream or
+   * socket that broke: the connection checks the service at once. Returns the function that stops.
    */
   onTrouble(listener: (error: ApiError) => void): () => void {
     this.#troubled.add(listener)
@@ -408,7 +426,10 @@ export class Client {
     for (const listener of [...this.#troubled]) listener(error)
   }
 
-  /** Cuts short each stream's wait before it is followed again: the service is back. */
+  /**
+   * Cuts short each wait before what broke is followed again, a stream's or a socket's: the
+   * service is back.
+   */
   wake(): void {
     for (const wake of [...this.#waking]) wake()
   }
@@ -505,6 +526,39 @@ export class Client {
         this.#shared.delete(key)
       }, LINGER)
     }
+  }
+
+  /**
+   * Follows a Thing's property changes and events, as `followed` names them, over the Thing's
+   * socket at `url` (`socket.ts`), with every other follower of it: one socket a Thing, however
+   * many follow, and none of the browser's six connections. It opens with the first follower, and
+   * closes `LINGER` after the last has left. Returns the function that leaves.
+   */
+  observe(url: URL, followed: Followed, listener: SocketListener): () => void {
+    const key = url.href
+    let shared = this.#sockets.get(key)
+    if (shared === undefined || shared.socket.closed) {
+      const created: SharedSocket = {
+        socket: new ThingSocket(this.#socketHost, url, () => this.#linger(key, created)),
+        closing: undefined,
+      }
+      shared = created
+      this.#sockets.set(key, created)
+    }
+    clearTimeout(shared.closing)
+    shared.closing = undefined
+    return shared.socket.follow(followed, listener)
+  }
+
+  /** No one follows the socket at `key` any more: it closes `LINGER` from now, unless one comes. */
+  #linger(key: string, shared: SharedSocket): void {
+    if (this.#sockets.get(key) !== shared) return
+    clearTimeout(shared.closing)
+    shared.closing = setTimeout(() => {
+      if (shared.socket.followers > 0) return
+      shared.socket.close()
+      this.#sockets.delete(key)
+    }, LINGER)
   }
 
   /**

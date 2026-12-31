@@ -3,10 +3,12 @@
  * consumed Thing (its ADR-0014): its properties read, written, reset and observed, its actions
  * invoked and followed, its events subscribed to, and its streams' URLs.
  *
- * A Thing's observations share one stream, its `observeallproperties`, and its events another,
- * its `subscribeallevents`, which is open only while something follows them: a browser opens
- * six connections to a service at a time over HTTP/1.1, and a stream for each property would
- * soon use them up.
+ * A browser opens six connections to a service at a time over HTTP/1.1, and each stream of events
+ * holds one, so a Thing's observations and events share as few as can be. Where its description
+ * gives its own socket, `{thing}/ws`, as teta-wot does each observable property and each event,
+ * they share that socket, which holds none (`socket.ts`). Where it gives none, its observations
+ * share one stream, its `observeallproperties`, and its events another, its `subscribeallevents`,
+ * each open only while something follows it.
  */
 import { markRaw } from 'vue'
 import type { Client, RequestOptions, StreamListener } from './client'
@@ -18,14 +20,17 @@ import {
   type InvocationRecord,
   type InvocationSummary,
 } from './invocation'
+import type { Followed, SocketListener } from './socket'
 import type { SseMessage } from './sse'
 import {
   BINARY,
   MJPEG,
   findForm,
   findLink,
+  findSocketForm,
   performs,
   resolve,
+  socketUrl,
   type Form,
   type Link,
   type ThingDescription,
@@ -54,18 +59,86 @@ function lacks(td: ThingDescription, what: string): Error {
   return new Error(`${td.title} has no ${what}`)
 }
 
+/** A Thing's own socket, and the names it tells, as the Thing's description gives them. */
+interface Socket {
+  readonly url: URL
+  /** The observable properties whose changes it tells. */
+  readonly properties: readonly string[]
+  /** The events it tells. */
+  readonly events: readonly string[]
+}
+
+/**
+ * `td`'s own socket, if it gives one, its URL on `root`'s origin: the first an observable property
+ * or an event gives, and the names whose forms give the same.
+ */
+function socketOf(td: ThingDescription, root: URL): Socket | undefined {
+  let url: URL | undefined
+  const on = (forms: readonly Form[] | undefined, op: string) => {
+    const form = findSocketForm(forms, op)
+    if (form === undefined) return false
+    const at = socketUrl(form.href, root)
+    url ??= at
+    return at.href === url.href
+  }
+  const properties = Object.entries(td.properties ?? {})
+    .filter(([, property]) => property.observable === true && on(property.forms, 'observeproperty'))
+    .map(([name]) => name)
+  const events = Object.entries(td.events ?? {})
+    .filter(([, event]) => on(event.forms, 'subscribeevent'))
+    .map(([name]) => name)
+  return url === undefined ? undefined : { url, properties, events }
+}
+
 /** A Thing, used through its description `td`, by `client`. */
 export class ConsumedThing {
   /** The Thing's name: its key in the service's list. */
   readonly name: string
   readonly td: ThingDescription
   readonly client: Client
+  readonly #socket: Socket | undefined
 
   constructor(client: Client, name: string, td: ThingDescription) {
     this.client = client
     this.name = name
     this.td = td
+    this.#socket = socketOf(td, client.root)
     markRaw(this)
+  }
+
+  /** The Thing's socket, if it tells any of its properties' changes. */
+  get #changesSocket(): Socket | undefined {
+    return this.#socket?.properties.length === 0 ? undefined : this.#socket
+  }
+
+  /** The Thing's socket, if it tells any of its events. */
+  get #eventsSocket(): Socket | undefined {
+    return this.#socket?.events.length === 0 ? undefined : this.#socket
+  }
+
+  /**
+   * Whether `observeProperties` tells property `name`'s changes: it is observable, on the Thing's
+   * socket where its description gives one, else on its stream of changes.
+   */
+  observes(name: string): boolean {
+    const socket = this.#changesSocket
+    if (socket !== undefined) return socket.properties.includes(name)
+    return (
+      this.td.properties?.[name]?.observable === true &&
+      findForm(this.td.forms, 'observeallproperties', { sse: true }) !== undefined
+    )
+  }
+
+  /**
+   * Whether `subscribeEvents` tells any event: the Thing has events, and its socket tells them, or
+   * where its description gives no socket, its stream of events.
+   */
+  get tellsEvents(): boolean {
+    if (this.#eventsSocket !== undefined) return true
+    return (
+      Object.keys(this.td.events ?? {}).length > 0 &&
+      findForm(this.td.forms, 'subscribeallevents', { sse: true }) !== undefined
+    )
   }
 
   /** The URL of `forms`' form for `op`, or an error that says what is lacking. */
@@ -172,6 +245,17 @@ export class ConsumedThing {
       })
   }
 
+  /** Joins what `join` follows with `options`' parts, until it is left or `signal` aborts. */
+  #joined(join: () => () => void, options: ObserveOptions): () => void {
+    const leave = join()
+    if (options.signal?.aborted === true) leave()
+    options.signal?.addEventListener('abort', leave, { once: true })
+    return () => {
+      options.signal?.removeEventListener('abort', leave)
+      leave()
+    }
+  }
+
   /**
    * Follows the shared stream at `url`, telling `onMessage` of each event, with `options`'
    * parts; returns the function that leaves.
@@ -183,13 +267,26 @@ export class ConsumedThing {
       broke: (error) => options.onError?.(error),
       ended: (error) => options.onEnd?.(error),
     }
-    const leave = this.client.listen(url, listener)
-    if (options.signal?.aborted === true) leave()
-    options.signal?.addEventListener('abort', leave, { once: true })
-    return () => {
-      options.signal?.removeEventListener('abort', leave)
-      leave()
+    return this.#joined(() => this.client.listen(url, listener), options)
+  }
+
+  /**
+   * Follows what `followed` names on the Thing's socket, telling `tell` of each, with `options`'
+   * parts; returns the function that leaves.
+   */
+  #observe(
+    socket: Socket,
+    followed: Followed,
+    tell: Pick<SocketListener, 'property' | 'event'>,
+    options: ObserveOptions,
+  ) {
+    const listener: SocketListener = {
+      ...tell,
+      opened: () => options.onOpen?.(),
+      broke: (error) => options.onError?.(error),
+      ended: (error) => options.onEnd?.(error),
     }
+    return this.#joined(() => this.client.observe(socket.url, followed, listener), options)
   }
 
   /** The Thing's shared stream of its observable properties' changes, if it has one. */
@@ -199,13 +296,23 @@ export class ConsumedThing {
   }
 
   /**
-   * Tells `onChange` the name and new value of each observable property that changes.
-   * teta-wot sends no first value: `onOpen` says when to read what may have been missed.
+   * Tells `onChange` the name and new value of each observable property that changes: each
+   * that `observes`. teta-wot sends no first value: `onOpen` says when to read what may have been
+   * missed.
    */
   observeProperties(
     onChange: (name: string, value: unknown) => void,
     options: ObserveOptions = {},
   ): () => void {
+    const socket = this.#changesSocket
+    if (socket !== undefined) {
+      return this.#observe(
+        socket,
+        { properties: socket.properties },
+        { property: onChange },
+        options,
+      )
+    }
     const url = this.#allProperties
     if (url === undefined) throw lacks(this.td, 'observeallproperties form')
     return this.#follow(url, (message) => this.#told(message, onChange), options)
@@ -217,6 +324,11 @@ export class ConsumedThing {
     onValue: (value: unknown) => void,
     options: ObserveOptions = {},
   ): () => void {
+    const socket = this.#socket
+    if (socket?.properties.includes(name) === true) {
+      const tell = { property: (_: string, value: unknown) => onValue(value) }
+      return this.#observe(socket, { properties: [name] }, tell, options)
+    }
     const own = this.#property(name, 'observeproperty', true)
     const shared = this.#allProperties
     if (shared === undefined) {
@@ -230,13 +342,17 @@ export class ConsumedThing {
   }
 
   /**
-   * Tells `onEvent` the name and data of each of the Thing's events, on its shared stream of
-   * them, `subscribeallevents`.
+   * Tells `onEvent` the name and data of each of the Thing's events: on its socket, where its
+   * description gives one, else on its shared stream of them, `subscribeallevents`.
    */
   subscribeEvents(
     onEvent: (name: string, data: unknown) => void,
     options: ObserveOptions = {},
   ): () => void {
+    const socket = this.#eventsSocket
+    if (socket !== undefined) {
+      return this.#observe(socket, { events: socket.events }, { event: onEvent }, options)
+    }
     const form = findForm(this.td.forms, 'subscribeallevents', { sse: true })
     if (form === undefined) throw lacks(this.td, 'subscribeallevents form')
     const url = resolve(form.href, this.client.root)
@@ -249,6 +365,11 @@ export class ConsumedThing {
     onData: (data: unknown) => void,
     options: ObserveOptions = {},
   ): () => void {
+    const socket = this.#socket
+    if (socket?.events.includes(name) === true) {
+      const tell = { event: (_: string, data: unknown) => onData(data) }
+      return this.#observe(socket, { events: [name] }, tell, options)
+    }
     const own = this.#url(this.td.events?.[name]?.forms, 'subscribeevent', `event "${name}"`, true)
     const form = findForm(this.td.forms, 'subscribeallevents', { sse: true })
     if (form === undefined) {

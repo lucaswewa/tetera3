@@ -25,6 +25,9 @@ import type { ThingDescription } from './td'
 /** Where the browser keeps the token: its local storage's key, for the service's origin. */
 export const TOKEN_KEY = 'tetera.token'
 
+/** The code a WebSocket is closed with when the service refuses its token: a policy violation. */
+export const POLICY_VIOLATION = 1008
+
 /**
  * Why the token is asked for: none is kept though the service asks for one; the one kept was
  * refused; or the browser signed out.
