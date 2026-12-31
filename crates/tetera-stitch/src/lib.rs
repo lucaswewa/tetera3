@@ -5,14 +5,40 @@
 //!
 //! | Part | What | Whose |
 //! |---|---|---|
-//! | The library | Each tile developed, expected by the stage, registered with its neighbours, solved and blended, a band of rows at a time | P4.03 |
+//! | The library: [`scan`], [`develop`], [`placement`], [`correlation`], [`solve`], [`mosaic`], [`synthetic`] | Each tile developed, expected by the stage, registered with its neighbours, solved and blended, a band of rows at a time | P4.03 |
 //! | [`dzi`] | The mosaic as a DZI pyramid, each tile a part of one artifact | P4.04 |
 //! | [`stitched`] | The workflow `stitch`: a scan's stitched image, a dataset of its own, and its card | P4.04 |
 //! | [`live`] | Each scan being written, placed by the stage on a mosaic that grows | P4.05 |
 //!
+//! ## The library (ADR-0049)
+//!
+//! 1. **Read** a scan through `DatasetReader`'s methods ([`scan::Scan::read`]): one tile a
+//!    site, the middle of a site's stack.
+//! 2. **Develop** each tile ([`develop::Development`]) through the calibration set the scan
+//!    names, in the ISP's order (ADR-0046), to 8-bit sRGB; as a capture's preview is, if it
+//!    names none, saying so.
+//! 3. **Expect** each where the stage puts it, back through the camera–stage mapping
+//!    ([`placement::expected`]), and pair the neighbours along a side ([`placement::pairs`]).
+//! 4. **Register** each pair ([`correlation::shift`]): P3.01's registration on the overlap, then
+//!    once more on the overlap it found, and how sure that is.
+//! 5. **Solve** every tile's place by weighted least squares ([`solve::solve`]), each group at
+//!    the stage's mean place, a pair that misses by too much dropped, worst first.
+//! 6. **Blend** ([`mosaic::Mosaic`]): each tile resampled to its place and feathered, the
+//!    mosaic drawn a band of rows at a time, each tile developed as a band first needs it.
+//!
+//! [`placement::place`] does 3 to 5 for any tiles. [`synthetic`] makes tiles to try it on.
+//!
 //! A skeleton until P4.04: [`register_with`] registers nothing yet. The server installs it as
 //! the extension [`EXTENSION`], given the calibration sets (ADR-0015), so `stitch` is there
 //! once P4.04 fills it in, with no change to the server.
+
+pub mod correlation;
+pub mod develop;
+pub mod mosaic;
+pub mod placement;
+pub mod scan;
+pub mod solve;
+pub mod synthetic;
 
 // Declared here by M4's kickoff, so that P4.04 and P4.05, side by side, each own only their
 // own folders (plan §7.3).

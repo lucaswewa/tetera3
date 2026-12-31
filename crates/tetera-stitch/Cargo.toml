@@ -33,6 +33,8 @@ schemars.workspace = true
 tetera-sim-camera.workspace = true
 tetera-sim-stage.workspace = true
 tetera-sim-sample.workspace = true
+# The setup a calibration set is recorded for, in the tests that take one (P4.03).
+tetera-calibration.workspace = true
 # The server, through P1.16's kit, for `stitch` and its tiles as the app fetches them.
 tetera-testkit.workspace = true
 tetera-client.workspace = true
