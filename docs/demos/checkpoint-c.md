@@ -118,9 +118,9 @@ Open `http://localhost:5000/` in the private window. The wizard opens at once, *
 
 On Control, the live image of the sample, the camera turned 30° on its mount and mirrored.
 
-**By pointer:** click **Control**. Double-click on a blob away from the image's middle, a fifth of the way across and a quarter of the way down. Then press `c`, and click **Gallery**.
+**By pointer:** click **Control**. Double-click on a blob away from the image's middle, a fifth of the way across from its left edge and a quarter of the way down from its top. Then press `c`, and click **Gallery**.
 
-**By keyboard:** a double-click has no key. The arrow keys jog the stage, 100 µm a press, a quarter of the view, which brings a blob near the middle but no nearer; to bring it within 2 %, its move has to be worked out from the mapping and typed into **Move to**, as the end-to-end test works it out from the mapping's record ([P3.11's notes](../notes/P3.11.md#left) leave a key for it to a later phase). **Tab** to **Fill in where it is**, **Enter**, then **Tab** to x and y in turn, type each new value, and **Enter** in the field moves. Then **Tab** out of the fields, to **Move**, as the app's own keys are typed in a field rather than acted on; then `c`, and **Shift+↓** to Gallery.
+**By keyboard:** a double-click has no key. The arrow keys jog the stage, 100 µm a press, a quarter of the view, which brings a blob near the middle but no nearer; to bring it within 2 %, its move has to be worked out from the mapping and typed into **Move to**, as the end-to-end test works it out from the mapping's record ([P3.11's notes](../notes/P3.11.md#left) leave a key for it to a later phase). **Tab** to **Fill in where it is**, **Enter**, then **Shift+Tab** back to x, type its new value, **Tab** to y, type its, and **Enter** in the field moves. Then **Tab** out of the fields, to **Move**, as the app's own keys are typed in a field rather than acted on; then `c`, and **Shift+↓** to Gallery.
 
 **Shows:** the stage moves, and the blob double-clicked comes to the image's middle, within 2 % of the image's width, 32 pixels, though the camera is turned and mirrored against the stage. The position under the image follows. `c` takes a capture, as **Capture** does: the Capture part says `Captured`, and `<name> is kept in the Gallery.`, its name `Capture` and the time it was taken, in UTC. In the Gallery, the capture's card is first, its Size `1600 × 1200 px` and its Position where the stage stood.
 
@@ -128,7 +128,7 @@ On Control, the live image of the sample, the camera turned 30° on its mount an
 
 **By pointer:** on Control, in **Move to**, click **Fill in where it is**, add 50 to z, and click **Move**: the image blurs. Then press `a`, or click **Autofocus** in the Focus part. Then the stacks, which the app has no control for yet: click **About**, then **The service’s API (opens in a new tab)**, which opens Swagger UI. Open `POST /api/v1/z_stack/run`, click **Try it out**, put `{"settings":{"name":"Checkpoint C z-stack"}}` in its body, and click **Execute**. The same for `POST /api/v1/smart_stack/run`, with `{"settings":{"name":"Checkpoint C smart stack"}}`. Then **Gallery**.
 
-**By keyboard:** **Tab** to **Fill in where it is**, **Enter**, **Tab** to z, type its value with 50 added, **Enter**; **Tab** out of the field, then `a`. The stacks from the second PowerShell window:
+**By keyboard:** **Tab** to **Fill in where it is**, **Enter**, **Shift+Tab** back to z, type its value with 50 added, **Enter**; **Tab** out of the field, then `a`. The stacks from the second PowerShell window:
 
 ```powershell
 Invoke-RestMethod -Method Post -Uri http://localhost:5000/api/v1/z_stack/run -ContentType application/json -Body '{"settings":{"name":"Checkpoint C z-stack"}}'
