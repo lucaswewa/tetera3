@@ -18,7 +18,7 @@
 import AxeBuilder from '@axe-core/playwright'
 import type { Locator, Page } from '@playwright/test'
 import { fileURLToPath } from 'node:url'
-import { expect, test } from '../../api/service.js'
+import { API_PREFIX, expect, test } from '../../api/service.js'
 import { SIMULATED_STAGE, invoke, keep, property, read, write, written } from './seed.js'
 
 test.use({
@@ -94,6 +94,24 @@ async function tabTo(page: Page, target: Locator) {
 async function press(page: Page, target: Locator) {
   await tabTo(page, target)
   await page.keyboard.press('Enter')
+}
+
+/**
+ * Whether `page` asked `thing`'s socket for its event `event`, on a socket it opens from now on: it
+ * follows the event, which the service tells over that socket (ADR-0022).
+ */
+function asksFor(page: Page, thing: string, event: string): () => boolean {
+  let asked = false
+  page.on('websocket', (socket) => {
+    if (new URL(socket.url()).pathname !== `${API_PREFIX}/${thing}/ws`) return
+    socket.on('framesent', ({ payload }) => {
+      if (typeof payload !== 'string') return
+      const message = JSON.parse(payload) as { messageType?: unknown; data?: unknown }
+      const names = typeof message.data === 'object' && message.data !== null ? message.data : {}
+      if (message.messageType === 'addEventSubscription' && event in names) asked = true
+    })
+  })
+  return () => asked
 }
 
 /** The current version of the calibration set the server keeps, as its record says. */
@@ -261,15 +279,24 @@ test('a server calibrated in part opens it with what it needs alone, done by key
   await expect(page.getByRole('dialog')).toHaveCount(0)
 
   // The service started again: the camera's exposure and gain weren't kept, and Settings ›
-  // Calibration sets them again, on the user's word, every calibration made. The page is loaded
-  // anew: one kept across the restart didn't open the camera's events again (the notes say so).
+  // Calibration sets them again, on the user's word, every calibration made. The page is kept
+  // across the restart: it makes contact again, reading the Things' descriptions anew and the
+  // camera's configuration after them, and follows the camera's events again over its socket.
+  const descriptions = `${API_PREFIX}/thing_descriptions/`
+  const config = `${API_PREFIX}/camera/config`
+  const answered: string[] = []
+  page.on('response', (r) => {
+    const path = new URL(r.url()).pathname
+    if (r.ok() && (path === descriptions || path === config)) answered.push(path)
+  })
+  /** Whether the camera's configuration was read once the descriptions were read anew. */
+  const contacted = () => {
+    const at = answered.indexOf(descriptions)
+    return at >= 0 && answered.includes(config, at + 1)
+  }
+  const listening = asksFor(page, 'camera', 'configured')
   await service.stop()
   await service.restart()
-  await page.goto('about:blank')
-  const listening = page.waitForResponse(
-    (r) => r.url().endsWith('/api/v1/camera/events'),
-    FIRST_LOAD,
-  )
   await page.goto('/#/settings/calibration')
   const entry = page.locator('.settings-tab .section .entry').nth(2)
   await expect(entry.locator('.state')).toHaveText(/^Calibrated on /, FIRST_LOAD)
@@ -278,7 +305,8 @@ test('a server calibrated in part opens it with what it needs alone, done by key
   // The camera's exposure set from elsewhere, as another client sets it: the section follows
   // what the camera applies, as its `configured` tells it, without a reading. (Its mode can't
   // be written here: the service answers 409, its global lock busy.)
-  expect((await listening).ok()).toBe(true)
+  await expect.poll(listening, FIRST_LOAD).toBe(true)
+  await expect.poll(contacted, FIRST_LOAD).toBe(true)
   let reads = 0
   page.on('request', (r) => {
     if (r.url().endsWith('/api/v1/camera/config')) reads += 1
