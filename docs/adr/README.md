@@ -25,7 +25,7 @@ Only for decisions that are hard to undo (ADR-0001). Each number is assigned to 
 | [0019](0019-datasets-on-disk.md) | Datasets on disk | P1.07 | Accepted; amended for 1.0.0-alpha.2, and by P1.07 after it |
 | [0020](0020-the-pipeline-engine.md) | The pipeline engine | P1.08 | Accepted |
 | [0021](0021-thing-names-and-api-conventions.md) | Thing names and API conventions | P1.09 | Accepted |
-| [0022](0022-the-apps-client-and-its-generated-types.md) | The app's client and its generated types | P1.10 | Accepted |
+| [0022](0022-the-apps-client-and-its-generated-types.md) | The app's client and its generated types | P1.10 | Accepted; amended by P3.15, for each Thing's socket |
 | [0023](0023-the-preview-path.md) | The preview path | P1.15 | Accepted; amended after P2.24 |
 | [0024](0024-the-stage-illumination-and-objective-in-the-hal.md) | The stage, illumination and objective in the HAL | P0.08b | Accepted; amended by P0.14 and P2.28 |
 | [0025](0025-genicam-cameras-one-core-over-each-vendors-sdk.md) | GenICam cameras: one core over each vendor's SDK | P2.03 | Accepted; amended after P2.04 and P2.05, and by P2.27 |
@@ -48,5 +48,5 @@ Only for decisions that are hard to undo (ADR-0001). Each number is assigned to 
 | [0042](0042-autofocus-and-z-stacks.md) | Autofocus and z-stacks | P3.03 | Accepted |
 | [0043](0043-camera-calibration-and-background-detection.md) | Camera calibration and background detection | P3.04 | Accepted |
 | [0044](0044-the-stage-measured.md) | The stage measured | P3.05 | Accepted |
-| [0045](0045-darks-flats-and-calibration-sets.md) | Darks, flats and calibration sets | P3.06 | Accepted |
+| [0045](0045-darks-flats-and-calibration-sets.md) | Darks, flats and calibration sets | P3.06 | Accepted; amended by P3.14, for the flat's third place, decisions 21 and 22 |
 | [0046](0046-the-isp.md) | The ISP | P3.07 | Accepted |

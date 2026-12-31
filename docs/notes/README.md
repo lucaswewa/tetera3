@@ -96,3 +96,5 @@ One file per phase, `<id>.md`, in the shape [CLAUDE.md](../../CLAUDE.md) gives: 
 | P3.11 | [Checkpoint C](P3.11.md) |
 | P3.12 | [Settings: the calibrations](P3.12.md) |
 | P3.13 | [The simulator's light](P3.13.md). Added after M3's first wave, as P3.09 and P3.12 needed a light to switch off for the darks |
+| P3.14 | [The flat at three places](P3.14.md). Added after Checkpoint C, whose run by hand found a flat that kept a speck where two of the slide's overlapped |
+| P3.15 | [The app's streams over each Thing's socket](P3.15.md). Added after Checkpoint C, whose run found two tabs on Control losing their connection |
