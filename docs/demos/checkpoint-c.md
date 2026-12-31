@@ -160,12 +160,12 @@ Each calibration again, on its own, from its part of Settings. Each that changes
 
 **Shows:**
 
-- **The camera:** `The camera is calibrated`, `The flat is taken`, `The white balance is taken`, `The background is measured` and `The darks are taken`, each in its part, and the light on again after the darks. The flat on clear glass takes the slide's dust out of it, as it is taken in two places and the dust moves with the slide.
+- **The camera:** `The camera is calibrated`, `The flat is taken`, `The white balance is taken`, `The background is measured` and `The darks are taken`, each in its part, and the light on again after the darks. The flat on clear glass takes the slide's dust out of it: it is taken at three places, the stage moving the slide 1 mm along x and back, then along y and back, and the dust moves with the slide.
 - **The colour matrix** is fitted on the chart's patches: `The colour matrix is fitted`, the fit within a fraction of a ΔE.
 - **The stage:** `The range of motion is measured`, the travel the wizard found, within a few µm, its ends now either side of the zero, x from −598 to 598 µm; `The stage is recentred` and `The zero is set`; `The backlash is measured`, `Turning back, x loses 4.0 µm, 13 steps; y loses 2.0 µm, 6 steps`, then `The backlash is compensated`, the stage compensating by 13 steps in x and 6 in y.
 - **The mapping:** `The camera–stage mapping is calibrated`, and nearer the simulator's 0.2429 µm a pixel than the wizard was, with every move kept, as the backlash is compensated now: on the hand run, 0.2429 µm from 40 of 40 moves, where the wizard's was 0.2440 µm from 37.
 - **The wizard,** from Settings, lists every task, `every calibration again, in order:`. On the z direction it says `its carriage went up by 100 µm.`, as the z is inverted now: answer **Up**.
-- **The live view** is still even and white on the empty slide, with one exception. The flat leaves out the slide's dust, which moves between its two places, but where the shadows of a speck at each place overlap in the image, both frames are dark there, and the flat keeps that part dark. The empty view then shows a brighter spot there: the hand run's showed one, a cell 15.5 % off its mean. Take the flat again with the stage elsewhere, as in item 2, and the spot goes ([P3.11's notes](../notes/P3.11.md#checkpoint-c)).
+- **The live view** is still even and white on the empty slide. The flat leaves out the slide's dust, which moves between its three places: a speck stays only where every place has one. So where the shadows of specks at two places overlap in the image, as on P3.11's hand run, the flat takes that part from the place that has none ([P3.14's notes](../notes/P3.14.md)).
 
 ## Again by keyboard
 
