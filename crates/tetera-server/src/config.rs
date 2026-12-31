@@ -459,11 +459,16 @@ mod tests {
                 read.push(path.file_name().unwrap().to_string_lossy().into_owned());
             }
         }
+        // Every configuration shipped, each checkpoint's among them (P3.11's notes, Left).
         for shipped in [
             "simulated.toml",
+            "lab.toml",
             "checkpoint-a.toml",
+            "checkpoint-b.toml",
+            "checkpoint-c.toml",
             "basler-emulated.toml",
             "allied-vision-simulated.toml",
+            "allied-vision-alvium.toml",
             "grblhal-simulated.toml",
         ] {
             assert!(read.iter().any(|r| r == shipped), "{shipped} in {read:?}");

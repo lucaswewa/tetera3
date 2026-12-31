@@ -1,0 +1,68 @@
+//! Stitching (docs/phases/m4.md): a scan's tiles developed through the calibration set it was
+//! taken under, placed where they truly are and blended into one picture; that picture written
+//! as a deep-zoom pyramid by the workflow `stitch`; and a small mosaic drawn as a scan is
+//! written, for the Slide Scan tab to show.
+//!
+//! | Part | What | Whose |
+//! |---|---|---|
+//! | The library | Each tile developed, expected by the stage, registered with its neighbours, solved and blended, a band of rows at a time | P4.03 |
+//! | [`dzi`] | The mosaic as a DZI pyramid, each tile a part of one artifact | P4.04 |
+//! | [`stitched`] | The workflow `stitch`: a scan's stitched image, a dataset of its own, and its card | P4.04 |
+//! | [`live`] | Each scan being written, placed by the stage on a mosaic that grows | P4.05 |
+//!
+//! A skeleton until P4.04: [`register_with`] registers nothing yet. The server installs it as
+//! the extension [`EXTENSION`], given the calibration sets (ADR-0015), so `stitch` is there
+//! once P4.04 fills it in, with no change to the server.
+
+// Declared here by M4's kickoff, so that P4.04 and P4.05, side by side, each own only their
+// own folders (plan §7.3).
+pub mod dzi;
+pub mod live;
+pub mod stitched;
+
+use std::sync::Arc;
+use tetera_ext_api::Registrar;
+use tetera_ext_api::core::Result;
+use tetera_store::calibration::Calibrations;
+
+/// The extension's ID, as the server installs it.
+pub const EXTENSION: &str = "tetera.stitch";
+
+/// What registers this crate's workflow and card type, as the extension [`EXTENSION`], for
+/// [`extension::from_fn`](tetera_ext_api::extension::from_fn): `stitch` develops each tile
+/// through the set of `calibrations` its scan names. Nothing until P4.04.
+pub fn register_with(
+    calibrations: Arc<Calibrations>,
+) -> impl Fn(&mut Registrar) -> Result<()> + Send + Sync {
+    move |r: &mut Registrar| stitched::register(r, &calibrations)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tetera_ext_api::core::{Clock, ManualClock};
+    use tetera_ext_api::extension::{self, About};
+    use tetera_ext_api::ui::MemorySettings;
+    use tetera_ext_api::version;
+
+    #[test]
+    fn it_installs_as_an_extension_registering_at_most_stitch_and_no_node() {
+        let folder = std::env::temp_dir().join("tetera-stitch-unit-install");
+        let clock: Arc<dyn Clock> = Arc::new(ManualClock::default());
+        let sets = tetera_store::calibration::open(&folder, Arc::new(MemorySettings::new()), clock);
+        let mut registrar = Registrar::new();
+        let about = About::new(EXTENSION, "tetera-stitch", version::version());
+        let register = register_with(sets.unwrap());
+        registrar
+            .install(&extension::from_fn(about, register))
+            .unwrap();
+        assert_eq!(registrar.extensions().len(), 1);
+        // P4.04's `stitch`, which may be there or not yet.
+        let ids = registrar.workflows().ids();
+        assert!(ids.iter().all(|id| *id == "stitch"), "{ids:?}");
+        for (id, registered) in registrar.workflows().iter() {
+            assert_eq!(registered.by, EXTENSION, "{id}");
+        }
+        assert!(registrar.nodes().is_empty());
+    }
+}

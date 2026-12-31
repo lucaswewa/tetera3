@@ -2,14 +2,14 @@
 //! loaded, and each camera, with the transport layer that found it. It opens none.
 //!
 //! ```text
-//! cargo run -p tetera-vimba --example list
+//! cargo run -p tetera-vimba --example cameras
 //! ```
 //!
 //! Given a transport layer's `.cti` file, or a folder of them, it starts Vimba X with those
 //! in place of `VmbC.xml`'s: the Camera Simulator TL's own file finds its cameras alone.
 //!
 //! ```text
-//! cargo run -p tetera-vimba --example list -- "C:\Program Files\Allied Vision\Vimba X\cti\VimbaCameraSimulatorTL.cti"
+//! cargo run -p tetera-vimba --example cameras -- "C:\Program Files\Allied Vision\Vimba X\cti\VimbaCameraSimulatorTL.cti"
 //! ```
 
 use std::path::PathBuf;

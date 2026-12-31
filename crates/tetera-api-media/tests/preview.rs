@@ -869,14 +869,10 @@ fn with_no_camera_there_is_no_preview() {
         jobs.clone(),
         time.clone(),
     );
-    assert!(
-        tetera_api_media::things(&host.build()).is_empty(),
-        "no acquisition"
-    );
+    // No Thing, though the live mosaics' routes are served all the same (P4.05).
+    let no_thing = |host: &Host| tetera_api_media::things(host).names().is_empty();
+    assert!(no_thing(&host.build()), "no acquisition");
     let none = Arc::new(Acquisition::start(None, engine(), time.clone()).unwrap());
     let host = Host::builder(registrar, fakes.instrument(), jobs, time).service(none);
-    assert!(
-        tetera_api_media::things(&host.build()).is_empty(),
-        "no camera"
-    );
+    assert!(no_thing(&host.build()), "no camera");
 }

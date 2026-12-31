@@ -51,6 +51,7 @@ import {
   type Hands,
   type Matrix,
   type Point,
+  type Position,
   type Theme,
 } from './harness.js'
 
@@ -408,11 +409,31 @@ export async function doubleClickToMove(page: Page, service: Service, hands: Han
   await expect(card).toBeVisible(CHANGE)
   await expect(card.getByText('Capture', { exact: true })).toBeVisible()
   await expect(field(card, 'Size')).toHaveText('1600 × 1200 px')
-  const tenth = (um: number) => (Math.abs(um) < 0.05 ? 0 : um).toFixed(1)
-  await expect(field(card, 'Position')).toHaveText(
-    `(${tenth(where.x)}, ${tenth(where.y)}, ${tenth(where.z)}) µm`,
-  )
+  const shownAt = field(card, 'Position')
+  await expect(shownAt).toHaveText(TENTHS)
+  const shownText = (await shownAt.textContent()) ?? ''
+  expect(
+    tenthsOf(shownText, where),
+    `${shownText}, where the stage is at ${JSON.stringify(where)}`,
+  ).toBe(true)
   await axe(page)
+}
+
+/** A position as a dataset's card shows it, each axis to a tenth of a µm. */
+const TENTHS = /^\((-?\d+\.\d), (-?\d+\.\d), (-?\d+\.\d)\) µm$/
+
+/**
+ * Whether `shown`, a card's position, is `at` to a tenth of a µm on each axis: within half a
+ * tenth of it, and a float's rounding. The text is the service's, and its Rust rounds a tie to
+ * even, as 1.25 to 1.2, and a value just below zero to `-0.0`, where JavaScript's `toFixed` rounds
+ * a tie up and gives `0.0`. So the numbers are compared, not the text made here (P0.01's notes,
+ * M3's close: a z of 1.25 µm once failed the text).
+ */
+export function tenthsOf(shown: string, at: Position): boolean {
+  const said = TENTHS.exec(shown)
+  if (said === null) return false
+  const axes = [at.x, at.y, at.z]
+  return axes.every((um, i) => Math.abs(Number(said[i + 1]) - um) <= 0.05 + 1e-9)
 }
 
 // Step 3.

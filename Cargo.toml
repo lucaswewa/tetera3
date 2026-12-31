@@ -77,6 +77,10 @@ tetera-nodes-isp = { path = "crates/tetera-nodes-isp" }
 tetera-wf-autofocus = { path = "crates/tetera-wf-autofocus" }
 tetera-wf-calibration = { path = "crates/tetera-wf-calibration" }
 tetera-wf-stage = { path = "crates/tetera-wf-stage" }
+# M4's (P4.00): what fills the registries: the scans, their stitching and the sequences.
+tetera-wf-scan = { path = "crates/tetera-wf-scan" }
+tetera-stitch = { path = "crates/tetera-stitch" }
+tetera-wf-sequence = { path = "crates/tetera-wf-sequence" }
 
 # Third-party crates for M0 and M1, each at least two weeks old when added and under a
 # licence in deny.toml's list (CLAUDE.md, "Dependencies"). Versions are Tetera's, which
@@ -216,4 +220,9 @@ opt-level = 2
 opt-level = 2
 
 [profile.dev.package.tetera-shm]
+opt-level = 2
+
+# And the stitching, which develops, registers and blends every tile of a scan the tests and
+# the dev server stitch, as the imaging algorithms do each frame (M4's kickoff).
+[profile.dev.package.tetera-stitch]
 opt-level = 2

@@ -1,0 +1,19 @@
+[package]
+name = "tetera-wf-scan"
+description = "Slide scans: the workflows `snake_workflow`, `raster_workflow`, `positions_workflow` and `histo_scan_workflow`, and the plans they follow (P4.01, P4.02)."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+license.workspace = true
+publish.workspace = true
+
+# P4.01's, then P4.02's (docs/phases/m4.md): each adds what it uses.
+[dependencies]
+# The contracts, through the extension API's re-exports: core, data, hal, job, ui and workflow.
+tetera-ext-api.workspace = true
+# The calibration sets, which name the set each scan's frames are taken under (ADR-0039).
+tetera-store.workspace = true
+
+[lints]
+workspace = true

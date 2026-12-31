@@ -13,6 +13,7 @@
 - **Amended:** 2026-12-25, by P0.01, after P2.21. The `[server] port` serves on the address `[network]` gives: loopback unless the configuration names another (ADR-0033).
 - **Amended:** 2026-12-27, by P0.01, after P2.15 (#130): the service's options are `--install` and `--uninstall`, and installing reads the configuration the service will run on ([ADR-0031](0031-the-windows-service.md)); and which of M2's entry points are filled, after their table.
 - **Amended:** 2026-12-28, by P3.00, for M3: M3's entry points, each a stub until its phase fills it ("M3's entry points", below); the settings store opened first, then the calibration sets and the ISP over them, whose nodes and workflows are installed as `tetera.nodes-isp` after the built-in extensions and before the packages; the preview's recipe with the ISP's steps in it; and the data root's `calibration` folder.
+- **Amended:** 2026-12-31, by P4.00, for M4: M4's entry points, each a stub until its phase fills it ("M4's entry points", below): the scans and their stitching, installed over the calibration sets as `tetera.wf-scan` and `tetera.stitch`, after the ISP's and before the packages; the sequences, built in as `tetera.wf-sequence`; and `tetera-api-media`'s routes of the live mosaics, served with a camera or without.
 
 ## Context
 
@@ -36,7 +37,7 @@ Each crate has one entry point of a fixed signature. P1.00 wrote each as a stub,
   - The server installs each as an extension: `extension::from_fn(About::new(id, name, version), register)`.
   - Its ID is `tetera.<crate>` without the crate's `tetera-`, as `tetera.sim-camera`. The samples' are `org.tetera.samples.invert` and `org.tetera.samples.spiral-scan`, as Tetera's were.
   - Its version is the server's.
-  - The order is the device providers, the nodes, then the samples; from M3, the workflows' providers come before the samples, and the ISP's nodes after them, given the ISP ("M3's entry points", below). The capture workflow comes after them all, once the acquisition has started (below).
+  - The order is the device providers, the nodes, then the samples; from M3, the workflows' providers come before the samples, and the ISP's nodes after them, given the ISP ("M3's entry points", below); from M4, the scans and their stitching after the ISP's, given the calibration sets ("M4's entry points", below). The capture workflow comes after them all, once the acquisition has started (below).
   - One that is refused stops the server, naming it.
 - **An API crate serves:** `pub fn things(host: &Host) -> ThingSet`. These are `tetera-api-core`, `-devices`, `-media`, `-data`, `-system`, `-ext` and `-sim`. `tetera-api-ext` joined at M2's kickoff, with M1's `extensions` Thing moved into it from `-system`, as it was.
 - **A service opens, once, at start.** The server calls each:
@@ -240,9 +241,22 @@ P3.00 wrote each as a stub, which the server calls from M3's start, so that no M
 
 The settings store opens first, as the calibration sets keep their index in it. `tetera-calibration` has no entry point the server calls: its records are read and written by the workflows. A phase keeps its entry point's signature, as in M1 and M2; the server, `tetera-api-media`'s `live.rs` for the ISP, and the layer table are P3.00's.
 
+### M4's entry points
+
+P4.00 wrote each as a stub, which the server calls from M4's start, so that no M4 phase edits the server ([m4.md](../phases/m4.md)):
+
+| Entry point | Until its phase fills it | Phase |
+|---|---|---|
+| `tetera_wf_sequence::register`, as `tetera.wf-sequence`, after `tetera.wf-stage` | registers nothing | P4.06 |
+| `tetera_wf_scan::register_with(calibrations) -> impl Fn(&mut Registrar) -> Result<()>`, as `tetera.wf-scan`, after `tetera.nodes-isp` | registers nothing | P4.02 |
+| `tetera_stitch::register_with(calibrations) -> impl Fn(&mut Registrar) -> Result<()>`, as `tetera.stitch`, after `tetera.wf-scan` and before the packages | registers nothing; it calls its module `stitched`'s | P4.04 |
+| `tetera_api_media::mosaic::routes(host) -> Option<Router>`, which `tetera_api_media::things(host)` serves beside the `preview` Thing, with a camera or without, under the root `mosaics` | none | P4.05 |
+
+The scans and their stitching are given the calibration sets the host holds, as the ISP is: a scan names the set its frames are taken under, and the stitch develops each tile through it (ADR-0046). They are installed before the packages, as every built-in extension is, so that a package can't take their workflows' IDs. The root `mosaics` is in `tetera-api-core`'s `names::ROUTES`, so that no workflow's Thing takes it. `tetera-wf-scan`'s `plan` and `tetera-stitch`'s library, its `dzi` and its `live` have no entry point the server calls. A phase keeps its entry point's signature, as in M1 to M3; the server, `tetera-api-media`'s `lib.rs` and manifest, and the layer table are P4.00's.
+
 ## Consequences
 
-- **Each M1 phase fills its crate and touches nothing else.** A phase that needs a new entry point, or a new service in the host, asks the orchestrator. The server is P1.00's, and the `Host` is P1.09's from wave 1. P1.09 may add to the host, and keeps what the server calls. In M2 the same holds, the server being P2.00's, and in M3, P3.00's.
+- **Each M1 phase fills its crate and touches nothing else.** A phase that needs a new entry point, or a new service in the host, asks the orchestrator. The server is P1.00's, and the `Host` is P1.09's from wave 1. P1.09 may add to the host, and keeps what the server calls. In M2 the same holds, the server being P2.00's; in M3, P3.00's; and in M4, P4.00's.
 - **M2's built-in device providers are installed before their phases,** registering nothing: the extensions listed include `tetera.grbl`, `tetera.pylon`, `tetera.vimba` and `tetera.tucsen` from M2's start, and a configuration naming `grbl`, `pylon` or `vimba` leaves its role empty, saying no such device is registered, until the phase merges.
 - **The simulated configuration logs two errors at start** until P1.01 and P1.13 register `sim-stage` and `sim-camera`.
 - **`gate pr` builds the server with its `samples` feature,** in a step of its own: clippy, and the server's tests with the samples installed, so a sample can't break the server unseen. `gate quick` and `gate pr`'s other steps build the default features alone.

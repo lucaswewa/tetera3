@@ -1,0 +1,44 @@
+[package]
+name = "tetera-stitch"
+description = "Stitching: a scan's tiles developed, placed, registered and blended (P4.03); its deep-zoom pyramid and the workflow `stitch` (P4.04); and the live mosaic as a scan is written (P4.05)."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+license.workspace = true
+publish.workspace = true
+
+# P4.03's after the kickoff, which wrote it whole, so that P4.04 and P4.05, side by side in
+# wave 2, add nothing to it (docs/phases/m4.md).
+[dependencies]
+# The contracts, through the extension API's re-exports: core, data, ui and workflow, for
+# P4.04's `stitch` and P4.05's following of the store.
+tetera-ext-api.workspace = true
+# The calibration sets and their masters, each tile developed through the scan's (ADR-0045).
+tetera-store.workspace = true
+# Registration for each pair's shift (ADR-0040); and the corrections, demosaicing, colour and
+# resizing each tile is developed by (ADR-0045, ADR-0046).
+tetera-imaging.workspace = true
+# The pyramid's tiles, the overview and the live mosaic, as JPEG.
+tetera-jpeg.workspace = true
+# Tiles developed and blended side by side.
+rayon.workspace = true
+# The workflow's settings and results, and the tables of tiles and pairs.
+serde.workspace = true
+serde_json.workspace = true
+schemars.workspace = true
+
+[dev-dependencies]
+# Scans of the simulator's slide in the tests' own process, against its truths.
+tetera-sim-camera.workspace = true
+tetera-sim-stage.workspace = true
+tetera-sim-sample.workspace = true
+# The server, through P1.16's kit, for `stitch` and its tiles as the app fetches them.
+tetera-testkit.workspace = true
+tetera-client.workspace = true
+tokio.workspace = true
+# The solve's and the pyramid's properties.
+proptest.workspace = true
+
+[lints]
+workspace = true

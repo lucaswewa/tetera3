@@ -6,7 +6,8 @@
 //! 2. A [`Registrar`], with every built-in extension installed: the device providers, the
 //!    pipeline's glue nodes and the stock nodes, the workflows, and the samples when the
 //!    server is built with `samples`; then the ISP's nodes and workflows, as
-//!    `tetera.nodes-isp`. One that is refused stops the server. Then the packages installed
+//!    `tetera.nodes-isp`, and the scans and their stitching, as `tetera.wf-scan` and
+//!    `tetera.stitch`, each over the calibration sets. One that is refused stops the server. Then the packages installed
 //!    in the data root's `extensions`, by `tetera_ext_host::load` (P2.09), Python's through a
 //!    `tetera_ext_python::Python` (P2.11b): one that is refused or fails is kept with why,
 //!    and the server starts all the same. Then the compute backend,
@@ -68,10 +69,10 @@ pub struct Builtin {
 
 /// The extensions built into the server, in the order they are installed: the device
 /// providers, the simulated ones and M2's; the pipeline's glue nodes and the stock nodes;
-/// M3's workflows, which register nothing until their phases; then the samples, if it is
-/// built with them. The ISP comes after them, installed by [`host_with`] over the
-/// calibration sets, and the capture workflow after it all, once the acquisition it takes
-/// its frames through has started.
+/// M3's workflows, and M4's sequences, which register nothing until P4.06; then the samples,
+/// if it is built with them. The ISP comes after them, and M4's scans and stitching, each
+/// installed by [`host_with`] over the calibration sets; and the capture workflow after it
+/// all, once the acquisition it takes its frames through has started.
 pub fn builtins() -> Vec<Builtin> {
     let first_party = [
         Builtin {
@@ -128,6 +129,11 @@ pub fn builtins() -> Vec<Builtin> {
             id: tetera_wf_stage::EXTENSION,
             name: "The stage measured",
             register: tetera_wf_stage::register,
+        },
+        Builtin {
+            id: tetera_wf_sequence::EXTENSION,
+            name: "Sequences",
+            register: tetera_wf_sequence::register,
         },
     ];
     let mut builtins = first_party.to_vec();
@@ -270,6 +276,15 @@ pub fn host_with(
     );
     let corrections = tetera_nodes_isp::register_with(isp.clone());
     registrar.install(&extension::from_fn(about, corrections))?;
+    // M4's scans, each naming the calibration set its frames are taken under, and their
+    // stitching, which develops each tile through it (docs/phases/m4.md). They register
+    // nothing until P4.02 and P4.04.
+    let about = About::new(tetera_wf_scan::EXTENSION, "Slide scans", version());
+    let scans = tetera_wf_scan::register_with(calibrations.clone());
+    registrar.install(&extension::from_fn(about, scans))?;
+    let about = About::new(tetera_stitch::EXTENSION, "Stitching", version());
+    let stitching = tetera_stitch::register_with(calibrations.clone());
+    registrar.install(&extension::from_fn(about, stitching))?;
     // The packages installed, after the built-in extensions, and before the devices are made
     // and the engine takes the nodes (P2.09).
     let python = Arc::new(Python::new(
@@ -560,13 +575,23 @@ mod tests {
         )
         .unwrap();
         let registrar = host.registrar();
-        // After every built-in extension, the samples too when the server has them, and the
-        // ISP's.
+        // After every built-in extension, the samples too when the server has them, the
+        // ISP's, the scans' and the stitching's.
         let installed = registrar.extensions();
         let last = installed.last().expect("the extensions installed");
         assert_eq!(last.id, tetera_wf_capture::EXTENSION);
-        assert_eq!(installed.len(), builtins().len() + 2);
-        assert_eq!(installed[builtins().len()].id, tetera_nodes_isp::EXTENSION);
+        assert_eq!(installed.len(), builtins().len() + 4);
+        let over_the_sets: Vec<_> = (installed[builtins().len()..][..3].iter())
+            .map(|a| a.id.as_str())
+            .collect();
+        assert_eq!(
+            over_the_sets,
+            [
+                tetera_nodes_isp::EXTENSION,
+                tetera_wf_scan::EXTENSION,
+                tetera_stitch::EXTENSION,
+            ]
+        );
         let capture = (registrar.workflows().get(tetera_wf_capture::ID))
             .expect("the workflow `capture`, with no camera to capture with");
         assert_eq!(capture.by, tetera_wf_capture::EXTENSION);
@@ -587,7 +612,7 @@ mod tests {
         let named: Vec<_> = builtins.iter().map(|b| b.id.to_owned()).collect();
         assert_eq!(ids, named);
         assert_eq!(
-            &named[..11],
+            &named[..12],
             [
                 "tetera.sim-stage",
                 "tetera.sim-camera",
@@ -600,9 +625,10 @@ mod tests {
                 "tetera.wf-autofocus",
                 "tetera.wf-calibration",
                 "tetera.wf-stage",
+                "tetera.wf-sequence",
             ]
         );
-        assert_eq!(named.len(), if cfg!(feature = "samples") { 13 } else { 11 });
+        assert_eq!(named.len(), if cfg!(feature = "samples") { 14 } else { 12 });
     }
 
     /// Runs `check` on the host the server assembles from the configuration `toml`, its data

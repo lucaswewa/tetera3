@@ -5,7 +5,7 @@
 #   cargo run -p tetera-server -- --config configs/allied-vision-alvium.toml
 #
 # Which camera is the device's setting, in the settings store under `device.vimba`, not here:
-# the Alvium's ID as Vimba X lists it (`cargo run -p tetera-vimba --example list`), with
+# the Alvium's ID as Vimba X lists it (`cargo run -p tetera-vimba --example cameras`), with
 # `transport_layers` empty, so that Vimba X starts with the transport layers VmbC.xml names,
 # its USB one among them. The script writes it before the first start; Settings > Camera shows
 # it, and a change there is taken at the next start. This configuration differs from
