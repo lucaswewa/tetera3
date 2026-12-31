@@ -1,24 +1,29 @@
 //! The workflow `flat`: a master flat on an empty, lit view, recorded as the next version of
-//! the camera's set; Tetera's, as its P5.04a left it.
+//! the camera's set; Tetera's, as its P5.04a left it, at three places where it had two
+//! (P3.14).
 //!
 //! **The exposure** is the camera's own where the brightest colour is 40 to 80 % of full
 //! scale, less the set's dark of that exposure where it has one, and set until it is where
 //! not, within the camera's range: refused, saying what to change, where the light can't
 //! make it so, or where too much of the field saturates.
 //!
-//! **Two places.** Its frames are averaged where the slide is, and again with the stage
-//! moving the slide by [`SECOND_PLACE_UM`] along x, and back: dust on the slide moves with it
-//! and dust on the optics doesn't. Each colour's samples are taken over their mean at each
-//! place; where a sample's neighbourhood differs between the two by more than [`MOVED`], the
-//! place whose neighbourhood is the brighter gives it, as dust darkens only where it is, and
-//! elsewhere their mean does. Refused if the light changed between them, or if more than
-//! [`MOVED_MOST`] of the field moved. With no stage, the one place, and said so.
+//! **Three places.** Its frames are averaged where the slide is, again with the stage moving
+//! the slide by [`SECOND_PLACE_UM`] along x, and again by [`THIRD_PLACE_UM`] along y, each
+//! from the first and back: dust on the slide moves with it and dust on the optics doesn't.
+//! Each colour's samples are taken over their mean at each place, and each sample's
+//! neighbourhood is compared: the places whose neighbourhoods are within [`MOVED`] of the
+//! brightest's give the sample their mean, as dust darkens only where it is. So where every
+//! place agrees, all of them do; where a speck of the slide shades one place, or two, the
+//! others; and a speck stays only where every place has one, as the optics' dust does.
+//! Refused if more than [`MOVED_MOST`] of the field moved, then if the light changed between
+//! any two places. A place's distance of 0 leaves it out; with no stage, the one place, and
+//! said so.
 //!
 //! **Its dark.** The master is kept as its frames' mean, with its exposure and gain, and the
 //! set's dark of those, where it has one, is the flat's. Where it hasn't, the flat applies
 //! once a run of `dark` takes one, as P3.09's wizard runs `dark` after it, and as a camera
 //! with no light to switch off must be covered first. The flat is not defocused, as Tetera's
-//! was: its spec asks the two places alone.
+//! was: its spec asks the places alone.
 
 use crate::Isp;
 use crate::dark::frames::{self, Borrowed, Colours, Frames, Stack, averaged};
@@ -31,7 +36,7 @@ use tetera_ext_api::core::frame::PixelFormat;
 use tetera_ext_api::core::geometry::StagePos;
 use tetera_ext_api::core::{Error, ErrorKind, Result, Um};
 use tetera_ext_api::hal::camera::{Camera, CameraConfig};
-use tetera_ext_api::hal::stage::Stage;
+use tetera_ext_api::hal::stage::{Axis, Stage};
 use tetera_ext_api::job::{JobResult, Progress};
 use tetera_ext_api::node::Value;
 use tetera_ext_api::ui::panel::{Button, Integer, Number, Toggle};
@@ -60,8 +65,12 @@ pub const SATURATED: f64 = 0.001;
 /// say otherwise.
 pub const SECOND_PLACE_UM: f64 = 1_000.0;
 
-/// How much a sample's neighbourhood may differ between the two places, a share of its
-/// colour's mean, before it is taken for dust that moved with the slide.
+/// How far the stage moves the slide for the third place, along y, µm, unless the settings
+/// say otherwise: as far as for the second, along the other axis.
+pub const THIRD_PLACE_UM: f64 = 1_000.0;
+
+/// How much darker a sample's neighbourhood may be at a place than at the brightest place, a
+/// share of its colour's mean, before it is taken for dust that moved with the slide.
 pub const MOVED: f64 = 0.03;
 
 /// A sample's neighbourhood, for [`MOVED`]: the samples of its own colour this many either
@@ -72,7 +81,7 @@ pub const MOVED_SPAN: usize = 2;
 /// flatten with.
 pub const MOVED_MOST: f64 = 0.05;
 
-/// How much a colour's level may differ between the two places, a share: more, and the light
+/// How much a colour's level may differ between any two places, a share: more, and the light
 /// changed between them.
 pub const LIGHT_CHANGED: f64 = 0.05;
 
@@ -89,7 +98,7 @@ const NEAR_FULL: f64 = 0.95;
 const MOVE_WAIT: Duration = Duration::from_secs(120);
 
 /// What the app says `flat` does.
-const BLURB: &str = "Takes a master flat on an empty, lit view, at two places on the slide, \
+const BLURB: &str = "Takes a master flat on an empty, lit view, at three places on the slide, \
                      for the live view to divide out: the vignetting and the dust on the \
                      optics.";
 
@@ -100,10 +109,14 @@ pub struct FlatSettings {
     /// Frames averaged at each place: 16, as Tetera's.
     #[schemars(range(min = 1, max = 256))]
     pub frames: u32,
-    /// How far the stage moves the slide for the second place, along x, µm: 0 for one
-    /// place.
+    /// How far the stage moves the slide for the second place, along x, µm: 0 for none, and
+    /// one place with the third's 0 too.
     #[schemars(range(min = 0.0, max = 50_000.0))]
     pub second_place_um: f64,
+    /// How far the stage moves the slide for the third place, along y, µm: 0 for none, and
+    /// two places with the second.
+    #[schemars(range(min = 0.0, max = 50_000.0))]
+    pub third_place_um: f64,
     /// Versions of the camera's calibration set kept, its current one among them.
     #[schemars(range(min = 1, max = 100))]
     pub versions_kept: u32,
@@ -116,6 +129,7 @@ impl Default for FlatSettings {
         Self {
             frames: 16,
             second_place_um: SECOND_PLACE_UM,
+            third_place_um: THIRD_PLACE_UM,
             versions_kept: 10,
             take_out: false,
         }
@@ -133,11 +147,17 @@ impl FlatSettings {
                 self.frames
             ));
         }
-        if !(self.second_place_um.is_finite() && (0.0..=50_000.0).contains(&self.second_place_um)) {
-            problems.push(format!(
-                "the second place is 0 to 50,000 µm along x, not {}",
-                self.second_place_um
-            ));
+        for (place, um) in [
+            (Place::SECOND, self.second_place_um),
+            (Place::THIRD, self.third_place_um),
+        ] {
+            if !(um.is_finite() && (0.0..=50_000.0).contains(&um)) {
+                problems.push(format!(
+                    "the {} place is 0 to 50,000 µm along {}, not {um}",
+                    place.name,
+                    place.along.name()
+                ));
+            }
         }
         if !(1..=100).contains(&self.versions_kept) {
             problems.push(format!(
@@ -154,6 +174,64 @@ impl FlatSettings {
             [] => Ok(()),
             problems => Err(Error::invalid_argument(problems.join("; "))),
         }
+    }
+
+    /// The places beyond the first that its frames are averaged at, in order: the second,
+    /// then the third, each unless its distance is 0.
+    fn places(&self) -> Vec<Place> {
+        [
+            Place::SECOND.at(self.second_place_um),
+            Place::THIRD.at(self.third_place_um),
+        ]
+        .into_iter()
+        .filter(|place| place.um > 0.0)
+        .collect()
+    }
+}
+
+/// A place a flat's frames are averaged at beyond the first, as its setting names it: the
+/// stage moves the slide to it from the first, and back.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Place {
+    /// Which: `second` or `third`.
+    name: &'static str,
+    /// The axis the slide moves along for it.
+    along: Axis,
+    /// How far, µm.
+    um: f64,
+}
+
+impl Place {
+    /// The second place, along x.
+    const SECOND: Place = Place {
+        name: "second",
+        along: Axis::X,
+        um: 0.0,
+    };
+
+    /// The third place, along y, as the second's along x: a stage at the end of one axis
+    /// still moves the slide along the other.
+    const THIRD: Place = Place {
+        name: "third",
+        along: Axis::Y,
+        um: 0.0,
+    };
+
+    /// It, `um` µm from the first place.
+    fn at(self, um: f64) -> Place {
+        Place { um, ..self }
+    }
+
+    /// Where it is from `here`, `sign` times its distance along its axis.
+    fn from(&self, here: StagePos, sign: f64) -> StagePos {
+        let by = sign * self.um;
+        let mut to = here;
+        match self.along {
+            Axis::X => to.x = Um(to.x.0 + by),
+            Axis::Y => to.y = Um(to.y.0 + by),
+            Axis::Z => to.z = Um(to.z.0 + by),
+        }
+        to
     }
 }
 
@@ -242,27 +320,22 @@ impl FlatWorkflow {
         saturation(&first, full)?;
         let colours = Colours::of(&first)?;
         let n = settings.frames;
-        let said = |place: u32| format!("A flat's frames at place {place}");
-        let at_one = averaged(ctx, &camera, n, |k| {
-            ctx.progress(Progress::new(said(1)).with_items(k, Some(2 * u64::from(n))));
-        })?;
-        let at_two = match ctx.stage() {
-            Ok(stage) if settings.second_place_um > 0.0 => {
-                Some(moved(ctx, &**stage, settings.second_place_um, || {
-                    averaged(ctx, &camera, n, |k| {
-                        let done = u64::from(n) + k;
-                        ctx.progress(
-                            Progress::new(said(2)).with_items(done, Some(2 * u64::from(n))),
-                        );
-                    })
-                })?)
-            }
-            Ok(_) => None,
+        let stage = match ctx.stage() {
+            Ok(stage) => Some(stage),
             Err(e) if e.kind() == ErrorKind::NotFound => {
                 ctx.warn("the instrument has no stage to move the slide: the flat is of one place, so dust on the slide stays in it");
                 None
             }
             Err(e) => return Err(e),
+        };
+        let further = match stage {
+            Some(_) => settings.places(),
+            None => Vec::new(),
+        };
+        // Each place's frames counted on from the last's, all of them the whole.
+        let all = u64::from(n) * (1 + further.len() as u64);
+        let told = |said: &str, done: u64| {
+            ctx.progress(Progress::new(said).with_items(done, Some(all)));
         };
         let offset = dark.as_ref().map(frames::values).transpose()?;
         let less = |stack: &Stack| -> Vec<f64> {
@@ -272,15 +345,37 @@ impl FlatWorkflow {
                 None => means,
             }
         };
-        let one = less(&at_one);
-        let mut levels = vec![brightest(&colours, &one) / full];
-        let (combined, moved) = match &at_two {
-            Some(two) => {
-                let two = less(two);
-                levels.push(brightest(&colours, &two) / full);
-                combine(&one, &two, &colours)?
+        let at_one = averaged(ctx, &camera, n, |k| {
+            told("A flat's frames at its first place", k);
+        })?;
+        let mut places = vec![Taken {
+            place: "first",
+            values: less(&at_one),
+        }];
+        if let Some(stage) = stage {
+            for (before, place) in further.iter().enumerate() {
+                let before = u64::from(n) * (1 + before as u64);
+                let said = format!(
+                    "A flat's frames at its {} place, {} µm along {}",
+                    place.name,
+                    place.um,
+                    place.along.name()
+                );
+                let stack = moved(ctx, &**stage, place, || {
+                    averaged(ctx, &camera, n, |k| told(&said, before + k))
+                })?;
+                places.push(Taken {
+                    place: place.name,
+                    values: less(&stack),
+                });
             }
-            None => (one, 0.0),
+        }
+        let levels: Vec<f64> = (places.iter())
+            .map(|taken| brightest(&colours, &taken.values) / full)
+            .collect();
+        let (combined, moved) = match places.len() {
+            1 => (places.remove(0).values, 0.0),
+            _ => combine(places, &colours)?,
         };
         // Kept as its frames' mean: its dark is added back where it was taken out.
         let kept = combined.iter().enumerate().map(|(k, v)| {
@@ -382,14 +477,17 @@ impl Workflow for FlatWorkflow {
     }
 }
 
-/// The settings' panel: the frames, the second place, the versions kept, taking the flat out,
-/// and the button that runs it.
+/// The settings' panel: the frames, the second and third places, the versions kept, taking
+/// the flat out, and the button that runs it.
 fn panel() -> Panel {
     Panel::new(vec![
         Integer::new("frames", "Frames")
             .range(1, i64::from(crate::dark::MOST_FRAMES))
             .into(),
         Number::new("second_place_um", "Second place, µm along x")
+            .range(0.0, 50_000.0)
+            .into(),
+        Number::new("third_place_um", "Third place, µm along y")
             .range(0.0, 50_000.0)
             .into(),
         Integer::new("versions_kept", "Versions kept")
@@ -588,60 +686,89 @@ fn saturation(frame: &Value, full: f64) -> Result<()> {
     Ok(())
 }
 
-/// `take`'s frames with the stage moving the slide `dx` µm along x, the other way where the
-/// stage can't go that way, and back, whatever happens.
+/// `take`'s frames with the stage moving the slide to `place`, the other way where the stage
+/// can't go that way, and back, whatever happens.
 fn moved<T>(
     ctx: &Context,
     stage: &dyn Stage,
-    dx: f64,
+    place: &Place,
     take: impl FnOnce() -> Result<T>,
 ) -> Result<T> {
     let here = stage.reading()?.position;
-    let to = |dx: f64| StagePos::new(Um(here.x.0 + dx), here.y, here.z);
+    let name = place.name;
     stage
-        .move_to(to(dx), None)
-        .or_else(|_| stage.move_to(to(-dx), None))
-        .map_err(|e| e.context("the stage moving the slide for the flat's second place"))?;
+        .move_to(place.from(here, 1.0), None)
+        .or_else(|_| stage.move_to(place.from(here, -1.0), None))
+        .map_err(|e| {
+            e.context(format!(
+                "the stage moving the slide for the flat's {name} place"
+            ))
+        })?;
     let taken = frames::waited(ctx, stage.wait(MOVE_WAIT, ctx.cancel())).and_then(|_| take());
     let back = stage
         .move_to(here, None)
         .and_then(|()| frames::waited(ctx, stage.wait(MOVE_WAIT, ctx.cancel())));
     let taken = taken?;
-    back.map_err(|e| e.context("the stage moving the slide back from the flat's second place"))?;
+    back.map_err(|e| {
+        e.context(format!(
+            "the stage moving the slide back from the flat's {name} place"
+        ))
+    })?;
     Ok(taken)
 }
 
-/// The two places' samples as one, Tetera's way: each colour's over its mean at each place;
-/// where a sample's neighbourhood agrees within [`MOVED`] between them, their mean, and
-/// where not, the sample at the place whose neighbourhood is the brighter; in the first
-/// place's counts. With the share of the samples that moved. Refused if a colour has no
-/// light, if more than [`MOVED_MOST`] of the field moved, or if the light changed.
-pub(crate) fn combine(first: &[f64], second: &[f64], colours: &Colours) -> Result<(Vec<f64>, f64)> {
-    let (ones, twos) = (colours.whole(first), colours.whole(second));
+/// One of a flat's places' frames, as numbers.
+pub(crate) struct Taken {
+    /// Which place: `first`, `second` or `third`.
+    pub(crate) place: &'static str,
+    /// Its frames' mean, less their dark where the set has one.
+    pub(crate) values: Vec<f64>,
+}
+
+/// The places' samples as one, Tetera's way taken to any number of places: each colour's
+/// over its mean at each place; each sample the mean of it at the places whose neighbourhoods
+/// are within [`MOVED`] of the brightest place's, as dust only darkens: all of them where
+/// they agree, and where they don't, those the slide's dust left clear. In the first place's
+/// counts, with the share of the samples where they didn't agree, which moved. Refused if a
+/// colour has no light, if more than [`MOVED_MOST`] of the field moved, or if the light
+/// changed between any two places. Of two places, P3.06's rule to the bit: their mean where
+/// they agree, and the brighter's sample where not.
+pub(crate) fn combine(mut places: Vec<Taken>, colours: &Colours) -> Result<(Vec<f64>, f64)> {
+    let means: Vec<Vec<f64>> = (places.iter())
+        .map(|taken| colours.whole(&taken.values))
+        .collect();
     for (c, name) in colours.names.iter().enumerate() {
-        if !(ones[c] > 0.0 && twos[c] > 0.0) {
+        if !means.iter().all(|m| m[c] > 0.0) {
             return Err(Error::invalid_argument(format!(
                 "the empty view has no {name} above its dark: a flat needs light in every colour"
             )));
         }
     }
-    let over = |values: &[f64], means: &[f64]| -> Vec<f64> {
-        (values.iter().zip(&colours.of))
-            .map(|(v, c)| v / means[usize::from(*c)])
-            .collect()
-    };
-    let (a, b) = (over(first, &ones), over(second, &twos));
-    let (near_a, near_b) = (neighbourhoods(&a, colours), neighbourhoods(&b, colours));
+    // Each place's samples over their colour's mean there, in place.
+    for (taken, m) in places.iter_mut().zip(&means) {
+        for (v, c) in taken.values.iter_mut().zip(&colours.of) {
+            *v /= m[usize::from(*c)];
+        }
+    }
+    let near: Vec<Vec<f64>> = (places.iter())
+        .map(|taken| neighbourhoods(&taken.values, colours))
+        .collect();
+    let samples = colours.of.len();
     let mut moved = 0usize;
-    let mut out = Vec::with_capacity(a.len());
-    for k in 0..a.len() {
-        let one = if (near_a[k] - near_b[k]).abs() > MOVED {
+    let mut out = Vec::with_capacity(samples);
+    for k in 0..samples {
+        let brightest = near.iter().map(|n| n[k]).fold(f64::NEG_INFINITY, f64::max);
+        let (mut sum, mut agreeing) = (0.0, 0u32);
+        for (taken, near) in places.iter().zip(&near) {
+            if brightest - near[k] <= MOVED {
+                sum += taken.values[k];
+                agreeing += 1;
+            }
+        }
+        if agreeing as usize != places.len() {
             moved += 1;
-            if near_a[k] > near_b[k] { a[k] } else { b[k] }
-        } else {
-            (a[k] + b[k]) / 2.0
-        };
-        out.push(one * ones[usize::from(colours.of[k])]);
+        }
+        out.push(sum / f64::from(agreeing) * means[0][usize::from(colours.of[k])]);
     }
     // Moved first: a specimen in the view changes its colours' means too, and what moved
     // says what to do about it.
@@ -655,13 +782,21 @@ pub(crate) fn combine(first: &[f64], second: &[f64], colours: &Colours) -> Resul
         )));
     }
     for (c, name) in colours.names.iter().enumerate() {
-        if (twos[c] - ones[c]).abs() > LIGHT_CHANGED * ones[c] {
-            return Err(Error::invalid_argument(format!(
-                "the light changed by {:+.1} % in {name} between the flat's two places, and \
-                 {:.0} % is allowed: keep it as it is, and take the flat again",
-                100.0 * (twos[c] / ones[c] - 1.0),
-                100.0 * LIGHT_CHANGED
-            )));
+        for (i, from) in places.iter().enumerate() {
+            for (j, to) in places.iter().enumerate().skip(i + 1) {
+                let (was, is) = (means[i][c], means[j][c]);
+                if (is - was).abs() > LIGHT_CHANGED * was {
+                    return Err(Error::invalid_argument(format!(
+                        "the light changed by {:+.1} % in {name} between the flat's {} and {} \
+                         places, and {:.0} % is allowed: keep it as it is, and take the flat \
+                         again",
+                        100.0 * (is / was - 1.0),
+                        from.place,
+                        to.place,
+                        100.0 * LIGHT_CHANGED
+                    )));
+                }
+            }
         }
     }
     Ok((out, share))
@@ -755,11 +890,54 @@ mod tests {
     use tetera_ext_api::core::frame::BayerPattern;
     use tetera_ext_api::node::{Channels, Image, Mosaic, Sites};
 
+    /// The colours of a `side` × `side` RGGB mosaic.
+    fn colours_of(side: usize) -> Colours {
+        let sites = Image::new(
+            side as u32,
+            side as u32,
+            Channels::One,
+            vec![0u16; side * side],
+        );
+        let mosaic = Mosaic::new(BayerPattern::Rggb, 12, Sites::from(sites.unwrap())).unwrap();
+        Colours::of(&Value::Raw(mosaic)).unwrap()
+    }
+
     /// The colours of a 64 × 64 RGGB mosaic.
     fn colours() -> Colours {
-        let sites = Image::new(64, 64, Channels::One, vec![0u16; 64 * 64]).unwrap();
-        let mosaic = Mosaic::new(BayerPattern::Rggb, 12, Sites::from(sites)).unwrap();
-        Colours::of(&Value::Raw(mosaic)).unwrap()
+        colours_of(64)
+    }
+
+    /// The frames of the places, in order, first, second and third, as `combine` takes them.
+    fn taken(places: &[&[f64]]) -> Vec<Taken> {
+        (places.iter().zip(["first", "second", "third"]))
+            .map(|(values, place)| Taken {
+                place,
+                values: values.to_vec(),
+            })
+            .collect()
+    }
+
+    /// `values`, of a frame `side` pixels across, in the shadow of a speck of dust at (`x`,
+    /// `y`): a Gaussian of σ `sigma` pixels, stopping `depth` of the light at its middle, as
+    /// the simulator's specks are (P3.08).
+    fn speck(values: &mut [f64], side: usize, (x, y): (f64, f64), sigma: f64, depth: f64) {
+        for (k, v) in values.iter_mut().enumerate() {
+            let (dx, dy) = ((k % side) as f64 - x, (k / side) as f64 - y);
+            *v *= 1.0 - depth * (-(dx * dx + dy * dy) / (2.0 * sigma * sigma)).exp();
+        }
+    }
+
+    /// Sample `k` of `out` over its colour's mean.
+    fn share(out: &[f64], colours: &Colours, k: usize) -> f64 {
+        out[k] / colours.whole(out)[usize::from(colours.of[k])]
+    }
+
+    /// How far the farthest sample of `out` is from its colour's mean, a share.
+    fn farthest(out: &[f64], colours: &Colours) -> f64 {
+        let means = colours.whole(out);
+        (out.iter().zip(&colours.of))
+            .map(|(v, c)| (v / means[usize::from(*c)] - 1.0).abs())
+            .fold(0.0, f64::max)
     }
 
     #[test]
@@ -778,7 +956,7 @@ mod tests {
         dust(&mut one, 40, 40);
         dust(&mut two, 40, 40);
         dust(&mut one, 8, 8);
-        let (out, moved) = combine(&one, &two, &colours).unwrap();
+        let (out, moved) = combine(taken(&[&one, &two]), &colours).unwrap();
         assert!(moved > 0.0 && moved < MOVED_MOST, "{moved}");
         let mean = colours.whole(&out)[1];
         assert!(
@@ -793,7 +971,7 @@ mod tests {
         let colours = colours();
         let one = vec![1000.0; 64 * 64];
         let brighter = vec![1100.0; 64 * 64];
-        let refused = combine(&one, &brighter, &colours).unwrap_err();
+        let refused = combine(taken(&[&one, &brighter]), &colours).unwrap_err();
         assert!(
             refused.message().contains("the light changed by +10.0 %"),
             "{refused}"
@@ -804,11 +982,211 @@ mod tests {
         for v in &mut dirty[..64 * 8] {
             *v *= 0.85;
         }
-        let refused = combine(&dirty, &one, &colours).unwrap_err();
+        let refused = combine(taken(&[&dirty, &one]), &colours).unwrap_err();
         assert!(
             refused.message().contains("moved with the slide"),
             "{refused}"
         );
+    }
+
+    /// P3.06's combination of two places, as it was before the third: the sample at the
+    /// place whose neighbourhood is the brighter where they differ by more than [`MOVED`],
+    /// and their mean where not.
+    fn of_two_as_p306(first: &[f64], second: &[f64], colours: &Colours) -> Vec<f64> {
+        let (ones, twos) = (colours.whole(first), colours.whole(second));
+        let over = |values: &[f64], means: &[f64]| -> Vec<f64> {
+            (values.iter().zip(&colours.of))
+                .map(|(v, c)| v / means[usize::from(*c)])
+                .collect()
+        };
+        let (a, b) = (over(first, &ones), over(second, &twos));
+        let (near_a, near_b) = (neighbourhoods(&a, colours), neighbourhoods(&b, colours));
+        (0..a.len())
+            .map(|k| {
+                let one = if (near_a[k] - near_b[k]).abs() > MOVED {
+                    if near_a[k] > near_b[k] { a[k] } else { b[k] }
+                } else {
+                    (a[k] + b[k]) / 2.0
+                };
+                one * ones[usize::from(colours.of[k])]
+            })
+            .collect()
+    }
+
+    /// The side of the frames the specks' tests make: wide enough that a speck shades about
+    /// as much of the field as one of the simulator's does of its frame, a percent or so.
+    const SIDE: usize = 256;
+
+    /// The sample at (`x`, `y`) of a frame [`SIDE`] pixels across.
+    fn at(x: usize, y: usize) -> usize {
+        y * SIDE + x
+    }
+
+    #[test]
+    fn two_places_are_combined_as_p306_combined_them_to_the_bit() {
+        let colours = colours_of(SIDE);
+        // Noise of its own, the same each run, and specks at each place, two overlapping.
+        let mut seed = 0x9e37_79b9_7f4a_7c15u64;
+        let mut noisy = || {
+            (0..SIDE * SIDE)
+                .map(|_| {
+                    seed = seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1);
+                    1_000.0 + ((seed >> 33) as f64 / f64::from(1u32 << 31) - 0.5) * 40.0
+                })
+                .collect::<Vec<f64>>()
+        };
+        let (mut one, mut two) = (noisy(), noisy());
+        speck(&mut one, SIDE, (80.0, 100.0), 7.0, 0.5);
+        speck(&mut one, SIDE, (180.0, 190.0), 4.0, 0.3);
+        speck(&mut two, SIDE, (86.0, 104.0), 5.0, 0.4);
+        speck(&mut two, SIDE, (50.0, 210.0), 6.0, 0.6);
+        let (out, moved) = combine(taken(&[&one, &two]), &colours).unwrap();
+        assert!(moved > 0.0, "the specks moved");
+        assert_eq!(out, of_two_as_p306(&one, &two, &colours));
+    }
+
+    #[test]
+    fn two_specks_that_overlap_at_the_first_two_places_are_kept_by_two_and_left_out_by_three() {
+        let colours = colours_of(SIDE);
+        let even = vec![1000.0; SIDE * SIDE];
+        // As Checkpoint C's run found: a speck of the slide at each of the first two places,
+        // their middles 9 pixels apart in the image, their shadows overlapping; the third
+        // place clear there.
+        let (mut one, mut two, three) = (even.clone(), even.clone(), even.clone());
+        speck(&mut one, SIDE, (124.0, 126.0), 8.0, 0.46);
+        speck(&mut two, SIDE, (132.0, 130.0), 6.0, 0.35);
+        let between = at(128, 128);
+        assert!(one[between] < 650.0 && two[between] < 750.0, "dark at both");
+        let (of_two, _) = combine(taken(&[&one, &two]), &colours).unwrap();
+        let kept = share(&of_two, &colours, between);
+        assert!(kept < 0.8, "two places keep it, {kept:.3} of the mean");
+        let (of_three, moved) = combine(taken(&[&one, &two, &three]), &colours).unwrap();
+        assert!(moved > 0.0 && moved < MOVED_MOST, "{moved}");
+        let left = share(&of_three, &colours, between);
+        assert!((left - 1.0).abs() < 0.005, "three leave it out: {left:.4}");
+        // Where a place is darker than the brightest by less than the noise allows for, it
+        // stays in the mean: no sample is further from its colour's mean than that.
+        let farthest = farthest(&of_three, &colours);
+        assert!(farthest < MOVED, "{farthest:.4}");
+    }
+
+    #[test]
+    fn a_speck_at_all_three_places_is_kept_as_the_optics_dust_is() {
+        let colours = colours_of(SIDE);
+        let even = vec![1000.0; SIDE * SIDE];
+        // At the same place in the image at each, as the optics' dust is: every place agrees.
+        let mut everywhere = even.clone();
+        speck(&mut everywhere, SIDE, (128.0, 128.0), 6.0, 0.5);
+        let places = [&everywhere[..], &everywhere[..], &everywhere[..]];
+        let (out, moved) = combine(taken(&places), &colours).unwrap();
+        assert_eq!(moved, 0.0, "nothing moved");
+        let kept = share(&out, &colours, at(128, 128));
+        assert!(kept < 0.55, "kept: {kept:.3}");
+        // Specks of the slide at all three, overlapping there: kept where every place is
+        // dark, as no place is clear of them.
+        let (mut one, mut two, mut three) = (even.clone(), even.clone(), even.clone());
+        speck(&mut one, SIDE, (124.0, 126.0), 8.0, 0.5);
+        speck(&mut two, SIDE, (132.0, 128.0), 8.0, 0.5);
+        speck(&mut three, SIDE, (128.0, 133.0), 8.0, 0.5);
+        let (out, _) = combine(taken(&[&one, &two, &three]), &colours).unwrap();
+        let kept = share(&out, &colours, at(128, 129));
+        assert!(kept < 0.7, "kept where all three are dark: {kept:.3}");
+    }
+
+    #[test]
+    fn a_speck_at_one_place_of_three_is_left_out_as_at_one_of_two() {
+        let colours = colours_of(SIDE);
+        let even = vec![1000.0; SIDE * SIDE];
+        let mut one = even.clone();
+        speck(&mut one, SIDE, (128.0, 128.0), 6.0, 0.5);
+        for places in [
+            &[&one[..], &even[..]][..],
+            &[&one[..], &even[..], &even[..]][..],
+        ] {
+            let (out, moved) = combine(taken(places), &colours).unwrap();
+            let n = places.len();
+            assert!(moved > 0.0 && moved < MOVED_MOST, "{n} places: {moved}");
+            let left = share(&out, &colours, at(128, 128));
+            assert!((left - 1.0).abs() < 0.005, "{n} places: {left:.4}");
+            let farthest = farthest(&out, &colours);
+            assert!(farthest < MOVED, "{n} places: {farthest:.4}");
+        }
+    }
+
+    #[test]
+    fn a_light_that_changed_between_any_two_of_three_places_or_a_dirty_slide_is_refused() {
+        let colours = colours();
+        let one = vec![1000.0; 64 * 64];
+        // Each within 5 % of the first, and 8 % apart.
+        let (up, down) = (vec![1040.0; 64 * 64], vec![960.0; 64 * 64]);
+        let refused = combine(taken(&[&one, &up, &down]), &colours).unwrap_err();
+        let said = "the light changed by -7.7 % in red between the flat's second and third places";
+        assert!(refused.message().contains(said), "{refused}");
+        // The slide dirty at the third place alone.
+        let mut dirty = one.clone();
+        for v in &mut dirty[..64 * 8] {
+            *v *= 0.85;
+        }
+        let refused = combine(taken(&[&one, &one, &dirty]), &colours).unwrap_err();
+        assert!(
+            refused.message().contains("moved with the slide"),
+            "{refused}"
+        );
+    }
+
+    #[test]
+    fn settings_kept_before_the_third_place_read_with_it_and_a_distance_of_0_leaves_a_place_out() {
+        // As P3.06's `flat` kept them, with no third place.
+        let kept = serde_json::json!({
+            "frames": 8, "second_place_um": 500.0, "versions_kept": 10, "take_out": false,
+        });
+        let read: FlatSettings = parse(kept.as_object().unwrap().clone()).unwrap();
+        assert_eq!(read.third_place_um, THIRD_PLACE_UM);
+        assert_eq!(
+            read.places(),
+            [Place::SECOND.at(500.0), Place::THIRD.at(THIRD_PLACE_UM)]
+        );
+        let defaults = FlatSettings::default();
+        assert_eq!(
+            defaults.places().len(),
+            2,
+            "three places, the first and two more"
+        );
+        let two = FlatSettings {
+            third_place_um: 0.0,
+            ..defaults.clone()
+        };
+        assert_eq!(two.places(), [Place::SECOND.at(SECOND_PLACE_UM)]);
+        let along_y = FlatSettings {
+            second_place_um: 0.0,
+            ..defaults.clone()
+        };
+        assert_eq!(along_y.places(), [Place::THIRD.at(THIRD_PLACE_UM)]);
+        let one = FlatSettings {
+            second_place_um: 0.0,
+            ..two
+        };
+        assert!(one.places().is_empty());
+        let wrong = FlatSettings {
+            third_place_um: -1.0,
+            ..defaults
+        };
+        assert_eq!(
+            wrong.problems(),
+            ["the third place is 0 to 50,000 µm along y, not -1"]
+        );
+        // Each place from the first along its own axis, either way.
+        let here = StagePos::new(Um(1.0), Um(2.0), Um(3.0));
+        let third = Place::THIRD.at(1_000.0);
+        assert_eq!(
+            (third.from(here, 1.0), third.from(here, -1.0)),
+            (
+                StagePos::new(Um(1.0), Um(1_002.0), Um(3.0)),
+                StagePos::new(Um(1.0), Um(-998.0), Um(3.0))
+            )
+        );
+        let second = Place::SECOND.at(1_000.0).from(here, 1.0);
+        assert_eq!(second, StagePos::new(Um(1_001.0), Um(2.0), Um(3.0)));
     }
 
     #[test]
