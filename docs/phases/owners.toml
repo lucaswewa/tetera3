@@ -903,6 +903,8 @@ paths = [
     # P3.06's tests of the flat on its defaults, which say two places (P0.01's notes).
     "crates/tetera-nodes-isp/tests/darks_and_flats.rs",
     "crates/tetera-nodes-isp/tests/darks_and_flats_live.rs",
+    # P3.12's dialog asking to take a flat, which says how the stage moves (P0.01's notes).
+    "web/src/features/calibrations/CameraCalibration.vue",
     # For its test through the kit: a dev-dependency.
     "crates/tetera-nodes-isp/Cargo.toml",
     "docs/adr/0045-*",
