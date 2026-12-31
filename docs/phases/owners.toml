@@ -894,3 +894,22 @@ paths = [
     "crates/tetera-sim-camera/",
     "docs/adr/0016-*",
 ]
+
+[phases."P3.14"]
+title = "The flat at three places"
+paths = [
+    "crates/tetera-nodes-isp/src/flat/",
+    "crates/tetera-nodes-isp/tests/flat*",
+    # For its test through the kit: a dev-dependency.
+    "crates/tetera-nodes-isp/Cargo.toml",
+    "docs/adr/0045-*",
+]
+
+# Not `generated/`, as P1.10's row.
+[phases."P3.15"]
+title = "The app's streams over each Thing's socket"
+paths = [
+    "web/src/api/",
+    "web/e2e/api/",
+    "docs/adr/0022-*",
+]

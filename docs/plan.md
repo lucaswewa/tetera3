@@ -416,7 +416,7 @@ The kickoff measured the phases against what M1's landed at ([m2.md's sizes](pha
 
 Detailed specs: [phases/m3.md](phases/m3.md).
 
-The kickoff measured the phases against what M1's and M2's landed at ([m3.md's sizes](phases/m3.md#sizes)). It added one, P3.12, as the wizard and Settings' calibrations would together have come to about 8,300 lines, past 7,500. It moved P3.05 to wave 2, as P3.05 measures the stage by the image. M3 comes to about 42,700 lines in 13 phases, at most four at once, none estimated past 7,500. **The critical path** is the ISP's, by the work in it: P3.06, P3.07 and P3.12, then P3.11. The mapping's is as long in waves: P3.08 or P3.01, then P3.02, P3.09 and P3.11. After wave 1, M3 gained P3.13, the simulator's light, so that darks are taken on the simulator through the server: about 900 lines more, in 14 phases ([P0.01's notes](notes/P0.01.md#p313-the-simulators-light)).
+The kickoff measured the phases against what M1's and M2's landed at ([m3.md's sizes](phases/m3.md#sizes)). It added one, P3.12, as the wizard and Settings' calibrations would together have come to about 8,300 lines, past 7,500. It moved P3.05 to wave 2, as P3.05 measures the stage by the image. M3 comes to about 42,700 lines in 13 phases, at most four at once, none estimated past 7,500. **The critical path** is the ISP's, by the work in it: P3.06, P3.07 and P3.12, then P3.11. The mapping's is as long in waves: P3.08 or P3.01, then P3.02, P3.09 and P3.11. After wave 1, M3 gained P3.13, the simulator's light, so that darks are taken on the simulator through the server: about 900 lines more, in 14 phases ([P0.01's notes](notes/P0.01.md#p313-the-simulators-light)). After Checkpoint C, it gained P3.14 and P3.15, in wave 5, for two things the checkpoint's runs found: a flat that kept a speck where two of the slide's overlapped, and two tabs of the app that lost their connection to the service. M3 comes to about 46,900 lines in 16 phases ([P0.01's notes](notes/P0.01.md#p314-and-p315-what-checkpoint-c-found)).
 
 | ID | Phase | Owns | Needs | Size | Wave | Where | Spec |
 |---|---|---|---|---|---|---|---|
@@ -434,6 +434,8 @@ The kickoff measured the phases against what M1's and M2's landed at ([m3.md's s
 | P3.11 | Checkpoint C | `configs/`, `web/e2e/checkpoint-c/`, the indexes, the demo | All of M3 | M | 4 | H | |
 | P3.12 | Settings: the calibrations | `web/src/features/calibrations` | P3.02, P3.04, P3.05, P3.07, P3.13 | L | 3 | L | |
 | P3.13 | The simulator's light | `tetera-sim-camera` (its light) | P3.06, P3.08 | S | 2 | L | |
+| P3.14 | The flat at three places | `tetera-nodes-isp/src/flat` | P3.11 | S | 5 | L | |
+| P3.15 | The app's streams over each Thing's socket | `web/src/api` | P3.11 | M | 5 | L | |
 
 ### M4: Slide scanning, stitching and sequences
 
