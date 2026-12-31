@@ -18,6 +18,9 @@
  */
 import { markRaw } from 'vue'
 import { FIRST_RETRY, LONGEST_RETRY, type Client, type SocketLike } from './client'
+import { POLICY_VIOLATION } from './token'
+
+export { POLICY_VIOLATION }
 
 /** Where a binary stream stands. */
 export type BinaryState = 'connecting' | 'open' | 'closed'
@@ -34,9 +37,6 @@ export interface BinaryListener {
 
 /** The WebSocket's `readyState` of an open socket. */
 const OPEN = 1
-
-/** The code a WebSocket is closed with when the service refuses its token: a policy violation. */
-export const POLICY_VIOLATION = 1008
 
 /** A binary stream, followed until it is closed. */
 export class BinaryStream<Parameters = unknown> {

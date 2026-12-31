@@ -1,9 +1,20 @@
 // @vitest-environment node
 // The Thing Descriptions' forms and links (ADR-0022): found by their operation, and resolved
-// against the client's root, never against the description's `base`.
+// against the client's root, never against the description's `base`; and the Thing's own socket,
+// its path taken on the root's origin.
 import { describe, expect, it } from 'vitest'
 import { describeThing } from './testing'
-import { expand, findForm, findLink, lastSegment, linkNames, mediaType, resolve } from './td'
+import {
+  expand,
+  findForm,
+  findLink,
+  findSocketForm,
+  lastSegment,
+  linkNames,
+  mediaType,
+  resolve,
+  socketUrl,
+} from './td'
 
 const stage = describeThing(
   'stage',
@@ -15,7 +26,7 @@ const stage = describeThing(
     binary: { frames: { type: 'object' } },
   },
   // Through Vite's proxy, the base is Vite's origin.
-  { origin: 'http://127.0.0.1:5080' },
+  { origin: 'http://127.0.0.1:5080', socket: true },
 )
 const root = new URL('http://127.0.0.1:5000/api/v1/')
 
@@ -38,6 +49,32 @@ describe('findForm', () => {
       '/api/v1/stage/events',
     )
     expect(findForm(stage.forms, 'readallproperties')?.op).toEqual(['readallproperties'])
+  })
+})
+
+describe('the Thing’s socket', () => {
+  it('is found by its operation, a property’s or an event’s, and no other form', () => {
+    const position = stage.properties!.position!.forms
+    expect(findSocketForm(position, 'observeproperty')?.href).toBe(
+      'ws://127.0.0.1:5080/api/v1/stage/ws',
+    )
+    expect(findSocketForm(stage.events!.arrived!.forms, 'subscribeevent')?.href).toBe(
+      'ws://127.0.0.1:5080/api/v1/stage/ws',
+    )
+    expect(findSocketForm(position, 'readproperty')).toBeUndefined()
+    expect(findSocketForm(stage.actions!.move!.forms, 'invokeaction')).toBeUndefined()
+    expect(findSocketForm(undefined, 'observeproperty')).toBeUndefined()
+  })
+
+  it('is its path on the root’s origin, as the host it names is the one it was asked under', () => {
+    const href = findSocketForm(stage.properties!.position!.forms, 'observeproperty')!.href
+    expect(socketUrl(href, root).href).toBe('ws://127.0.0.1:5000/api/v1/stage/ws')
+    expect(socketUrl(href, new URL('https://lab.example/api/v1/')).href).toBe(
+      'wss://lab.example/api/v1/stage/ws',
+    )
+    expect(socketUrl('/api/v1/stage/ws?x=1', root).href).toBe(
+      'ws://127.0.0.1:5000/api/v1/stage/ws?x=1',
+    )
   })
 })
 

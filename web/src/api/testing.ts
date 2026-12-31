@@ -1,17 +1,19 @@
 /**
  * A fake teta-wot, for the client's tests (ADR-0022), after microscope's fake server: a `fetch`
  * that answers from routes, server-sent event and MJPEG streams that a test writes to, ends or
- * breaks, WebSockets that a test opens and closes, and Thing Descriptions written by teta-wot's
+ * breaks, WebSockets that a test opens and closes, each Thing's own socket, which tells what the
+ * client asks of it as a test changes and emits it, and Thing Descriptions written by teta-wot's
  * own rules. The end-to-end tests hold its descriptions and answers to the service's.
  *
  * Given a token, it asks every request for it but the descriptions' and the list of Things', as a
- * service on the lab's network does (ADR-0033), and refuses one without it with teta-wot's 401.
+ * service on the lab's network does (ADR-0033), and refuses one without it with teta-wot's 401; and
+ * a Thing's socket for it as its first message, closing one that gives anything else with 1008.
  */
 import { vi } from 'vitest'
 import type { Bytes, Opener, SocketLike } from './client'
 import type { InvocationRecord, InvocationStatus } from './invocation'
 import type { DataSchema, Form, Link, SecurityScheme, ThingDescription } from './td'
-import type { TokenStorage } from './token'
+import { POLICY_VIOLATION, type TokenStorage } from './token'
 
 /** The fake service's origin. */
 export const ORIGIN = 'http://tetera.test'
@@ -128,11 +130,60 @@ export class FakeServer {
    * the lab's network asks: none by default, as on loopback.
    */
   token: string | undefined
+  /** Every Thing's socket the client opened, in order. */
+  readonly sockets: FakeThingSocket[] = []
+  /** Whether a Thing's socket waits for the test to accept it, rather than opening at once. */
+  holdSockets = false
   readonly #streams = new Set<Breakable>()
   #down = false
 
   constructor(routes: Record<string, Route> = {}) {
     for (const [key, route] of Object.entries(routes)) this.routes.set(key, route)
+  }
+
+  /**
+   * What opens a Thing's own socket, `{thing}/ws`, on it: accepted as soon as the client is
+   * listening, unless the service is down, when it fails, or `holdSockets` holds it.
+   */
+  readonly openSocket: Opener = (url) => {
+    const socket = new FakeThingSocket(url, this)
+    this.sockets.push(socket)
+    queueMicrotask(() => {
+      if (socket.readyState !== 0) return
+      if (this.#down) socket.drop()
+      else if (!this.holdSockets) socket.open()
+    })
+    return socket
+  }
+
+  /** The Things' sockets open now: `thing`'s alone, if named. */
+  openSockets(thing?: string): FakeThingSocket[] {
+    return this.sockets.filter(
+      (socket) => socket.readyState === 1 && (thing === undefined || socket.thing === thing),
+    )
+  }
+
+  /** `thing`'s property `property` changed to `value`: told to each of its sockets observing it. */
+  change(thing: string, property: string, value: unknown): void {
+    for (const socket of this.openSockets(thing)) {
+      if (socket.observed.has(property)) {
+        socket.message(
+          JSON.stringify({ messageType: 'propertyStatus', data: { [property]: value } }),
+        )
+      }
+    }
+  }
+
+  /** `thing`'s event `event` happened, with `data`: told to each of its sockets subscribed to it. */
+  emit(thing: string, event: string, data: unknown = null): void {
+    const timestamp = new Date().toISOString()
+    for (const socket of this.openSockets(thing)) {
+      if (socket.subscribed.has(event)) {
+        socket.message(
+          JSON.stringify({ messageType: 'event', data: { [event]: { data, timestamp } } }),
+        )
+      }
+    }
   }
 
   /** The `fetch` that asks it. */
@@ -194,10 +245,11 @@ export class FakeServer {
     return this.#down
   }
 
-  /** Stops it, as a service that exits does: its streams break, and nothing answers. */
+  /** Stops it, as a service that exits does: its streams and sockets break, and nothing answers. */
   kill(): void {
     this.#down = true
     for (const stream of [...this.#streams]) stream.fail(new TypeError('network error'))
+    for (const socket of this.sockets) if (socket.readyState <= 1) socket.drop()
   }
 
   /** Starts it again. */
@@ -424,6 +476,102 @@ export class FakeSocket implements SocketLike {
   }
 }
 
+/** What a Thing's socket on the fake service is asked: teta-wot's messages, as JSON. */
+interface Asked {
+  readonly messageType?: unknown
+  readonly data?: unknown
+  readonly authorization?: unknown
+}
+
+/** `text` read as a JSON object, or nothing. */
+function asked(text: string): Asked | undefined {
+  try {
+    const read: unknown = JSON.parse(text)
+    return typeof read === 'object' && read !== null ? (read as Asked) : undefined
+  } catch {
+    return undefined
+  }
+}
+
+/**
+ * A Thing's own socket on the fake service, `{thing}/ws`, as teta-wot serves it: it hears the
+ * token first where the service asks for one, closing with 1008 a socket that gives anything else,
+ * then each `addPropertyObservation` and `addEventSubscription`, and is told what it asked for.
+ * What it answers comes after what the client sent, as a service's does.
+ */
+export class FakeThingSocket extends FakeSocket {
+  /** The Thing whose socket it is. */
+  readonly thing: string
+  /** The properties it was asked to observe. */
+  readonly observed = new Set<string>()
+  /** The events it was asked to subscribe to. */
+  readonly subscribed = new Set<string>()
+  readonly #server: FakeServer
+  #authenticated = false
+
+  constructor(url: string, server: FakeServer) {
+    super(url)
+    this.#server = server
+    const path = new URL(url).pathname
+    this.thing =
+      path
+        .replace(/\/ws\/?$/, '')
+        .split('/')
+        .at(-1) ?? ''
+  }
+
+  /** Whether the client gave the token, where the service asks for it: until then, it is deaf. */
+  get authenticated(): boolean {
+    return this.#authenticated || this.#server.token === undefined
+  }
+
+  /** The messages the client sent, read as JSON. */
+  get messages(): Asked[] {
+    return this.sent.map((text) => asked(text) ?? {})
+  }
+
+  override send(data: string): void {
+    super.send(data)
+    const told = asked(data)
+    if (!this.authenticated) {
+      if (told?.authorization === `Bearer ${this.#server.token}`) this.#authenticated = true
+      else queueMicrotask(() => this.readyState === 1 && this.drop(POLICY_VIOLATION))
+      return
+    }
+    const names = typeof told?.data === 'object' && told.data !== null ? Object.keys(told.data) : []
+    if (told?.messageType === 'addPropertyObservation') {
+      for (const name of names) this.observed.add(name)
+    } else if (told?.messageType === 'addEventSubscription') {
+      for (const name of names) this.subscribed.add(name)
+    }
+  }
+
+  /**
+   * Refuses `name`, as teta-wot answers one its Thing lacks, 404, or a property it can't observe,
+   * 403: `kind` says which the client asked for.
+   */
+  refuse(kind: 'property' | 'event', name: string, status: 404 | 403 = 404): void {
+    this.observed.delete(name)
+    this.subscribed.delete(name)
+    this.message(
+      JSON.stringify({
+        messageType: 'response',
+        operation: kind === 'property' ? 'observeproperty' : 'subscribeevent',
+        name,
+        error: {
+          status: String(status),
+          type: `https://w3c.github.io/web-thing-protocol/errors#${status === 404 ? 'not-found' : 'not-observable'}`,
+          title: status === 404 ? 'Not Found' : 'Not Observable',
+          detail:
+            status === 404
+              ? `No ${kind} found with the name '${name}'.`
+              : `Property '${name}' is not observable.`,
+        },
+      }),
+    )
+  }
+}
+
 /** Fake WebSockets: what opens them, and each one opened. */
 export function fakeSockets(): { open: Opener; sockets: FakeSocket[] } {
   const sockets: FakeSocket[] = []
@@ -476,19 +624,31 @@ export const NO_SECURITY: {
   securityDefinitions: { no_security: { scheme: 'nosec', description: 'No security' } },
 }
 
+/** How `describeThing` writes a description. */
+export interface Described {
+  /** Where its WebSocket's URL and its `base` are: the host the service was asked under. */
+  readonly origin?: string | undefined
+  /** Its forms' paths' prefix: the service's API's. */
+  readonly prefix?: string | undefined
+  /** What every interaction needs: `token`, the service's token, or `none`. */
+  readonly security?: 'token' | 'none' | undefined
+  /**
+   * Whether it gives the Thing's own socket, `{thing}/ws`, as teta-wot does, for each observable
+   * property and each event. Not by default: the streams of events alone, as the app's test
+   * services serve them, and as the client follows a Thing that gives no socket.
+   */
+  readonly socket?: boolean | undefined
+}
+
 /**
  * Thing `name`'s description, as teta-wot's HTTP binding writes it in its default profile: its
- * forms' paths under `prefix`, its WebSocket's URL and its `base` from `origin`; and with
- * `security`, what every interaction needs: `token`, the service's token, or `none`.
+ * forms' paths under `prefix`, its WebSocket's URL, if it gives it, and its `base` from `origin`;
+ * and with `security`, what every interaction needs.
  */
 export function describeThing(
   name: string,
   thing: FakeThing,
-  {
-    origin = ORIGIN,
-    prefix = PREFIX,
-    security,
-  }: { origin?: string; prefix?: string; security?: 'token' | 'none' } = {},
+  { origin = ORIGIN, prefix = PREFIX, security, socket = false }: Described = {},
 ): ThingDescription {
   const path = `${prefix}/${name}/`
   const websocket = `${origin.replace(/^http/, 'ws')}${path}ws`
@@ -502,10 +662,8 @@ export function describeThing(
         { href, op: readOnly === true ? ['readproperty'] : ['readproperty', 'writeproperty'] },
       ]
       if (observable === true) {
-        forms.push(
-          { href, op: ['observeproperty', 'unobserveproperty'], subprotocol: 'sse' },
-          { href: websocket, op: ['observeproperty'] },
-        )
+        forms.push({ href, op: ['observeproperty', 'unobserveproperty'], subprotocol: 'sse' })
+        if (socket) forms.push({ href: websocket, op: ['observeproperty'] })
       }
       return [
         property,
@@ -547,7 +705,7 @@ export function describeThing(
             op: ['subscribeevent', 'unsubscribeevent'],
             subprotocol: 'sse',
           },
-          { href: websocket, op: ['subscribeevent'] },
+          ...(socket ? [{ href: websocket, op: ['subscribeevent'] }] : []),
         ],
       },
     ]),

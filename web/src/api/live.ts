@@ -1,12 +1,12 @@
 /**
  * The Things' state in the app as the service has it (ADR-0022), after Tetera's live Things
- * (its ADR-0039), on server-sent events in place of its sockets: for each Thing in use, its
- * properties kept up and its events told.
+ * (its ADR-0039): for each Thing in use, its properties kept up and its events told, over the
+ * Thing's own socket where its description gives one, else over server-sent events (`thing.ts`).
  *
- * - **An observable property** is kept by its Thing's shared stream of changes, and read again
- *   each time the stream opens, as teta-wot sends no first value; and 250 ms after a burst of
- *   its values ends, as teta-wot's broker drops a value when too many wait to be sent, and the
- *   last may be the one dropped.
+ * - **An observable property** is kept by its Thing's changes as they are told, over the Thing's
+ *   socket or its stream of changes, and read again each time that opens, as teta-wot sends no
+ *   first value; and 250 ms after a burst of its values ends, as teta-wot's broker drops a value
+ *   when too many wait to be sent, and the last may be the one dropped.
  * - **Any other** is read at the quickest interval any of its followers asked for, 1 s unless
  *   told, and again after each of its Thing's events, as an event may be its change: at most
  *   once every 250 ms, with a last read after a burst.
@@ -145,13 +145,9 @@ export class LiveThing {
     )
   }
 
-  /** Whether the Thing's stream tells `property`'s changes. */
+  /** Whether the Thing's changes, told over its socket or its stream, tell `property`'s. */
   observed(property: string): boolean {
-    const affordance = this.description.properties?.[property]
-    return (
-      affordance?.observable === true &&
-      findForm(this.description.forms, 'observeallproperties', { sse: true }) !== undefined
-    )
+    return this.#thing.observes(property)
   }
 
   /** Keeps `property` up, read every `every` ms if its stream doesn't tell it; the answer leaves. */
@@ -416,10 +412,8 @@ export class LiveThing {
 
   /** Follows the Thing's events while anything needs them: a listener, or a property polled. */
   #followEvents(): void {
-    const hasEvents =
-      Object.keys(this.description.events ?? {}).length > 0 &&
-      findForm(this.description.forms, 'subscribeallevents', { sse: true }) !== undefined
-    const needed = hasEvents && (this.#listeners.size > 0 || this.#polled().length > 0)
+    const needed =
+      this.#thing.tellsEvents && (this.#listeners.size > 0 || this.#polled().length > 0)
     if (needed && this.#leaveEvents === undefined) {
       this.#leaveEvents = this.#thing.subscribeEvents((name, data) => this.#event(name, data))
     } else if (!needed && this.#leaveEvents !== undefined) {

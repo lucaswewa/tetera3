@@ -102,6 +102,7 @@ export type {
   ThingDescription,
 } from './td'
 export { ConsumedThing, consume, type ObserveOptions, type RunOptions } from './thing'
+export { ThingSocket, type Followed, type SocketHost, type SocketListener } from './socket'
 export {
   TOKEN_KEY,
   Token,

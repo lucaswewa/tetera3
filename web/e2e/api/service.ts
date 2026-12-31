@@ -148,6 +148,8 @@ export class Service {
   #port: number | undefined
   #token: string | undefined
   #output: string[] = []
+  /** What each pattern a test watches for found in its output, across its starts. */
+  readonly #watched = new Map<RegExp, string[]>()
 
   private constructor(
     server: Server,
@@ -241,6 +243,17 @@ export class Service {
   }
 
   /**
+   * The lines of its output that match `pattern` from now on, across its starts: the array is
+   * filled as it says them. It logs warnings and errors (`[log] filter`), such as teta-wot's
+   * broker's for each notification it drops.
+   */
+  watch(pattern: RegExp): readonly string[] {
+    const found = this.#watched.get(pattern) ?? []
+    this.#watched.set(pattern, found)
+    return found
+  }
+
+  /**
    * Starts it, if it isn't running, on a port the system picks, and names that port in the
    * test's cookie: to the page, the service went away and came back at the same address. It is
    * the server it was started as, with the samples or without.
@@ -257,6 +270,7 @@ export class Service {
     const keep = (line: string) => {
       this.#output.push(line)
       if (this.#output.length > KEPT) this.#output.shift()
+      for (const [pattern, found] of this.#watched) if (pattern.test(line)) found.push(line)
     }
     createInterface({ input: child.stderr }).on('line', keep)
     const port = await new Promise<number>((resolvePort, reject) => {

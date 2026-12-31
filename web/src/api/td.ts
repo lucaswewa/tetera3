@@ -5,7 +5,9 @@
  *
  * Every URL the client uses comes from a description's forms and links, resolved against the
  * client's own root, never against the description's `base`: teta-wot writes `base` from the
- * request's `Host`, which is Vite's in development.
+ * request's `Host`, which is Vite's in development. A Thing's own WebSocket, `{thing}/ws`, is a
+ * form of each of its observable properties and each of its events, its URL whole, its host
+ * the request's too: only its path is taken, on the root's origin.
  */
 
 /** Where and how to perform an operation on an affordance. */
@@ -141,6 +143,27 @@ export function findForm(
   return forms?.find(
     (form) => performs(form, op) && (form.subprotocol === 'sse') === sse && !isWebSocket(form.href),
   )
+}
+
+/**
+ * The first form that performs `op` over a WebSocket: the Thing's own socket's, at
+ * `ws://…/{thing}/ws`, which teta-wot gives each observable property, for `observeproperty`,
+ * and each event, for `subscribeevent`.
+ */
+export function findSocketForm(forms: readonly Form[] | undefined, op: string): Form | undefined {
+  return forms?.find((form) => performs(form, op) && isWebSocket(form.href))
+}
+
+/**
+ * The URL of a Thing's socket whose form says `href`: its path, and any query, on `root`'s
+ * origin, `ws:` for `http:` and `wss:` for `https:`. The host teta-wot writes is the one it was
+ * asked under, as for `base`, so it is never followed.
+ */
+export function socketUrl(href: string, root: URL): URL {
+  const given = new URL(href, root)
+  const url = new URL(`${given.pathname}${given.search}`, root)
+  url.protocol = url.protocol === 'https:' ? 'wss:' : 'ws:'
+  return url
 }
 
 /**

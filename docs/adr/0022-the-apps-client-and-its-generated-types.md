@@ -3,13 +3,14 @@
 - **Status:** Accepted
 - **Date:** 2026-12-22
 - **Phase:** P1.10
+- **Amended:** 2026-12-30, by P3.15. A Thing's changes and events are followed over its own socket, `{thing}/ws`, where its description gives one, as two tabs on Control needed more than the six connections in Checkpoint C; the streams of events stay for a description that gives none ([The six connections](#the-six-connections))
 
 ## Context
 
 The app reaches the instrument through the service's API alone: teta-wot's Things, under `/api/v1` (ADR-0015, ADR-0021). Each Thing has a description with forms and links, for:
-- its properties, read and written, and observed over server-sent events;
+- its properties, read and written, and observed over server-sent events or the Thing's own WebSocket;
 - its actions, invoked, their invocations polled and cancelled;
-- its events, over server-sent events;
+- its events, over server-sent events or the Thing's own WebSocket;
 - its MJPEG streams, and its binary WebSocket streams.
 
 teta-wot's own pages, `/docs`, `/redoc`, `/openapi.json` and `/.well-known/wot`, stay at the root.
@@ -54,19 +55,33 @@ microscope's client is the model: `web/src/api/{wot,things}`, its live streams a
 ### Streams
 
 - **Server-sent events go through `fetch`,** with a parser of their own, not through `EventSource`. So the client sets their headers, as M2's authentication will need, and decides how long an answer may take and how long to wait before trying again.
-- **A stream that breaks, or whose answer is transient, is followed again after a wait.** The wait is 250 ms, doubling to 5 s, and the first again after a stream that stayed open 5 s. An answer that trying again won't change, a 4xx, ends it.
+- **A stream that breaks, or whose answer is transient, is followed again after a wait.** The wait is 250 ms, doubling to 5 s, and the first again after a stream that stayed open 5 s. An answer that trying again won't change, a 4xx, ends it. A Thing's socket is opened again the same way.
 - **The time limit holds a stream's headers only.** Its body runs as long as the stream does.
-- **`wake()` cuts every wait short.** The connection calls it when contact is made again, so the streams open at once.
+- **`wake()` cuts every wait short.** The connection calls it when contact is made again, so the streams and the Things' sockets open at once.
 
 ### The six connections
 
-- **One stream of changes per Thing, shared.** Every observed property of a Thing is kept by its `observeallproperties` stream, open while one of them is followed, and the client tells each follower its own property's values.
-- **One stream of events per Thing,** its `subscribeallevents`, open while one of its events is listened to.
-- **A shared stream stays open 1 s after its last follower leaves,** so a page that is mounted again doesn't open it again.
+- **A Thing's own socket, where its description gives one** (P3.15). teta-wot's `{thing}/ws` is a form of each observable property, for `observeproperty`, and of each event, for `subscribeevent`. Every observed property and every event of the Thing that a page follows goes over it: one socket per Thing, shared by all its followers, and none of the six connections.
+  - **What is followed is asked for** as each follower comes: `addPropertyObservation` or `addEventSubscription`, one name per message, each once per opening, and all of them again at each opening, as the service forgets them.
+  - **teta-wot gives the socket one subscription,** which each name widens and none narrows. What no one follows any more is still sent, and let go, until the socket closes.
+  - **A follower is told the socket is open** once what it follows has been asked for, as teta-wot doesn't say when it has taken it. A value that changes in that moment, after the follower read it and before the service took the name, isn't told until it changes again. A stream's answer came after its subscription, so a stream had no such moment. The Rust client's `settled` probe, a name no affordance has, which the service refuses once it has taken all asked before, would close it, at the cost of an error in the service's log at every opening; it isn't used.
+  - **A name refused,** one the Thing lacks or can't observe, is let go. A follower left with nothing to follow is ended, as one refused a stream with a 4xx.
+  - **Its URL is its form's path on the client's root's origin,** as teta-wot writes the host the service was asked under, as for `base`.
+  - **It is opened again as a stream is:** after 250 ms, doubling to 5 s, and the first wait again after it stayed open 5 s. `wake()` cuts the wait short. Each break is told to its followers and to the client's trouble listeners.
+  - **The token is its first message,** as a binary stream's is (ADR-0033). A socket closed with 1008 opens again once the token is given, and one that gave it closes as the browser signs out, to open again with the next.
+- **Where a description gives no socket, one stream of changes per Thing, shared.** Every observed property of a Thing is kept by its `observeallproperties` stream, open while one of them is followed, and the client tells each follower its own property's values. The app's test services serve these alone.
+- **And one stream of events per Thing,** its `subscribeallevents`, open while one of its events is listened to.
+- **A shared stream or socket stays open 1 s after its last follower leaves,** so a page that is mounted again doesn't open it again.
 - **One request per MJPEG stream, whatever its viewers.** Each frame is decoded once, the newest frame wins, and at most 30 are shown a second.
 - **A shared stream the service refused is let go at once,** an MJPEG stream as a stream of events, so the next follower asks again.
+- **The client says how many of the six its streams hold,** as `openStreams`, and how many Things' sockets it has open, as `openSockets`.
 
-A page that shows the stage's and the camera's properties and the camera's preview holds three streams, and its requests have the other three. If a page ever needs more, the way out is teta-wot's WebSocket per Thing, `{thing}/ws`: it observes properties and subscribes to events over one socket, which doesn't count against the six.
+Checkpoint C found that streams alone weren't enough (P3.11's notes). Control follows four Things: the stage's and the light's changes, and the camera's and the preview's events. Settings › Camera follows four too. So two tabs on Control needed eight of the six connections, and both said they had lost the connection. Over the Things' sockets a page on Control holds no stream, and its requests have all six. Two pages on Control in one browser each move the stage and see it move (P3.15's end-to-end test).
+
+**What the service drops.** teta-wot's broker gives each subscription room for 5 messages, and drops what doesn't fit, with a warning. A socket's one subscription carries its Thing's changes and its events together, where two streams carried them apart.
+- **The stage's burst is four:** its position, its state and whether it moves, and its arrival as it stops. While it moves, its position comes each time the service reads it, every 20 ms.
+- **At Control's busiest,** the stage held on to 2,000 µm was told 55 messages in one run and 46 in another. The camera configured 30 times, back to back, was told 30. The service dropped none (P3.15's notes).
+- **A burst is still read again 250 ms after it ends,** in case its last value was dropped.
 
 ### Actions
 
@@ -88,17 +103,17 @@ A page that shows the stage's and the camera's properties and the camera's previ
 - **Its states are connecting, connected, reconnecting and lost.** It is connecting until the first contact.
 - **Contact is reading the descriptions,** within 5 s.
 - **Then a heartbeat every 2 s reads the list of Things,** within 2 s. If the list's names have changed, the descriptions are read again.
-- **A failed heartbeat is a break.** While connected, a call that fails transiently, or a stream that breaks, brings the heartbeat forward.
+- **A failed heartbeat is a break.** While connected, a call that fails transiently, or a stream or socket that breaks, brings the heartbeat forward.
 - **After a break the connection is reconnecting.** Contact is tried at once, then after 250 ms, doubling to 4 s. The calls and streams that fail meanwhile don't hurry it: a page with many streams would otherwise try contact many times a second.
 - **It is lost 5 s after the last contact.**
-- **Contact made again reads the descriptions again,** as a service that restarted may serve other Things, and wakes the client's streams.
+- **Contact made again reads the descriptions again,** as a service that restarted may serve other Things, and wakes the client's streams and sockets.
 - **The shell shows connecting as connected,** so that nothing shows during the first contact. If none is made, lost shows 5 s later.
 
 ### The Things in the app
 
 - **`useConnectionStore`, a Pinia store, holds the client and the connection,** started once. The app may provide a client of its own under `CLIENT`; tests provide one with a fake `fetch`.
 - **`useThingsStore` keeps a `LiveThing` for each Thing in use, after Tetera's live Things:**
-  - an observed property is kept by its Thing's stream, read as the stream opens, and read again 250 ms after a burst, in case the last value was dropped;
+  - an observed property is kept by its Thing's socket, or else its stream, read as that opens, and read again 250 ms after a burst, in case the last value was dropped;
   - any other property is polled, every 1 s unless a follower asks for another interval, and read again after its Thing's events, at most every 250 ms;
   - a value written shows at once, and the property is read back once the service has taken it;
   - a value is stale 5 s after nothing last confirmed it;
@@ -126,10 +141,11 @@ A page that shows the stage's and the camera's properties and the camera's previ
 ## Consequences
 
 - **Every stream and timer is the client's own,** so the unit tests drive them with fake timers and a fake `fetch`. The fake is `testing.ts`, a fake teta-wot that follows its wire rules.
-- **A page holds at most two streams for a Thing,** its changes and its events, besides each MJPEG stream it shows.
+- **A page holds no stream for a Thing whose description gives its socket,** and at most two for one that gives none, its changes and its events, besides each MJPEG stream it shows.
+- **Through the dev server, a stream outlives its service.** Vite's proxy ends no answer whose head it has sent when its service goes away, so a stream of events stays open, silent, after its service has stopped, and isn't followed again. This is what wave 3 found of the camera's events after a restart (P3.09's notes). The proxy closes a socket whose service goes, so a page kept loaded across a restart follows every Thing again over its socket (P3.15). Served by the service itself, a stream breaks as its connection closes.
 - **The shell provides the connection's shown state as its `CONNECTION`.**
 - **The typed facades follow the devices configured** (ADR-0015). A Thing missing from the document has no typed facade; `ConsumedThing` and `LiveThing` work from its description at run time all the same.
-- **An event carries no time:** teta-wot's server-sent events have none, so a `ThingEvent` is its name and its data.
+- **An event carries no time:** teta-wot's server-sent events have none, and the socket's timestamp is let go, so a `ThingEvent` is its name and its data.
 - **The end-to-end tests that need the service need the server built,** as `npm run gen` builds it.
 - **openapi-fetch isn't used.** The forms and the generated schemas cover the API, so the dependency P0.03 added may go.
 
@@ -138,7 +154,11 @@ A page that shows the stage's and the camera's properties and the camera's previ
 - **`EventSource`.** It sends no headers of the client's, it retries in its own time, without a backoff or a time limit, and it can't be told the service is back.
 - **openapi-fetch over the generated paths.** The forms already give the paths, and the facades type each call by its Thing's names: two ways to one URL.
 - **A stream per observed property,** as microscope's. Each would hold one of the six connections, and a page with a few would starve its own requests.
-- **The WebSocket per Thing for everything.** It needs none of the six, but it is a second way to observe before any page needs it. It is kept as the way out.
+- **The WebSocket per Thing for everything.** It needs none of the six, but it was a second way to observe before any page needed it, and was kept as the way out. P3.15 took it for every Thing whose description gives it, once two tabs on Control needed more than six.
+- **HTTP/2,** whose one connection would carry every stream. Browsers speak it only over TLS, which the service on 127.0.0.1 doesn't serve, as the context says.
+- **Fewer streams on Control.** A page that follows more Things, or a second tab, would meet the limit again (P0.01's notes, "P3.14 and P3.15: what Checkpoint C found").
+- **One stream for all of a page's events.** teta-wot serves none across Things, and a page would still hold one of the six for it.
+- **A Thing's socket built on the binary streams' code,** `binary.ts`, which the live image's socket is built on. A binary stream's messages are frames, and its parameters are sent whole at each opening; a Thing's are teta-wot's, asked for name by name and told to each follower by name. What the two share is the client's already: the token's first message and its refusal, `Token`'s `firstMessage` and `refused`, and the waits, in `retry.ts`.
 - **A route of its own for the heartbeat.** The list of Things is small, and it is the API itself.
 - **The description's `base`.** Through a proxy that changes the origin, it would point the page at the service's own address, which the page may not reach.
 - **One service for all the end-to-end tests,** started with the dev server. The test that stops it would stop it under the others.
