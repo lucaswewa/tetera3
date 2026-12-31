@@ -275,7 +275,7 @@ const ABOUT = {
   calibration:
     'Run the camera’s calibration? On an empty view in the light, it sets the camera’s exposure and gain, then takes its white balance, its flat field and its background, each where the microscope has it: a minute or so.',
   dark: 'Take master darks? With the light off, frames are averaged at the camera’s exposure and gain, and at the flat’s where it waits for its dark, for the live view to subtract.',
-  flat: 'Take a master flat? Frames of an even, lit field are averaged, for the live view to divide by: the stage moves 1 mm along x and back, so that dust on the slide isn’t kept.',
+  flat: 'Take a master flat? Frames of an even, lit field are averaged, for the live view to divide by: the stage moves the slide 1 mm along x and back, then along y and back, so that dust on the slide isn’t kept.',
   whiteBalance:
     'Take a white balance? On an empty, lit view, the colours’ gains are measured so that white is white in the live view.',
   colour:
