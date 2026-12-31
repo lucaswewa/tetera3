@@ -20,6 +20,7 @@ use crate::change::What::{Created, Deleted, Finished, Updated};
 use crate::dataset::DatasetKind::{Burst, Capture, Scan, Sequence, Stack};
 use crate::dataset::DatasetState::{Complete, Incomplete, Writing};
 use crate::dataset::{Dataset, DatasetKind, DatasetSpec, FrameShape, Project};
+use crate::parts::{Part, Parts};
 use crate::record::{DeviceRecord, FrameEntry, FrameRecord, LightRecord, ObjectiveRecord, Place};
 use crate::store::{DatasetWriter, MAX_PAGE, Page, Query, Store};
 use serde_json::json;
@@ -57,6 +58,9 @@ pub const CHECKS: &[(&str, Check)] = checks![
     deleting_waits_for_the_writer_and_takes_the_results,
     changes_are_told_in_order,
     what_isnt_there_is_not_found,
+    an_artifact_in_parts_reads_back_as_written,
+    parts_must_fit_their_artifact,
+    an_artifact_in_parts_ends_once,
 ];
 
 /// When the suite's clocks start: 2026-12-22T00:00:00Z.
@@ -599,6 +603,410 @@ pub fn what_isnt_there_is_not_found(store: &dyn Store, _clock: &ManualClock) {
     same(past, vec![], "the frames past the last");
 }
 
+/// An artifact in parts reads back as it was written (ADR-0047): its record, at the store's
+/// time when it finished, with its parts' folder, count and bytes; its own bytes; and each
+/// part's name and bytes, in the order written, a part found by its name whatever its case.
+/// The dataset's own writes go on meanwhile. Its parts tell nothing, and its finish one
+/// change. A reader opened before it finished sees none of it, and what isn't one of its
+/// parts is not found.
+pub fn an_artifact_in_parts_reads_back_as_written(store: &dyn Store, clock: &ManualClock) {
+    let mut burst = begin(store, project(store, "Slides"), Burst);
+    write(&mut *burst, 1, Place::burst(0));
+    let told = store.subscribe();
+    let mut parts = ok(
+        burst.attach_parts(pyramid()),
+        "beginning an artifact in parts",
+    );
+    same(
+        drain(&told),
+        vec![],
+        "beginning an artifact in parts tells nothing",
+    );
+    let tiles = tiles();
+    ok(parts.part(tiles[0].0, tiles[0].1), "writing a part");
+    write(&mut *burst, 2, Place::burst(1));
+    ok(
+        burst.attach(table("notes.csv"), b"x"),
+        "attaching beside it",
+    );
+    for (name, bytes) in &tiles[1..] {
+        ok(parts.part(name, bytes), "writing a part");
+    }
+    same(parts.written(), 3, "the parts written");
+    let beside = drain(&told).iter().map(|c| c.what).collect::<Vec<_>>();
+    let why = "the dataset's own writes go on, and its parts tell nothing";
+    same(beside, vec![Updated, Updated], why);
+    let early = ok(
+        store.read(burst.id()),
+        "reading the dataset before the finish",
+    );
+    let finished = tick(clock);
+    let descriptor = b"<Image TileSize=\"256\" Overlap=\"0\" Format=\"jpeg\"/>";
+    let got = ok(parts.finish(descriptor), "finishing an artifact in parts");
+    let id = got.artifact.id;
+    let artifact = Artifact {
+        id,
+        ..Artifact::of(&pyramid(), burst.id(), descriptor, finished)
+    };
+    let bytes: u64 = tiles.iter().map(|(_, b)| b.len() as u64).sum();
+    let want = Parts::new(artifact.clone(), "mosaic_files", 3, bytes);
+    same(&got, &want, "an artifact in parts, finished");
+    let finish = drain(&told).iter().map(|c| c.what).collect::<Vec<_>>();
+    same(finish, vec![Updated], "its finish tells one change");
+    let dataset = ok(store.get(burst.id()), "getting the dataset");
+    same(dataset.artifacts, 2, "the dataset counts it once");
+    let all = 2 * shape().bytes() as u64 + 1 + descriptor.len() as u64 + bytes;
+    same(
+        dataset.bytes,
+        all,
+        "the dataset's bytes count its own and its parts'",
+    );
+
+    let reader = ok(store.read(burst.id()), "reading it");
+    same(
+        ok(reader.parts(), "its artifacts in parts"),
+        vec![want.clone()],
+        "parts",
+    );
+    let artifacts = ok(reader.artifacts(), "its artifacts");
+    let names: Vec<_> = artifacts.iter().map(|a| a.name.as_str()).collect();
+    let why = "its artifacts, one in parts when it finished";
+    same(names, vec!["notes.csv", "mosaic.dzi"], why);
+    same(
+        &artifacts[1],
+        &artifact,
+        "an artifact in parts, among the artifacts",
+    );
+    let own = ok(reader.artifact_bytes(id), "an artifact in parts' own bytes");
+    same(&own[..], &descriptor[..], "an artifact in parts' own bytes");
+    let written: Vec<_> = tiles
+        .iter()
+        .map(|(n, b)| Part::new(*n, b.len() as u64))
+        .collect();
+    let listed = ok(reader.artifact_parts(id, 0, 99), "its parts");
+    same(&listed, &written, "its parts, in the order written");
+    let page = ok(reader.artifact_parts(id, 1, 1), "a page of its parts");
+    same(page, written[1..2].to_vec(), "a page of its parts");
+    let past = ok(reader.artifact_parts(id, 3, 9), "its parts past the last");
+    same(past, vec![], "its parts past the last");
+    for (name, bytes) in &tiles {
+        let read = ok(reader.artifact_part(id, name), "a part's bytes");
+        same(&read[..], *bytes, "a part's bytes");
+    }
+    let found = "a part found by its name, whatever its case";
+    let shouted = ok(reader.artifact_part(id, "MOSAIC_FILES/0/0_0.JPEG"), found);
+    same(&shouted[..], tiles[1].1, found);
+    let whole = artifacts[0].id;
+    let none = ok(reader.artifact_parts(whole, 0, 9), "an artifact's parts");
+    same(none, vec![], "an artifact attached whole has no parts");
+    let refuse = |result: Result<Vec<u8>>, what: &str| refused(result, NOT_FOUND, what);
+    refuse(
+        reader.artifact_part(whole, "notes.csv/x"),
+        "a part of one attached whole",
+    );
+    refuse(
+        reader.artifact_part(id, "mosaic_files/2/0_0.jpeg"),
+        "a part not written",
+    );
+    refuse(
+        reader.artifact_part(id, "mosaic_files/../notes.csv"),
+        "a name that climbs",
+    );
+    refuse(
+        reader.artifact_part(id, "mosaic_files/1"),
+        "a folder of parts",
+    );
+    refuse(
+        reader.artifact_part(id, "mosaic.dzi"),
+        "an artifact's name, as a part's",
+    );
+    refuse(
+        reader.artifact_part(Id::new(), tiles[0].0),
+        "a part of no artifact",
+    );
+    let nothing = reader.artifact_parts(Id::new(), 0, 9);
+    refused(nothing, NOT_FOUND, "the parts of no artifact");
+
+    same(
+        ok(early.parts(), "an early reader's"),
+        vec![],
+        "an early reader sees no later parts",
+    );
+    refuse(
+        early.artifact_part(id, tiles[0].0),
+        "an early reader's later part",
+    );
+    let done = ok(burst.finish(), "finishing the dataset");
+    let reader = ok(store.read(done.id), "reading it finished");
+    same(
+        ok(reader.parts(), "its artifacts in parts"),
+        vec![want],
+        "parts, finished",
+    );
+    let read = ok(reader.artifact_part(id, tiles[2].0), "a part's bytes");
+    same(&read[..], tiles[2].1, "a part of a dataset finished");
+}
+
+/// Each part must fit its artifact, and each name be the dataset's once, as Windows compares
+/// names (ADR-0047): a part's name a path of file names, in the folder its first part names,
+/// never written twice, never a folder of other parts nor below one; a folder no artifact's
+/// name, its own's included, nor another's folder; an artifact's name no other's, nor a
+/// folder of parts. An artifact in parts is checked as an artifact is, and is never a
+/// thumbnail. What is refused changes nothing.
+pub fn parts_must_fit_their_artifact(store: &dyn Store, _clock: &ManualClock) {
+    let mut burst = begin(store, project(store, "Slides"), Burst);
+    write(&mut *burst, 1, Place::burst(0));
+    ok(burst.attach(table("notes.csv"), b"x"), "attaching");
+    let mut parts = ok(
+        burst.attach_parts(pyramid()),
+        "beginning an artifact in parts",
+    );
+    let mut refuse = |name: &str, what: &str| refused(parts.part(name, b"x"), BAD, what);
+    refuse("mosaic.dzi", "a part's name of one file name");
+    refuse(
+        "mosaic_files//0_0.jpeg",
+        "a part's name with an empty file name",
+    );
+    refuse("mosaic_files/../notes.csv", "a part's name that climbs");
+    refuse("mosaic_files/0\\0_0.jpeg", "a part's name with a backslash");
+    refuse("mosaic_files/CON.jpeg", "a part's name that Windows keeps");
+    refuse(
+        "mosaic_files/.parts.jsonl",
+        "a part's name beginning with a dot",
+    );
+    refuse(
+        "notes.csv/0_0.jpeg",
+        "a part in a folder an artifact's name",
+    );
+    refuse("Mosaic.DZI/0_0.jpeg", "a part in its own artifact's name");
+    let long = format!(
+        "mosaic_files/{}",
+        ["a", "b", "c", "d"].map(|c| c.repeat(60)).join("/")
+    );
+    refuse(&long, "a part's name over 255 characters");
+    same(parts.written(), 0, "a part refused changes nothing");
+    ok(
+        parts.part("mosaic_files/0/0_0.jpeg", b"one"),
+        "writing a part",
+    );
+    let mut refuse = |name: &str, what: &str| refused(parts.part(name, b"x"), BAD, what);
+    refuse("mosaic_files/0/0_0.jpeg", "a part written twice");
+    refuse(
+        "Mosaic_Files/0/0_0.JPEG",
+        "a part written twice, in another case",
+    );
+    refuse("tiles/0/0_0.jpeg", "a part in another folder");
+    refuse("mosaic_files/0", "a part that is a folder of parts");
+    refuse("mosaic_files/0/0_0.jpeg/x", "a part below another");
+    same(parts.written(), 1, "a part refused changes nothing");
+
+    let mut refuse = |new: NewArtifact, what: &str| {
+        refused(burst.attach(new.clone(), b"x"), BAD, what);
+        refused(burst.attach_parts(new).map(drop), BAD, what);
+    };
+    refuse(
+        table("MOSAIC.dzi"),
+        "an artifact named as one being written in parts",
+    );
+    refuse(
+        table("mosaic_files"),
+        "an artifact named as a folder of parts",
+    );
+    refuse(table("notes.csv"), "an artifact named as another");
+    refuse(table("a/b.csv"), "an artifact whose name isn't one");
+    let mut later = pyramid();
+    (later.name, later.frame) = ("later.dzi".into(), Some(1));
+    refuse(later, "an artifact of a frame not written");
+    let thumbnail = burst.attach_parts(NewArtifact::thumbnail_jpeg());
+    refused(thumbnail.map(drop), BAD, "a thumbnail in parts");
+
+    let mut other = ok(burst.attach_parts(named("other.dzi")), "beginning another");
+    let taken = other.part("MOSAIC_files/0/0_0.jpeg", b"x");
+    refused(taken, BAD, "a part in another's folder, being written");
+    same(other.written(), 0, "a part refused changes nothing");
+    let mut refuse = |name: &str, what: &str| refused(other.part(name, b"x"), BAD, what);
+    refuse(
+        "notes.csv/x.jpeg",
+        "a part in a folder named as an artifact",
+    );
+    refuse("other.dzi/x.jpeg", "a part in its own artifact's name");
+    refuse(
+        "mosaic.dzi/x.jpeg",
+        "a part in a folder named as one being written",
+    );
+    ok(parts.finish(b"<Image/>"), "finishing the first");
+    let taken = other.part("mosaic_files/x.jpeg", b"x");
+    refused(taken, BAD, "a part in another's folder, finished");
+    ok(
+        other.part("other_files/x.jpeg", b"x"),
+        "a part in a folder of its own",
+    );
+    refused(
+        burst.attach(table("Mosaic_Files"), b"x"),
+        BAD,
+        "an artifact named as a folder",
+    );
+    refused(
+        burst.attach(table("other_FILES"), b"x"),
+        BAD,
+        "one named as a folder being written",
+    );
+    let other = ok(other.finish(b"<Image/>"), "finishing the other");
+    same(other.count, 1, "parts refused change nothing");
+
+    let dataset = ok(store.get(burst.id()), "getting the dataset");
+    same(dataset.artifacts, 3, "what is refused changes nothing");
+    let reader = ok(store.read(burst.id()), "reading it");
+    let names = ok(reader.parts(), "its artifacts in parts").into_iter();
+    let names: Vec<_> = names
+        .map(|p| (p.artifact.name, p.folder, p.count))
+        .collect();
+    let want = vec![
+        ("mosaic.dzi".to_string(), "mosaic_files".to_string(), 1),
+        ("other.dzi".into(), "other_files".into(), 1),
+    ];
+    same(names, want, "what is refused changes nothing");
+}
+
+/// An artifact in parts ends once, finished or abandoned, and refuses everything after; it
+/// can't finish with no part. Abandoned or dropped, it leaves nothing, and its names are free
+/// again. Its dataset can't finish while it is being written; abandoning the dataset, or
+/// dropping its writer, abandons it, and it refuses everything then. A dataset whose writer
+/// has ended takes no artifact in parts.
+pub fn an_artifact_in_parts_ends_once(store: &dyn Store, clock: &ManualClock) {
+    let project = project(store, "Slides");
+    let mut burst = begin(store, project, Burst);
+    write(&mut *burst, 1, Place::burst(0));
+    let before = ok(store.get(burst.id()), "getting a burst");
+    let told = store.subscribe();
+    let mut parts = ok(
+        burst.attach_parts(pyramid()),
+        "beginning an artifact in parts",
+    );
+    refused(
+        parts.finish(b"x"),
+        BAD,
+        "finishing an artifact in parts with no part",
+    );
+    ok(parts.part(tiles()[0].0, tiles()[0].1), "writing a part");
+    refused(
+        burst.finish(),
+        BAD,
+        "finishing a dataset while an artifact is in parts",
+    );
+    write(&mut *burst, 2, Place::burst(1));
+    ok(parts.abandon(), "abandoning an artifact in parts");
+    let refuse = |result: Result<()>, what: &str| refused(result, BAD, what);
+    refuse(
+        parts.part(tiles()[1].0, tiles()[1].1),
+        "writing a part once abandoned",
+    );
+    refused(parts.finish(b"x"), BAD, "finishing it once abandoned");
+    refused(parts.abandon(), BAD, "abandoning it again");
+    let dropped = {
+        let mut parts = ok(burst.attach_parts(pyramid()), "its name is free again");
+        ok(
+            parts.part(tiles()[0].0, b"again"),
+            "its folder is free again",
+        );
+        parts.written()
+    };
+    same(dropped, 1, "a part written, then the artifact dropped");
+    let after = ok(store.get(burst.id()), "getting it");
+    let left = Dataset {
+        frames: 2,
+        bytes: before.bytes + shape().bytes() as u64,
+        first: after.first.clone(),
+        ..before.clone()
+    };
+    same(&after, &left, "abandoned or dropped, it leaves nothing");
+    let changes = drain(&told).iter().map(|c| c.what).collect::<Vec<_>>();
+    same(
+        changes,
+        vec![Updated],
+        "abandoned or dropped, it tells nothing",
+    );
+    let reader = ok(store.read(burst.id()), "reading it");
+    same(
+        ok(reader.parts(), "its artifacts in parts"),
+        vec![],
+        "it leaves no parts",
+    );
+    same(
+        ok(reader.artifacts(), "its artifacts"),
+        vec![],
+        "it leaves no artifact",
+    );
+
+    let mut kept = ok(burst.attach_parts(pyramid()), "beginning it once more");
+    ok(kept.part(tiles()[0].0, tiles()[0].1), "writing a part");
+    tick(clock);
+    ok(kept.finish(b"<Image/>"), "finishing it");
+    refuse(
+        kept.part(tiles()[1].0, b"x"),
+        "writing a part once finished",
+    );
+    refused(kept.finish(b"x"), BAD, "finishing it again");
+    refused(kept.abandon(), BAD, "abandoning it once finished");
+    same(kept.written(), 1, "the parts written, once finished");
+
+    let mut open = ok(burst.attach_parts(named("open.dzi")), "beginning another");
+    ok(open.part("open_files/0.jpeg", b"x"), "writing a part");
+    let stopped = ok(burst.abandon("stopped"), "abandoning the dataset");
+    same(
+        stopped.artifacts,
+        1,
+        "abandoning the dataset abandons its artifacts in parts",
+    );
+    refused(
+        open.part("open_files/1.jpeg", b"x"),
+        BAD,
+        "a part once its dataset ended",
+    );
+    refused(open.finish(b"x"), BAD, "finishing once its dataset ended");
+    let late = burst.attach_parts(named("late.dzi"));
+    refused(
+        late.map(drop),
+        BAD,
+        "an artifact in parts on a dataset ended",
+    );
+    drop(open);
+    let reader = ok(store.read(stopped.id), "reading it");
+    let names = ok(reader.parts(), "its artifacts in parts").into_iter();
+    let names: Vec<_> = names.map(|p| p.artifact.name).collect();
+    same(
+        names,
+        vec!["mosaic.dzi".to_string()],
+        "what its dataset's end abandoned",
+    );
+
+    let mut other = begin(store, project, Burst);
+    write(&mut *other, 1, Place::burst(0));
+    let mut left = ok(
+        other.attach_parts(pyramid()),
+        "beginning an artifact in parts",
+    );
+    ok(left.part(tiles()[0].0, tiles()[0].1), "writing a part");
+    let id = other.id();
+    drop(other);
+    let dropped = ok(store.get(id), "getting a dataset whose writer dropped");
+    same(
+        dropped.artifacts,
+        0,
+        "dropping a writer abandons its artifacts in parts",
+    );
+    refused(
+        left.part(tiles()[1].0, b"x"),
+        BAD,
+        "a part once its dataset's writer dropped",
+    );
+    refused(
+        left.finish(b"x"),
+        BAD,
+        "finishing once its dataset's writer dropped",
+    );
+}
+
 const BAD: ErrorKind = ErrorKind::InvalidArgument;
 const NOT_FOUND: ErrorKind = ErrorKind::NotFound;
 
@@ -660,6 +1068,27 @@ fn with(kind: DatasetKind, change: impl FnOnce(&mut DatasetSpec)) -> DatasetSpec
 /// A table named `name`.
 fn table(name: &str) -> NewArtifact {
     NewArtifact::new(name, ArtifactKind::Table, "text/csv")
+}
+
+/// A deep-zoom pyramid named `name`, whose parts are its tiles.
+fn named(name: &str) -> NewArtifact {
+    NewArtifact::new(name, ArtifactKind::Pyramid, "application/xml")
+}
+
+/// The suite's pyramid, `mosaic.dzi`.
+fn pyramid() -> NewArtifact {
+    let mut pyramid = named("mosaic.dzi");
+    pyramid.summary = "The scan, stitched".into();
+    pyramid
+}
+
+/// The suite's pyramid's tiles: their names, in the order written, and their bytes.
+fn tiles() -> [(&'static str, &'static [u8]); 3] {
+    [
+        ("mosaic_files/1/0_0.jpeg", b"tile 1"),
+        ("mosaic_files/0/0_0.jpeg", b"top"),
+        ("mosaic_files/1/1_0.jpeg", b"tile two"),
+    ]
 }
 
 /// Begins a dataset of `kind` in `project`.

@@ -8,7 +8,14 @@
 //! - `README.txt`: what the archive holds, for people;
 //! - `frames/000000.raw`, …: each frame's pixels, by its number, as `dataset.shape` says:
 //!   row after row, with nothing between them and no header, 16-bit samples little-endian;
-//! - `artifacts/<name>`: each artifact, as it was attached.
+//! - `artifacts/<name>`: each artifact, as it was attached: one in parts, its own bytes, and
+//!   after it each of its parts, at `artifacts/<part's name>`, in the order they were written
+//!   (ADR-0047), such as a deep-zoom image's `artifacts/mosaic_files/12/3_4.jpeg`.
+//!
+//! **The same bytes for the same dataset.** Each file is stored as it is, in the same order,
+//! with the time of what it holds: a frame's its exposure's, an artifact's and its parts' the
+//! artifact's, `metadata.json`'s and `README.txt`'s the dataset's end, or its beginning while
+//! it is written.
 //!
 //! **Sent as it is written.** A thread writes it a chunk at a time, and waits while the
 //! chunks already written wait to be sent, so a slow download holds no more than a few
@@ -26,7 +33,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::task::{Context, Poll};
 use teta_wot::http::axum::body::{Body, Bytes};
 use tetera_core::{Result, UtcTime};
-use tetera_data_api::{Artifact, Dataset, DatasetReader, DatasetSpec, FrameEntry};
+use tetera_data_api::{Artifact, Dataset, DatasetReader, DatasetSpec, FrameEntry, Parts};
 use tokio::sync::mpsc;
 use zip::write::SimpleFileOptions;
 use zip::{CompressionMethod, DateTime, ZIP64_BYTES_THR, ZipWriter};
@@ -39,6 +46,9 @@ const CHUNK: usize = 256 * 1024;
 
 /// How many chunks may wait to be sent before the thread writing them waits.
 const WAITING: usize = 4;
+
+/// How many of an artifact's parts' records are read at once, as they are written.
+const PAGE: usize = 1024;
 
 /// A dataset's records, as the archive's `metadata.json` holds them, and the `metadata`
 /// route gives them.
@@ -54,6 +64,10 @@ pub struct Metadata {
     pub frames: Vec<FrameEntry>,
     /// Its artifacts, in the order they were attached.
     pub artifacts: Vec<Artifact>,
+    /// Its artifacts in parts, in the order they finished, each with its parts' folder, count
+    /// and bytes (ADR-0047): none for a dataset without, as one written before parts reads.
+    #[serde(default)]
+    pub parts: Vec<Parts>,
 }
 
 impl Metadata {
@@ -69,6 +83,7 @@ impl Metadata {
             format: FORMAT,
             spec: reader.spec().clone(),
             artifacts: reader.artifacts()?,
+            parts: reader.parts()?,
             frames,
             dataset,
         })
@@ -155,6 +170,35 @@ impl Archive {
             let name = format!("artifacts/{}", artifact.name);
             zip.start_file(name, options(bytes.len(), artifact.created))?;
             zip.write_all(&bytes)?;
+            let parts = self.metadata.parts.iter();
+            if let Some(parts) = parts.clone().find(|p| p.artifact.id == artifact.id) {
+                self.parts(zip, parts)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Writes each part of `parts`' artifact to `zip`, in the order written, at its name in
+    /// `artifacts/`, with its artifact's time. Refused if the store holds fewer than counted.
+    fn parts<W: Write + io::Seek>(&self, zip: &mut ZipWriter<W>, parts: &Parts) -> io::Result<()> {
+        let (id, at) = (parts.artifact.id, parts.artifact.created);
+        let mut from = 0;
+        while from < parts.count {
+            let page = self.reader.artifact_parts(id, from, PAGE);
+            let page = page.map_err(io::Error::other)?;
+            if page.is_empty() {
+                return Err(io::Error::other(format!(
+                    "artifact {:?} of dataset {} has {} parts, but its store gives only {from}",
+                    parts.artifact.name, parts.artifact.dataset, parts.count
+                )));
+            }
+            for part in &page {
+                let bytes = self.reader.artifact_part(id, &part.name);
+                let bytes = bytes.map_err(io::Error::other)?;
+                zip.start_file(format!("artifacts/{}", part.name), options(bytes.len(), at))?;
+                zip.write_all(&bytes)?;
+            }
+            from += page.len() as u64;
         }
         Ok(())
     }
@@ -182,6 +226,13 @@ impl Archive {
              \x20              and no header, 16-bit samples little-endian\r\n\
              artifacts/     the files kept with it, such as its thumbnail, by name\r\n"
         );
+        for parts in &self.metadata.parts {
+            let _ = write!(
+                readme,
+                "artifacts/{}/  the {} parts of {}, at their names\r\n",
+                parts.folder, parts.count, parts.artifact.name
+            );
+        }
         readme
     }
 }
@@ -505,6 +556,130 @@ mod tests {
         fn artifact_bytes(&self, id: Id<Artifact>) -> Result<Vec<u8>> {
             self.0.artifact_bytes(id)
         }
+    }
+
+    /// A scan of a frame, with a pyramid in parts of more parts than a page, written in an
+    /// order of their own, and a table attached after it.
+    fn pyramid() -> (Arc<MemoryStore>, Id<Dataset>) {
+        let store = Arc::new(MemoryStore::new(Arc::new(ManualClock::new(ORIGIN))));
+        let project = store.ensure_project("Slides").unwrap().id;
+        let spec = DatasetSpec::new("Mosaik", DatasetKind::Scan).with_shape(shape());
+        let mut writer = store.begin(project, spec).unwrap();
+        writer
+            .write(&frame(shape(), 0), record(Place::site(0)))
+            .unwrap();
+        let pyramid = NewArtifact::new("mosaic.dzi", ArtifactKind::Pyramid, "application/xml");
+        let mut parts = writer.attach_parts(pyramid).unwrap();
+        for n in (0..PAGE + 5).rev() {
+            let tile = format!("mosaic_files/0/{n}_0.jpeg");
+            parts.part(&tile, n.to_string().as_bytes()).unwrap();
+        }
+        parts.finish(b"<Image/>").unwrap();
+        drop(parts);
+        let table = NewArtifact::new("notes.csv", ArtifactKind::Table, "text/csv");
+        writer.attach(table, b"x").unwrap();
+        (store.clone(), writer.finish().unwrap().id)
+    }
+
+    #[test]
+    fn an_artifacts_parts_follow_it_in_the_order_written_the_same_bytes_each_time() {
+        let (store, id) = pyramid();
+        let written = Archive::new(store.read(id).unwrap())
+            .unwrap()
+            .write(Vec::new());
+        let again = Archive::new(store.read(id).unwrap())
+            .unwrap()
+            .write(Vec::new());
+        let (written, again) = (written.unwrap(), again.unwrap());
+        assert!(written == again, "the same dataset, the same bytes");
+        let mut zip = zip::ZipArchive::new(Cursor::new(written)).unwrap();
+        let names: Vec<String> = (0..zip.len())
+            .map(|n| zip.by_index(n).unwrap().name().unwrap().into_owned())
+            .collect();
+        let mut want = ["metadata.json", "README.txt", "frames/000000.raw"]
+            .map(String::from)
+            .to_vec();
+        want.push("artifacts/mosaic.dzi".into());
+        want.extend(
+            (0..PAGE + 5)
+                .rev()
+                .map(|n| format!("artifacts/mosaic_files/0/{n}_0.jpeg")),
+        );
+        want.push("artifacts/notes.csv".into());
+        assert_eq!(names, want);
+        assert_eq!(
+            file(&mut zip, "artifacts/mosaic_files/0/1028_0.jpeg"),
+            b"1028"
+        );
+        assert_eq!(file(&mut zip, "artifacts/mosaic.dzi"), b"<Image/>");
+        let metadata: Metadata = serde_json::from_slice(&file(&mut zip, "metadata.json")).unwrap();
+        let parts: Vec<_> = metadata
+            .parts
+            .iter()
+            .map(|p| (p.folder.as_str(), p.count))
+            .collect();
+        assert_eq!(parts, [("mosaic_files", PAGE as u64 + 5)]);
+    }
+
+    /// A reader whose artifacts in parts give fewer parts than they count, as a store damaged
+    /// since they were written may.
+    struct Short(Box<dyn DatasetReader>);
+
+    impl DatasetReader for Short {
+        fn dataset(&self) -> &Dataset {
+            self.0.dataset()
+        }
+
+        fn spec(&self) -> &DatasetSpec {
+            self.0.spec()
+        }
+
+        fn frames(&self, from: u64, count: usize) -> Result<Vec<FrameEntry>> {
+            self.0.frames(from, count)
+        }
+
+        fn pixels(&self, index: u64) -> Result<Vec<u8>> {
+            self.0.pixels(index)
+        }
+
+        fn artifacts(&self) -> Result<Vec<Artifact>> {
+            self.0.artifacts()
+        }
+
+        fn artifact_bytes(&self, id: Id<Artifact>) -> Result<Vec<u8>> {
+            self.0.artifact_bytes(id)
+        }
+
+        fn parts(&self) -> Result<Vec<Parts>> {
+            self.0.parts()
+        }
+
+        fn artifact_parts(
+            &self,
+            id: Id<Artifact>,
+            from: u64,
+            count: usize,
+        ) -> Result<Vec<tetera_data_api::Part>> {
+            match from {
+                0 => self.0.artifact_parts(id, 0, count.min(1)),
+                _ => Ok(Vec::new()),
+            }
+        }
+
+        fn artifact_part(&self, id: Id<Artifact>, name: &str) -> Result<Vec<u8>> {
+            self.0.artifact_part(id, name)
+        }
+    }
+
+    #[test]
+    fn an_artifact_with_fewer_parts_than_it_counts_stops_the_archive_which_has_no_end() {
+        let (store, id) = pyramid();
+        let archive = Archive::new(Box::new(Short(store.read(id).unwrap()))).unwrap();
+        let mut out = Vec::new();
+        let failed = archive.write(&mut out).unwrap_err().to_string();
+        let counted = format!("has {} parts, but its store gives only 1", PAGE + 5);
+        assert!(failed.contains(&counted), "{failed}");
+        assert!(!out.windows(END.len()).any(|w| w == END), "it ended");
     }
 
     #[test]

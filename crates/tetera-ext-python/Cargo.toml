@@ -9,6 +9,10 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
+# The bytes of an artifact's parts, which cross in base64 in a workflow's calls (P4.11,
+# ADR-0047): a version `Cargo.lock` holds already, axum's and zarrs'. The next kickoff moves
+# it to the root.
+base64 = "0.22.1"
 serde.workspace = true
 serde_json.workspace = true
 tetera-core.workspace = true

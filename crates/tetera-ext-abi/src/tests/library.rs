@@ -194,20 +194,25 @@ fn a_description_that_isnt_given_or_isnt_abi_1s_is_refused() {
     );
     // One built for a later 1.x, which describes what this Tetera doesn't read, is refused by
     // its range first, naming both versions.
-    let later = crafted().needs(VersionReq::parse("^1.1").unwrap());
+    let later = crafted().needs(VersionReq::parse("^1.2").unwrap());
     let not = described(json!({ "about": later, "frames": [] })).unwrap_err();
     assert_eq!(
         refused(not),
-        "is refused: it needs the extension API ^1.1, and this Tetera offers 1.0.0"
+        "is refused: it needs the extension API ^1.2, and this Tetera offers 1.1.0"
     );
     // And one built for the alpha, whatever it describes.
     let alpha = crafted().needs(VersionReq::parse("^1.0.0-alpha.2").unwrap());
     let not = described(json!({ "about": alpha, "frames": [] })).unwrap_err();
     assert_eq!(
         refused(not),
-        "is refused: it needs the extension API ^1.0.0-alpha.2, and this Tetera offers 1.0.0: \
-         it is built for a prerelease, and must be built again for ^1.0"
+        "is refused: it needs the extension API ^1.0.0-alpha.2, and this Tetera offers 1.1.0: \
+         it is built for a prerelease, and must be built again for ^1.1"
     );
+    // One built against 1.0, which asks for `^1.0`, is taken: 1.1 only adds (ADR-0047).
+    let older = crafted().needs(VersionReq::parse("^1.0").unwrap());
+    describing(Describe::Gives(description(&older, json!([])).to_string()));
+    let library = crafted::from(older, &crafted::TABLE).unwrap();
+    assert_eq!(library.about().extension_api.to_string(), "^1.0");
 }
 
 #[test]

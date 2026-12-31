@@ -13,7 +13,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 use tetera_core::{Cancel, Clock, Error, ErrorKind, Frame, Id, MonoTime, Result};
 use tetera_data_api::{
-    Artifact, Dataset, DatasetSpec, DatasetWriter, FrameRecord, NewArtifact, Place, Project, Store,
+    Artifact, Dataset, DatasetSpec, DatasetWriter, FrameRecord, NewArtifact, Parts, PartsWriter,
+    Place, Project, Store,
 };
 use tetera_hal::camera::Camera;
 use tetera_hal::illumination::Illumination;
@@ -214,7 +215,7 @@ impl<'a> Context<'a> {
     /// Begins a dataset in the run's project, as `spec` says, made by this workflow unless
     /// `spec` names another: recorded at once as the job's, so that it is kept, marked
     /// incomplete, however the run ends. Each artifact attached through the writer is
-    /// recorded as the job's too.
+    /// recorded as the job's too, and each in parts once it finishes (ADR-0047).
     pub fn begin(&self, mut spec: DatasetSpec) -> Result<Box<dyn DatasetWriter + 'a>> {
         if spec.workflow.is_none() {
             spec.workflow = Some(self.workflow().to_owned());
@@ -324,5 +325,43 @@ impl DatasetWriter for Recording<'_> {
 
     fn abandon(&mut self, reason: &str) -> Result<Dataset> {
         self.inner.abandon(reason)
+    }
+
+    fn attach_parts<'w>(&mut self, artifact: NewArtifact) -> Result<Box<dyn PartsWriter + 'w>>
+    where
+        Self: 'w,
+    {
+        let inner = self.inner.attach_parts(artifact)?;
+        Ok(Box::new(RecordingParts {
+            inner,
+            job: self.job,
+        }))
+    }
+}
+
+/// The writer of an artifact in parts that records it, as the job's, once it finishes: an
+/// artifact abandoned is none of the job's.
+struct RecordingParts<'w> {
+    inner: Box<dyn PartsWriter + 'w>,
+    job: &'w JobContext,
+}
+
+impl PartsWriter for RecordingParts<'_> {
+    fn written(&self) -> u64 {
+        self.inner.written()
+    }
+
+    fn part(&mut self, name: &str, bytes: &[u8]) -> Result<()> {
+        self.inner.part(name, bytes)
+    }
+
+    fn finish(&mut self, bytes: &[u8]) -> Result<Parts> {
+        let finished = self.inner.finish(bytes)?;
+        self.job.artifact(finished.artifact.id.uuid());
+        Ok(finished)
+    }
+
+    fn abandon(&mut self) -> Result<()> {
+        self.inner.abandon()
     }
 }

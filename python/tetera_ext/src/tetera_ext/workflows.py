@@ -48,7 +48,7 @@ from .instrument import Instrument
 from .schema import REQUIRED, Parameter
 
 # What a workflow is for, as the app groups them.
-CATEGORIES = ("capture", "scan", "calibration", "focus")
+CATEGORIES = ("capture", "scan", "calibration", "focus", "process")
 
 # Whether its run holds the instrument lock: `exclusive` for one that moves, lights or
 # captures; `opt_out` for one that only computes.
@@ -238,7 +238,8 @@ def workflow(
     panel: list[dict[str, Any]] | None = None,
 ) -> Callable[[Any], Any]:
     """Declares a function as workflow `id`, named `name`, which does what `blurb` says, for
-    `category`: `capture`, `scan`, `calibration` or `focus`. Its run holds the instrument lock
+    `category`: `capture`, `scan`, `calibration`, `focus`, or `process` for one that makes a
+    dataset from others, such as a stitch (ADR-0047). Its run holds the instrument lock
     unless `lock` is `opt_out`. `panel` is its settings' panel, if it isn't made from them. The
     function itself isn't changed, so it can be called and tested as any other, with an
     instrument of the test's own."""

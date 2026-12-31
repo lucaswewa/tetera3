@@ -17,10 +17,18 @@
 //! - **A dataset** is said by `dataset`, begun by its first `add`, and ended by `finish`; one
 //!   the run leaves open is finished if the run succeeds, and abandoned, kept incomplete, if
 //!   it fails ([`Calls::end`]).
+//! - **An artifact in parts** (ADR-0047) is begun by `attach_parts`, of the dataset being
+//!   written, which it begins if no frame has yet; written a part at a time by `part`; and
+//!   ended by `finish_parts` or `abandon_parts`. One the run leaves open is abandoned as it
+//!   ends, before its dataset. `parts_of` and `read_part` read the parts of any dataset of the
+//!   store. A part's bytes cross in base64, at most [`MAX_PART`], so that a message holds
+//!   them.
 //!
 //! The calls and their answers are those of the SDK's `tetera_ext.instrument`.
 
 use crate::channel::Message;
+use base64::Engine;
+use base64::engine::general_purpose::STANDARD as BASE64;
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use serde_json::{Map, Value as Json, json};
@@ -28,12 +36,14 @@ use std::collections::BTreeMap;
 use std::time::Duration;
 use tetera_core::frame::HostAllocator;
 use tetera_core::{
-    Cancel, Error, ErrorKind, Frame, FrameLayout, FramePool, PixelFormat, PixelView, Result,
+    Cancel, Error, ErrorKind, Frame, FrameLayout, FramePool, Id, PixelFormat, PixelView, Result,
     StagePos, Um,
 };
+use tetera_ext_api::data::name::same_name;
 use tetera_ext_api::data::record::{Plane, Site, TimePoint};
 use tetera_ext_api::data::{
-    DatasetKind, DatasetSpec, DatasetWriter, FrameRecord, FrameShape, Place,
+    ArtifactKind, Dataset, DatasetKind, DatasetReader, DatasetSpec, DatasetWriter, FrameRecord,
+    FrameShape, NewArtifact, Parts, PartsWriter, Place,
 };
 use tetera_ext_api::hal::camera::Camera;
 use tetera_ext_api::hal::stage::{Axis, Stage, StageCapabilities, StageReading};
@@ -44,6 +54,13 @@ use tetera_shm::Mapping;
 
 /// The most frames lent to a run at once, as the SDK says.
 pub(crate) const MAX_FRAMES: usize = 8;
+
+/// The most bytes of a part, or of an artifact's own, that cross in one call, as the SDK
+/// says: 8 MiB, which a message of at most 16 MiB holds once in base64.
+pub(crate) const MAX_PART: usize = 8 << 20;
+
+/// The most parts `parts_of` lists in one call.
+const MAX_LISTED: usize = 10_000;
 
 /// How long a move is waited for, by the stage's clock: longer than any move across a
 /// stage's travel takes, as the stage's Thing waits.
@@ -73,7 +90,8 @@ struct Lent {
     _mapping: Mapping,
 }
 
-/// A run's calls to the instrument: the frames lent, and the dataset being written.
+/// A run's calls to the instrument: the frames lent, the artifacts in parts and the dataset
+/// being written.
 pub(crate) struct Calls<'c, 'a> {
     /// The run's context.
     ctx: &'c Context<'a>,
@@ -83,6 +101,11 @@ pub(crate) struct Calls<'c, 'a> {
     frames: BTreeMap<u64, Lent>,
     /// The next frame's number.
     next: u64,
+    /// The artifacts in parts being written, by number: before the dataset's writer, so that
+    /// each dropped is abandoned while its dataset is still being written.
+    parts: BTreeMap<u64, Box<dyn PartsWriter + 'a>>,
+    /// The next artifact in parts' number.
+    next_parts: u64,
     /// The next dataset, as `dataset` said it, until its first frame begins it.
     said: Option<DatasetSpec>,
     /// The dataset being written.
@@ -97,6 +120,8 @@ impl<'c, 'a> Calls<'c, 'a> {
             lent,
             frames: BTreeMap::new(),
             next: 1,
+            parts: BTreeMap::new(),
+            next_parts: 1,
             said: None,
             writer: None,
         }
@@ -138,6 +163,12 @@ impl<'c, 'a> Calls<'c, 'a> {
             "dataset" => parse(&call, fields).and_then(|asked| self.dataset(asked)),
             "add" => parse(&call, fields).and_then(|asked| self.add(asked)),
             "finish" => parse::<Nothing>(&call, fields).and_then(|_| self.finish()),
+            "attach_parts" => parse(&call, fields).and_then(|asked| self.attach_parts(asked)),
+            "part" => parse(&call, fields).and_then(|asked| self.part(&asked)),
+            "finish_parts" => parse(&call, fields).and_then(|asked| self.finish_parts(&asked)),
+            "abandon_parts" => parse(&call, fields).and_then(|asked| self.abandon_parts(&asked)),
+            "parts_of" => parse(&call, fields).and_then(|asked| self.parts_of(&asked)),
+            "read_part" => parse(&call, fields).and_then(|asked| self.read_part(&asked)),
             "progress" => parse(&call, fields).map(|asked| self.progress(asked)),
             "log" => parse(&call, fields).map(|asked| self.log(asked)),
             "sleep" => parse(&call, fields).and_then(|asked| self.sleep(&asked)),
@@ -153,11 +184,20 @@ impl<'c, 'a> Calls<'c, 'a> {
         }
     }
 
-    /// Ends the calls of a run that `ran` so: the frames go, and a dataset left open is
-    /// finished if it succeeded, or abandoned if it failed, saying why. A dataset that can't
-    /// be finished fails a run that succeeded.
+    /// Ends the calls of a run that `ran` so: the frames go, an artifact in parts left open is
+    /// abandoned, and then a dataset left open is finished if it succeeded, or abandoned if it
+    /// failed, saying why. A dataset that can't be finished fails a run that succeeded.
     pub(crate) fn end(mut self, ran: Result<JobResult>) -> Result<JobResult> {
         self.frames.clear();
+        for (_, mut parts) in std::mem::take(&mut self.parts) {
+            if let Err(abandoning) = parts.abandon() {
+                tracing::warn!(
+                    target: "tetera_ext_python",
+                    workflow = %self.ctx.workflow(),
+                    "an artifact in parts the run left open wasn't abandoned: {abandoning}"
+                );
+            }
+        }
         let Some(mut writer) = self.writer.take() else {
             return ran;
         };
@@ -402,6 +442,111 @@ impl<'c, 'a> Calls<'c, 'a> {
         Ok(json!({ "id": dataset.id, "frames": dataset.frames }))
     }
 
+    /// Begins artifact `asked` in parts, of the dataset being written, which it begins as
+    /// `dataset` said it if no frame has yet: the artifact's number, to write its parts by. A
+    /// dataset begun so holds no frames.
+    fn attach_parts(&mut self, asked: AttachPartsCall) -> Result<Json> {
+        if self.writer.is_none() {
+            let Some(spec) = self.said.take() else {
+                return Err(Error::invalid_argument(
+                    "there is no dataset to attach an artifact to: say one with `dataset` first",
+                ));
+            };
+            self.writer = Some(self.ctx.begin(spec)?);
+        }
+        let Some(writer) = self.writer.as_mut() else {
+            unreachable!("the dataset was begun above");
+        };
+        let mut artifact = NewArtifact::new(asked.name, asked.kind, asked.media_type);
+        artifact.frame = asked.frame;
+        artifact.summary = asked.summary.unwrap_or_default();
+        let parts = writer.attach_parts(artifact)?;
+        let number = self.next_parts;
+        self.next_parts += 1;
+        self.parts.insert(number, parts);
+        Ok(json!({ "parts": number }))
+    }
+
+    /// Writes part `asked` of an artifact in parts.
+    fn part(&mut self, asked: &PartCall) -> Result<Json> {
+        let bytes = decoded(&asked.data, &format!("part {:?}", asked.name))?;
+        self.parting(asked.parts)?.part(&asked.name, &bytes)?;
+        Ok(Json::Null)
+    }
+
+    /// Finishes artifact in parts `asked`, its own bytes given: what it is. One that doesn't
+    /// finish is still being written, to finish again or abandon.
+    fn finish_parts(&mut self, asked: &FinishPartsCall) -> Result<Json> {
+        let bytes = decoded(&asked.data, "the artifact's own bytes")?;
+        let finished = self.parting(asked.parts)?.finish(&bytes)?;
+        self.parts.remove(&asked.parts);
+        Ok(json!({
+            "id": finished.artifact.id,
+            "dataset": finished.artifact.dataset,
+            "name": finished.artifact.name,
+            "folder": finished.folder,
+            "count": finished.count,
+            "bytes": finished.bytes,
+        }))
+    }
+
+    /// Abandons artifact in parts `asked`: nothing of it is kept.
+    fn abandon_parts(&mut self, asked: &AbandonPartsCall) -> Result<Json> {
+        self.parting(asked.parts)?;
+        let Some(mut parts) = self.parts.remove(&asked.parts) else {
+            unreachable!("it is being written, as found above");
+        };
+        parts.abandon().map(|()| Json::Null)
+    }
+
+    /// The artifact in parts being written as `number`.
+    fn parting(&mut self, number: u64) -> Result<&mut Box<dyn PartsWriter + 'a>> {
+        self.parts.get_mut(&number).ok_or_else(|| {
+            Error::not_found(format!(
+                "artifact in parts {number} isn't being written: it finished, was abandoned, \
+                 or was never begun"
+            ))
+        })
+    }
+
+    /// The parts of artifact `asked.artifact` of dataset `asked.dataset`, each its name and
+    /// bytes, in the order they were written: at most [`MAX_LISTED`], from `asked.from`.
+    fn parts_of(&self, asked: &PartsOfCall) -> Result<Json> {
+        let (reader, parts) = self.parted(asked.dataset, &asked.artifact)?;
+        let count = asked.count.unwrap_or(MAX_LISTED).min(MAX_LISTED);
+        let listed = reader.artifact_parts(parts.artifact.id, asked.from, count)?;
+        Ok(json!(listed))
+    }
+
+    /// Part `asked.name` of artifact `asked.artifact` of dataset `asked.dataset`: its bytes,
+    /// in base64. One of more than [`MAX_PART`] is refused, saying so.
+    fn read_part(&self, asked: &ReadPartCall) -> Result<Json> {
+        let (reader, parts) = self.parted(asked.dataset, &asked.artifact)?;
+        let bytes = reader.artifact_part(parts.artifact.id, &asked.name)?;
+        if bytes.len() > MAX_PART {
+            return Err(Error::invalid_argument(format!(
+                "part {:?} is {} bytes, and a Python workflow reads one of at most {MAX_PART}: \
+                 8 MiB",
+                asked.name,
+                bytes.len()
+            )));
+        }
+        Ok(json!({ "data": BASE64.encode(bytes) }))
+    }
+
+    /// The store's dataset `id`, open, and its artifact in parts named `name`, whatever its
+    /// case.
+    fn parted(&self, id: Id<Dataset>, name: &str) -> Result<(Box<dyn DatasetReader>, Parts)> {
+        let reader = self.ctx.store().read(id)?;
+        let found = (reader.parts()?.into_iter()).find(|p| same_name(&p.artifact.name, name));
+        let parts = found.ok_or_else(|| {
+            Error::not_found(format!(
+                "dataset {id} has no artifact in parts named {name:?}"
+            ))
+        })?;
+        Ok((reader, parts))
+    }
+
     /// Says how far the run has got, as `asked`.
     fn progress(&self, asked: ProgressCall) -> Json {
         let mut progress = Progress::new(asked.message);
@@ -571,6 +716,79 @@ impl ToldPlace {
             point,
         })
     }
+}
+
+/// `attach_parts`' fields: what the artifact is.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct AttachPartsCall {
+    name: String,
+    kind: ArtifactKind,
+    media_type: String,
+    #[serde(default)]
+    summary: Option<String>,
+    #[serde(default)]
+    frame: Option<u64>,
+}
+
+/// `part`'s fields: the artifact in parts, the part's name, and its bytes in base64.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PartCall {
+    parts: u64,
+    name: String,
+    data: String,
+}
+
+/// `finish_parts`' fields: the artifact in parts, and its own bytes in base64.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct FinishPartsCall {
+    parts: u64,
+    data: String,
+}
+
+/// `abandon_parts`' fields: the artifact in parts.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct AbandonPartsCall {
+    parts: u64,
+}
+
+/// `parts_of`'s fields: the dataset, by ID; its artifact, by name; and from which part, at
+/// most how many.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PartsOfCall {
+    dataset: Id<Dataset>,
+    artifact: String,
+    #[serde(default)]
+    from: u64,
+    #[serde(default)]
+    count: Option<usize>,
+}
+
+/// `read_part`'s fields: the dataset, by ID; its artifact, by name; and the part, by name.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ReadPartCall {
+    dataset: Id<Dataset>,
+    artifact: String,
+    name: String,
+}
+
+/// `data`, bytes in base64, of what `what` says: refused if they aren't base64, or are more
+/// than [`MAX_PART`].
+pub(crate) fn decoded(data: &str, what: &str) -> Result<Vec<u8>> {
+    let bytes = (BASE64.decode(data))
+        .map_err(|e| Error::invalid_argument(format!("{what} isn't given in base64: {e}")))?;
+    if bytes.len() > MAX_PART {
+        return Err(Error::invalid_argument(format!(
+            "{what} is {} bytes, and a call gives at most {MAX_PART}: 8 MiB",
+            bytes.len()
+        )));
+    }
+    Ok(bytes)
 }
 
 /// `progress`'s fields.

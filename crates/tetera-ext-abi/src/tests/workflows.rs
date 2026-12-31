@@ -24,7 +24,8 @@ use tetera_core::{
     Clock, Error, ErrorKind, Frame, FrameLayout, FrameMeta, Id, PixelFormat, Result, StagePos, Um,
 };
 use tetera_ext_api::data::{
-    CardType, DatasetKind, DatasetSpec, DatasetState, FrameShape, Place, Query, Store,
+    ArtifactKind, CardType, DatasetKind, DatasetSpec, DatasetState, FrameShape, NewArtifact, Parts,
+    Place, Query, Store,
 };
 use tetera_ext_api::hal::camera::Camera;
 use tetera_ext_api::hal::fake::FakeCamera;
@@ -186,8 +187,9 @@ static KEPT: Mutex<Option<Arc<dyn Stage>>> = Mutex::new(None);
 /// not be lent; `keeps` the stage past its run; `threads` calls from threads of its own;
 /// `leaves` a dataset begun and a hold on the lock; `logs` through the host of its call, on
 /// its own thread and another; `narrows`, which sets a vendor feature of the camera's and
-/// says the longest exposure it took before and after; and `versioned`, whose settings
-/// migrate. With a panel and a card type.
+/// says the longest exposure it took before and after; `parts`, which writes an artifact in
+/// parts and reads its parts back; `leaves_parts`, an artifact in parts and its dataset
+/// begun; and `versioned`, whose settings migrate. With a panel and a card type.
 pub(super) struct Walks;
 
 impl Extension for Walks {
@@ -218,6 +220,8 @@ impl Extension for Walks {
             walking("leaves", leaves),
             walking("logs", logs),
             walking("narrows", narrows),
+            walking("parts", parts),
+            walking("leaves_parts", leaves_parts),
             versioned("versioned"),
         ];
         for workflow in workflows {
@@ -320,6 +324,71 @@ fn leaves(ctx: &Context, _: Values) -> Result<JobResult> {
     let hold = ctx.hold(WAIT)?;
     std::mem::forget(writer);
     std::mem::forget(hold);
+    Ok(JobResult::summary("Left"))
+}
+
+/// A pyramid's tiles, written in an order of their own.
+const TILES: [(&str, &[u8]); 3] = [
+    ("mosaic_files/1/0_0.jpeg", b"tile 1"),
+    ("mosaic_files/0/0_0.jpeg", b"top"),
+    ("mosaic_files/1/1_0.jpeg", b"tile two"),
+];
+
+/// A pyramid's descriptor, `name`.
+fn pyramid(name: &str) -> NewArtifact {
+    NewArtifact::new(name, ArtifactKind::Pyramid, "application/xml")
+}
+
+/// Writes a pyramid in parts into a dataset of its own, beside one it drops and one it
+/// abandons, and reads its parts back through the host: what it found.
+fn parts(ctx: &Context, _: Values) -> Result<JobResult> {
+    let shape = FrameShape::new(PixelFormat::Mono8, 2, 2)?;
+    let mut writer = ctx.begin(DatasetSpec::new("Mosaic", DatasetKind::Burst).with_shape(shape))?;
+    let mut dropped = writer.attach_parts(pyramid("dropped.dzi"))?;
+    dropped.part("dropped_files/0/0_0.jpeg", b"dropped")?;
+    drop(dropped);
+    let mut abandoned = writer.attach_parts(pyramid("abandoned.dzi"))?;
+    abandoned.part("abandoned_files/0/0_0.jpeg", b"abandoned")?;
+    abandoned.abandon()?;
+    drop(abandoned);
+    let mut parts = writer.attach_parts(pyramid("mosaic.dzi"))?;
+    for (name, bytes) in TILES {
+        parts.part(name, bytes)?;
+    }
+    let twice = parts.part("mosaic_files/1/0_0.JPEG", b"again").unwrap_err();
+    let written = parts.written();
+    let finished = parts.finish(b"<Image/>")?;
+    drop(parts);
+    let dataset = writer.finish()?;
+    let reader = ctx.store().read(dataset.id)?;
+    let id = finished.artifact.id;
+    let names: Vec<String> = (reader.artifact_parts(id, 1, 10)?.into_iter())
+        .map(|part| part.name)
+        .collect();
+    let top = reader.artifact_part(id, "Mosaic_Files/0/0_0.JPEG")?;
+    let none = reader
+        .artifact_part(id, "mosaic_files/9/0_0.jpeg")
+        .unwrap_err();
+    Ok(JobResult::summary("Parted").with_output(json!({
+        "written": written,
+        "twice": [format!("{:?}", twice.kind()), twice.message()],
+        "finished": finished,
+        "listed": reader.parts()?,
+        "names": names,
+        "top": String::from_utf8_lossy(&top),
+        "none": [format!("{:?}", none.kind()), none.message()],
+    })))
+}
+
+/// Begins a dataset and an artifact in parts of it, and forgets both: neither is ended by
+/// the library.
+fn leaves_parts(ctx: &Context, _: Values) -> Result<JobResult> {
+    let shape = FrameShape::new(PixelFormat::Mono8, 4, 4)?;
+    let mut writer = ctx.begin(DatasetSpec::new("Left", DatasetKind::Burst).with_shape(shape))?;
+    let mut parts = writer.attach_parts(pyramid("left.dzi"))?;
+    parts.part("left_files/0/0_0.jpeg", b"left")?;
+    std::mem::forget(parts);
+    std::mem::forget(writer);
     Ok(JobResult::summary("Left"))
 }
 
@@ -709,6 +778,83 @@ fn what_a_run_leaves_is_dropped_as_it_ends() {
     );
 }
 
+/// A library writes an artifact in parts as a workflow in the server does, without the
+/// `instrument` permission, as they are the store's: its parts written, one refused, two
+/// left unfinished, and the one finished read back through the host (ADR-0047).
+#[test]
+fn a_librarys_workflow_writes_an_artifact_in_parts_and_reads_it_back_through_the_host() {
+    let bench = bench(&[]);
+    let ended = bench.run(bench.request("parts")).unwrap();
+    assert_eq!(ended.state, JobState::Succeeded, "{:?}", ended.error);
+    let result = ended.result.unwrap();
+    let output = &result.output;
+    assert_eq!(output["written"], 3, "{output}");
+    assert_eq!(output["twice"][0], "InvalidArgument");
+    let twice = output["twice"][1].as_str().unwrap();
+    assert!(
+        twice.contains("is written already, whatever its case"),
+        "{twice}"
+    );
+    let finished: Parts = serde_json::from_value(output["finished"].clone()).unwrap();
+    let mosaic = (
+        &finished.artifact.name,
+        &finished.folder,
+        finished.count,
+        finished.bytes,
+    );
+    assert_eq!(
+        mosaic,
+        (&"mosaic.dzi".to_owned(), &"mosaic_files".to_owned(), 3, 17)
+    );
+    assert_eq!(
+        output["listed"],
+        json!([finished]),
+        "the one finished alone"
+    );
+    assert_eq!(
+        output["names"],
+        json!(["mosaic_files/0/0_0.jpeg", "mosaic_files/1/1_0.jpeg"]),
+        "from the second, in the order written"
+    );
+    assert_eq!(output["top"], "top", "found whatever its case");
+    assert_eq!(output["none"][0], "NotFound", "{output}");
+
+    // The host's job made the dataset and the artifact it finished, and the store holds
+    // them, the artifacts dropped and abandoned gone.
+    assert_eq!(result.artifacts, [finished.artifact.id.uuid()]);
+    let reader = bench.store.read(Id::from_uuid(result.datasets[0])).unwrap();
+    assert_eq!(reader.dataset().state, DatasetState::Complete);
+    let artifacts: Vec<String> = (reader.artifacts().unwrap().into_iter())
+        .map(|a| a.name)
+        .collect();
+    assert_eq!(artifacts, ["mosaic.dzi"]);
+    assert_eq!(
+        reader.artifact_bytes(finished.artifact.id).unwrap(),
+        b"<Image/>"
+    );
+    for (name, bytes) in TILES {
+        assert_eq!(
+            reader.artifact_part(finished.artifact.id, name).unwrap(),
+            bytes
+        );
+    }
+}
+
+/// An artifact in parts the run leaves is abandoned as it ends, before its dataset, which
+/// is kept incomplete.
+#[test]
+fn an_artifact_in_parts_a_run_leaves_is_abandoned_as_it_ends() {
+    let bench = bench(&[]);
+    let ended = run_here(&bench, "leaves_parts", &CancelToken::new()).unwrap();
+    assert_eq!(ended.summary, "Left");
+    let page = bench.store.list(&Query::default()).unwrap();
+    assert_eq!(page.datasets.len(), 1);
+    assert_eq!(page.datasets[0].state, DatasetState::Incomplete);
+    let reader = bench.store.read(page.datasets[0].id).unwrap();
+    assert!(reader.artifacts().unwrap().is_empty(), "nothing of it kept");
+    assert!(reader.parts().unwrap().is_empty());
+}
+
 #[test]
 fn a_librarys_panels_and_card_types_are_registered_as_the_hosts_own() {
     let library = crafted::from(about(WALKS), walks()).unwrap();
@@ -723,9 +869,11 @@ fn a_librarys_panels_and_card_types_are_registered_as_the_hosts_own() {
             "fibs",
             "keeps",
             "leaves",
+            "leaves_parts",
             "logs",
             "narrows",
             "panics",
+            "parts",
             "reads",
             "sleeps",
             "threads",
@@ -963,6 +1111,8 @@ fn a_call_that_isnt_abi_1s_is_refused_and_its_run_goes_on() {
         b"\xff".to_vec(),
         br#"{"call":"store.get"}"#.to_vec(),
         call(&Request::Finish { writer: 5 }),
+        call(&Request::FinishParts { parts: 3 }),
+        call(&Request::PartsOf { reader: 2 }),
     ];
     working(Work::Calls(calls));
     run_here(&bench, "crafted", &CancelToken::new()).unwrap();
@@ -996,6 +1146,14 @@ fn a_call_that_isnt_abi_1s_is_refused_and_its_run_goes_on() {
     assert!(failures[2].1.contains("missing field `id`"), "{failures:?}");
     assert!(
         failures[3].1.contains("there is no dataset begun 5"),
+        "{failures:?}"
+    );
+    assert!(
+        failures[4].1.contains("there is no artifact in parts 3"),
+        "{failures:?}"
+    );
+    assert!(
+        failures[5].1.contains("there is no dataset opened 2"),
         "{failures:?}"
     );
 

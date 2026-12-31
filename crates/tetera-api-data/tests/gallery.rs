@@ -686,6 +686,122 @@ async fn a_frame_raw_its_preview_and_an_artifact_are_served_and_nothing_else() {
     bench.stop().await;
 }
 
+/// A scan of one frame, with a deep-zoom pyramid in parts, `mosaic.dzi`, whose tiles are
+/// written out of order: its ID.
+fn seed_pyramid(store: &dyn Store, project: Id<Project>) -> Id<Dataset> {
+    let spec = DatasetSpec::new("Mosaic", DatasetKind::Scan).with_shape(shape());
+    let mut writer = store.begin(project, spec).unwrap();
+    write_frames(writer.as_mut(), DatasetKind::Scan, 1);
+    let pyramid = NewArtifact::new("mosaic.dzi", ArtifactKind::Pyramid, "application/xml");
+    let mut parts = writer.attach_parts(pyramid).unwrap();
+    for (name, bytes) in TILES {
+        parts.part(name, bytes).unwrap();
+    }
+    parts.finish(DESCRIPTOR).unwrap();
+    drop(parts);
+    writer.finish().unwrap().id
+}
+
+/// The pyramid's descriptor.
+const DESCRIPTOR: &[u8] = b"<Image TileSize=\"256\" Overlap=\"0\" Format=\"jpeg\"/>";
+
+/// The pyramid's tiles, in the order they are written.
+const TILES: [(&str, &[u8]); 3] = [
+    ("mosaic_files/1/0_0.jpeg", b"tile 1"),
+    ("mosaic_files/0/0_0.jpeg", b"top"),
+    ("mosaic_files/1/1_0.jpeg", b"tile two"),
+];
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_pyramids_parts_are_served_beside_it_and_zipped_after_it() {
+    let bench = Bench::start().await;
+    let id = seed_pyramid(bench.store.as_ref(), bench.project);
+    let at = |path: &str| format!("/captures/{id}/artifacts/{path}");
+    let descriptor = bench.get(&at("mosaic.dzi")).await;
+    assert_eq!(
+        (descriptor.status, descriptor.body.as_slice()),
+        (200, DESCRIPTOR)
+    );
+    assert_eq!(descriptor.header("content-type"), Some("application/xml"));
+    for (name, bytes) in TILES {
+        let tile = bench.get(&at(name)).await;
+        assert_eq!((tile.status, tile.body.as_slice()), (200, bytes), "{name}");
+        assert_eq!(tile.header("content-type"), Some("image/jpeg"), "{name}");
+        let kept = tile.header("cache-control").unwrap_or_default();
+        assert!(kept.contains("immutable"), "{name}: {kept}");
+        assert_eq!(tile.header("x-content-type-options"), Some("nosniff"));
+    }
+    let shouted = bench.get(&at("MOSAIC_FILES/1/0_0.JPEG")).await;
+    assert_eq!(
+        (shouted.status, shouted.body.as_slice()),
+        (200, &b"tile 1"[..])
+    );
+    // What isn't one of its parts, and what would climb out of its folder.
+    for missing in [
+        "mosaic_files/9/9_9.jpeg",
+        "mosaic_files/1",
+        "mosaic_files/.parts.jsonl",
+        "mosaic_files/..%2F..%2Fmetadata.json",
+        "mosaic_files%2F..%2Fmosaic.dzi",
+        "mosaic_files/1/0_0.jpeg/",
+        "mosaic_files/1/0_0.jpeg%00",
+        "mosaic_files/1%5C0_0.jpeg",
+        "mosaic.dzi/0_0.jpeg",
+        "other_files/0/0_0.jpeg",
+        "%2e%2e/%2e%2e/metadata.json",
+    ] {
+        let got = bench.get(&at(missing)).await;
+        assert_eq!(got.status, 404, "{missing}: {}", got.text());
+        assert_eq!(got.header("content-type"), Some("application/problem+json"));
+    }
+    // The ZIP: its parts after it, in the order written, the same bytes each time.
+    let zipped = bench.get(&format!("/captures/{id}/zip")).await;
+    assert_eq!(zipped.status, 200, "{}", zipped.text());
+    let again = bench.get(&format!("/captures/{id}/zip")).await;
+    assert!(
+        zipped.body == again.body,
+        "the same dataset zips to the same bytes"
+    );
+    let mut zip = zip::ZipArchive::new(Cursor::new(zipped.body)).unwrap();
+    let names: Vec<String> = (0..zip.len())
+        .map(|n| zip.by_index(n).unwrap().name().unwrap().into_owned())
+        .collect();
+    let mut want = vec!["metadata.json", "README.txt", "frames/000000.raw"];
+    want.push("artifacts/mosaic.dzi");
+    want.extend(TILES.map(|(name, _)| name));
+    let want: Vec<String> = (want.iter())
+        .map(|n| match n.starts_with("mosaic_files") {
+            true => format!("artifacts/{n}"),
+            false => (*n).to_owned(),
+        })
+        .collect();
+    assert_eq!(names, want);
+    for (name, bytes) in TILES {
+        assert_eq!(unzipped(&mut zip, &format!("artifacts/{name}")), bytes);
+    }
+    let metadata: Value = serde_json::from_slice(&unzipped(&mut zip, "metadata.json")).unwrap();
+    let parts = &metadata["parts"];
+    assert_eq!(parts.as_array().map(Vec::len), Some(1), "{metadata}");
+    assert_eq!(parts[0]["folder"], "mosaic_files");
+    assert_eq!(
+        (parts[0]["count"].as_u64(), parts[0]["bytes"].as_u64()),
+        (Some(3), Some(17))
+    );
+    let served = bench.get(&format!("/captures/{id}/metadata")).await;
+    assert_eq!(served.json(), metadata);
+    let readme = String::from_utf8(unzipped(&mut zip, "README.txt")).unwrap();
+    assert!(
+        readme.contains("artifacts/mosaic_files/  the 3 parts of mosaic.dzi"),
+        "{readme}"
+    );
+    // A dataset with none says so.
+    let burst = bench
+        .get(&format!("/captures/{}/metadata", bench.seeded.burst))
+        .await;
+    assert_eq!(burst.json()["parts"], json!([]));
+    bench.stop().await;
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_dataset_is_shown_whole_and_its_frames_a_page_at_a_time() {
     let bench = Bench::start().await;

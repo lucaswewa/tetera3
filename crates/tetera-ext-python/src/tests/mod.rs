@@ -1,7 +1,9 @@
 //! The crate's unit tests: the channel, the frames, the settings, the SDK it carries, the
 //! environments with a uv of the tests' own, what a worker's log keeps, what a worker
-//! describes, and a module's check. `tests/python` runs workers in Python.
+//! describes, a module's check, and the bytes of a part as a call gives them. `tests/python`
+//! runs workers in Python.
 
+mod calls;
 mod channel;
 mod environment;
 mod frames;

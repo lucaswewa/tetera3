@@ -3,6 +3,7 @@
 - **Status:** Accepted
 - **Date:** 2026-12-21
 - **Phase:** P0.10
+- **Amended:** 2026-12-31, by P4.11, for the extension API's 1.1.0. The writer of large artifacts that this ADR left to M4 is `DatasetWriter::attach_parts` and its `PartsWriter`, and `DatasetReader` reads their parts back: `parts`, `artifact_parts` and `artifact_part`. Each has a default body, so a store built against 1.0 builds as it is ([ADR-0047](0047-artifacts-in-parts-and-the-extension-api-at-1-1.md), decisions 1 to 10).
 
 ## Context
 

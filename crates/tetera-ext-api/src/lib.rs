@@ -8,7 +8,8 @@
 //! against 1.0.0 keeps working through 1.x, which may add to what this crate makes public
 //! and keeps what it has. Each change is a phase of its own, run while no phase that uses it
 //! is in progress: it bumps that version, and updates every implementation and caller with
-//! it (plan §7.5).
+//! it (plan §7.5). P4.11 made it `1.1.0` on 2026-12-31, by additions alone (ADR-0047):
+//! artifacts in parts, in [`data`], and a category for processing, in [`workflow`].
 //!
 //! First-party crates register exactly as extensions do. An extension depends on this
 //! crate alone: it re-exports the other contracts, as [`core`], [`hal`], [`node`],
@@ -19,7 +20,7 @@
 //! - [`registrar`]: the [`Registrar`], which installs an extension whole or not at all;
 //! - [`devices`], [`nodes`], [`workflows`], [`panels`] and [`cards`]: what each kind of
 //!   thing is, and its registry, each with an example;
-//! - [`version`]: the API's version, `1.0.0`, and its range check;
+//! - [`version`]: the API's version, `1.1.0`, and its range check;
 //! - [`manifest`]: a package's manifest, read in two steps.
 //!
 //! An extension of one workflow, installed, and a second refused for registering it again:

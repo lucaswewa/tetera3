@@ -1,6 +1,7 @@
-//! Names: what a project, a dataset and an artifact may be called. A project's name is a
-//! folder's on disk and an artifact's a file's (P1.07), so both follow Windows' rules too;
-//! a dataset's name is only shown, and its folder is named by its ID.
+//! Names: what a project, a dataset, an artifact and an artifact's part may be called. A
+//! project's name is a folder's on disk, an artifact's a file's (P1.07), and a part's a path
+//! below its artifact's folder (ADR-0047), so they follow Windows' rules too; a dataset's
+//! name is only shown, and its folder is named by its ID.
 
 use tetera_core::{Error, Result};
 
@@ -50,9 +51,49 @@ pub fn check_file_name(what: &str, name: &str) -> Result<()> {
     Ok(())
 }
 
+/// The longest name of an artifact's part, in characters (ADR-0047).
+pub const MAX_PART_NAME: usize = 255;
+
+/// The most file names in a part's name: its folder's, and those of the folders and the
+/// file below it.
+pub const MAX_PART_DEPTH: usize = 16;
+
+/// Whether `name` may name a part of an artifact (ADR-0047): a relative path of 2 to
+/// [`MAX_PART_DEPTH`] file names joined by `/`, each as [`check_file_name`] says, at most
+/// [`MAX_PART_NAME`] characters in all, such as `mosaic_files/12/3_4.jpeg`. Its first file
+/// name is its artifact's folder. So it never climbs out of the folder, nor names another
+/// place on Windows: no `..`, no `\`, no drive.
+pub fn check_part_name(name: &str) -> Result<()> {
+    let length = name.chars().count();
+    if length > MAX_PART_NAME {
+        return Err(Error::invalid_argument(format!(
+            "a part's name is at most {MAX_PART_NAME} characters, and {:?}… is {length}",
+            name.chars().take(32).collect::<String>()
+        )));
+    }
+    let depth = name.split('/').count();
+    if !(2..=MAX_PART_DEPTH).contains(&depth) {
+        return Err(Error::invalid_argument(format!(
+            "a part's name, {name:?}, is 2 to {MAX_PART_DEPTH} file names joined by `/`, its \
+             artifact's folder first, such as `mosaic_files/12/3_4.jpeg`"
+        )));
+    }
+    for file in name.split('/') {
+        check_file_name("a file", file)
+            .map_err(|e| Error::invalid_argument(format!("part {name:?}: {}", e.message())))?;
+    }
+    Ok(())
+}
+
 /// Whether `a` and `b` would name the same folder on Windows, which ignores case.
 pub fn same_name(a: &str, b: &str) -> bool {
     a.chars().map(fold).eq(b.chars().map(fold))
+}
+
+/// `name` as Windows compares names, case ignored: two names are the same folder's if their
+/// folds are equal, as [`same_name`] says.
+pub(crate) fn folded(name: &str) -> String {
+    name.chars().map(fold).collect()
 }
 
 /// `c` in upper case, where that is one character, as Windows compares names.
@@ -172,6 +213,59 @@ mod tests {
         assert!(same_name("Gewebe ä", "GEWEBE Ä"));
         assert!(!same_name("Slides", "Slide"));
         assert!(!same_name("Straße", "STRASSE"), "Windows doesn't expand ß");
+    }
+
+    #[test]
+    fn a_part_is_named_by_a_path_of_file_names_in_its_folder() {
+        let longest = ['a', 'b', 'c', 'd']
+            .map(|c| c.to_string().repeat(63))
+            .join("/");
+        assert_eq!(longest.chars().count(), MAX_PART_NAME, "{longest}");
+        let deepest = ["d"; MAX_PART_DEPTH].join("/");
+        for good in [
+            "mosaic_files/12/3_4.jpeg",
+            "mosaic_files/0/0_0.jpeg",
+            "a.zarr/zarr.json",
+            "Mosaik ä/x",
+            longest.as_str(),
+            deepest.as_str(),
+        ] {
+            assert!(check_part_name(good).is_ok(), "{good:?}");
+        }
+        let too_long = format!("{longest}b");
+        let too_deep = format!("{deepest}/d");
+        for bad in [
+            "",
+            "mosaic.dzi",
+            "/x/y.jpeg",
+            "x/y/",
+            "x//y",
+            "x/../y",
+            "../x",
+            "x/./y",
+            "x/.parts.jsonl",
+            "x\\y/z",
+            "x/y\\z",
+            "C:/x",
+            "x/CON",
+            "x/nul.jpeg",
+            "x/ y",
+            "x/y ",
+            "x/y:z",
+            "x/y\tz",
+            too_long.as_str(),
+            too_deep.as_str(),
+        ] {
+            let refused = check_part_name(bad).expect_err(bad);
+            assert_eq!(refused.kind(), tetera_core::ErrorKind::InvalidArgument);
+            assert!(refused.message().contains("part"), "{refused}");
+        }
+    }
+
+    #[test]
+    fn a_fold_is_the_same_for_the_same_folder() {
+        assert_eq!(folded("Mosaic_Files/Ä"), folded("MOSAIC_files/ä"));
+        assert_ne!(folded("Straße"), folded("STRASSE"));
     }
 
     proptest! {

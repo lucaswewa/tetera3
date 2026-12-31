@@ -18,10 +18,16 @@ objective, the datasets it writes, and the job it runs as.
 - **A dataset is begun by its first frame,** one at a time: `dataset` says what it will be,
   `add` writes each frame with where the instrument was, and `finish` ends it. One the run
   leaves open is finished if the run succeeds, and kept, incomplete, if it fails.
+- **An artifact too large for one call is written in parts,** such as a deep-zoom pyramid's
+  tiles (ADR-0047): `attach_parts` begins it, of the dataset, which it begins if no frame has
+  yet; each `part` writes one, at most 8 MiB; and `finish` keeps it, whole. One abandoned, or
+  left open as the run ends, leaves nothing. `parts_of` and `read_part` read the parts of any
+  dataset's.
 
 Positions are in µm, and times in ms.
 """
 
+import base64
 import math
 import numbers
 import weakref
@@ -41,6 +47,22 @@ MAX_FRAMES = 8
 
 # The kinds of dataset a workflow writes.
 KINDS = ("capture", "burst", "stack", "scan", "sequence")
+
+# The kinds of artifact, as the host has them. A thumbnail is attached whole.
+ARTIFACT_KINDS = (
+    "thumbnail",
+    "preview",
+    "image",
+    "pyramid",
+    "volume",
+    "table",
+    "annotations",
+    "report",
+    "other",
+)
+
+# The most bytes of a part, or of an artifact's own, that cross in one call: 8 MiB.
+MAX_PART = 8 << 20
 
 
 class InstrumentError(Error):
@@ -143,6 +165,94 @@ class Made:
 
     id: str
     frames: int
+
+
+@dataclass(frozen=True)
+class Part:
+    """A part of an artifact in parts: its name, as `mosaic_files/12/3_4.jpeg`, and how many
+    bytes it is."""
+
+    name: str
+    bytes: int
+
+
+@dataclass(frozen=True)
+class Parted:
+    """An artifact in parts, finished: its ID, its dataset's ID, its name, the folder its parts
+    are in, how many parts it has, and their bytes, its own not counted."""
+
+    id: str
+    dataset: str
+    name: str
+    folder: str
+    count: int
+    bytes: int
+
+
+class Parts:
+    """An artifact being written in parts, a part at a time: kept, whole, once it finishes,
+    and nothing of it if it is abandoned. At the end of its `with`, it is abandoned unless it
+    finished."""
+
+    name: str
+    """Its name, such as `mosaic.dzi`."""
+    written: int
+    """How many of its parts are written."""
+
+    def __init__(self, instrument: "Instrument", number: int, name: str) -> None:
+        self._instrument = instrument
+        self._number = number
+        self._ended: str | None = None
+        self.name = name
+        self.written = 0
+
+    @property
+    def finished(self) -> bool:
+        """Whether it has finished."""
+        return self._ended == "finished"
+
+    def part(self, name: str, data: bytes) -> None:
+        """Writes part `name`, its bytes `data`, at most 8 MiB. Its name is a path of file
+        names, the artifact's folder first, as `mosaic_files/12/3_4.jpeg`, each folder spelled
+        as the parts before it spell it. A name is written once, whatever its case."""
+        self._writing()
+        given = _encoded(data, f"part {name!r}")
+        self._instrument._ask("part", parts=self._number, name=name, data=given)
+        self.written += 1
+
+    def finish(self, data: bytes) -> Parted:
+        """Finishes it, with its own bytes `data`, such as a pyramid's descriptor, at most 8
+        MiB: it is kept with its parts, and read as any artifact is."""
+        self._writing()
+        given = _encoded(data, "the artifact's own bytes")
+        answer = self._instrument._ask("finish_parts", parts=self._number, data=given)
+        self._ended = "finished"
+        return Parted(**answer)
+
+    def abandon(self) -> None:
+        """Abandons it: nothing of it is kept. Once it has finished or been abandoned, this does
+        nothing."""
+        if self._ended is None:
+            self._ended = "been abandoned"
+            self._instrument._ask("abandon_parts", parts=self._number)
+
+    def _writing(self) -> None:
+        if self._ended is not None:
+            raise ValueError(f"artifact {self.name!r} has {self._ended}: it takes no more")
+
+    def __enter__(self) -> "Parts":
+        return self
+
+    def __exit__(self, kind: type[BaseException] | None, *_: object) -> None:
+        if kind is None:
+            self.abandon()
+            return
+        # What ends the `with` is raised: the host abandons the artifact all the same, at the
+        # latest as the run ends.
+        try:
+            self.abandon()
+        except (Error, Cancelled):
+            pass
 
 
 class Frame:
@@ -332,8 +442,57 @@ class Instrument:
         return self._ask("add", frame=frame._number, name=name, place=place or None)
 
     def finish(self) -> Made:
-        """Finishes the dataset: its ID, and how many frames it has."""
+        """Finishes the dataset: its ID, and how many frames it has. An artifact of it in
+        parts finishes, or is abandoned, first."""
         return Made(**self._ask("finish"))
+
+    def attach_parts(
+        self,
+        name: str,
+        kind: str,
+        media_type: str,
+        *,
+        summary: str | None = None,
+        frame: int | None = None,
+    ) -> Parts:
+        """Begins artifact `name` of the dataset, to write in parts: its kind, such as
+        `pyramid`; its media type, such as `application/xml`; what it is, in a sentence; and the
+        frame it is of, if it is of one, by its number in the dataset. If no frame has begun the
+        dataset, this begins it, as `dataset` said it, and it then holds no frames."""
+        if kind not in ARTIFACT_KINDS:
+            raise ValueError(
+                f"an artifact's kind is one of {', '.join(ARTIFACT_KINDS)}, not {kind!r}"
+            )
+        answer = self._ask(
+            "attach_parts",
+            name=name,
+            kind=kind,
+            media_type=media_type,
+            summary=summary,
+            frame=None if frame is None else _whole(frame, "frame"),
+        )
+        return Parts(self, answer["parts"], name)
+
+    def parts_of(
+        self, dataset: str, artifact: str, *, start: int = 0, count: int | None = None
+    ) -> list[Part]:
+        """The parts of artifact `artifact` of dataset `dataset`, by its ID, in the order they
+        were written: from the `start`th, at most `count` of them, and at most 10,000 at a
+        time."""
+        fields: dict[str, Any] = {
+            "dataset": dataset,
+            "artifact": artifact,
+            "from": _whole(start, "start"),
+        }
+        if count is not None:
+            fields["count"] = _whole(count, "count")
+        return [Part(**part) for part in self._ask("parts_of", **fields)]
+
+    def read_part(self, dataset: str, artifact: str, name: str) -> bytes:
+        """Part `name` of artifact `artifact` of dataset `dataset`, by its ID: its bytes, at
+        most 8 MiB."""
+        answer = self._ask("read_part", dataset=dataset, artifact=artifact, name=name)
+        return base64.b64decode(answer["data"], validate=True)
 
     def progress(
         self,
@@ -389,6 +548,20 @@ def _number(given: Any, what: str) -> float:
     if not math.isfinite(n):
         raise ValueError(f"{what} is a finite number, not {n}")
     return n
+
+
+def _encoded(data: Any, what: str) -> str:
+    """`data`, bytes of at most `MAX_PART`, in base64."""
+    if not isinstance(data, bytes | bytearray | memoryview):
+        raise TypeError(
+            f"{what} is bytes, not {type(data).__name__}: an array gives its own by tobytes()"
+        )
+    given = bytes(data)
+    if len(given) > MAX_PART:
+        raise ValueError(
+            f"{what} is {len(given)} bytes, and a call gives at most {MAX_PART}: 8 MiB"
+        )
+    return base64.b64encode(given).decode("ascii")
 
 
 def _whole(given: Any, what: str) -> int:

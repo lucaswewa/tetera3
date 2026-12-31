@@ -460,9 +460,10 @@ fn an_id_registered_twice_is_refused_naming_both() {
 #[test]
 fn an_extension_for_an_api_out_of_range_is_refused_naming_both_versions() {
     let asked = Arc::new(AtomicBool::new(false));
-    let alpha = ": it is built for a prerelease, and must be built again for ^1.0";
+    let alpha = ": it is built for a prerelease, and must be built again for ^1.1";
     for (range, why) in [
-        ("^1.1", ""),
+        ("^1.2", ""),
+        ("=1.0.0", ""),
         ("^2", ""),
         ("=1.0.0-alpha.1", ""),
         ("^1.0.0-alpha.2", alpha),
@@ -485,7 +486,7 @@ fn an_extension_for_an_api_out_of_range_is_refused_naming_both_versions() {
             e.message(),
             format!(
                 "extension `org.example.later`: it needs the extension API {range}, and this \
-                 Tetera offers 1.0.0{why}"
+                 Tetera offers 1.1.0{why}"
             )
         );
         assert!(registrar.list().is_empty());

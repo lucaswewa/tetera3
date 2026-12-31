@@ -4,6 +4,7 @@
 - **Date:** 2026-12-21
 - **Phase:** P0.13
 - **Amended:** 2026-12-22, by P0.01, for P0.14. `workflow::check` also calls `Settings::check_schema` (ADR-0011).
+- **Amended:** 2026-12-31, by P4.11, for the extension API's 1.1.0. A workflow's category may be `process` too: one that makes a dataset from others, such as a stitch. It is last in `Category::ALL` ([ADR-0047](0047-artifacts-in-parts-and-the-extension-api-at-1-1.md), decision 17).
 
 ## Context
 

@@ -1,6 +1,7 @@
 """Workflows for P2.12b's tests: one that takes a stack, one that makes each call once, one that
 keeps frames, and some that misbehave: deaf to a cancel, asleep through it, killed, failing,
-and saying it was cancelled when it wasn't. With a panel and a card type.
+and saying it was cancelled when it wasn't. With a panel and a card type. And P4.11's: one that
+writes a pyramid in parts and reads them back, leaving another open.
 
 A worker that starts while the file `hold` is in the package's folder tells the test on the
 port it names, and waits until the file goes, before the module has imported: as one slow to
@@ -198,6 +199,51 @@ def oops(instrument: Instrument) -> None:
 @workflow("fibs", "Fibs", "Says it was cancelled, when it wasn't.", category="capture")
 def fibs(instrument: Instrument) -> None:
     raise Cancelled("it was not")
+
+
+# A pyramid's tiles, written in an order of their own.
+_TILES = (
+    ("mosaic_files/1/0_0.jpeg", b"tile 1"),
+    ("mosaic_files/0/0_0.jpeg", b"top"),
+    ("mosaic_files/1/1_0.jpeg", b"tile two"),
+)
+
+
+@workflow(
+    "parts",
+    "Parts",
+    "Writes a pyramid in parts, reads them back, and leaves another open.",
+    category="process",
+    lock="opt_out",
+)
+def parts(instrument: Instrument) -> dict:
+    seen: dict = {}
+    instrument.dataset("Mosaic", "scan")
+    with instrument.attach_parts("abandoned.dzi", "pyramid", "application/xml") as abandoned:
+        abandoned.part("abandoned_files/0/0_0.jpeg", b"abandoned")
+    pyramid = ("mosaic.dzi", "pyramid", "application/xml")
+    with instrument.attach_parts(*pyramid, summary="The scan, stitched") as tiles:
+        for name, data in _TILES:
+            tiles.part(name, data)
+        try:
+            tiles.part("mosaic_files/1/0_0.JPEG", b"again")
+        except InstrumentError as e:
+            seen["twice"] = {"kind": e.kind, "message": e.message}
+        made = tiles.finish(b"<Image/>")
+    seen["made"] = vars(made)
+    listed = instrument.parts_of(made.dataset, "MOSAIC.dzi", start=1)
+    seen["listed"] = [vars(part) for part in listed]
+    top = instrument.read_part(made.dataset, "mosaic.dzi", "Mosaic_Files/0/0_0.JPEG")
+    seen["top"] = top.decode()
+    try:
+        instrument.read_part(made.dataset, "mosaic.dzi", "mosaic_files/9/0_0.jpeg")
+    except InstrumentError as e:
+        seen["none"] = {"kind": e.kind, "message": e.message}
+    # Left open: abandoned as the run ends, and then the dataset finished.
+    left = instrument.attach_parts("left.dzi", "pyramid", "application/xml")
+    left.part("left_files/0/0_0.jpeg", b"left")
+    seen["left"] = left.written
+    return seen
 
 
 panel(

@@ -15,6 +15,11 @@
 //!   samples as bytes, lent for the call: the host's, lent with a reply until the library's
 //!   next call; or the library's, given with a request for the call alone. Each side copies
 //!   them into a frame of its own ([`frame`]).
+//! - **An artifact in parts** (ADR-0047) is written by the calls that the extension API's
+//!   1.1 added, `writer.attach_parts` and `parts.*`, and read by `reader.parts`,
+//!   `reader.artifact_parts` and `reader.artifact_part`. Only a library built against 1.1's
+//!   glue makes them, and it asks for `^1.1`; one built against 1.0 never does, and the
+//!   host answers its calls as it did. A part's bytes cross as an artifact's do.
 
 use crate::json::Failure;
 use serde::{Deserialize, Serialize};
@@ -390,6 +395,41 @@ pub(crate) enum Request {
         /// Which.
         writer: u64,
     },
+    /// Begins an artifact in parts of a dataset begun: a [`Parting`] (since 1.1).
+    #[serde(rename = "writer.attach_parts")]
+    AttachParts {
+        /// Which dataset begun.
+        writer: u64,
+        /// What the artifact is.
+        artifact: NewArtifact,
+    },
+    /// Writes a part of an artifact in parts, its bytes given.
+    #[serde(rename = "parts.part")]
+    WritePart {
+        /// Which artifact in parts.
+        parts: u64,
+        /// The part's name, as `mosaic_files/12/3_4.jpeg`.
+        name: String,
+    },
+    /// Finishes an artifact in parts, its own bytes given: its
+    /// [`Parts`](tetera_ext_api::data::Parts).
+    #[serde(rename = "parts.finish")]
+    FinishParts {
+        /// Which.
+        parts: u64,
+    },
+    /// Abandons an artifact in parts.
+    #[serde(rename = "parts.abandon")]
+    AbandonParts {
+        /// Which.
+        parts: u64,
+    },
+    /// Drops an artifact in parts, as its writer drops: abandoned, unless it finished.
+    #[serde(rename = "parts.drop")]
+    DropParts {
+        /// Which.
+        parts: u64,
+    },
     /// Frames of a dataset opened.
     #[serde(rename = "reader.frames")]
     Frames {
@@ -421,6 +461,35 @@ pub(crate) enum Request {
         reader: u64,
         /// Which artifact.
         id: Id<Artifact>,
+    },
+    /// The artifacts in parts of a dataset opened, each with its parts' folder, count and
+    /// bytes (since 1.1).
+    #[serde(rename = "reader.parts")]
+    PartsOf {
+        /// Which dataset opened.
+        reader: u64,
+    },
+    /// A page of an artifact's parts, of a dataset opened, in the order they were written.
+    #[serde(rename = "reader.artifact_parts")]
+    ArtifactParts {
+        /// Which dataset opened.
+        reader: u64,
+        /// Which artifact.
+        id: Id<Artifact>,
+        /// From which part.
+        from: u64,
+        /// At most how many.
+        count: usize,
+    },
+    /// A part's bytes, of an artifact of a dataset opened: lent.
+    #[serde(rename = "reader.artifact_part")]
+    ArtifactPart {
+        /// Which dataset opened.
+        reader: u64,
+        /// Which artifact.
+        id: Id<Artifact>,
+        /// Which part, by its name.
+        name: String,
     },
     /// Drops a dataset opened, as its reader drops.
     #[serde(rename = "reader.drop")]
@@ -559,6 +628,13 @@ pub(crate) struct Begun {
     pub id: Id<Dataset>,
     /// The frames written into it so far.
     pub written: u64,
+}
+
+/// An artifact in parts begun.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct Parting {
+    /// Its number, to write its parts by.
+    pub parts: u64,
 }
 
 /// A frame written.

@@ -110,16 +110,25 @@ fn an_unknown_field_or_table_is_refused_by_its_name_wherever_it_is() {
 
 #[test]
 fn the_extension_api_range_is_checked_against_this_one() {
-    for range in ["^1.0", "^1", "^1.0.0", "~1.0", ">=1.0.0, <2", "=1.0.0"] {
+    // A 1.0 extension's ranges, and a 1.1's.
+    for range in [
+        "^1.0",
+        "^1",
+        "^1.0.0",
+        "^1.1",
+        "~1.1",
+        ">=1.0.0, <2",
+        "=1.1.0",
+    ] {
         assert!(Manifest::parse(&ranged(range)).is_ok(), "{range}");
     }
     // An extension that needs a later API is refused by an earlier Tetera, which says why.
-    let text = ranged("^1.1");
+    let text = ranged("^1.2");
     refused_by(
         &text,
         Guard::Api,
         &format!(
-            "extension `org.example.invert`: it needs the extension API ^1.1, and this Tetera \
+            "extension `org.example.invert`: it needs the extension API ^1.2, and this Tetera \
              offers {}",
             version::API
         ),
@@ -140,8 +149,8 @@ fn an_extension_built_for_the_alpha_is_refused_naming_both_versions() {
             Guard::Api,
             &format!(
                 "extension `org.example.invert`: it needs the extension API {}, and this \
-                 Tetera offers 1.0.0: it is built for a prerelease, and must be built again \
-                 for ^1.0",
+                 Tetera offers 1.1.0: it is built for a prerelease, and must be built again \
+                 for ^1.1",
                 VersionReq::parse(range).unwrap()
             ),
         );
@@ -149,7 +158,7 @@ fn an_extension_built_for_the_alpha_is_refused_naming_both_versions() {
     refused_by(
         &ranged("=1.0.0-alpha.2"),
         Guard::Api,
-        "it needs the extension API =1.0.0-alpha.2, and this Tetera offers 1.0.0",
+        "it needs the extension API =1.0.0-alpha.2, and this Tetera offers 1.1.0",
     );
     // The alpha took its own ranges, and a later alpha's.
     let alpha = Version::parse("1.0.0-alpha.2").unwrap();

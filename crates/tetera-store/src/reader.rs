@@ -2,15 +2,21 @@
 //! index's then; of its files it reads only what that record counts, the first frames'
 //! entries and chunks and the first artifacts' records, which a writer never changes, as it
 //! only appends. A dataset deleted since is gone, and what is read of it then is not found.
+//!
+//! An artifact in parts (ADR-0047) is read by its record: its parts' list from the
+//! `.parts.jsonl` in its folder, paged as frames are, and a part from its file, found by its
+//! name once that is checked, without reading the list.
 
-use crate::folder::{offsets, read_lines};
+use crate::folder::{ArtifactLine, offsets, read_lines};
 use crate::image::Image;
-use crate::layout::{ARTIFACTS, FILES, FRAMES, IMAGE, io};
+use crate::layout::{ARTIFACTS, FILES, FRAMES, IMAGE, PARTS, io};
+use std::collections::HashMap;
 use std::io::ErrorKind;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 use tetera_core::{Error, Id, Result};
-use tetera_data_api::{Artifact, Dataset, DatasetReader, DatasetSpec, FrameEntry};
+use tetera_data_api::name::{check_part_name, same_name};
+use tetera_data_api::{Artifact, Dataset, DatasetReader, DatasetSpec, FrameEntry, Part, Parts};
 
 /// Reads one dataset of a [`DiskStore`](crate::store::DiskStore).
 pub(crate) struct DiskReader {
@@ -21,6 +27,8 @@ pub(crate) struct DiskReader {
     offsets: Mutex<Option<Arc<Vec<u64>>>>,
     /// Its image, opened once it is asked for pixels.
     image: Mutex<Option<Arc<Image>>>,
+    /// Where each line of an artifact's parts' list begins, read once it is asked for them.
+    lists: Mutex<HashMap<Id<Artifact>, Arc<Vec<u64>>>>,
 }
 
 impl DiskReader {
@@ -31,7 +39,44 @@ impl DiskReader {
             folder,
             offsets: Mutex::new(None),
             image: Mutex::new(None),
+            lists: Mutex::new(HashMap::new()),
         }
+    }
+
+    /// Its artifacts' records, as many as it holds.
+    fn records(&self) -> Result<Vec<ArtifactLine>> {
+        let artifacts = self.dataset.artifacts;
+        if artifacts == 0 {
+            return Ok(Vec::new());
+        }
+        let path = self.folder.join(ARTIFACTS);
+        let offsets = offsets(&path, artifacts).map_err(|e| self.gone(e))?;
+        read_lines(&path, &offsets, 0, artifacts as usize).map_err(|e| self.gone(e))
+    }
+
+    /// Artifact `id`'s record, or not found.
+    fn record(&self, id: Id<Artifact>) -> Result<ArtifactLine> {
+        let found = self.records()?.into_iter().find(|r| r.artifact.id == id);
+        found.ok_or_else(|| {
+            Error::not_found(format!("dataset {} has no artifact {id}", self.dataset.id))
+        })
+    }
+
+    /// The `.parts.jsonl` of the artifact whose parts are in `folder`.
+    fn list(&self, folder: &str) -> PathBuf {
+        self.folder.join(FILES).join(folder).join(PARTS)
+    }
+
+    /// Where each of artifact `id`'s parts' lines begins in `list`, its `count` parts', and
+    /// where the last ends.
+    fn list_offsets(&self, id: Id<Artifact>, list: &Path, count: u64) -> Result<Arc<Vec<u64>>> {
+        let mut lists = self.lists.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(offsets) = lists.get(&id) {
+            return Ok(Arc::clone(offsets));
+        }
+        let read = Arc::new(offsets(list, count).map_err(|e| self.gone(e))?);
+        lists.insert(id, Arc::clone(&read));
+        Ok(read)
     }
 
     /// Its frames' entries' offsets: as many as it holds frames, and where the last ends, of
@@ -114,13 +159,7 @@ impl DatasetReader for DiskReader {
     }
 
     fn artifacts(&self) -> Result<Vec<Artifact>> {
-        let artifacts = self.dataset.artifacts;
-        if artifacts == 0 {
-            return Ok(Vec::new());
-        }
-        let path = self.folder.join(ARTIFACTS);
-        let offsets = offsets(&path, artifacts).map_err(|e| self.gone(e))?;
-        read_lines(&path, &offsets, 0, artifacts as usize).map_err(|e| self.gone(e))
+        Ok(self.records()?.into_iter().map(|r| r.artifact).collect())
     }
 
     fn artifact_bytes(&self, id: Id<Artifact>) -> Result<Vec<u8>> {
@@ -149,5 +188,54 @@ impl DatasetReader for DiskReader {
             )));
         }
         Ok(bytes)
+    }
+
+    fn parts(&self) -> Result<Vec<Parts>> {
+        Ok(self
+            .records()?
+            .iter()
+            .filter_map(ArtifactLine::parts)
+            .collect())
+    }
+
+    fn artifact_parts(&self, id: Id<Artifact>, from: u64, count: usize) -> Result<Vec<Part>> {
+        let record = self.record(id)?;
+        let Some(parts) = &record.parts else {
+            return Ok(Vec::new());
+        };
+        if from >= parts.count || count == 0 {
+            return Ok(Vec::new());
+        }
+        let list = self.list(&parts.folder);
+        let offsets = self.list_offsets(id, &list, parts.count)?;
+        let to = from.saturating_add(count as u64).min(parts.count);
+        read_lines(&list, &offsets, from as usize, to as usize).map_err(|e| self.gone(e))
+    }
+
+    fn artifact_part(&self, id: Id<Artifact>, name: &str) -> Result<Vec<u8>> {
+        let record = self.record(id)?;
+        let no_part = || {
+            Error::not_found(format!(
+                "artifact {:?} of dataset {} has no part {name:?}",
+                record.artifact.name, self.dataset.id
+            ))
+        };
+        let Some(parts) = &record.parts else {
+            return Err(no_part());
+        };
+        // A name that isn't a part's, or isn't in the artifact's folder, names none of its
+        // parts: so it never climbs out of the folder.
+        let mut files = name.split('/');
+        let folder = files.next().unwrap_or_default();
+        if check_part_name(name).is_err() || !same_name(folder, &parts.folder) {
+            return Err(no_part());
+        }
+        let mut path = self.folder.join(FILES).join(&parts.folder);
+        path.extend(files);
+        match std::fs::read(&path) {
+            Ok(bytes) => Ok(bytes),
+            Err(e) if e.kind() == ErrorKind::NotFound || path.is_dir() => Err(self.gone(no_part())),
+            Err(e) => Err(io(e, format!("reading {}", path.display()))),
+        }
     }
 }

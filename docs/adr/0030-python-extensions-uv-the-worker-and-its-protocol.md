@@ -4,6 +4,7 @@
 - **Date:** 2026-12-24; P2.11b's half, rules 26 to 35, 2026-12-25; P2.12b's workflows, panels and card types, rules 36 to 46, 2026-12-25
 - **Phase:** P2.11, the Python package: the worker's half and the authors' API. P2.11b adds the host's half, and P2.12b workflows and panels.
 - **Amended:** 2026-12-27, by P0.01, after P2.23. The protocol stays the host's own on both ends, apart from ABI 1's calls, which froze with the extension API's 1.0 (rules 16 and 29). A module's card types are checked with `cards::check`, so none has a standard type's name (rule 36) ([ADR-0035](0035-the-extension-api-1-0.md), decisions 4, 11 and 13).
+- **Amended:** 2026-12-31, by P4.11, for the extension API's 1.1.0. A workflow's instrument gains the calls of artifacts in parts, `attach_parts`, `part`, `finish_parts`, `abandon_parts`, `parts_of` and `read_part`, their bytes in base64, at most 8 MiB a part (rule 39). `attach_parts` may begin the dataset `dataset` said, with no frames, and an artifact in parts left open is abandoned as the run ends (rule 43) ([ADR-0047](0047-artifacts-in-parts-and-the-extension-api-at-1-1.md), decision 20).
 
 ## Context
 
