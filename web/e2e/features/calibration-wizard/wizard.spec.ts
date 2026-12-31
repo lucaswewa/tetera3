@@ -282,6 +282,12 @@ test('a server calibrated in part opens it with what it needs alone, done by key
   // Calibration sets them again, on the user's word, every calibration made. The page is kept
   // across the restart: it makes contact again, reading the Things' descriptions anew and the
   // camera's configuration after them, and follows the camera's events again over its socket.
+  // While it followed them by a stream, it couldn't be kept, and was loaded anew: through the
+  // dev server, the stream outlived the stopped service, open and silent, so the page waited on
+  // it and never followed the camera's events again (P3.15's notes say why). The dev server
+  // closes a socket as its service stops, and the page opens it again. What the page reads and
+  // asks for is watched from before the service stops: it makes contact by itself, perhaps
+  // before the restart returns.
   const descriptions = `${API_PREFIX}/thing_descriptions/`
   const config = `${API_PREFIX}/camera/config`
   const answered: string[] = []
