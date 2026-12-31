@@ -3009,7 +3009,12 @@ dependencies = [
 name = "tetera-wf-scan"
 version = "0.1.0"
 dependencies = [
+ "proptest",
+ "schemars",
+ "serde",
+ "serde_json",
  "tetera-ext-api",
+ "tetera-sim-sample",
  "tetera-store",
 ]
 
