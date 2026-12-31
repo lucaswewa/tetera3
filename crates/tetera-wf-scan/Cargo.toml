@@ -14,6 +14,17 @@ publish.workspace = true
 tetera-ext-api.workspace = true
 # The calibration sets, which name the set each scan's frames are taken under (ADR-0039).
 tetera-store.workspace = true
+# The planners' settings, sites and visits (P4.01).
+serde.workspace = true
+schemars.workspace = true
+
+[dev-dependencies]
+# The planners' settings as JSON, and their schemas checked as the settings' are (P4.01).
+serde_json.workspace = true
+# Property tests: grids through any turned camera, the spiral over any sample (P4.01).
+proptest.workspace = true
+# The simulator's tissue, whose truth says where it is, for the spiral around it (P4.01).
+tetera-sim-sample.workspace = true
 
 [lints]
 workspace = true
