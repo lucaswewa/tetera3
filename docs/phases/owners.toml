@@ -1006,24 +1006,53 @@ contract = true
 [phases."P4.12"]
 title = "What Checkpoint C left"
 paths = [
-    "crates/tetera-wf-stage/",
-    # The smart stack's card.
+    # Exactly the files its items change, each a finished phase's and none of P4.11's
+    # (docs/phases/m4.md). The stage measured (P3.05's).
+    "crates/tetera-wf-stage/src/backlash.rs",
+    "crates/tetera-wf-stage/src/probe.rs",
+    "crates/tetera-wf-stage/src/rig.rs",
+    "crates/tetera-wf-stage/src/z_direction.rs",
+    "crates/tetera-wf-stage/tests/",
+    # Checkpoint C's run on grblHAL's simulator, at the probe's default (P3.11's).
+    "web/e2e/checkpoint-c/grbl.spec.ts",
+    "docs/demos/checkpoint-c.md",
+    # The wizard (P3.09's).
+    "web/src/features/calibration-wizard/RangeStep.vue",
+    "web/src/features/calibration-wizard/CameraStep.vue",
+    "web/src/features/calibration-wizard/CalibrationWizard.vue",
+    "web/src/features/calibration-wizard/CalibrationWizard.test.ts",
+    "web/src/features/calibration-wizard/wizard.ts",
+    "web/src/features/calibration-wizard/wizard.test.ts",
+    "web/e2e/features/calibration-wizard/wizard.spec.ts",
+    "web/e2e/features/calibration-wizard/wizard.spec.ts-snapshots/",
+    # Backticks shown as typed: the camera calibration's summary (P3.04's), and the camera's
+    # device part (P1.17's), with Settings > Camera's looks (P1.28's).
+    "crates/tetera-wf-calibration/src/camera/mod.rs",
+    "crates/tetera-wf-calibration/tests/camera.rs",
+    "crates/tetera-api-devices/src/camera.rs",
+    "web/src/features/settings/testing.ts",
+    "web/e2e/features/settings/settings.spec.ts-snapshots/settings-camera-*",
+    # Settings > Camera's dialogs (P3.12's).
+    "web/src/features/calibrations/CameraCalibration.vue",
+    "web/src/features/calibrations/CameraCalibration.test.ts",
+    "web/e2e/features/calibrations/camera.spec.ts",
+    "web/e2e/features/calibrations/camera.spec.ts-snapshots/",
+    # Control's Move to (P1.26's, in P3.10's folder).
+    "web/src/features/control/StageControls.vue",
+    "web/src/features/control/stage.test.ts",
+    "web/e2e/features/control/control.spec.ts",
+    # The smart stack's card (P3.03's).
     "crates/tetera-wf-autofocus/src/stacks.rs",
-    "web/src/features/calibration-wizard/",
-    "web/src/features/calibrations/",
-    "web/src/features/control/",
-    "web/e2e/features/calibration-wizard/",
-    "web/e2e/features/calibrations/",
-    "web/e2e/features/control/",
-    # The dev server's streams.
-    "web/vite.config.ts",
-    # The flaky looks, and Checkpoint B's looks on grblHAL's simulator.
+    "crates/tetera-wf-autofocus/tests/",
+    # The flaky looks (P1.12's, and P2.19's two).
     "web/e2e/server-ui/panel.spec.ts",
     "web/e2e/server-ui/panel.spec.ts-snapshots/",
     "web/e2e/checkpoint-b/power.spec.ts",
     "web/e2e/checkpoint-b/power.spec.ts-snapshots/",
     "web/e2e/checkpoint-b/grbl.spec.ts",
     "web/e2e/checkpoint-b/grbl.spec.ts-snapshots/",
+    # The dev server's streams (P1.10's).
+    "web/vite.config.ts",
 ]
 
 # `tetera-wf-scan` is P4.02's after P4.01's, all of it but P4.01's `plan`, which a path can't say.
