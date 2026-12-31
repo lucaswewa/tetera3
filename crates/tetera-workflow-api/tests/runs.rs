@@ -9,7 +9,9 @@ use std::time::Duration;
 use tetera_core::{
     Cancel, Clock, Error, ErrorKind, Id, PixelFormat, Result, StagePos, SystemClock, Um,
 };
-use tetera_data_api::{DatasetKind, DatasetSpec, DatasetState, FrameShape, Place, Store};
+use tetera_data_api::{
+    ArtifactKind, DatasetKind, DatasetSpec, DatasetState, FrameShape, NewArtifact, Place, Store,
+};
 use tetera_hal::camera::Camera;
 use tetera_hal::illumination::Illumination;
 use tetera_hal::stage::Stage;
@@ -516,6 +518,66 @@ fn a_capture_records_the_devices_as_they_were_and_its_dataset_is_the_jobs() {
         (entries[0].job, entries[0].workflow.as_str()),
         (job.id, "capture")
     );
+}
+
+#[test]
+fn a_process_records_each_artifact_it_finishes_in_parts_as_the_jobs_and_none_it_abandons() {
+    let bench = FakeInstrument::new();
+    let settings = Settings::typed::<Count>(1).unwrap();
+    let schema = settings.schema().clone();
+    let descriptor = WorkflowDescriptor::new("stitch", "Stitch", Category::Process, schema)
+        .blurb("A toy, for tests.")
+        .lock(LockUse::OptOut);
+    let made = slot();
+    let seen = made.clone();
+    let stitch = Toy {
+        descriptor,
+        settings,
+        body: Box::new(move |ctx, _| {
+            // Its source, a scan, then the result made from it.
+            let shape = FrameShape::new(PixelFormat::Mono8, 64, 48)?;
+            let spec = DatasetSpec::new("Scan", DatasetKind::Scan).with_shape(shape);
+            let mut scan = ctx.begin(spec)?;
+            let source = scan.abandon("a toy's")?.id;
+            let mut spec = DatasetSpec::new("Mosaic", DatasetKind::Result);
+            spec.source = Some(source);
+            let mut writer = ctx.begin(spec)?;
+            let pyramid =
+                |name: &str| NewArtifact::new(name, ArtifactKind::Pyramid, "application/xml");
+            let mut dropped = writer.attach_parts(pyramid("draft.dzi"))?;
+            dropped.part("draft_files/0/0_0.jpeg", b"x")?;
+            dropped.abandon()?;
+            let mut parts = writer.attach_parts(pyramid("mosaic.dzi"))?;
+            parts.part("mosaic_files/0/0_0.jpeg", b"top")?;
+            let finished = parts.finish(b"<Image/>")?;
+            drop(parts);
+            writer.finish()?;
+            *seen.lock().unwrap() = Some(finished.artifact.id.uuid());
+            Ok(JobResult::summary("Stitched"))
+        }),
+    };
+    tetera_workflow_api::workflow::check(&stitch).unwrap();
+    bench.add(Arc::new(stitch));
+    let job = bench.submit(bench.request("stitch")).unwrap();
+    let ended = bench.wait(job.id);
+    assert_eq!(ended.state, JobState::Succeeded, "{:?}", ended.error);
+    let result = ended.result.unwrap();
+    let finished = made
+        .lock()
+        .unwrap()
+        .take()
+        .expect("it finished an artifact in parts");
+    assert_eq!(
+        result.artifacts,
+        [finished],
+        "the artifact it finished, alone"
+    );
+    let reader = bench.store.read(Id::from_uuid(result.datasets[1])).unwrap();
+    let parts = reader.parts().unwrap();
+    assert_eq!(parts.len(), 1);
+    assert_eq!(parts[0].artifact.id.uuid(), finished);
+    let tile = reader.artifact_part(parts[0].artifact.id, "mosaic_files/0/0_0.jpeg");
+    assert_eq!(tile.unwrap(), b"top");
 }
 
 #[test]

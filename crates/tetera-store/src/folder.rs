@@ -11,7 +11,7 @@ use std::fs::{File, OpenOptions};
 use std::io::{BufRead, BufReader, ErrorKind, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use tetera_core::{Error, Result};
-use tetera_data_api::{Dataset, DatasetSpec, Project};
+use tetera_data_api::{Artifact, Dataset, DatasetSpec, Parts, Project};
 
 /// A project's `project.json`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -33,6 +33,62 @@ pub(crate) struct Metadata {
     pub(crate) dataset: Dataset,
     /// What it was begun with.
     pub(crate) spec: DatasetSpec,
+}
+
+/// An artifact's record, a line of `artifacts.jsonl`: the artifact, and its parts' if it is in
+/// parts (ADR-0047). A line of an artifact attached whole is the artifact alone, as before
+/// parts, and a reader of [`Artifact`] reads either, letting `parts` through.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct ArtifactLine {
+    /// The artifact.
+    #[serde(flatten)]
+    pub(crate) artifact: Artifact,
+    /// Its parts, if it is in parts.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) parts: Option<PartsLine>,
+}
+
+/// An artifact's parts, as its record says them.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct PartsLine {
+    /// The folder they are in, in the dataset's `artifacts`.
+    pub(crate) folder: String,
+    /// How many there are.
+    pub(crate) count: u64,
+    /// Their bytes, all told.
+    pub(crate) bytes: u64,
+}
+
+impl ArtifactLine {
+    /// The record of `artifact`, attached whole.
+    pub(crate) fn whole(artifact: Artifact) -> Self {
+        Self {
+            artifact,
+            parts: None,
+        }
+    }
+
+    /// Its line, without its newline.
+    pub(crate) fn line(&self) -> Result<String> {
+        serde_json::to_string(self).map_err(|e| json(e, "an artifact's record"))
+    }
+
+    /// Its parts, as the data API says them, if it is in parts.
+    pub(crate) fn parts(&self) -> Option<Parts> {
+        let parts = self.parts.as_ref()?;
+        let artifact = self.artifact.clone();
+        Some(Parts::new(
+            artifact,
+            &parts.folder,
+            parts.count,
+            parts.bytes,
+        ))
+    }
+
+    /// The bytes it holds: its own, and its parts'.
+    pub(crate) fn bytes(&self) -> u64 {
+        self.artifact.bytes + self.parts.as_ref().map_or(0, |p| p.bytes)
+    }
 }
 
 /// Any file this store writes whole, read for its format first.
@@ -372,6 +428,47 @@ mod tests {
         // A line cut short may still be a record, as "34" is of "345": it is not taken.
         std::fs::write(&path, b"1\n2\n34").unwrap();
         assert_eq!(scan(&path, |_, _: u64| true).unwrap(), (2, 4));
+    }
+
+    #[test]
+    fn an_artifacts_line_says_its_parts_beside_it_and_reads_as_an_artifact() {
+        use tetera_core::{Id, UtcTime};
+        use tetera_data_api::{ArtifactKind, NewArtifact};
+        let new = NewArtifact::new("mosaic.dzi", ArtifactKind::Pyramid, "application/xml");
+        let at = UtcTime::from_unix_nanos(1_797_897_600_000_000_000);
+        let artifact = Artifact::of(&new, Id::new(), b"<Image/>", at);
+        let whole = ArtifactLine::whole(artifact.clone());
+        let line = whole.line().unwrap();
+        assert_eq!(
+            line,
+            serde_json::to_string(&artifact).unwrap(),
+            "as before parts"
+        );
+        assert_eq!(serde_json::from_str::<ArtifactLine>(&line).unwrap(), whole);
+        assert_eq!((whole.parts(), whole.bytes()), (None, 8));
+        let parted = ArtifactLine {
+            artifact: artifact.clone(),
+            parts: Some(PartsLine {
+                folder: "mosaic_files".into(),
+                count: 2,
+                bytes: 30,
+            }),
+        };
+        let line = parted.line().unwrap();
+        let value: Value = serde_json::from_str(&line).unwrap();
+        assert_eq!(
+            value["parts"],
+            json!({"folder": "mosaic_files", "count": 2, "bytes": 30})
+        );
+        assert_eq!(value["name"], "mosaic.dzi", "beside the artifact's fields");
+        assert_eq!(serde_json::from_str::<ArtifactLine>(&line).unwrap(), parted);
+        assert_eq!(serde_json::from_str::<Artifact>(&line).unwrap(), artifact);
+        let parts = parted.parts().unwrap();
+        assert_eq!(
+            (parts.folder.as_str(), parts.count, parts.bytes),
+            ("mosaic_files", 2, 30)
+        );
+        assert_eq!(parted.bytes(), 38);
     }
 
     #[test]

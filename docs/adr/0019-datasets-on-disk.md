@@ -5,6 +5,7 @@
 - **Phase:** P1.07
 - **Amended:** 2026-12-22, by P0.01, for the extension API's `1.0.0-alpha.2`. The data API refuses the device names newer Windows keeps, as this store does, so every store refuses the same names.
 - **Amended:** 2026-12-22, by P1.07, after `1.0.0-alpha.2`. The store leaves the device names to the data API's check, and its own copy of the newer ones goes.
+- **Amended:** 2026-12-31, by P4.11, for the extension API's 1.1.0. A dataset's `artifacts\` holds artifacts in parts, each in a folder of its own. Each is written into `artifacts\.partial-<ID>\` and renamed at its finish, with its parts' list, `.parts.jsonl`; its parts aren't synced one by one. Recovery keeps or drops each whole, and the dataset's bytes count its parts ([ADR-0047](0047-artifacts-in-parts-and-the-extension-api-at-1-1.md), decisions 11 to 14).
 
 ## Context
 

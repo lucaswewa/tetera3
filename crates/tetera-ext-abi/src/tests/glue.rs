@@ -372,7 +372,7 @@ fn describing_installs_the_extension_once_in_a_registrar_of_its_own() {
     // Then installed, and kept: described again without asking it again.
     let (status, said) = describe(shy, &HOST);
     assert_eq!(status, Status::OK, "{:?}", said.failed);
-    let expected = r#"{"about":{"id":"org.example.shy","name":"org.example.shy","version":"0.1.0","extension_api":"^1.0"},"nodes":[],"devices":[],"workflows":[],"panels":[],"card_types":[]}"#;
+    let expected = r#"{"about":{"id":"org.example.shy","name":"org.example.shy","version":"0.1.0","extension_api":"^1.1"},"nodes":[],"devices":[],"workflows":[],"panels":[],"card_types":[]}"#;
     assert_eq!(said.described.as_deref(), Some(expected));
     SHY_PANICS.store(true, Ordering::SeqCst);
     let (status, said) = describe(shy, &HOST);

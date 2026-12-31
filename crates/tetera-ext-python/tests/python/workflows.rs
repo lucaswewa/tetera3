@@ -34,9 +34,9 @@ use tetera_sim_camera::{Rig as SimRig, SimCameraSettings, VirtualCamera};
 use tetera_sim_stage::{VirtualStage, VirtualStageConfig};
 
 /// The fixture's workflows, as its module registers them.
-pub const WORKFLOWS: [&str; 12] = [
+pub const WORKFLOWS: [&str; 13] = [
     "stack", "each", "frames", "obeys", "deaf", "sleeps", "blocks", "exits", "moves", "fails",
-    "oops", "fibs",
+    "oops", "fibs", "parts",
 ];
 
 /// Its panel's ID, and its card type's name.
@@ -368,6 +368,72 @@ fn each_call_reaches_the_instrument_and_its_answer_the_workflow() {
     let log = bench.log.messages();
     assert!(log.iter().any(|m| m.contains("All is well")), "{log:?}");
     assert!(log.iter().any(|m| m.contains("Too dark")), "{log:?}");
+}
+
+/// A Python workflow writes an artifact in parts as a Rust one does (P4.11, ADR-0047): its
+/// parts in base64, one refused, one artifact abandoned and one left open, the one finished
+/// read back; and the one left open is abandoned as the run ends, before its dataset is
+/// finished, which it couldn't be otherwise.
+#[test]
+fn an_artifact_in_parts_is_written_and_read_back_and_one_left_open_abandoned_first() {
+    let bench = Bench::new();
+    let job = bench.run("parts", json!({}));
+    let seen = output(&job);
+    assert_eq!(seen["twice"]["kind"], "invalid_argument", "{seen}");
+    let twice = seen["twice"]["message"].as_str().unwrap();
+    assert!(
+        twice.contains("is written already, whatever its case"),
+        "{twice}"
+    );
+    let made = &seen["made"];
+    assert_eq!(
+        (
+            &made["name"],
+            &made["folder"],
+            &made["count"],
+            &made["bytes"]
+        ),
+        (
+            &json!("mosaic.dzi"),
+            &json!("mosaic_files"),
+            &json!(3),
+            &json!(17)
+        )
+    );
+    assert_eq!(
+        seen["listed"],
+        json!([
+            { "name": "mosaic_files/0/0_0.jpeg", "bytes": 3 },
+            { "name": "mosaic_files/1/1_0.jpeg", "bytes": 8 },
+        ]),
+        "from the second, in the order written"
+    );
+    assert_eq!(seen["top"], "top", "found whatever its case");
+    assert_eq!(seen["none"]["kind"], "not_found", "{seen}");
+    assert_eq!(seen["left"], 1);
+
+    // The dataset finished as the run succeeded, holding no frames and the pyramid alone.
+    let (dataset, frames) = bench.dataset(made["dataset"].as_str().unwrap());
+    assert_eq!(
+        (dataset.kind, dataset.state, frames.len()),
+        (DatasetKind::Scan, DatasetState::Complete, 0)
+    );
+    let reader = bench.store.read(dataset.id).unwrap();
+    let names: Vec<String> = (reader.artifacts().unwrap().into_iter())
+        .map(|a| a.name)
+        .collect();
+    assert_eq!(names, ["mosaic.dzi"]);
+    let parts = reader.parts().unwrap();
+    assert_eq!(parts.len(), 1);
+    let id = parts[0].artifact.id;
+    assert_eq!(made["id"], json!(id));
+    assert_eq!(reader.artifact_bytes(id).unwrap(), b"<Image/>");
+    let tile = reader.artifact_part(id, "mosaic_files/1/1_0.jpeg").unwrap();
+    assert_eq!(tile, b"tile two");
+    // The job's: the dataset, and the artifact it finished.
+    let result = job.result.as_ref().unwrap();
+    assert_eq!(result.datasets, [dataset.id.uuid()]);
+    assert_eq!(result.artifacts, [id.uuid()]);
 }
 
 #[test]

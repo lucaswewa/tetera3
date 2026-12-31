@@ -1,14 +1,26 @@
 """The instrument's calls: what each one asks of the host, how its answer is read, and when a frame
 is released. The host here is the fake host's bench, asked directly."""
 
+import base64
 import gc
 
 import numpy as np
 import pytest
 from fake_host import Bench, Memory
 
-from tetera_ext import Cancelled, InstrumentError, Made, Plane, Point, Position, Raw, Site
-from tetera_ext.instrument import Camera, Instrument, Light, State, Travel
+from tetera_ext import (
+    Cancelled,
+    InstrumentError,
+    Made,
+    Part,
+    Parted,
+    Plane,
+    Point,
+    Position,
+    Raw,
+    Site,
+)
+from tetera_ext.instrument import MAX_PART, Camera, Instrument, Light, State, Travel
 
 
 @pytest.fixture
@@ -143,12 +155,106 @@ def test_a_frames_place_is_its_burst_plane_site_or_point(bench, instrument):
         (lambda i: i.progress("p", done=1, of=True), TypeError, "of is a whole number, not True"),
         (lambda i: i.sleep("1"), TypeError, "seconds is a number, not '1'"),
         (lambda i: i.dataset("d", "stack", metadata={1}), Exception, "JSON holds no set"),
+        (lambda i: i.attach_parts("a.dzi", "mosaic", "x"), ValueError, "an artifact's kind is"),
+        (lambda i: i.attach_parts("a.dzi", "image", "x", frame=-1), ValueError, "frame is 0 or"),
+        (lambda i: i.parts_of("d-1", "a.dzi", start=True), TypeError, "start is a whole number"),
     ],
 )
 def test_what_wont_do_is_refused_before_it_is_sent(bench, instrument, call, error, why):
     with pytest.raises(error, match=why):
         call(instrument)
     assert [c for c in bench.calls if c != "snap"] == []
+
+
+def test_an_artifact_in_parts_is_written_a_part_at_a_time_and_read_back(bench, instrument):
+    instrument.dataset("Mosaic", "scan")
+    pyramid = ("mosaic.dzi", "pyramid", "application/xml")
+    with instrument.attach_parts(*pyramid, summary="The scan, stitched", frame=0) as parts:
+        parts.part("mosaic_files/0/0_0.jpeg", b"top")
+        parts.part("mosaic_files/1/0_0.jpeg", bytearray(b"tile"))
+        parts.part("mosaic_files/1/1_0.jpeg", memoryview(b""))
+        made = parts.finish(b"<Image/>")
+    assert made == Parted("a-1", "d-1", "mosaic.dzi", "mosaic_files", 3, 7)
+    assert (parts.written, parts.finished) == (3, True)
+    # What each asked: the bytes in base64, and nothing abandoned at the `with`'s end.
+    asked = bench.asked
+    assert asked[1] == {
+        "call": "attach_parts",
+        "name": "mosaic.dzi",
+        "kind": "pyramid",
+        "media_type": "application/xml",
+        "summary": "The scan, stitched",
+        "frame": 0,
+    }
+    assert asked[2] == {
+        "call": "part",
+        "parts": 1,
+        "name": "mosaic_files/0/0_0.jpeg",
+        "data": base64.b64encode(b"top").decode(),
+    }
+    assert asked[5] == {"call": "finish_parts", "parts": 1, "data": "PEltYWdlLz4="}
+    assert "abandon_parts" not in bench.calls
+    # Finished, it takes no more.
+    with pytest.raises(ValueError, match="artifact 'mosaic.dzi' has finished: it takes no more"):
+        parts.part("mosaic_files/2/0_0.jpeg", b"late")
+    # Its parts, read back, of any dataset.
+    assert instrument.parts_of(made.dataset, "mosaic.dzi") == [
+        Part("mosaic_files/0/0_0.jpeg", 3),
+        Part("mosaic_files/1/0_0.jpeg", 4),
+        Part("mosaic_files/1/1_0.jpeg", 0),
+    ]
+    one = instrument.parts_of(made.dataset, "mosaic.dzi", start=np.int64(1), count=1)
+    assert one == [Part("mosaic_files/1/0_0.jpeg", 4)]
+    assert bench.asked[-1] == {
+        "call": "parts_of",
+        "dataset": "d-1",
+        "artifact": "mosaic.dzi",
+        "from": 1,
+        "count": 1,
+    }
+    assert instrument.read_part("d-1", "mosaic.dzi", "mosaic_files/1/0_0.jpeg") == b"tile"
+    with pytest.raises(InstrumentError, match="no part 'mosaic_files/9/0_0.jpeg'") as none:
+        instrument.read_part("d-1", "mosaic.dzi", "mosaic_files/9/0_0.jpeg")
+    assert none.value.kind == "not_found"
+
+
+def test_an_artifact_in_parts_is_abandoned_at_its_withs_end_unless_it_finished(bench, instrument):
+    with instrument.attach_parts("a.dzi", "pyramid", "application/xml") as left:
+        left.part("a_files/0/0_0.jpeg", b"a")
+    assert bench.asked[-1] == {"call": "abandon_parts", "parts": 1}
+    assert not left.finished
+    with pytest.raises(ValueError, match="'a.dzi' has been abandoned: it takes no more"):
+        left.finish(b"late")
+    left.abandon()
+    assert bench.calls.count("abandon_parts") == 1, "once"
+    # A `with` that ends raising abandons it too, and what it raised goes on.
+    with pytest.raises(RuntimeError, match="the stitch went wrong"):
+        with instrument.attach_parts("b.dzi", "pyramid", "application/xml"):
+            raise RuntimeError("the stitch went wrong")
+    assert bench.asked[-1] == {"call": "abandon_parts", "parts": 2}
+    # Even once the run is cancelled, which the abandon then raises, unheard.
+    with pytest.raises(RuntimeError, match="and then this"):
+        with instrument.attach_parts("c.dzi", "pyramid", "application/xml"):
+            bench.cancel()
+            raise RuntimeError("and then this")
+    assert bench.calls[-1] == "abandon_parts"
+
+
+def test_a_part_that_isnt_bytes_or_is_more_than_8_mib_is_refused_before_it_is_sent(
+    bench, instrument
+):
+    parts = instrument.attach_parts("a.dzi", "pyramid", "application/xml")
+    with pytest.raises(TypeError, match="part 'a_files/0.jpeg' is bytes, not str"):
+        parts.part("a_files/0.jpeg", "top")
+    with pytest.raises(TypeError, match="is bytes, not ndarray: an array gives its own by"):
+        parts.part("a_files/0.jpeg", np.zeros(4, dtype="u1"))
+    with pytest.raises(ValueError, match=f"is {MAX_PART + 1} bytes, and a call gives at most"):
+        parts.part("a_files/0.jpeg", bytes(MAX_PART + 1))
+    with pytest.raises(ValueError, match="the artifact's own bytes is 8388609 bytes"):
+        parts.finish(bytes(MAX_PART + 1))
+    assert bench.calls == ["attach_parts"]
+    parts.part("a_files/0.jpeg", bytes(MAX_PART))
+    assert (bench.calls, parts.written) == (["attach_parts", "part"], 1)
 
 
 def test_a_frame_is_its_samples_and_where_and_how_it_was_taken(bench, instrument):

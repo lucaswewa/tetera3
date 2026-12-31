@@ -55,8 +55,11 @@
 //!   store, its settings, its lock, its clock. It is lent the devices only if its package's
 //!   manifest names the `instrument` permission, and is refused each of their calls if not.
 //!   Its job's cancel reaches it at once, and every wait it asks the server for ends with it.
-//!   It writes its datasets through the server's store, as its job's. It can't stream the
-//!   camera, as the server's preview does: it takes the preview's latest frame, or snaps;
+//!   It writes its datasets through the server's store, as its job's, and since the
+//!   extension API's 1.1 an artifact too large for one buffer in parts, a part at a time,
+//!   through `attach_parts`, reading them back by `artifact_part` (ADR-0047). It can't
+//!   stream the camera, as the server's preview does: it takes the preview's latest frame,
+//!   or snaps;
 //! - **panels and card types** (P2.12), as data, checked as the server checks its own;
 //! - **devices** (P2.25): a camera, a stage or a light, each made by the server for its role
 //!   as a device built into it is, and called through the HAL's trait, as [below](#devices).

@@ -10,14 +10,22 @@
 //! | `GET captures/{id}/frames/{index}` | a frame's pixels, raw, as the ZIP holds them |
 //! | `GET captures/{id}/frames/{index}/preview` | a frame's preview |
 //! | `GET captures/{id}/artifacts/{name}` | an artifact, by its name, whatever its case |
+//! | `GET captures/{id}/artifacts/{part}` | a part of an artifact in parts, by its name, whatever its case |
+//!
+//! **A part is beside its artifact** (ADR-0047): its name, slashes and all, follows
+//! `artifacts/`, so a deep-zoom viewer given `…/artifacts/mosaic.dzi` finds
+//! `…/artifacts/mosaic_files/12/3_4.jpeg`. A name without a slash is an artifact's; one with
+//! slashes a part's, whose first file name is the folder of one of the dataset's artifacts in
+//! parts. A part's type is its extension's ([`part_type`]).
 //!
 //! What isn't there is a 404, as an ID that isn't one is, a frame past the last, and a name
-//! no artifact has, such as one that would climb out of the dataset (microscope's data
-//! route answered so): an artifact is found among the dataset's by its name, never as a
-//! file. A dataset being written can't be deleted: 409. Every answer says `nosniff`, and
-//! errors are problem details (`tetera_api_core::error`). A frame, an artifact and a
-//! thumbnail never change once they are there, so they may be kept; a ZIP and the
-//! metadata may, while the dataset is written, so they aren't.
+//! no artifact or part has, such as one that would climb out of the dataset (microscope's
+//! data route answered so): an artifact is found among the dataset's by its name, never as a
+//! file, and a part only by a name the data API takes as one. A dataset being written can't
+//! be deleted: 409. Every answer says `nosniff`, and errors are problem details
+//! (`tetera_api_core::error`). A frame, an artifact, a part and a thumbnail never change
+//! once they are there, so they may be kept; a ZIP and the metadata may, while the dataset
+//! is written, so they aren't.
 
 use crate::archive::{Archive, Metadata};
 use crate::library::{Library, named, preview_of};
@@ -33,6 +41,7 @@ use teta_wot::http::axum::routing::{delete, get};
 use tetera_api_core::API_PREFIX;
 use tetera_api_core::error::Problem;
 use tetera_core::{Error, Id, Result};
+use tetera_data_api::name::same_name;
 use tetera_data_api::{Artifact, Dataset};
 
 /// The routes' root, under the API's prefix: `captures`, as OpenFlexure's API has it, for
@@ -51,7 +60,7 @@ pub(crate) fn router(library: Arc<Library>) -> Router {
         .route("/captures/{id}/thumbnail", get(thumbnail))
         .route("/captures/{id}/frames/{index}", get(frame_pixels))
         .route("/captures/{id}/frames/{index}/preview", get(frame_preview))
-        .route("/captures/{id}/artifacts/{name}", get(artifact_bytes))
+        .route("/captures/{id}/artifacts/{*name}", get(artifact_or_part))
         .layer(map_response(nosniff))
         .with_state(library)
 }
@@ -108,6 +117,24 @@ pub(crate) fn segment(text: &str) -> String {
         }
     }
     out
+}
+
+/// The media type of a part named `name` (ADR-0047), by its extension, whatever its case:
+/// `application/octet-stream` for one it doesn't know.
+pub(crate) fn part_type(name: &str) -> &'static str {
+    let file = name.rsplit('/').next().unwrap_or(name);
+    let extension = file.rsplit_once('.').map(|(_, e)| e.to_ascii_lowercase());
+    match extension.as_deref() {
+        Some("jpg" | "jpeg") => "image/jpeg",
+        Some("png") => "image/png",
+        Some("webp") => "image/webp",
+        Some("tif" | "tiff") => "image/tiff",
+        Some("json") => "application/json",
+        Some("xml" | "dzi") => "application/xml",
+        Some("csv") => "text/csv",
+        Some("txt") => "text/plain",
+        _ => "application/octet-stream",
+    }
 }
 
 /// A download's `Content-Disposition`, named `name`: an ASCII name for old clients, and the
@@ -281,13 +308,29 @@ async fn frame_preview(
     Ok(kept_file(&artifact.media_type, bytes))
 }
 
-/// `GET captures/{id}/artifacts/{name}`: the artifact named `name`, whatever its case.
-async fn artifact_bytes(
+/// `GET captures/{id}/artifacts/{name}`: the artifact named `name`, whatever its case; or, for
+/// a name with slashes, the part of an artifact in parts that it names (ADR-0047).
+async fn artifact_or_part(
     State(library): State<Arc<Library>>,
     path: std::result::Result<Path<(String, String)>, PathRejection>,
 ) -> std::result::Result<Response, Problem> {
     let (id, name) = found(path)?;
     let id = dataset_id(&id)?;
+    if let Some((folder, _)) = name.split_once('/') {
+        let folder = folder.to_owned();
+        let bytes = run(move || {
+            let reader = library.read(id)?;
+            let none = || Error::not_found(format!("dataset {id} has no part `{name}`"));
+            let parts = reader.parts()?;
+            let parted = parts.iter().find(|p| same_name(&p.folder, &folder));
+            let parted = parted.ok_or_else(none)?;
+            reader
+                .artifact_part(parted.artifact.id, &name)
+                .map(|b| (part_type(&name), b))
+        })
+        .await?;
+        return Ok(kept_file(bytes.0, bytes.1));
+    }
     let (artifact, bytes): (Artifact, Vec<u8>) = run(move || {
         let reader = library.read(id)?;
         let artifacts = reader.artifacts()?;
@@ -318,6 +361,29 @@ mod tests {
         );
         assert!(HeaderValue::from_str(&named).is_ok());
         assert!(HeaderValue::from_str(&attachment("a\r\nb: c")).is_ok());
+    }
+
+    #[test]
+    fn a_parts_type_is_its_extensions() {
+        for (name, want) in [
+            ("mosaic_files/12/3_4.jpeg", "image/jpeg"),
+            ("mosaic_files/12/3_4.JPG", "image/jpeg"),
+            ("t/a.png", "image/png"),
+            ("t/a.webp", "image/webp"),
+            ("t/a.tif", "image/tiff"),
+            ("t/a.TIFF", "image/tiff"),
+            ("v.zarr/zarr.json", "application/json"),
+            ("t/a.xml", "application/xml"),
+            ("t/a.dzi", "application/xml"),
+            ("t/a.csv", "text/csv"),
+            ("t/a.txt", "text/plain"),
+            ("v.zarr/c/0/0", "application/octet-stream"),
+            ("t.jpeg/raw", "application/octet-stream"),
+            ("t/a.html", "application/octet-stream"),
+            ("t/a.svg", "application/octet-stream"),
+        ] {
+            assert_eq!(part_type(name), want, "{name}");
+        }
     }
 
     #[test]

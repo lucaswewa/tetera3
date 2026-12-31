@@ -12,8 +12,11 @@
 //!     <dataset ID>\               a dataset, named by its ID
 //!       metadata.json             its record, and what it was begun with
 //!       frames.jsonl              each frame's entry, a line each, in order
-//!       artifacts.jsonl           each artifact's record, a line each, in order
-//!       artifacts\<name>          each artifact's bytes
+//!       artifacts.jsonl           each artifact's record, a line each, in order; one in
+//!                                 parts with its parts', "parts" (ADR-0047)
+//!       artifacts\<name>          each artifact's bytes: one in parts', its own
+//!       artifacts\<folder>\       an artifact's parts, each at its name, and .parts.jsonl
+//!       artifacts\.partial-<ID>\  an artifact being written in parts
 //!       image.ome.zarr\           its frames, in OME-Zarr v3
 //! ```
 
@@ -44,6 +47,12 @@ pub(crate) const ARTIFACTS: &str = "artifacts.jsonl";
 pub(crate) const FILES: &str = "artifacts";
 /// A dataset's image: its frames, in OME-Zarr v3.
 pub(crate) const IMAGE: &str = "image.ome.zarr";
+/// The list of an artifact's parts, in its folder: each part's name and bytes, a line each, in
+/// the order written. It begins with a dot, so no part is called this.
+pub(crate) const PARTS: &str = ".parts.jsonl";
+/// What the folder of an artifact being written in parts is called, before its ID, in the
+/// dataset's [`FILES`]. It begins with a dot, so no artifact or folder of parts is called it.
+pub(crate) const PARTIAL: &str = ".partial-";
 /// The format of what this store writes, in `project.json` and `metadata.json`: a reader
 /// refuses a format it doesn't know, and ignores fields it doesn't know.
 pub(crate) const FORMAT: u32 = 1;

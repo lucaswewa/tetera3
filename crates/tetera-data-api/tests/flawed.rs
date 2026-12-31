@@ -10,7 +10,7 @@ use tetera_core::{ErrorKind, Frame, Id, ManualClock, Result};
 use tetera_data_api::contract::{self, ORIGIN};
 use tetera_data_api::{
     Artifact, Change, Dataset, DatasetReader, DatasetSpec, DatasetWriter, FrameEntry, FrameRecord,
-    MemoryStore, NewArtifact, Page, Project, Query, Store,
+    MemoryStore, NewArtifact, Page, Part, Parts, PartsWriter, Project, Query, Store,
 };
 
 /// The rule a [`Flawed`] store breaks.
@@ -34,6 +34,17 @@ enum Flaw {
     PretendsToDeleteWhileWriting,
     /// It tells its subscribers nothing.
     TellsNothing,
+    /// It keeps no artifact in parts, as a store built against 1.0 keeps none: its writer and
+    /// its readers have the traits' default bodies.
+    KeepsNoParts,
+    /// It says a part it refused was written.
+    AcceptsRefusedParts,
+    /// An artifact in parts dropped before it finishes is finished.
+    DropKeepsParts,
+    /// Its readers find a part only by its name as it was written, case and all.
+    FindsPartsByExactName,
+    /// Its readers list an artifact's parts by name, not in the order they were written.
+    ListsPartsByName,
 }
 
 struct Flawed {
@@ -65,6 +76,9 @@ impl Store for Flawed {
 
     fn begin(&self, project: Id<Project>, spec: DatasetSpec) -> Result<Box<dyn DatasetWriter>> {
         let inner = self.inner.begin(project, spec)?;
+        if self.flaw == Flaw::KeepsNoParts {
+            return Ok(Box::new(PlainWriter(inner)));
+        }
         Ok(Box::new(FlawedWriter {
             inner: Some(inner),
             flaw: self.flaw,
@@ -92,13 +106,18 @@ impl Store for Flawed {
 
     fn read(&self, id: Id<Dataset>) -> Result<Box<dyn DatasetReader>> {
         let opened = self.inner.read(id)?;
-        if self.flaw != Flaw::ReaderSeesLater {
-            return Ok(opened);
-        }
-        Ok(Box::new(LiveReader {
-            store: self.inner.clone(),
-            opened,
-        }))
+        Ok(match self.flaw {
+            Flaw::ReaderSeesLater => Box::new(LiveReader {
+                store: self.inner.clone(),
+                opened,
+            }),
+            Flaw::KeepsNoParts => Box::new(PlainReader(opened)),
+            Flaw::FindsPartsByExactName | Flaw::ListsPartsByName => Box::new(FlawedReader {
+                inner: opened,
+                flaw: self.flaw,
+            }),
+            _ => opened,
+        })
     }
 
     fn delete(&self, id: Id<Dataset>) -> Result<()> {
@@ -167,6 +186,168 @@ impl DatasetWriter for FlawedWriter {
         };
         self.inner().abandon(reason)
     }
+
+    fn attach_parts<'w>(&mut self, artifact: NewArtifact) -> Result<Box<dyn PartsWriter + 'w>>
+    where
+        Self: 'w,
+    {
+        // Through the box, whose writer lives as long as it likes: through `inner()`, its
+        // borrow would bound the artifact's writer.
+        let writer = self.inner.as_mut().expect("the writer, until it drops");
+        let inner = writer.attach_parts(artifact)?;
+        Ok(Box::new(FlawedParts {
+            inner,
+            flaw: self.flaw,
+        }))
+    }
+}
+
+/// The writer of an artifact in parts of a [`Flawed`] store.
+struct FlawedParts<'w> {
+    inner: Box<dyn PartsWriter + 'w>,
+    flaw: Flaw,
+}
+
+impl PartsWriter for FlawedParts<'_> {
+    fn written(&self) -> u64 {
+        self.inner.written()
+    }
+
+    fn part(&mut self, name: &str, bytes: &[u8]) -> Result<()> {
+        match self.inner.part(name, bytes) {
+            Err(_) if self.flaw == Flaw::AcceptsRefusedParts => Ok(()),
+            done => done,
+        }
+    }
+
+    fn finish(&mut self, bytes: &[u8]) -> Result<Parts> {
+        self.inner.finish(bytes)
+    }
+
+    fn abandon(&mut self) -> Result<()> {
+        self.inner.abandon()
+    }
+}
+
+impl Drop for FlawedParts<'_> {
+    fn drop(&mut self) {
+        if self.flaw == Flaw::DropKeepsParts {
+            // What was written is kept, as though it had finished.
+            let _ = self.inner.finish(b"kept");
+        }
+    }
+}
+
+/// A writer built against 1.0, which keeps no artifact in parts: the trait's default bodies.
+struct PlainWriter(Box<dyn DatasetWriter>);
+
+impl DatasetWriter for PlainWriter {
+    fn id(&self) -> Id<Dataset> {
+        self.0.id()
+    }
+
+    fn written(&self) -> u64 {
+        self.0.written()
+    }
+
+    fn write(&mut self, frame: &Frame, record: FrameRecord) -> Result<u64> {
+        self.0.write(frame, record)
+    }
+
+    fn attach(&mut self, artifact: NewArtifact, bytes: &[u8]) -> Result<Artifact> {
+        self.0.attach(artifact, bytes)
+    }
+
+    fn finish(&mut self) -> Result<Dataset> {
+        self.0.finish()
+    }
+
+    fn abandon(&mut self, reason: &str) -> Result<Dataset> {
+        self.0.abandon(reason)
+    }
+}
+
+/// A reader built against 1.0, which reads no artifact in parts: the trait's default bodies.
+struct PlainReader(Box<dyn DatasetReader>);
+
+impl DatasetReader for PlainReader {
+    fn dataset(&self) -> &Dataset {
+        self.0.dataset()
+    }
+
+    fn spec(&self) -> &DatasetSpec {
+        self.0.spec()
+    }
+
+    fn frames(&self, from: u64, count: usize) -> Result<Vec<FrameEntry>> {
+        self.0.frames(from, count)
+    }
+
+    fn pixels(&self, index: u64) -> Result<Vec<u8>> {
+        self.0.pixels(index)
+    }
+
+    fn artifacts(&self) -> Result<Vec<Artifact>> {
+        self.0.artifacts()
+    }
+
+    fn artifact_bytes(&self, id: Id<Artifact>) -> Result<Vec<u8>> {
+        self.0.artifact_bytes(id)
+    }
+}
+
+/// A reader of a [`Flawed`] store that reads parts wrongly.
+struct FlawedReader {
+    inner: Box<dyn DatasetReader>,
+    flaw: Flaw,
+}
+
+impl DatasetReader for FlawedReader {
+    fn dataset(&self) -> &Dataset {
+        self.inner.dataset()
+    }
+
+    fn spec(&self) -> &DatasetSpec {
+        self.inner.spec()
+    }
+
+    fn frames(&self, from: u64, count: usize) -> Result<Vec<FrameEntry>> {
+        self.inner.frames(from, count)
+    }
+
+    fn pixels(&self, index: u64) -> Result<Vec<u8>> {
+        self.inner.pixels(index)
+    }
+
+    fn artifacts(&self) -> Result<Vec<Artifact>> {
+        self.inner.artifacts()
+    }
+
+    fn artifact_bytes(&self, id: Id<Artifact>) -> Result<Vec<u8>> {
+        self.inner.artifact_bytes(id)
+    }
+
+    fn parts(&self) -> Result<Vec<Parts>> {
+        self.inner.parts()
+    }
+
+    fn artifact_parts(&self, id: Id<Artifact>, from: u64, count: usize) -> Result<Vec<Part>> {
+        if self.flaw != Flaw::ListsPartsByName {
+            return self.inner.artifact_parts(id, from, count);
+        }
+        let mut all = self.inner.artifact_parts(id, 0, usize::MAX)?;
+        all.sort_by(|a, b| a.name.cmp(&b.name));
+        let from = usize::try_from(from).unwrap_or(usize::MAX);
+        Ok(all.into_iter().skip(from).take(count).collect())
+    }
+
+    fn artifact_part(&self, id: Id<Artifact>, name: &str) -> Result<Vec<u8>> {
+        let all = self.inner.artifact_parts(id, 0, usize::MAX)?;
+        if self.flaw == Flaw::FindsPartsByExactName && !all.iter().any(|p| p.name == name) {
+            return Err(tetera_core::Error::not_found(format!("no part {name:?}")));
+        }
+        self.inner.artifact_part(id, name)
+    }
 }
 
 impl Drop for FlawedWriter {
@@ -213,6 +394,18 @@ impl DatasetReader for LiveReader {
 
     fn artifact_bytes(&self, id: Id<Artifact>) -> Result<Vec<u8>> {
         self.now()?.artifact_bytes(id)
+    }
+
+    fn parts(&self) -> Result<Vec<Parts>> {
+        self.now()?.parts()
+    }
+
+    fn artifact_parts(&self, id: Id<Artifact>, from: u64, count: usize) -> Result<Vec<Part>> {
+        self.now()?.artifact_parts(id, from, count)
+    }
+
+    fn artifact_part(&self, id: Id<Artifact>, name: &str) -> Result<Vec<u8>> {
+        self.now()?.artifact_part(id, name)
     }
 }
 
@@ -297,4 +490,58 @@ fn a_store_that_deletes_a_dataset_being_written_fails() {
 #[should_panic(expected = "each change, in order, at once")]
 fn a_store_that_tells_nothing_fails() {
     run(Flaw::TellsNothing, contract::changes_are_told_in_order);
+}
+
+#[test]
+#[should_panic(expected = "beginning an artifact in parts should work")]
+fn a_store_that_keeps_no_parts_fails() {
+    run(
+        Flaw::KeepsNoParts,
+        contract::an_artifact_in_parts_reads_back_as_written,
+    );
+}
+
+#[test]
+#[should_panic(expected = "a part's name of one file name should be refused")]
+fn a_store_that_takes_a_part_it_refused_fails() {
+    run(
+        Flaw::AcceptsRefusedParts,
+        contract::parts_must_fit_their_artifact,
+    );
+}
+
+#[test]
+#[should_panic(expected = "abandoned or dropped, it leaves nothing")]
+fn a_store_that_keeps_an_artifact_dropped_in_parts_fails() {
+    run(
+        Flaw::DropKeepsParts,
+        contract::an_artifact_in_parts_ends_once,
+    );
+}
+
+#[test]
+#[should_panic(expected = "a part found by its name, whatever its case")]
+fn a_store_that_finds_a_part_by_its_exact_name_alone_fails() {
+    run(
+        Flaw::FindsPartsByExactName,
+        contract::an_artifact_in_parts_reads_back_as_written,
+    );
+}
+
+#[test]
+#[should_panic(expected = "its parts, in the order written")]
+fn a_store_that_lists_parts_by_name_fails() {
+    run(
+        Flaw::ListsPartsByName,
+        contract::an_artifact_in_parts_reads_back_as_written,
+    );
+}
+
+#[test]
+#[should_panic(expected = "an early reader sees no later parts")]
+fn a_store_whose_reader_sees_later_parts_fails() {
+    run(
+        Flaw::ReaderSeesLater,
+        contract::an_artifact_in_parts_reads_back_as_written,
+    );
 }

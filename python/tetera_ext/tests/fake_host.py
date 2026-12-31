@@ -6,6 +6,7 @@ bench of its own, and starts a worker as P2.11b's host will. Every wait is for a
 a limit of `PATIENCE_S` only so that a test that goes wrong fails rather than hangs.
 """
 
+import base64
 import itertools
 import json
 import mmap
@@ -290,6 +291,9 @@ class Bench:
         self.taken = 0
         self.dataset: dict[str, Any] | None = None
         self.written: list[dict[str, Any]] = []
+        # Each artifact in parts begun, by its number less one: what was asked, and its parts
+        # written, each its name and bytes.
+        self.parted: list[tuple[Message, list[tuple[str, bytes]]]] = []
         self.cancelled = False
         self.cancel_after: str | None = None
         # Answers given in place of the bench's own, by call.
@@ -373,6 +377,45 @@ class Bench:
 
     def _finish(self, _: Message) -> Any:
         return {"id": "d-1", "frames": len(self.written)}
+
+    def _attach_parts(self, asked: Message) -> Any:
+        self.parted.append((asked, []))
+        return {"parts": len(self.parted)}
+
+    def _part(self, asked: Message) -> Any:
+        _, parts = self.parted[asked["parts"] - 1]
+        parts.append((asked["name"], base64.b64decode(asked["data"], validate=True)))
+        return None
+
+    def _finish_parts(self, asked: Message) -> Any:
+        begun, parts = self.parted[asked["parts"] - 1]
+        return {
+            "id": f"a-{asked['parts']}",
+            "dataset": "d-1",
+            "name": begun["name"],
+            "folder": parts[0][0].split("/")[0],
+            "count": len(parts),
+            "bytes": sum(len(data) for _, data in parts),
+        }
+
+    def _abandon_parts(self, _: Message) -> Any:
+        return None
+
+    def _parted(self, asked: Message) -> list[tuple[str, bytes]]:
+        for begun, parts in self.parted:
+            if begun["name"] == asked["artifact"]:
+                return parts
+        raise LookupError(f"dataset {asked['dataset']} has no artifact in parts named that")
+
+    def _parts_of(self, asked: Message) -> Any:
+        parts = self._parted(asked)[asked["from"] :][: asked.get("count", 10_000)]
+        return [{"name": name, "bytes": len(data)} for name, data in parts]
+
+    def _read_part(self, asked: Message) -> Any:
+        for name, data in self._parted(asked):
+            if name == asked["name"]:
+                return {"data": base64.b64encode(data).decode("ascii")}
+        raise LookupError(f"no part {asked['name']!r}")
 
     def _progress(self, _: Message) -> Any:
         return None

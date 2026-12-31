@@ -18,18 +18,21 @@
 //! - **How it ended** is the library's verdict, judged as the server judges a run of its
 //!   own; the host judges it again, and finds the same. A run that ended cancelled ends with
 //!   the job's cancel, which says who cancelled it.
-//! - **What it leaves,** a dataset begun and not finished, a dataset opened, a hold on the
-//!   lock, is dropped as its run ends, as a run in the server drops what it holds.
+//! - **What it leaves,** a dataset begun and not finished, an artifact in parts, a dataset
+//!   opened, a hold on the lock, is dropped as its run ends, as a run in the server drops
+//!   what it holds: each artifact in parts first, abandoned unless it finished.
 
 use crate::abi::{Status, Str};
-use crate::calls::{About, Begun, Holding, Lent, Opened, Reply, Request, Start, Swapped, Wrote};
+use crate::calls::{
+    About, Begun, Holding, Lent, Opened, Parting, Reply, Request, Start, Swapped, Wrote,
+};
 use crate::host::{Bytes, Call, Calls, Dispatch, HOST};
 use crate::json::Failure;
 use crate::nodes::Shared;
 use serde::Serialize;
 use std::sync::Arc;
 use tetera_ext_api::core::{Error, ErrorKind, Frame, Result};
-use tetera_ext_api::data::{DatasetReader, DatasetWriter};
+use tetera_ext_api::data::{DatasetReader, DatasetWriter, PartsWriter};
 use tetera_ext_api::job::{JobResult, LockGuard};
 use tetera_ext_api::ui::{OwnerId, Settings, Stored, Values};
 use tetera_ext_api::workflow::{Context, Device, Workflow, WorkflowDescriptor};
@@ -187,6 +190,7 @@ impl Workflow for ProxyWorkflow {
         let mut answers = Run {
             ctx,
             instrument: self.instrument,
+            parts: Vec::new(),
             writers: Vec::new(),
             readers: Vec::new(),
             holds: Vec::new(),
@@ -256,12 +260,16 @@ fn lent(ctx: &Context) -> Vec<Lent> {
 }
 
 /// What answers a run's calls: the run's context, and what the run holds of the host's, by
-/// the number it was given.
+/// the number it was given. What the run leaves is dropped as it ends, in the order of the
+/// fields.
 struct Run<'c, 'a> {
     /// The run's context.
     ctx: &'c Context<'a>,
     /// Whether it is lent the instrument.
     instrument: bool,
+    /// The artifacts in parts it began: dropped before the datasets they are of, so each
+    /// that didn't finish is abandoned while its dataset is still being written.
+    parts: Vec<Option<Box<dyn PartsWriter + 'a>>>,
     /// The datasets it began.
     writers: Vec<Option<Box<dyn DatasetWriter + 'a>>>,
     /// The datasets it opened.
@@ -458,6 +466,29 @@ impl<'a> Run<'_, 'a> {
             DropWriter { writer } => {
                 done(taken(&mut self.writers, writer, "dataset begun").map(drop))
             }
+            AttachParts { writer, artifact } => {
+                let writer = held(&mut self.writers, writer, "dataset begun")?;
+                let parts = writer.attach_parts(artifact)?;
+                let parting = Parting {
+                    parts: next(&self.parts),
+                };
+                self.parts.push(Some(parts));
+                json(parting)
+            }
+            WritePart { parts, name } => {
+                let parts = held(&mut self.parts, parts, "artifact in parts")?;
+                done(parts.part(&name, given.unwrap_or_default()))
+            }
+            FinishParts { parts } => {
+                let parts = held(&mut self.parts, parts, "artifact in parts")?;
+                json(parts.finish(given.unwrap_or_default())?)
+            }
+            AbandonParts { parts } => {
+                done(held(&mut self.parts, parts, "artifact in parts")?.abandon())
+            }
+            DropParts { parts } => {
+                done(taken(&mut self.parts, parts, "artifact in parts").map(drop))
+            }
             Frames {
                 reader,
                 from,
@@ -473,6 +504,21 @@ impl<'a> Run<'_, 'a> {
             ArtifactBytes { reader, id } => {
                 let reader = held(&mut self.readers, reader, "dataset opened")?;
                 let bytes = reader.artifact_bytes(id)?;
+                return Ok((serde_json::Value::Null, Bytes::Owned(bytes)));
+            }
+            PartsOf { reader } => json(held(&mut self.readers, reader, "dataset opened")?.parts()?),
+            ArtifactParts {
+                reader,
+                id,
+                from,
+                count,
+            } => {
+                let reader = held(&mut self.readers, reader, "dataset opened")?;
+                json(reader.artifact_parts(id, from, count)?)
+            }
+            ArtifactPart { reader, id, name } => {
+                let reader = held(&mut self.readers, reader, "dataset opened")?;
+                let bytes = reader.artifact_part(id, &name)?;
                 return Ok((serde_json::Value::Null, Bytes::Owned(bytes)));
             }
             DropReader { reader } => {

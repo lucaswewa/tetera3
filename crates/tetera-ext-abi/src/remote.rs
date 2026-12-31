@@ -9,6 +9,8 @@
 //!   `instrument` permission. The camera asks the host again what it can do, at each call,
 //!   as setting a vendor feature can change it (ADR-0038), which needs no permission. A
 //!   device's events don't cross: a proxy has none.
+//! - **An artifact in parts** is the host's, by its number, as a dataset begun is, and its
+//!   proxy tells the host as it drops, which abandons it unless it finished (ADR-0047).
 //! - **A wait** goes to the host, which ends it as the job is cancelled. A cancel given to
 //!   it ends it at once if it is cancelled already, but isn't watched while it waits: the
 //!   job's is.
@@ -19,7 +21,7 @@
 
 use crate::abi::{Kind, Status, Str, Value};
 use crate::calls::{
-    About, Begun, Holding, Lent, Opened, Reply, Request, Start, Swapped, Wrote, frame,
+    About, Begun, Holding, Lent, Opened, Parting, Reply, Request, Start, Swapped, Wrote, frame,
 };
 use crate::glue::{Current, Host, Lend};
 use crate::json::Failure;
@@ -34,7 +36,7 @@ use tetera_ext_api::core::{
 };
 use tetera_ext_api::data::{
     Artifact, Change, Dataset, DatasetReader, DatasetSpec, DatasetWriter, FrameEntry, FrameRecord,
-    NewArtifact, Page, Project, Query, Store,
+    NewArtifact, Page, Part, Parts, PartsWriter, Project, Query, Store,
 };
 use tetera_ext_api::hal::{
     Backlash, Camera, CameraCapabilities, CameraConfig, CameraEvent, Feature, FrameSink,
@@ -703,12 +705,65 @@ impl DatasetWriter for RemoteWriter {
         let (writer, reason) = (self.writer, reason.to_owned());
         self.session.ask(Request::Abandon { writer, reason })
     }
+
+    fn attach_parts<'w>(&mut self, artifact: NewArtifact) -> Result<Box<dyn PartsWriter + 'w>>
+    where
+        Self: 'w,
+    {
+        let writer = self.writer;
+        let Parting { parts } = self
+            .session
+            .ask(Request::AttachParts { writer, artifact })?;
+        Ok(Box::new(RemoteParts {
+            session: self.session.clone(),
+            parts,
+            written: 0,
+        }))
+    }
 }
 
 impl Drop for RemoteWriter {
     fn drop(&mut self) {
         let writer = self.writer;
         self.session.tell(Request::DropWriter { writer });
+    }
+}
+
+/// An artifact in parts begun, the host's, dropped there as this drops: abandoned, unless it
+/// finished.
+struct RemoteParts {
+    session: Arc<Session>,
+    parts: u64,
+    written: u64,
+}
+
+impl PartsWriter for RemoteParts {
+    fn written(&self) -> u64 {
+        self.written
+    }
+
+    fn part(&mut self, name: &str, bytes: &[u8]) -> Result<()> {
+        let (parts, name) = (self.parts, name.to_owned());
+        (self.session).ask_given::<()>(Request::WritePart { parts, name }, bytes)?;
+        self.written += 1;
+        Ok(())
+    }
+
+    fn finish(&mut self, bytes: &[u8]) -> Result<Parts> {
+        let parts = self.parts;
+        (self.session).ask_given(Request::FinishParts { parts }, bytes)
+    }
+
+    fn abandon(&mut self) -> Result<()> {
+        let parts = self.parts;
+        self.session.ask(Request::AbandonParts { parts })
+    }
+}
+
+impl Drop for RemoteParts {
+    fn drop(&mut self) {
+        let parts = self.parts;
+        self.session.tell(Request::DropParts { parts });
     }
 }
 
@@ -754,6 +809,28 @@ impl DatasetReader for RemoteReader {
         let ((), bytes) = self
             .session
             .ask_lent(Request::ArtifactBytes { reader, id })?;
+        Ok(bytes)
+    }
+
+    fn parts(&self) -> Result<Vec<Parts>> {
+        let reader = self.reader;
+        self.session.ask(Request::PartsOf { reader })
+    }
+
+    fn artifact_parts(&self, id: Id<Artifact>, from: u64, count: usize) -> Result<Vec<Part>> {
+        let reader = self.reader;
+        self.session.ask(Request::ArtifactParts {
+            reader,
+            id,
+            from,
+            count,
+        })
+    }
+
+    fn artifact_part(&self, id: Id<Artifact>, name: &str) -> Result<Vec<u8>> {
+        let (reader, name) = (self.reader, name.to_owned());
+        let request = Request::ArtifactPart { reader, id, name };
+        let ((), bytes) = self.session.ask_lent(request)?;
         Ok(bytes)
     }
 }

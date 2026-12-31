@@ -1,6 +1,6 @@
 //! Paths past 260 characters, whether or not Windows' long paths are on (on the instrument's
-//! laptop they are off): a dataset is written and read back, its index is kept there too, and
-//! both are there after a restart. SQLite's own VFS for Windows holds a path of up to 1,040
+//! laptop they are off): a dataset is written and read back, its artifacts in parts among
+//! what it holds, its index is kept there too, and both are there after a restart. SQLite's own VFS for Windows holds a path of up to 1,040
 //! bytes, even through `\\?\`; the store's index is opened through its `win32-longpath` VFS,
 //! which holds any, and the longest path here is past what the other holds.
 
@@ -11,7 +11,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use tetera_core::ManualClock;
 use tetera_data_api::contract::{ORIGIN, frame, record, shape};
-use tetera_data_api::{DatasetKind, DatasetSpec, NewArtifact, Place, Query, Store};
+use tetera_data_api::{ArtifactKind, DatasetKind, DatasetSpec, NewArtifact, Place, Query, Store};
 use zarrs::array::Array;
 use zarrs::filesystem::FilesystemStore;
 
@@ -32,6 +32,15 @@ fn written_and_read_back(past: usize) {
     }
     let thumbnail = NewArtifact::thumbnail_jpeg();
     writer.attach(thumbnail, b"jpeg").unwrap();
+    // A part named with the most characters a part's name may have.
+    let long = ["a", "b", "c"].map(|c| c.repeat(64)).join("/");
+    let part = format!("{long}/{}.jpeg", "t".repeat(55));
+    assert_eq!(part.chars().count(), tetera_data_api::name::MAX_PART_NAME);
+    let pyramid = NewArtifact::new("p.dzi", ArtifactKind::Pyramid, "application/xml");
+    let mut parts = writer.attach_parts(pyramid).unwrap();
+    parts.part(&part, b"tile").unwrap();
+    let parted = parts.finish(b"<Image/>").unwrap();
+    drop(parts);
     let done = writer.finish().unwrap();
     drop(writer);
 
@@ -40,7 +49,10 @@ fn written_and_read_back(past: usize) {
     let image = folder.join("image.ome.zarr");
     let chunk = ["0", "c", "1", "0", "0", "0"];
     let chunk = chunk.iter().fold(image.clone(), |p, c| p.join(c));
-    let paths: [PathBuf; 3] = [index, chunk, folder.join("frames.jsonl")];
+    let tile = part
+        .split('/')
+        .fold(folder.join("artifacts"), |p, c| p.join(c));
+    let paths: [PathBuf; 4] = [index, chunk, folder.join("frames.jsonl"), tile];
     for path in &paths {
         assert!(path.as_os_str().len() > past, "{}", path.display());
         assert!(path.is_file(), "{}", path.display());
@@ -54,6 +66,9 @@ fn written_and_read_back(past: usize) {
         }
         let thumbnail = done.thumbnail.unwrap();
         assert_eq!(reader.artifact_bytes(thumbnail).unwrap(), b"jpeg");
+        let id = parted.artifact.id;
+        assert_eq!(reader.artifact_part(id, &part).unwrap(), b"tile");
+        assert_eq!(reader.parts().unwrap(), std::slice::from_ref(&parted));
         let listed = store.list(&Query::default()).unwrap().datasets;
         assert_eq!(listed, std::slice::from_ref(&done));
     };

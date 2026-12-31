@@ -28,7 +28,7 @@
 //! version = "1.2.3"
 //! license = "MIT"
 //! description = "Inverts an image's samples."
-//! extension_api = "^1.0"
+//! extension_api = "^1.1"
 //! permissions = ["gpu"]
 //!
 //! [extension.provides]
@@ -302,7 +302,7 @@ mod tests {
         assert_eq!(
             e.message(),
             "extension `org.example.invert`: it needs the extension API ^2.0, and this \
-             Tetera offers 1.0.0"
+             Tetera offers 1.1.0"
         );
 
         let mut alpha = invert();
@@ -311,8 +311,8 @@ mod tests {
         assert_eq!(
             e.message(),
             "extension `org.example.invert`: it needs the extension API ^1.0.0-alpha.2, and \
-             this Tetera offers 1.0.0: it is built for a prerelease, and must be built again \
-             for ^1.0"
+             this Tetera offers 1.1.0: it is built for a prerelease, and must be built again \
+             for ^1.1"
         );
 
         let mut unknown = invert();

@@ -6,20 +6,25 @@
 //! and its chunk is there; the first that isn't ends what is kept, and what comes after it is
 //! taken away: a line cut short, a chunk without its line. An artifact is kept if its record is
 //! a whole line and its file is there, of the size it records, each on its own, as none depends
-//! on another; a file without its record is taken away. The dataset's record is made
+//! on another; a file without its record is taken away. An artifact in parts (ADR-0047) is
+//! kept if its folder holds the parts its record counts too, each as its list says, or not at
+//! all; one that was being written in parts is taken away. The dataset's record is made
 //! again from what is kept: the index's may have missed the last of it, as its last commits
 //! before a power cut may be lost, while each frame was synced to the folder before the writer
 //! returned.
 
-use crate::folder::{Lines, Metadata, read_json, replace, scan, write_json};
+use crate::folder::{
+    ArtifactLine, Lines, Metadata, PartsLine, read_json, replace, scan, write_json,
+};
 use crate::image::Image;
 use crate::index::Entry;
-use crate::layout::{ARTIFACTS, FILES, FORMAT, FRAMES, IMAGE, METADATA, io, json};
+use crate::layout::{ARTIFACTS, FILES, FORMAT, FRAMES, IMAGE, METADATA, PARTS, io};
 use crate::store::Shared;
 use std::path::Path;
 use tetera_core::Result;
 use tetera_data_api::name::{check_file_name, same_name};
-use tetera_data_api::{Artifact, ArtifactKind, Dataset, DatasetState, FrameEntry};
+use tetera_data_api::parts::PartNames;
+use tetera_data_api::{ArtifactKind, Dataset, DatasetState, FrameEntry, Part};
 
 /// Why a dataset that was being written when the service stopped is incomplete.
 pub(crate) const STOPPED: &str = "the service stopped while it was being written";
@@ -108,9 +113,9 @@ pub(crate) fn settle(folder: &Path, entry: &Entry) -> Result<Dataset> {
     dataset.artifacts = artifacts.len() as u64;
     dataset.thumbnail = artifacts
         .iter()
-        .find(|a| a.kind == ArtifactKind::Thumbnail)
-        .map(|a| a.id);
-    dataset.bytes = frames * pixels + artifacts.iter().map(|a| a.bytes).sum::<u64>();
+        .find(|a| a.artifact.kind == ArtifactKind::Thumbnail)
+        .map(|a| a.artifact.id);
+    dataset.bytes = frames * pixels + artifacts.iter().map(ArtifactLine::bytes).sum::<u64>();
     write_metadata(folder, &dataset, entry)?;
     Ok(dataset)
 }
@@ -158,27 +163,41 @@ fn settle_frames(
 }
 
 /// The artifacts kept: each whose record is a whole line, of this dataset, of a frame kept if
-/// of one, and whose file is there of its size. Each is kept or not on its own, as none
-/// depends on another; the records are written again if any is not, and every file not kept is
-/// taken away.
+/// of one, and whose file is there of its size; one in parts, whose folder holds its parts too
+/// ([`parts_whole`]). Each is kept or not on its own, as none depends on another; the records
+/// are written again if any is not, and every file and folder not kept is taken away, an
+/// artifact's that was being written in parts among them.
 fn settle_artifacts(
     folder: &Path,
     dataset: tetera_core::Id<Dataset>,
     frames: u64,
-) -> Result<Vec<Artifact>> {
+) -> Result<Vec<ArtifactLine>> {
     let lines = folder.join(ARTIFACTS);
     let files = folder.join(FILES);
-    let mut kept: Vec<Artifact> = Vec::new();
+    let mut kept: Vec<ArtifactLine> = Vec::new();
     let mut dropped = false;
-    let (_, end) = scan(&lines, |_, artifact: Artifact| {
+    let (_, end) = scan(&lines, |_, record: ArtifactLine| {
+        let artifact = &record.artifact;
         let file = files.join(&artifact.name);
+        let taken = |name: &str| {
+            kept.iter().any(|k| {
+                same_name(&k.artifact.name, name)
+                    || k.parts.as_ref().is_some_and(|p| same_name(&p.folder, name))
+            })
+        };
         let whole = artifact.dataset == dataset
             && check_file_name("an artifact", &artifact.name).is_ok()
-            && !kept.iter().any(|a| same_name(&a.name, &artifact.name))
+            && !taken(&artifact.name)
             && artifact.frame.is_none_or(|f| f < frames)
-            && std::fs::metadata(&file).is_ok_and(|m| m.is_file() && m.len() == artifact.bytes);
+            && std::fs::metadata(&file).is_ok_and(|m| m.is_file() && m.len() == artifact.bytes)
+            && record.parts.as_ref().is_none_or(|parts| {
+                check_file_name("a folder of parts", &parts.folder).is_ok()
+                    && !same_name(&parts.folder, &artifact.name)
+                    && !taken(&parts.folder)
+                    && parts_whole(&files.join(&parts.folder), parts)
+            });
         if whole {
-            kept.push(artifact);
+            kept.push(record);
         } else {
             dropped = true;
         }
@@ -186,10 +205,8 @@ fn settle_artifacts(
     })?;
     if dropped {
         let mut records = String::new();
-        for artifact in &kept {
-            let line =
-                serde_json::to_string(artifact).map_err(|e| json(e, "an artifact's record"))?;
-            records.push_str(&line);
+        for record in &kept {
+            records.push_str(&record.line()?);
             records.push('\n');
         }
         replace(&lines, records.as_bytes())?;
@@ -199,9 +216,11 @@ fn settle_artifacts(
     if let Ok(entries) = std::fs::read_dir(&files) {
         for file in entries.flatten() {
             let name = file.file_name();
-            let known = name
-                .to_str()
-                .is_some_and(|n| kept.iter().any(|a| a.name == n));
+            let known = name.to_str().is_some_and(|n| {
+                kept.iter().any(|k| {
+                    k.artifact.name == n || k.parts.as_ref().is_some_and(|p| p.folder == n)
+                })
+            });
             if !known {
                 let path = file.path();
                 let removed = if path.is_dir() {
@@ -218,6 +237,33 @@ fn settle_artifacts(
     Ok(kept)
 }
 
+/// Whether `folder` holds the parts `parts` records, as its list, `.parts.jsonl`, says them:
+/// as many as it counts, each a whole line, named in the folder and once, its file there of
+/// its size, their bytes as many as it counts, and nothing after them in the list.
+fn parts_whole(folder: &Path, parts: &PartsLine) -> bool {
+    let list = folder.join(PARTS);
+    let (mut names, mut bytes) = (PartNames::new(), 0);
+    let scanned = scan(&list, |_, part: Part| {
+        let mut files = part.name.split('/');
+        let first = files.next();
+        let mut path = folder.to_path_buf();
+        path.extend(files);
+        let whole = first == Some(parts.folder.as_str())
+            && names.take(&part.name).is_ok()
+            && std::fs::metadata(&path).is_ok_and(|m| m.is_file() && m.len() == part.bytes);
+        if whole {
+            bytes += part.bytes;
+        }
+        whole
+    });
+    let Ok((count, end)) = scanned else {
+        return false;
+    };
+    count == parts.count
+        && bytes == parts.bytes
+        && std::fs::metadata(&list).is_ok_and(|m| m.len() == end)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -231,7 +277,9 @@ mod tests {
     use std::time::Duration;
     use tetera_core::{Clock, Id, ManualClock, UtcTime};
     use tetera_data_api::contract::{ORIGIN, frame, record, shape};
-    use tetera_data_api::{DatasetKind, DatasetSpec, DatasetWriter, NewArtifact, Place, Store};
+    use tetera_data_api::{
+        Artifact, DatasetKind, DatasetSpec, DatasetWriter, NewArtifact, Place, Store,
+    };
 
     /// A burst of frames and a table, left being written, as the service stopping leaves it.
     struct Left {
@@ -495,5 +543,182 @@ mod tests {
         std::fs::write(binned.join("y.bin"), b"y").unwrap();
         DiskStore::open(scratch.path(), Arc::new(ManualClock::default())).unwrap();
         assert!(!scratch.path().join(OWN).join(TRASH).exists());
+    }
+
+    /// A burst of one frame and a table, with two pyramids finished in parts and a third being
+    /// written, left being written as the service stopping leaves it.
+    fn left_in_parts() -> Left {
+        let scratch = Scratch::new();
+        let clock = ManualClock::new(ORIGIN);
+        let store = DiskStore::open(scratch.path(), Arc::new(clock.clone())).unwrap();
+        let project = store.ensure_project("Slides").unwrap();
+        let spec = DatasetSpec::new("burst", DatasetKind::Burst).with_shape(shape());
+        let mut writer = store.writer(project.id, spec).unwrap();
+        writer
+            .write(&frame(shape(), 0), record(Place::burst(0)))
+            .unwrap();
+        let table = NewArtifact::new("notes.csv", ArtifactKind::Table, "text/csv");
+        writer.attach(table, b"a,b\n").unwrap();
+        for (name, folder) in [("a.dzi", "a_files"), ("b.dzi", "b_files")] {
+            let pyramid = NewArtifact::new(name, ArtifactKind::Pyramid, "application/xml");
+            let mut parts = writer.attach_parts(pyramid).unwrap();
+            parts.part(&format!("{folder}/0/0_0.jpeg"), b"top").unwrap();
+            parts
+                .part(&format!("{folder}/1/0_0.jpeg"), b"tile")
+                .unwrap();
+            parts.finish(b"<Image/>").unwrap();
+        }
+        let pyramid = NewArtifact::new("c.dzi", ArtifactKind::Pyramid, "application/xml");
+        let mut open = writer.attach_parts(pyramid).unwrap();
+        open.part("c_files/0/0_0.jpeg", b"top").unwrap();
+        clock.advance(Duration::from_secs(1));
+        let last = clock.utc();
+        let id = writer.id();
+        writer.crash();
+        drop(open);
+        drop(store);
+        Left {
+            scratch,
+            clock,
+            id,
+            last,
+        }
+    }
+
+    /// What `folder` holds, by name, sorted.
+    fn names(folder: &Path) -> Vec<String> {
+        let entries = std::fs::read_dir(folder).unwrap();
+        let mut names: Vec<_> = entries
+            .map(|e| e.unwrap().file_name().into_string().unwrap())
+            .collect();
+        names.sort();
+        names
+    }
+
+    #[test]
+    fn an_artifact_finished_in_parts_is_kept_whole_and_one_being_written_taken_away() {
+        let left = left_in_parts();
+        let files = left.folder().join(FILES);
+        assert!(
+            names(&files)
+                .iter()
+                .any(|n| n.starts_with(crate::layout::PARTIAL))
+        );
+        let store = left.reopen();
+        let got = store.get(left.id).unwrap();
+        assert_eq!((got.frames, got.artifacts), (1, 3));
+        assert_eq!(got.bytes, shape().bytes() as u64 + 4 + 2 * (8 + 7));
+        let want = ["a.dzi", "a_files", "b.dzi", "b_files", "notes.csv"];
+        assert_eq!(names(&files), want, "the one being written is taken away");
+        let reader = store.read(left.id).unwrap();
+        let parts = reader.parts().unwrap();
+        let folders: Vec<_> = parts
+            .iter()
+            .map(|p| (p.folder.as_str(), p.count, p.bytes))
+            .collect();
+        assert_eq!(folders, [("a_files", 2, 7), ("b_files", 2, 7)]);
+        let id = parts[1].artifact.id;
+        assert_eq!(
+            reader.artifact_part(id, "b_files/1/0_0.jpeg").unwrap(),
+            b"tile"
+        );
+        assert_eq!(reader.artifact_parts(id, 0, 9).unwrap().len(), 2);
+    }
+
+    #[test]
+    fn an_artifact_in_parts_missing_a_part_is_dropped_whole_and_the_rest_kept() {
+        let left = left_in_parts();
+        let files = left.folder().join(FILES);
+        std::fs::remove_file(files.join("a_files").join("1").join("0_0.jpeg")).unwrap();
+        let store = left.reopen();
+        let got = store.get(left.id).unwrap();
+        assert_eq!(got.artifacts, 2);
+        assert_eq!(got.bytes, shape().bytes() as u64 + 4 + 8 + 7);
+        assert_eq!(
+            names(&files),
+            ["b.dzi", "b_files", "notes.csv"],
+            "its file and folder go"
+        );
+        let reader = store.read(left.id).unwrap();
+        let parts = reader.parts().unwrap();
+        assert_eq!(
+            parts.len(),
+            1,
+            "the records written again keep the other's parts"
+        );
+        assert_eq!(
+            (parts[0].artifact.name.as_str(), parts[0].count),
+            ("b.dzi", 2)
+        );
+        let id = parts[0].artifact.id;
+        assert_eq!(
+            reader.artifact_part(id, "b_files/0/0_0.jpeg").unwrap(),
+            b"top"
+        );
+        let names: Vec<_> = reader
+            .artifacts()
+            .unwrap()
+            .into_iter()
+            .map(|a| a.name)
+            .collect();
+        assert_eq!(names, ["notes.csv", "b.dzi"]);
+    }
+
+    /// Damage done to a folder of parts, and what it is.
+    type Damage = (&'static str, fn(&Path));
+
+    #[test]
+    fn an_artifact_whose_parts_arent_as_its_list_says_is_dropped() {
+        let damage: [Damage; 5] = [
+            ("a part of another size", |f| {
+                std::fs::write(f.join("1").join("0_0.jpeg"), b"tile, longer").unwrap();
+            }),
+            ("its list gone", |f| {
+                std::fs::remove_file(f.join(PARTS)).unwrap()
+            }),
+            ("its list cut short", |f| {
+                let list = std::fs::read(f.join(PARTS)).unwrap();
+                std::fs::write(f.join(PARTS), &list[..list.len() - 3]).unwrap();
+            }),
+            ("a line more in its list", |f| {
+                let mut list = std::fs::read_to_string(f.join(PARTS)).unwrap();
+                list.push_str("{\"name\":\"a_files/2/0_0.jpeg\",\"bytes\":0}\n");
+                std::fs::write(f.join("2"), b"").unwrap();
+                std::fs::write(f.join(PARTS), list).unwrap();
+            }),
+            ("a part named outside its folder", |f| {
+                let list = std::fs::read_to_string(f.join(PARTS)).unwrap();
+                let list = list.replace("a_files/1/0_0.jpeg", "b_files/1/0_0.jpeg");
+                std::fs::write(f.join(PARTS), list).unwrap();
+            }),
+        ];
+        for (what, damage) in damage {
+            let left = left_in_parts();
+            damage(&left.folder().join(FILES).join("a_files"));
+            let got = left.reopen().get(left.id).unwrap();
+            assert_eq!(got.artifacts, 2, "{what}");
+            assert!(
+                !left.folder().join(FILES).join("a_files").exists(),
+                "{what}"
+            );
+        }
+    }
+
+    #[test]
+    fn an_artifacts_folder_of_parts_named_as_another_is_dropped() {
+        let left = left_in_parts();
+        // b's record says its parts are in a's folder.
+        let path = left.folder().join(ARTIFACTS);
+        let records = std::fs::read_to_string(&path).unwrap();
+        std::fs::write(
+            &path,
+            records.replace("\"folder\":\"b_files\"", "\"folder\":\"A_FILES\""),
+        )
+        .unwrap();
+        let store = left.reopen();
+        let names: Vec<_> = store.read(left.id).unwrap().parts().unwrap();
+        let names: Vec<_> = names.into_iter().map(|p| p.artifact.name).collect();
+        assert_eq!(names, ["a.dzi"]);
+        assert!(!left.folder().join(FILES).join("b_files").exists());
     }
 }

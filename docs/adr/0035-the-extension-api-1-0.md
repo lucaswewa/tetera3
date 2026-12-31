@@ -6,6 +6,7 @@
 - **Amends:** ADR-0013, ADR-0028, ADR-0029, ADR-0030 and ADR-0037, as decision 13 says.
 - **Amended:** 2026-12-27, by P2.23, as the owner chose after its merge. The contracts' lists that a new device, driver or kind of workflow adds to are `#[non_exhaustive]` too, and `Role::ORDER` and `Category::ALL` are slices (decision 6).
 - **Amended:** 2026-12-27, by P2.27, before the freeze closed. The camera's contract says what a real camera keeps, and the version stays 1.0.0 ([ADR-0038](0038-the-cameras-contract-as-a-real-camera-keeps-it.md)). A run's calls gain `camera.capabilities`, as the orchestrator decided, and ABI 1's calls are frozen with it among them (decision 11): a run's camera keeps the contract too, and no library outside the repository was built for 1.0 before it. Decision 10's additions take ADR-0038's.
+- **Amended:** 2026-12-31, by P4.11. The extension API is 1.1.0, by additions alone: artifacts in parts and `Category::Process`. An extension built against it asks for `^1.1`, and one built against 1.0 builds and loads as it did. A run's calls gain those of the parts, which only a library built against 1.1 makes: ABI 1's tables and layouts stay (decisions 1, 3 and 11) ([ADR-0047](0047-artifacts-in-parts-and-the-extension-api-at-1-1.md), decisions 18 and 19).
 
 ## Context
 

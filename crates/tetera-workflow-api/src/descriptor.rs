@@ -13,8 +13,9 @@ pub const MAX_ID: usize = 48;
 
 /// What a workflow is for, as the app groups them.
 ///
-/// A 1.x may add a category, for a new kind of workflow (ADR-0035). So a match outside this
-/// crate has an arm for one it doesn't know:
+/// A 1.x may add a category, for a new kind of workflow (ADR-0035), as 1.1.0 added
+/// [`Process`](Category::Process) (ADR-0047). So a match outside this crate has an arm for one
+/// it doesn't know:
 ///
 /// ```
 /// use tetera_workflow_api::Category;
@@ -25,10 +26,12 @@ pub const MAX_ID: usize = 48;
 ///         Category::Scan => "scan",
 ///         Category::Calibration => "calibration",
 ///         Category::Focus => "focus",
+///         Category::Process => "process",
 ///         _ => "another kind",
 ///     }
 /// }
 /// assert_eq!(said(Category::Focus), "focus");
+/// assert_eq!(said(Category::Process), "process");
 /// ```
 ///
 /// Without that arm, the match doesn't build:
@@ -58,16 +61,20 @@ pub enum Category {
     Calibration,
     /// Brings the sample into focus.
     Focus,
+    /// Makes a dataset from others, such as a stitch of a scan's frames, or an analysis
+    /// (since 1.1.0, ADR-0047).
+    Process,
 }
 
 impl Category {
     /// Every category, in the order the app shows them: a slice, so that a 1.x can add one
-    /// (ADR-0035).
+    /// (ADR-0035), each one added last.
     pub const ALL: &'static [Category] = &[
         Category::Capture,
         Category::Scan,
         Category::Calibration,
         Category::Focus,
+        Category::Process,
     ];
 
     /// Its name, as it serialises.
@@ -77,6 +84,7 @@ impl Category {
             Category::Scan => "scan",
             Category::Calibration => "calibration",
             Category::Focus => "focus",
+            Category::Process => "process",
         }
     }
 }
@@ -271,6 +279,20 @@ mod tests {
         assert_eq!(json["lock"], "exclusive");
         let back: WorkflowDescriptor = serde_json::from_value(json).unwrap();
         assert_eq!(back, burst);
+    }
+
+    #[test]
+    fn every_category_is_its_name_and_process_came_last() {
+        let names: Vec<_> = Category::ALL.iter().map(|c| c.name()).collect();
+        assert_eq!(
+            names,
+            ["capture", "scan", "calibration", "focus", "process"]
+        );
+        for category in Category::ALL {
+            let json = serde_json::to_value(category).unwrap();
+            assert_eq!(json, category.name(), "{category}");
+            assert_eq!(serde_json::from_value::<Category>(json).unwrap(), *category);
+        }
     }
 
     #[test]

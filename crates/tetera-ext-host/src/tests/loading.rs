@@ -501,9 +501,9 @@ fn a_module_is_loaded_only_if_it_registers_what_its_manifest_provides() {
 }
 
 /// The workflows of `tetera-ext-python`'s fixture module `flows`.
-const FLOWS: [&str; 12] = [
+const FLOWS: [&str; 13] = [
     "stack", "each", "frames", "obeys", "deaf", "sleeps", "blocks", "exits", "moves", "fails",
-    "oops", "fibs",
+    "oops", "fibs", "parts",
 ];
 
 /// How long a run is waited for, in real time, before the test fails: only what would
