@@ -900,6 +900,9 @@ title = "The flat at three places"
 paths = [
     "crates/tetera-nodes-isp/src/flat/",
     "crates/tetera-nodes-isp/tests/flat*",
+    # P3.06's tests of the flat on its defaults, which say two places (P0.01's notes).
+    "crates/tetera-nodes-isp/tests/darks_and_flats.rs",
+    "crates/tetera-nodes-isp/tests/darks_and_flats_live.rs",
     # For its test through the kit: a dev-dependency.
     "crates/tetera-nodes-isp/Cargo.toml",
     "docs/adr/0045-*",
@@ -911,5 +914,8 @@ title = "The app's streams over each Thing's socket"
 paths = [
     "web/src/api/",
     "web/e2e/api/",
+    # P3.09's test of Settings › Calibration after a restart, which waited for the camera's
+    # stream of events (P0.01's notes).
+    "web/e2e/features/calibration-wizard/wizard.spec.ts",
     "docs/adr/0022-*",
 ]
