@@ -335,7 +335,7 @@ fn a_flat_on_the_defaults_evens_the_field_once_its_dark_is_taken_after_it() {
     assert!(!taken.applies, "no dark yet");
     let report = taken.report.as_ref().unwrap();
     assert_eq!(report.frames, 16);
-    assert_eq!(report.levels.len(), 2, "two places: {report:?}");
+    assert_eq!(report.levels.len(), 3, "three places: {report:?}");
     for level in &report.levels {
         assert!((0.4..=0.8).contains(level), "{report:?}");
     }

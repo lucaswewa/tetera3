@@ -177,7 +177,7 @@ async fn a_flat_on_the_simulator_is_refused_with_its_specimen_in_the_view_and_ta
     let output = &job["result"]["output"];
     assert_eq!(output["applies"], false, "{job}");
     let report = &output["report"];
-    assert_eq!(report["levels"].as_array().map(Vec::len), Some(2), "{job}");
+    assert_eq!(report["levels"].as_array().map(Vec::len), Some(3), "{job}");
     let summary = job["result"]["summary"].as_str().unwrap();
     assert!(summary.contains("run `dark`"), "{summary}");
 }

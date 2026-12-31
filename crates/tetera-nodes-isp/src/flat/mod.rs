@@ -1,6 +1,6 @@
-//! A master flat (P3.06): the workflow [`ID`], frames of an empty, lit view at two places on
-//! the slide, combined; and the nodes [`NODE`], on a raw mosaic, and [`IMAGE_NODE`], on grey
-//! and RGB, which divide the current set's out of each frame.
+//! A master flat (P3.06): the workflow [`ID`], frames of an empty, lit view at three places on
+//! the slide, combined (P3.14); and the nodes [`NODE`], on a raw mosaic, and [`IMAGE_NODE`], on
+//! grey and RGB, which divide the current set's out of each frame.
 //!
 //! A node takes the set's master flat less the flat's own dark, the set's dark of the flat's
 //! exposure and gain, and makes its gains once, on the host: each site's colour's mean over

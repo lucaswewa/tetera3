@@ -3,6 +3,7 @@
 - **Status:** Accepted
 - **Date:** 2026-12-28
 - **Phase:** P3.06
+- **Amended:** 2026-12-30, by P3.14. The flat takes a third place, along y, and each sample is the mean of the places that agree with the brightest, so that the slide's dust stays only where every place has a speck (decisions 21 and 22, the consequences and the alternatives)
 
 ## Context
 
@@ -25,6 +26,7 @@
   - **The HAL says no black level.** A dark's offset is measured, never assumed, and a light reaching the sensor has to be seen some other way than as a frame brighter than its black level.
   - **The instrument may have no light to switch.** The simulated server has none: its camera images in its own light. Nor has Checkpoint C's Alvium (`configs/allied-vision-alvium.toml`): it is covered by hand for its darks, after its flat.
   - **P3.09's wizard runs the flat first,** in `camera_calibration`, then `dark`, with the light off.
+  - **Two places can keep the slide's dust** where a speck at each overlaps the other's in the image. Checkpoint C's run met one, the empty view 15.5 % bright there ([P3.11](../notes/P3.11.md)), and P3.14 adds a third place.
 
 ## Decision
 
@@ -107,12 +109,17 @@
     - A sensor is linear below full scale, so the line through two frames below 95 % sets the next exposure. It also says where the camera's longest exposure would leave the level. A light too dim for it is refused at once, without waiting out the longest.
     - A frame above 95 % gives an eighth of its exposure, as it says nothing of how far over the light is.
     - A light too bright at the camera's shortest exposure is refused, and so is a field more than 0.1 % saturated.
-21. **Two places, by the stage** (Tetera's P5.04a):
-    - **The frames are averaged** where the slide is, and again with the stage moving the slide 1 mm along x, the other way where it can't go that way, and back.
-    - **Each sample's neighbourhood is compared:** the 5 × 5 samples of its own colour around it, each over its colour's mean at its place. Where the two agree within 3 %, the master takes the two samples' mean. Where they don't, the sample at the place whose neighbourhood is the brighter, as dust only darkens.
-    - **Refused** if more than 5 % of the field moved ("take the specimen out of the view, or clean the slide"), then if a colour changed by more than 5 % between the places ("the light changed"). Moved comes first, as a specimen in the view changes the colours' means too.
+21. **Three places, by the stage** (Tetera's P5.04a had two; P3.14 adds the third):
+    - **The frames are averaged** where the slide is, again with the stage moving the slide 1 mm along x, and again 1 mm along y. Each place is moved to from the first and back, the other way where the stage can't go that way.
+    - **A place's distance of 0 leaves it out** (`second_place_um`, `third_place_um`): 0 for the third gives two places, as P3.06 took them, and 0 for both, one. Settings kept before the third place read as they were, with the third at its default.
+    - **Each sample's neighbourhood is compared:** the 5 × 5 samples of its own colour around it, each over its colour's mean at its place. The master takes the mean of the samples at the places whose neighbourhoods are within 3 % of the brightest place's, as dust only darkens. Where every place agrees, that is all of them. Where they don't, it is those the slide's dust left clear.
+    - **So a speck of the slide stays only where every place has one,** as the optics' dust does. Where specks at two places overlap in the image, both are darker, and two places kept the brighter, still dark. Unless the third place has a speck at that point too, it is the brightest there, and the master takes it.
+    - **Of two places, this is P3.06's rule to the bit:** their mean where they agree, and the brighter's sample where they don't.
+    - **Refused** if more than 5 % of the field moved ("take the specimen out of the view, or clean the slide"), then if a colour changed by more than 5 % between any two places ("the light changed"). A sample moved where not every place agreed. Moved comes first, as a specimen in the view changes the colours' means too.
     - **With no stage,** the one place, and the run says that dust on the slide stays in it.
-22. **The flat is not defocused,** as Tetera's was. The two places take the slide's dust out, and a defocus would blur the optics' dust, which the flat must keep.
+    - **The third place is along y,** across the second's move, so that the three places don't lie on a line. A scratch or a fibre along x, or a slide's edge, stays where it was in the image when the slide moves along x, and moves out when it moves along y. Each axis travels one place's distance from the first, no more.
+    - **Why the mean of the places that agree, and not the brightest place's sample alone:** where a speck shades one place of three, the master takes the two others' frames, 32, not one place's 16: its noise there is 1.2 times what it is elsewhere, of 48 frames, not 1.7 times. It is anchored on the brightest place, as dust only darkens, and it is one rule for two places and three.
+22. **The flat is not defocused,** as Tetera's was. The places take the slide's dust out, and a defocus would blur the optics' dust, which the flat must keep.
 23. **Judged where it applies at once,** its dark the set's already: a new frame less its dark, with the flat and without, each colour's worst 32-pixel cell against its mean, in the report. It is judged before it is recorded, so that a run that fails leaves the set as it was (ADR-0039).
 
 ## Consequences
@@ -121,19 +128,21 @@
   - A master taken applies from the next frame of the live view, with or without a node in it, and the frames are corrected on the GPU where they are.
   - A dark taken with the light on is refused, whether or not the instrument drives the light.
   - A flat can be taken before its darks, as the wizard takes them and as a camera covered by hand must.
-  - The flat leaves the slide's dust out, and keeps the optics'.
+  - The flat leaves the slide's dust out, and keeps the optics', even where specks at two of its places overlap in the image. With two places, the simulator's dust at Checkpoint C's 20 specks a mm² has such a pair, leaving a 32-pixel cell 4 % bright or more, about once in 5 mm² of the slide, so about one flat in 40 at a place chosen at random. With three, a spot needs a speck at the same point of the image at every place.
   - A broken or missing master turns its correction off, and says why. It never stops the live view.
 - **Costs:**
   - **A step corrects by the camera as it is set, not by the frame's own metadata.** For a frame or two after the exposure changes, a frame gets the new exposure's dark.
   - **A zoomed preview's region passes through** uncorrected. So does a camera set with a region, unless its masters were taken with the same region.
-  - **A flat takes 32 frames by default,** and the stage moves twice.
+  - **A flat takes 48 frames by default,** and the stage moves four times: half as long again as with two places. Through the server on the simulator, on the debug build and the CPU, a flat took 19 to 21 s with three places and 13 to 14 s with two, in two runs of P3.14's kit test.
+  - **More of the field moves with three places,** as a sample moved wherever any place has a speck: 2.2 % at three against 1.4 % at two in P3.14's kit test. So a dusty slide is refused sooner than with two.
   - **About 4 MB for each master** of the simulator's full frame, 10 MB of the Alvium's. Ten versions are kept, with files shared between versions where a part didn't change.
   - **A flat whose exposure the darks don't have waits for `dark`,** even when darks were taken just before it. `dark` then takes its exposure.
 - **To watch:**
   - whether the frame's metadata should reach a step (a contract change to the node API), so that a dark follows each frame's own exposure;
   - whether the setup should carry the region's offset, so that a zoomed preview is corrected from the full frame's masters;
   - darks ageing faster than flats, on the real camera;
-  - 16 frames leaving about 1 % noise in a flat's red and blue sites, which corrected frames inherit (Tetera's P5.04a).
+  - 16 frames leaving about 1 % noise in a flat's red and blue sites, which corrected frames inherit (Tetera's P5.04a);
+  - a stage held at its end of travel, as the simulator holds its carriage without refusing the move: the place falls short of its distance, and where the first place is at that end, it is the first again and adds nothing. The flat is then of two places, and keeps a spot where specks at them overlap, as two places did. A stage that refuses the move goes the other way.
 
 ## Alternatives considered
 
@@ -144,3 +153,8 @@
 - **Masters for each region:** a dark and flat for every zoom, taken again and again. The region's offset in the setup would let a full frame's masters serve every region.
 - **The image nodes with one output,** as other nodes have: the live view could then choose one, and correct a frame twice.
 - **One place, defocused,** as Tetera's before P5.04a: dust on the slide blurs but doesn't go, and the optics' dust blurs with it.
+- **Two places,** as Tetera's P5.04a and P3.06 took it: where specks at the two overlap in the image, both places are darker and the brighter is still dark, so the spot stays (P3.11).
+- **The brightest place's sample alone** where the places differ: where one place of three has a speck, it takes one place's 16 frames, not the two others' 32, so the master's noise there is 1.7 times what it is elsewhere. Of two places it is the same rule.
+- **The median of three places:** dark where two places are, the overlap's case itself.
+- **The third place along x,** 2 mm from the first or 1 mm the other way: a scratch or a fibre along x stays where the second place left it in the image, and the stage needs twice the travel along x.
+- **Four places or more:** more frames and moves, for a spot that three places keep only where a speck lies at the same point of the image at each.
