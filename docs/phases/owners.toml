@@ -938,6 +938,8 @@ paths = [
     "docs/phases/m4.md",
     "docs/phases/owners.toml",
     "docs/adr/0015-*",
+    # P0.03's, for OpenSeadragon in the app's stack.
+    "docs/adr/0007-*",
     # The skeletons, each crate's entry point a stub.
     "crates/tetera-wf-scan/",
     "crates/tetera-stitch/",
