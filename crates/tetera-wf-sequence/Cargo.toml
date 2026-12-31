@@ -10,6 +10,18 @@ publish.workspace = true
 
 [dependencies]
 tetera-ext-api.workspace = true
+# Each frame's preview and the first's thumbnail, as a capture's are made (P1.24).
+tetera-wf-capture.workspace = true
+# The settings, the record and the output.
+serde.workspace = true
+serde_json.workspace = true
+schemars.workspace = true
+
+[dev-dependencies]
+# The server, through P1.16's kit, on the simulator with P3.08's drift, autofocus by its ID.
+tetera-testkit.workspace = true
+tetera-client.workspace = true
+tokio.workspace = true
 
 [lints]
 workspace = true

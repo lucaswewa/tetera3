@@ -3023,7 +3023,14 @@ dependencies = [
 name = "tetera-wf-sequence"
 version = "0.1.0"
 dependencies = [
+ "schemars",
+ "serde",
+ "serde_json",
+ "tetera-client",
  "tetera-ext-api",
+ "tetera-testkit",
+ "tetera-wf-capture",
+ "tokio",
 ]
 
 [[package]]
