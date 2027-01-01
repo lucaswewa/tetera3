@@ -149,7 +149,8 @@ fn calibrate(
     let mut steps = Vec::new();
     steps.push(if background::is_monochrome(setup.format) {
         ctx.info(format!(
-            "`{WHITE_BALANCE}` is skipped: {}",
+            "{} is skipped: {}",
+            capitalised(named(WHITE_BALANCE)),
             Skip::Monochrome
         ));
         Step::skipped(WHITE_BALANCE, Skip::Monochrome)
@@ -193,7 +194,35 @@ fn restore(ctx: &Context, camera: &dyn Camera, before: &CameraConfig) {
     }
 }
 
-/// What the run did, in a sentence: the exposure it set, and each step.
+/// A step's workflow, `id`, in words, as the app names it: the white balance, the flat field,
+/// the background; another by its ID.
+fn named(id: &str) -> &str {
+    match id {
+        WHITE_BALANCE => "the white balance",
+        FLAT => "the flat field",
+        crate::background::ID => "the background",
+        other => other,
+    }
+}
+
+/// `text` with its first letter a capital, as a sentence begins.
+fn capitalised(text: &str) -> String {
+    let mut letters = text.chars();
+    letters.next().map_or_else(String::new, |first| {
+        first.to_uppercase().chain(letters).collect()
+    })
+}
+
+/// `names` as a sentence lists them: `a`, `a and b`, `a, b and c`.
+fn listed(names: &[&str]) -> String {
+    match names {
+        [] => String::new(),
+        [one] => (*one).to_owned(),
+        [first @ .., last] => format!("{} and {last}", first.join(", ")),
+    }
+}
+
+/// What the run did, in a sentence: the exposure it set, and each step, in words.
 fn summary(record: &CameraCalibration) -> String {
     let exposure = &record.exposure;
     let gain = (exposure.gain).map_or(String::new(), |g| {
@@ -204,18 +233,18 @@ fn summary(record: &CameraCalibration) -> String {
         take::shown(exposure.exposure.as_secs_f64() * 1e3),
         100.0 * exposure.level
     );
-    let names = |ran: bool| -> Vec<String> {
+    let names = |ran: bool| -> Vec<&str> {
         (record.steps.iter())
             .filter(|step| step.has_run() == ran)
-            .map(|step| format!("`{}`", step.workflow))
+            .map(|step| named(&step.workflow))
             .collect()
     };
     let (ran, skipped) = (names(true), names(false));
     if !ran.is_empty() {
-        said.push_str(&format!("; ran {}", ran.join(", ")));
+        said.push_str(&format!("; measured {}", listed(&ran)));
     }
     if !skipped.is_empty() {
-        said.push_str(&format!("; skipped {}", skipped.join(", ")));
+        said.push_str(&format!("; skipped {}", listed(&skipped)));
     }
     said
 }

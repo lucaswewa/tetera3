@@ -232,9 +232,15 @@ impl Bench {
 
     /// A run of `id` with `settings`, which succeeded: its output.
     fn output(&self, id: &str, settings: Json) -> Json {
+        self.summarised(id, settings).0
+    }
+
+    /// A run of `id` with `settings`, which succeeded: its output, and its summary.
+    fn summarised(&self, id: &str, settings: Json) -> (Json, String) {
         let job = self.run(id, settings);
         assert_eq!(job.state, JobState::Succeeded, "{id}: {:?}", job.error);
-        job.result.unwrap().output
+        let result = job.result.unwrap();
+        (result.output, result.summary)
     }
 
     /// A run of `id` with `settings`, which failed as invalid: what it said.
@@ -721,6 +727,51 @@ fn the_backlash_is_measured_within_a_step_with_the_compensation_off_then_put_bac
 }
 
 #[test]
+fn the_backlash_is_measured_at_the_probes_default_on_a_stage_whose_step_is_longer() {
+    // grblHAL's simulator steps 4 µm, as built, and its rounding left the stage where it was
+    // for the probe's first move at its default, 2 µm, either way: the run was refused, no
+    // move showing (Checkpoint C's step 5). Here a step of 5 µm, which a move of 2 µm doesn't
+    // reach either way. The probe starts at a step of the stage's now.
+    let mut config = VirtualStageConfig::default();
+    for axis in &mut config.axes[..2] {
+        axis.steps_per_um = 0.2;
+    }
+    let bench = Bench::new(config, &small(), Focusing::Unregistered);
+    assert_eq!(bench.stage.capabilities().resolution, Um(5.0));
+    let (output, summary) = bench.summarised(BACKLASH, json!({}));
+    let measured: MeasuredBacklash = serde_json::from_value(output).unwrap();
+    for (name, axis) in [("x", &measured.x), ("y", &measured.y)] {
+        assert!(axis.um.abs() < 1.0, "{name}: {} µm lost: {axis:?}", axis.um);
+        assert_eq!(axis.steps, 0, "{name}: no play: {axis:?}");
+        assert_eq!(axis.turns_um.len(), 4, "{name}: two turns each way");
+    }
+    assert!(summary.starts_with("Turning back, x loses "), "{summary}");
+    assert!(!summary.contains("-0.0"), "{summary}");
+    assert!(near(bench.at(), StagePos::default()), "{:?}", bench.at());
+}
+
+#[test]
+fn a_backlash_measured_where_its_focus_failed_says_it_measured_without_focusing() {
+    let mut config = VirtualStageConfig::default();
+    config.axes[0].play_um = 2.5;
+    let bench = Bench::new(config, &small(), Focusing::Fails);
+    let (output, summary) = bench.summarised(BACKLASH, json!({}));
+    let measured: MeasuredBacklash = serde_json::from_value(output).unwrap();
+    assert!((measured.x.um - 2.5).abs() <= STEP, "{:?}", measured.x);
+    let failed = "; measured without focusing first, as autofocus failed";
+    assert!(summary.ends_with(failed), "{summary}");
+    let said = bench.log.messages();
+    assert!(
+        said.iter().any(|m| m.contains("`autofocus` failed")),
+        "{said:?}"
+    );
+    // Told not to focus, it didn't try, and says nothing of it.
+    let (_, summary) = bench.summarised(BACKLASH, json!({"autofocus": false}));
+    assert!(summary.starts_with("Turning back, x loses 2."), "{summary}");
+    assert!(!summary.contains("focus"), "{summary}");
+}
+
+#[test]
 fn a_stage_against_its_end_is_said_to_be_and_its_backlash_not_measured() {
     // x starts at its end of travel: the turn up that takes up the slack only drives its
     // motors on while the end holds its carriage, and the image never follows.
@@ -809,13 +860,18 @@ fn the_z_direction_keeps_the_users_word_and_what_axis_inverted_z_must_be() {
         said.contains("seen: say which way the stage went"),
         "{said}"
     );
-    let output = bench.output(Z_DIRECTION, json!({"seen": "down"}));
+    let (output, summary) = bench.summarised(Z_DIRECTION, json!({"seen": "down"}));
     let kept: ZDirection = serde_json::from_value(output).unwrap();
     assert_eq!(
         (kept.seen, kept.was_inverted, kept.inverted),
         (Seen::Down, false, true)
     );
     assert!(kept.must_change());
+    // Said in words, as the wizard says its first answer, naming no setting.
+    assert_eq!(
+        summary,
+        "z went down for a move up, so the stage's z must be inverted for a move up to go up"
+    );
     assert_eq!(bench.record().unwrap().z_direction, Some(kept));
     assert!(
         near(bench.at(), StagePos::new(Um(0.0), Um(0.0), Um(100.0))),
@@ -826,11 +882,15 @@ fn the_z_direction_keeps_the_users_word_and_what_axis_inverted_z_must_be() {
     let owner = OwnerId::new(STAGE_OWNER).unwrap();
     let inverted = stored(json!({"backlash_steps": {}, "axis_inverted": {"z": true}}));
     bench.settings.save(&owner, inverted).unwrap();
-    let output = bench.output(Z_DIRECTION, json!({"seen": "up"}));
+    let (output, summary) = bench.summarised(Z_DIRECTION, json!({"seen": "up"}));
     let kept: ZDirection = serde_json::from_value(output).unwrap();
     assert_eq!(
         (kept.seen, kept.was_inverted, kept.inverted),
         (Seen::Up, true, true)
     );
     assert!(!kept.must_change());
+    assert_eq!(
+        summary,
+        "z went up for a move up, so the stage's z is still inverted: a move up goes up"
+    );
 }

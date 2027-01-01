@@ -8,8 +8,10 @@
 // capabilities say it can't home is unlocked where it stands instead, through the same `home`,
 // once the reader has confirmed that its position may be off (P2.28). The alarm's buttons take no
 // press while the stage is busy, but keep the focus; and as the alarm ends, the focus in its
-// notice goes on to Move, which stays (P3.10). What failed is said in a notice: a jog's until the
-// next runs, a move's until the next is asked for.
+// notice goes on to Move, which stays (P3.10). Enter in a field moves, as Move does, and hands the
+// focus on to Move, as a click on it leaves it there, so that the tab's keys act again rather than
+// being typed into the field (P4.12). What failed is said in a notice: a jog's until the next
+// runs, a move's until the next is asked for.
 import {
   computed,
   nextTick,
@@ -182,20 +184,54 @@ async function followMove(
 }
 
 const fields = useTemplateRef<HTMLFieldSetElement>('fields')
+const moveButton = useTemplateRef<ComponentPublicInstance>('moveButton')
 
-/** Moves to where the fields say: once what was typed is read, and if none refuses it. */
-async function move(): Promise<void> {
+/** Where a move goes, µm: null along an axis it leaves where it is. */
+type Target = Record<Axis, number | null>
+
+/**
+ * Where the fields ask the stage to move, once what was typed is read: none where a field
+ * refuses what is typed, or none is filled in.
+ */
+async function asked(): Promise<Target | undefined> {
   await nextTick()
-  if (fields.value?.querySelector('[aria-invalid="true"]') != null) return
+  if (fields.value?.querySelector('[aria-invalid="true"]') != null) return undefined
   const given = (axis: Axis) => (Number.isNaN(target[axis]) ? null : target[axis])
   const to = { x: given('x'), y: given('y'), z: given('z') }
-  if (to.x === null && to.y === null && to.z === null) return
+  return to.x === null && to.y === null && to.z === null ? undefined : to
+}
+
+/** Moves to `to`, and follows the move. */
+async function moveTo(to: Target): Promise<void> {
   await followMove('The stage didn’t move', () => stage.value?.invoke('move_absolute', to))
 }
 
-/** Enter in a field moves. */
-function entered(event: KeyboardEvent): void {
-  if (event.target instanceof HTMLInputElement && !moving.value) void move()
+/** Moves to where the fields say: once what was typed is read, and if none refuses it. */
+async function move(): Promise<void> {
+  const to = await asked()
+  if (to !== undefined) await moveTo(to)
+}
+
+/** Gives Move the focus, as a click on it leaves it: Stop while the stage moves. */
+function focusMove(): void {
+  const button: unknown = moveButton.value?.$el
+  if (button instanceof HTMLElement) button.focus()
+}
+
+/**
+ * Enter in a field moves, as Move does, and the focus goes on to Move: the tab's keys act again,
+ * where in the field they would be typed into it. A field that refuses what is typed keeps the
+ * focus, to be typed in again, and nothing moves. The Enter is the field's alone: the browser
+ * would press the button it gives the focus to with it, Move become Stop by then, which would
+ * stop the move it began.
+ */
+async function entered(event: KeyboardEvent): Promise<void> {
+  if (!(event.target instanceof HTMLInputElement) || moving.value) return
+  event.preventDefault()
+  const to = await asked()
+  if (to === undefined) return
+  focusMove()
+  await moveTo(to)
 }
 
 /** Stops the move: at once, or as soon as it has started. */
@@ -263,7 +299,6 @@ function askOut(question: 'home' | 'unlock'): void {
 }
 
 const alarm = useTemplateRef<ComponentPublicInstance>('alarm')
-const moveButton = useTemplateRef<ComponentPublicInstance>('moveButton')
 // As the alarm ends, its notice goes, and with it the focus that was in it, or in the dialog it
 // opened, which has nothing to ask now: the focus goes on to Move, or Stop while the stage homes.
 watch(
@@ -275,10 +310,7 @@ watch(
     const askedOut = asking.value === 'home' || asking.value === 'unlock'
     if (askedOut) asking.value = undefined
     if (!held && !askedOut) return
-    void nextTick(() => {
-      const button: unknown = moveButton.value?.$el
-      if (button instanceof HTMLElement) button.focus()
-    })
+    void nextTick(focusMove)
   },
   { flush: 'pre' },
 )

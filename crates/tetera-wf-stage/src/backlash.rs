@@ -7,11 +7,12 @@
 //! frame before, until a move shows all of itself in the image: the motion lost on that turn
 //! is the moves' sum less the image's. The first, up the axis, takes up the slack, and isn't
 //! counted, as its loss depends on where the drive stood. Then turns go down the axis and up
-//! it in turn, and their median is the axis's backlash.
+//! it in turn, and their median is the axis's backlash. It focuses first, where it can; where
+//! that fails, it measures all the same, by the image, and its summary says so.
 
 use crate::probe::{Probe, probe};
 use crate::range::{MAX_SIDESTEPS, put_back, trusted};
-use crate::rig::{Rig, across, um};
+use crate::rig::{Focused, Rig, across, um};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
@@ -56,7 +57,8 @@ const BLURB: &str = "Measures how far the stage loses its motion turning back, a
 pub struct BacklashSettings {
     /// Turns each way along each axis, their median the backlash: 2.
     pub turns: u32,
-    /// The probe's first move, µm, doubled until the image shows it: 2.
+    /// The probe's first move, µm, doubled until the image shows it: 2, or a step of the
+    /// stage's where that is longer, as a shorter move may not move it at all.
     pub probe_um: f64,
     /// Whether it focuses first, where `autofocus` is registered: on.
     pub autofocus: bool,
@@ -148,30 +150,40 @@ impl Workflow for BacklashWorkflow {
     fn run(&self, ctx: &Context, settings: Values) -> Result<JobResult> {
         let settings: BacklashSettings = parse(settings)?;
         settings.check()?;
-        let measured = measure(ctx, &settings)?;
+        let (measured, focused) = measure(ctx, &settings)?;
         let output = serde_json::to_value(&measured)
             .map_err(|e| Error::internal(format!("the backlash as JSON: {e}")))?;
-        let axis = |name: &str, a: &AxisBacklash| {
-            let steps = if a.steps == 1 { "step" } else { "steps" };
-            format!("{name} loses {}, {} {steps}", um(a.um), a.steps)
-        };
-        let summary = format!(
-            "Turning back, {}; {}",
-            axis("x", &measured.x),
-            axis("y", &measured.y)
-        );
-        Ok(JobResult::summary(summary).with_output(output))
+        Ok(JobResult::summary(summary(&measured, focused)).with_output(output))
     }
 }
 
-/// The backlash measured, and kept in the record, from where the stage stands.
-fn measure(ctx: &Context, settings: &BacklashSettings) -> Result<MeasuredBacklash> {
+/// What a run says it measured: each axis's loss, in µm and in the stage's steps; and that
+/// it measured without focusing first, where its focus failed.
+fn summary(measured: &MeasuredBacklash, focused: Focused) -> String {
+    let axis = |name: &str, a: &AxisBacklash| {
+        let steps = if a.steps == 1 { "step" } else { "steps" };
+        format!("{name} loses {}, {} {steps}", um(a.um), a.steps)
+    };
+    let mut said = format!(
+        "Turning back, {}; {}",
+        axis("x", &measured.x),
+        axis("y", &measured.y)
+    );
+    if focused == Focused::Failed {
+        said.push_str("; measured without focusing first, as autofocus failed");
+    }
+    said
+}
+
+/// The backlash measured, and kept in the record, from where the stage stands; and what its
+/// focus there came to.
+fn measure(ctx: &Context, settings: &BacklashSettings) -> Result<(MeasuredBacklash, Focused)> {
     let rig = Rig::new(ctx, settings.autofocus)?;
     let setup = rig.setup()?;
     let stage = StageId::of(&rig.caps);
     let off = Uncompensated::new(rig.stage.clone())?;
     ctx.progress(Progress::new("Focusing where it starts").with_fraction(0.0));
-    rig.focus()?;
+    let focused = rig.focused()?;
     let start = rig.reading()?.position;
     let measured = (|| {
         let x = axis_backlash(&rig, Axis::X, start, settings)?;
@@ -193,7 +205,7 @@ fn measure(ctx: &Context, settings: &BacklashSettings) -> Result<MeasuredBacklas
     let mut record = StageCalibration::load_or_new(store, &stage)?;
     record.backlash = Some(measured.clone());
     record.save(store)?;
-    Ok(measured)
+    Ok((measured, focused))
 }
 
 /// The backlash along `axis`, from `start`.

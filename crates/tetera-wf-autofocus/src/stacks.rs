@@ -396,9 +396,11 @@ fn ended(
     output.dataset = Some(dataset.id);
     let n = output.planes.len();
     let summary = match output.focus_um {
+        // Where its planes are, and the focus apart: the plane kept nearest it is within half
+        // a step of it, not at it, as the card's position, its first frame's, shows (P4.12).
         Some(z) => format!(
-            "Took a smart stack of {n} plane{} in focus at {z:.2} µm",
-            if n == 1 { "" } else { "s" }
+            "Took a smart stack of {}, about the focus at {z:.2} µm",
+            planes_said(&output.planes)
         ),
         None => format!(
             "Found no focus, and kept the {n} plane{} about the sharpest",
@@ -406,6 +408,21 @@ fn ended(
         ),
     };
     Ok(JobResult::summary(summary).with_output(json(&output)?))
+}
+
+/// A stack's planes, as its summary says them: how many, and where, the one's z, or the lowest's
+/// and the highest's.
+fn planes_said(planes: &[PlaneTaken]) -> String {
+    match planes {
+        [] => "no plane".to_owned(),
+        [one] => format!("1 plane at {:.2} µm", one.z_um),
+        [first, .., last] => format!(
+            "{} planes from {:.2} to {:.2} µm",
+            planes.len(),
+            first.z_um,
+            last.z_um
+        ),
+    }
 }
 
 /// A smart stack's planes, `taken`, written into a dataset of their own.
@@ -580,6 +597,20 @@ mod tests {
         assert_eq!(at(Origin::Centre, 4), [7.0, 9.0, 11.0, 13.0]);
         assert_eq!(at(Origin::End, 3), [6.0, 8.0, 10.0]);
         assert_eq!(at(Origin::Centre, 1), [10.0]);
+    }
+
+    #[test]
+    fn a_stacks_planes_are_said_by_where_they_are() {
+        let plane = |index: u32, z_um: f64| PlaneTaken {
+            index,
+            z_um,
+            offset_um: z_um - 2.81,
+            sharpness: 1.0,
+        };
+        assert_eq!(planes_said(&[plane(0, 2.81)]), "1 plane at 2.81 µm");
+        let three = [plane(0, 0.81), plane(1, 2.81), plane(2, 4.81)];
+        assert_eq!(planes_said(&three), "3 planes from 0.81 to 4.81 µm");
+        assert_eq!(planes_said(&[]), "no plane");
     }
 
     fn planes_of(start: f64, s: &ZStackSettings) -> Vec<f64> {

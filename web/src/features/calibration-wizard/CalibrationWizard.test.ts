@@ -244,6 +244,49 @@ describe('closing', () => {
     await shown('Welcome to your microscope')
   })
 
+  it('gives the focus back to what opened it, closed by its question or by Finish', async () => {
+    const service = new WizardService({ records: { ...everyRecord(), mapping: undefined } })
+    localStorage.setItem(OPENS_BY_ITSELF, OFF)
+    open(service)
+    await connected(service)
+    const opener = document.createElement('button')
+    opener.textContent = 'Calibrate…'
+    document.body.append(opener)
+
+    // Escape, then Close the wizard, which has the focus as it is pressed, by key or pointer.
+    opener.focus()
+    openWizard(TASKS, 'settings')
+    const wizard = await shown('Calibrate the microscope')
+    await until(() => expect(wizard.contains(document.activeElement)).toBe(true))
+    press(wizard, 'Escape')
+    const asking = await shown('Close the calibration wizard?')
+    await until(() => expect(asking.contains(document.activeElement)).toBe(true))
+    const close = button('Close the wizard', asking)
+    close.focus()
+    close.click()
+    await until(() => expect(document.querySelector('[role="dialog"]')).toBeNull())
+    await until(() => expect(document.activeElement).toBe(opener))
+
+    // Kept calibrating, the focus goes back into the wizard; finished, back to its opener.
+    opener.focus()
+    openWizard(['mapping'], 'settings')
+    const again = await shown('Calibrate the microscope')
+    await until(() => expect(again.contains(document.activeElement)).toBe(true))
+    press(again, 'Escape')
+    const keep = button('Keep calibrating', await shown('Close the calibration wizard?'))
+    keep.focus()
+    keep.click()
+    await until(() => expect(dialog('Close the calibration wizard?')).toBeUndefined())
+    await until(() => expect(again.contains(document.activeElement)).toBe(true))
+    ;(await ready('Start', again)).click()
+    ;(await ready('Skip')).click()
+    const finish = await ready('Finish', await shown('Calibration: what was found'))
+    finish.focus()
+    finish.click()
+    await until(() => expect(document.querySelector('[role="dialog"]')).toBeNull())
+    await until(() => expect(document.activeElement).toBe(opener))
+  })
+
   it('puts a task skipped off, and goes back and on between the steps', async () => {
     const service = new WizardService({ records: { ...everyRecord(), mapping: undefined } })
     open(service)
@@ -324,7 +367,13 @@ describe('the z direction', () => {
     ])
     expect(service.writes('stage', 'axis_inverted')).toEqual([])
     const kept = { made: '2026-12-29T09:00:00Z', seen: 'down', was_inverted: false, inverted: true }
-    run.end('completed', job('z went down for a move up: `axis_inverted.z` must be true', kept))
+    run.end(
+      'completed',
+      job(
+        "z went down for a move up, so the stage's z must be inverted for a move up to go up",
+        kept,
+      ),
+    )
     await polled()
     await until(() =>
       expect(service.writes('stage', 'axis_inverted')).toEqual([{ x: false, y: false, z: true }]),
@@ -347,9 +396,15 @@ describe('the z direction', () => {
     const run = await runOf(service, 'z_direction')
     expect(run.input).toEqual({ settings: { seen: 'up' } })
     const kept = { made: '2026-12-29T09:00:00Z', seen: 'up', was_inverted: false, inverted: false }
-    run.end('completed', job('z went up for a move up: `axis_inverted.z` stays false', kept))
+    run.end(
+      'completed',
+      job(
+        "z went up for a move up, so the stage's z still isn't inverted: a move up goes up",
+        kept,
+      ),
+    )
     await polled()
-    expect((await notice(step)).textContent).toContain('stays false')
+    expect((await notice(step)).textContent).toContain("so the stage's z still isn't inverted")
     await until(() => expect(button('Next', step)).toBeDefined())
     expect(service.writes('stage', 'axis_inverted')).toEqual([])
   })
@@ -370,7 +425,8 @@ describe('the range', () => {
     expect(step.querySelector('progress')?.getAttribute('value')).toBe('0.25')
     expect(button('Back', step).disabled).toBe(true)
 
-    ranged.end('completed', job('Found each end of x and y.'))
+    // A workflow's summary ends without a full stop: the step ends it as a sentence.
+    ranged.end('completed', job('Found each end of x and y'))
     await polled()
     const recentred = await runOf(service, 'recentre')
     service.keep('stage', stageRecord({ maxX: 'travel' }))
@@ -451,7 +507,7 @@ describe('the camera', () => {
     ;(await ready('Calibrate the camera', step)).click()
     const calibrated = await runOf(service, 'camera_calibration')
     expect(calibrated.input).toEqual({ settings: {} })
-    calibrated.end('completed', job('Calibrated the camera at 25 ms.'))
+    calibrated.end('completed', job('Calibrated the camera at 25 ms'))
     await polled()
     await until(() => expect(service.asked('illumination', 'set_led')).toEqual([{ led_on: false }]))
     const dark = await runOf(service, 'dark')
@@ -474,12 +530,36 @@ describe('the camera', () => {
     service.keep('sets', setsRecord())
     ;(await ready('Take the darks', step)).click()
     const again = await runOf(service, 'dark', 1)
-    again.end('completed', job('Took a master dark at 25 ms.'))
+    again.end('completed', job('Took a master dark at 25 ms'))
     await polled()
+    expect((await notice(step)).textContent).toContain('Taking the darks: done')
     expect((await notice(step)).textContent).toContain('Took a master dark at 25 ms.')
     expect(service.asked('illumination', 'set_led')).toHaveLength(4)
     await until(() => expect(step.textContent).toContain('Exposure 25.00 ms, gain 1.50.'))
     expect(button('Next', step)).toBeDefined()
+  })
+
+  it('says what the calibration and the darks did, each a sentence, one after the other', async () => {
+    const service = new WizardService({ light: true, simulation: true })
+    const step = await openAt(service, ['camera'], 'Calibration: the camera')
+    ;(await ready('Calibrate the camera', step)).click()
+    ;(await runOf(service, 'camera_calibration')).end(
+      'completed',
+      job('Set the exposure to 25 ms, its bright end at 80 % of full scale'),
+    )
+    await polled()
+    service.keep('camera', cameraRecord())
+    service.keep('sets', setsRecord())
+    ;(await runOf(service, 'dark')).end(
+      'completed',
+      job('Took 1 master dark into calibration set 1'),
+    )
+    await polled()
+    const said = await notice(step)
+    expect(said.textContent).toContain('Calibrating the camera: done')
+    expect(said.textContent).toContain(
+      'Set the exposure to 25 ms, its bright end at 80 % of full scale. Took 1 master dark into calibration set 1.',
+    )
   })
 
   it('asks for the light off where it has none to switch', async () => {

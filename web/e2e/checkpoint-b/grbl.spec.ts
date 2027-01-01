@@ -9,8 +9,11 @@
 // clearing it where the stage stands, as the simulator can't home: it has no switches (P2.07).
 // P2.28 gave the HAL's `home` that, and Control the button.
 // Only with TETERA_GRBL_SIM=1, as P2.07's tests on the simulator run, one at a time. Each wait is
-// for what the page shows, or for what the service says, never for a time.
+// for what the page shows, or for what the service says, never for a time. The status's looks are
+// taken with the stylesheet the Power step's is: the live image hidden behind the dialog, and the
+// masked time beside its level as wide whatever the date (P4.11's notes; P4.12).
 import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import type { Locator, Page } from '@playwright/test'
 import { asBuilt, inAlarm, simulatorSettings, type Simulator } from './grbl.js'
 import {
@@ -39,6 +42,14 @@ import {
   view,
   type Service,
 } from './harness.js'
+
+/**
+ * The stylesheet applied while the status dialog's looks are taken, as power.spec.ts and
+ * extensions.spec.ts apply it: the live image hidden behind the dialog, whose rounded corners are
+ * drawn over its frames, which change (P2.19's notes, "Under load"; P3.15's notes), and the time
+ * the status last changed as wide whatever the date, as its mask is as wide as it (P4.11's notes).
+ */
+const STATUS_LOOK = fileURLToPath(new URL('no-live-image.css', import.meta.url))
 
 /** The step's configuration, and its devices: the stage's kind, and the others. */
 const CONFIG = 'grblhal-simulated.toml'
@@ -393,6 +404,7 @@ test.describe('step 3, the stage on grblHAL’s simulator', () => {
       await away(page)
       await expect(details).toHaveScreenshot(`status-grbl-${theme}.png`, {
         mask: [details.locator('.when')],
+        stylePath: STATUS_LOOK,
       })
       await axe(page, '[role="dialog"]')
     })
@@ -492,6 +504,7 @@ test.describe('step 3, the alarm the simulator raises, and Unlock the stage clea
       await away(page)
       await expect(details).toHaveScreenshot(`status-grbl-alarm-${theme}.png`, {
         mask: [details.locator('.when')],
+        stylePath: STATUS_LOOK,
       })
       await axe(page, '[role="dialog"]')
     })

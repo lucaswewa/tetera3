@@ -9,6 +9,8 @@
 // - Settings › Calibration says each calibration's state from its record, and opens it again
 //   with every task, each step then taken by keyboard alone, a run cancelled as it goes.
 // - Escape asks before it closes, and what it closes on waits until the service next starts.
+//   Closed by keyboard, by Finish or by its question, it gives the focus back to what opened it
+//   (P4.12).
 // - A run that fails says why; and it looks as its baselines in both themes, axe finding
 //   nothing on the dialog and on each step.
 //
@@ -170,7 +172,8 @@ test('calibrates a server that has nothing calibrated, by pointer, and opens no 
   ).toBeVisible()
   await expect(range.getByRole('status')).toContainText('Finding each end of x and y…')
   await expect(range).toContainText('Measuring the range: done', A_RUN)
-  await expect(range).toContainText('The zero is set at the middle.')
+  // What the run said, and what the step did then, each a sentence (P4.12).
+  await expect(range).toContainText(/ µm\. The zero is set at the middle\./)
   await expect(range).toContainText('x: from −600 µm to 600 µm; 1200 µm of travel.')
   await expect(range).toContainText('y: from −500 µm to 500 µm; 1000 µm of travel.')
   await range.getByRole('button', { name: 'Next' }).click()
@@ -416,6 +419,16 @@ test('Settings › Calibration says each calibration’s state, and opens it aga
   ])
   await press(page, done.getByRole('button', { name: 'Finish' }))
   await expect(page.getByRole('dialog')).toHaveCount(0)
+  // Closed by keyboard, by Finish or by its question, it gives the focus back (P4.12).
+  const calibrate = section.getByRole('button', { name: 'Calibrate…' })
+  await expect(calibrate).toBeFocused()
+  await press(page, calibrate)
+  await expect(wizard(page, 'Calibrate the microscope')).toBeVisible()
+  await page.keyboard.press('Escape')
+  const closing = wizard(page, 'Close the calibration wizard?')
+  await press(page, closing.getByRole('button', { name: 'Close the wizard' }))
+  await expect(page.getByRole('dialog')).toHaveCount(0)
+  await expect(calibrate).toBeFocused()
 })
 
 test('closing it, Escape asks first, and it closes where the user says so', async ({

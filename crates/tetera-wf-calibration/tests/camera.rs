@@ -398,13 +398,15 @@ fn the_camera_is_calibrated_on_glass_its_steps_run_in_order_with_their_settings(
         "{}",
         result.summary
     );
+    // Each step in words, as the app names it, never by its ID: the summary is shown as typed.
     assert!(
         result
             .summary
-            .ends_with("; ran `white_balance`, `flat`, `background_detection`"),
+            .ends_with("; measured the white balance, the flat field and the background"),
         "{}",
         result.summary
     );
+    assert!(!result.summary.contains('`'), "{}", result.summary);
 }
 
 #[test]
@@ -425,7 +427,7 @@ fn steps_not_registered_are_skipped_and_the_record_says_so() {
     assert!(
         result
             .summary
-            .ends_with("; ran `background_detection`; skipped `white_balance`, `flat`"),
+            .ends_with("; measured the background; skipped the white balance and the flat field"),
         "{}",
         result.summary
     );
@@ -503,11 +505,16 @@ fn a_monochrome_camera_skips_the_white_balance_and_its_own_automatic_exposure_ru
     ];
     let bench = Bench::new(clock, camera.clone(), None, &steps, None);
     let job = bench.calibrate(json!({"level": 0.5, "tolerance": 0.05}));
-    succeeded(&job);
+    let summary = succeeded(&job).summary.clone();
     assert_eq!(
         bench.ran(),
         ["flat:", "background_detection:"],
         "no white balance"
+    );
+    assert!(
+        summary
+            .ends_with("; measured the flat field and the background; skipped the white balance"),
+        "{summary}"
     );
     let record = bench.record().unwrap();
     assert_eq!(

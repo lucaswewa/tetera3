@@ -134,16 +134,24 @@ impl<'a> Rig<'a> {
     /// registered, or the run doesn't focus. A focus that fails is said to the log, and is
     /// none: the image decides what follows.
     pub(crate) fn focus(&self) -> Result<Option<f64>> {
+        Ok(match self.focused()? {
+            Focused::At(z) => Some(z),
+            Focused::Untried | Focused::Failed => None,
+        })
+    }
+
+    /// The same, as what it came to: in focus, not tried, or failed, as a summary says it.
+    pub(crate) fn focused(&self) -> Result<Focused> {
         if !self.focusing {
-            return Ok(None);
+            return Ok(Focused::Untried);
         }
         match self.ctx.run(AUTOFOCUS, Values::new()) {
-            Ok(_) => Ok(Some(self.reading()?.position.z.0)),
-            Err(e) if not_registered(&e) => Ok(None),
+            Ok(_) => Ok(Focused::At(self.reading()?.position.z.0)),
+            Err(e) if not_registered(&e) => Ok(Focused::Untried),
             Err(e) if e.kind() == ErrorKind::Cancelled => Err(e),
             Err(e) => {
                 self.ctx.warn(format!("`{AUTOFOCUS}` failed: {e}"));
-                Ok(None)
+                Ok(Focused::Failed)
             }
         }
     }
@@ -158,6 +166,17 @@ impl<'a> Rig<'a> {
         };
         Setup::of(&*self.camera, objective.as_deref())
     }
+}
+
+/// What a focus came to ([`Rig::focused`]).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) enum Focused {
+    /// In focus: the stage's z then, µm.
+    At(f64),
+    /// Not tried: the run doesn't focus, or no `autofocus` is registered.
+    Untried,
+    /// Tried, and it failed, as the log says.
+    Failed,
 }
 
 /// How long a move of a stage of `caps` from `from` to `to` may take: each axis's distance
@@ -291,7 +310,29 @@ pub(crate) fn shorter_side(frame: &Frame) -> f64 {
     f64::from(layout.width.min(layout.height))
 }
 
-/// `v` µm as a message says it: to a tenth of a µm.
+/// `v` µm as a message says it: to a tenth of a µm, and one that rounds to nothing as
+/// `0.0 µm`, never `-0.0 µm`, whichever side of nothing it was.
 pub(crate) fn um(v: f64) -> String {
-    format!("{v:.1} µm")
+    let shown = format!("{v:.1}");
+    if shown == "-0.0" {
+        "0.0 µm".to_owned()
+    } else {
+        format!("{shown} µm")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_length_is_said_to_a_tenth_and_one_that_rounds_to_nothing_without_a_sign() {
+        assert_eq!(um(4.04), "4.0 µm");
+        assert_eq!(um(-2.56), "-2.6 µm");
+        assert_eq!(um(-0.06), "-0.1 µm");
+        // A backlash measured on a stage with no play, a hair either side of nothing.
+        assert_eq!(um(-0.04), "0.0 µm");
+        assert_eq!(um(-0.0), "0.0 µm");
+        assert_eq!(um(0.04), "0.0 µm");
+    }
 }

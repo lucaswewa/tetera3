@@ -5,7 +5,8 @@
 // view is empty, so the step asks for one, and on the simulator offers to take its specimen
 // off. Where the instrument has an `illumination` Thing, the wizard turns its light off for the
 // darks, and on again after, whatever came of them; where it has none, it asks the user to.
-// What the camera sees is shown small, as microscope's guide showed it.
+// What the camera sees is shown small, as microscope's guide showed it. What it did is said in
+// sentences, the calibration's summary and then the darks' (P4.12).
 import { computed, ref, watch } from 'vue'
 import { consume, useConnectionStore, useThing } from '../../api'
 import Button from '../../ui/Button.vue'
@@ -14,6 +15,7 @@ import RunStatus from './RunStatus.vue'
 import { useCalibrationStore } from './instrument'
 import { findings, needed } from './needs'
 import { summaryOf, useRunner, type Step } from './runs'
+import { sentences } from './wizard'
 
 /** The light's Thing, typed by hand, as the simulated instrument's document has none. */
 const LIGHT = 'illumination'
@@ -90,16 +92,18 @@ async function calibrate(): Promise<void> {
     calibrated.value = true
     const said = summaryOf(job)
     // Without a light to switch, the user turns it off before the darks.
-    if (!takesDarks.value || light.value === undefined) return said
+    if (!takesDarks.value || light.value === undefined) return sentences([said])
     const taken = await darks(step)
     darksTaken.value = true
-    return [said, taken].filter((s) => s !== undefined).join(' ') || undefined
+    return sentences([said, taken])
   })
   await store.refresh()
 }
 
 async function takeDarks(): Promise<void> {
-  if (await runner.go('Taking the darks', darks)) darksTaken.value = true
+  if (await runner.go('Taking the darks', async (step) => sentences([await darks(step)]))) {
+    darksTaken.value = true
+  }
   await store.refresh()
 }
 

@@ -72,17 +72,27 @@ interface Responses {
 }
 
 /**
- * Sends a stream's head on as it comes (P1.12's notes). Vite's proxy writes a response's head
- * with `writeHead`, which Node holds until the first bytes, and doesn't flush it. A stream that
- * sends nothing as it opens, as teta-wot's streams of changes send nothing until something
- * changes, then doesn't open in the browser until it does: through the dev server, a Thing's
- * observed properties showed only once they changed. So a stream's head is written here and
- * flushed, and the proxy's own passes, which write the head only while it isn't sent, leave it.
+ * Sends a stream's head on as it comes (P1.12's notes), and breaks the stream as its service's
+ * breaks (P4.12). Vite's proxy writes a response's head with `writeHead`, which Node holds until
+ * the first bytes, and doesn't flush it. A stream that sends nothing as it opens, as teta-wot's
+ * streams of changes send nothing until something changes, then doesn't open in the browser
+ * until it does: through the dev server, a Thing's observed properties showed only once they
+ * changed. So a stream's head is written here and flushed, and the proxy's own passes, which
+ * write the head only while it isn't sent, leave it.
+ *
+ * Nor does the proxy end an answer whose head is sent when the service's answer breaks off: it
+ * pipes the one into the other, and a pipe ends only as its source ends. A stream whose service
+ * stopped then stayed open, and silent, in the browser, which never followed it again (P3.15's
+ * notes). So a stream's answer that closes before it is whole breaks the browser's, as the
+ * service's own connection closing would break it; one that ends, ends it, as before.
  */
 function flushStreams(proxy: unknown): void {
   const responses = proxy as Responses
   responses.on('proxyRes', (proxyRes, _req, res) => {
     if (res.headersSent || !STREAM.test(proxyRes.headers['content-type'] ?? '')) return
+    proxyRes.once('close', () => {
+      if (!proxyRes.complete) res.destroy()
+    })
     const status = proxyRes.statusCode ?? 200
     if (proxyRes.statusMessage) res.writeHead(status, proxyRes.statusMessage, proxyRes.headers)
     else res.writeHead(status, proxyRes.headers)

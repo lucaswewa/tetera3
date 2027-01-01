@@ -45,7 +45,9 @@ export const CAMERA_PANEL = {
     {
       kind: 'help',
       text: [
-        { text: 'Simulated camera (`sim-camera`): its settings are read when the server starts.' },
+        {
+          text: 'Simulated camera, sim-camera in the configuration: its settings are read when the server starts.',
+        },
       ],
     },
     {
