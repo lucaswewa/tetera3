@@ -14,6 +14,7 @@
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value as Json, json};
+use std::ops::Range;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tetera_calibration::Setup;
@@ -37,10 +38,16 @@ use tetera_ext_api::workflow::{
     run,
 };
 use tetera_ext_api::{About, Registrar, extension};
+use tetera_imaging::focus::sharpness;
 use tetera_sim_camera::{CameraFault, Rig, SimCameraSettings, VirtualCamera};
 use tetera_sim_sample::{Options, Piece, Specimen, Tissue, TissueConfig};
 use tetera_sim_stage::{GrblState, VirtualStage, VirtualStageConfig};
+use tetera_wf_autofocus::SmartStackSettings;
+use tetera_wf_autofocus::judge::Counts;
+use tetera_wf_autofocus::smart::{MAX_EXTRA, START_BELOW};
+use tetera_wf_capture::preview::Packed;
 use tetera_wf_scan::record::{ScanOutput, ScanRecord, Stitching};
+use tetera_wf_scan::settings::Scan;
 use tetera_wf_scan::{HISTO, POSITIONS, RASTER, SCAN_JSON, SCAN_LOG, SNAKE, STITCH};
 
 /// How long, in real time, a test waits for the threads to settle, at any one step of the
@@ -1221,17 +1228,136 @@ fn on_an_empty_slide_a_failed_autofocus_still_takes_its_image_and_a_stack_keeps_
     );
 
     // A smart stack that finds no focus keeps its planes about the sharpest, as a scan
-    // keeps them, and counts a failure.
-    let settings = json!({"columns": 1, "rows": 1, "stack_planes": 3});
+    // keeps them, and counts a failure. With no specimen, the sharpest is the plane whose
+    // frame's noise measured highest, so it depends on which frames the stream gave the
+    // stack: it can be any of the planes the stack held. The stack keeps it and one plane
+    // each side, or one side alone where it was the lowest or the highest held.
+    let here = bench.position().z.um();
+    let stack = Scan {
+        stack_planes: 3,
+        ..Scan::default()
+    }
+    .stack();
+    let settings = json!({"columns": 1, "rows": 1, "stack_planes": stack.planes});
     let output = bench.output(SNAKE, settings);
-    assert_eq!(
-        (output.sites, output.images, output.failures),
-        (1, 3, 1),
-        "{output:?}"
-    );
-    let scan = bench.scan(output.dataset.unwrap());
+    assert_eq!((output.sites, output.failures), (1, 1), "{output:?}");
+    let id = output.dataset.unwrap();
+    let scan = bench.scan(id);
     assert_eq!(scan.dataset.state, DatasetState::Complete);
-    assert!(scan.log.contains("no focus found"), "{}", scan.log);
+    let shape = scan.spec.shape.expect("a scan's frames have their shape");
+    let reader = bench.store.read(id).unwrap();
+    let planes: Vec<Kept> = (scan.frames.iter())
+        .map(|f| {
+            let plane = f.record.place.plane.expect("a stack's frame has its plane");
+            let pixels = Packed::new(&shape, reader.pixels(f.index).unwrap()).unwrap();
+            Kept {
+                z: f.record.stage.unwrap().z.um(),
+                index: plane.index,
+                offset: plane.offset.um(),
+                sharpness: sharpness(&pixels, stack.measure).unwrap(),
+            }
+        })
+        .collect();
+    // The plane at the centre is the sharpest of those kept, measured again from the pixels
+    // stored as the stack measured them, to within the sums' rounding.
+    let centre = (planes.iter())
+        .find(|p| p.offset.abs() < 1e-9)
+        .unwrap_or_else(|| panic!("no plane kept at the centre: {planes:?}"));
+    assert!(
+        (planes.iter()).all(|p| p.sharpness <= centre.sharpness * (1.0 + 1e-9)),
+        "the plane at the centre, at {} µm, the sharpest of those kept: {planes:?}",
+        centre.z
+    );
+    for (index, p) in planes.iter().enumerate() {
+        assert_eq!(p.index, index as u32, "the planes in order: {planes:?}");
+        assert!(
+            (p.z - centre.z - p.offset).abs() < 1e-6,
+            "each plane's offset its z from the centre's: {planes:?}"
+        );
+    }
+    // And the planes kept are those about it, of those the stack held.
+    let climbed = Climbed::of(here, &stack);
+    let kept: Vec<usize> = planes.iter().map(|p| climbed.number(p.z)).collect();
+    assert_eq!(
+        kept,
+        climbed.about(climbed.number(centre.z)),
+        "the planes kept, by their number in the climb, about the sharpest at {} µm, of those \
+         held, {:?}: {planes:?}\n{}",
+        centre.z,
+        climbed.held,
+        scan.log
+    );
+    assert_eq!(output.images, kept.len() as u64, "{output:?}");
+    let said = format!(
+        "no focus found, {} images kept about the sharpest",
+        kept.len()
+    );
+    assert!(scan.log.contains(&said), "{said:?} in\n{}", scan.log);
+}
+
+/// A plane a smart stack kept, as its scan stored it.
+#[derive(Debug)]
+struct Kept {
+    /// Where the stage said it was, µm.
+    z: f64,
+    /// Its index in the stack.
+    index: u32,
+    /// Its offset from the stack's centre, µm.
+    offset: f64,
+    /// Its frame's sharpness, by the stack's measure.
+    sharpness: f64,
+}
+
+/// P3.03's smart stack as it climbs from where a site's stage stood, when it finds no
+/// focus (`tetera_wf_autofocus::smart`). Its one attempt takes `window + MAX_EXTRA` planes
+/// a step apart, upwards from `START_BELOW` steps below its window's middle, and ends holding
+/// the latest `window` of them with the planes below them it might keep.
+struct Climbed {
+    /// The first plane's z, µm.
+    from: f64,
+    /// The step between planes, µm.
+    step: f64,
+    /// The planes it holds as it ends, by their number in the climb, from 0.
+    held: Range<usize>,
+    /// How many planes it keeps each side of the sharpest.
+    side: usize,
+}
+
+impl Climbed {
+    /// The climb `settings` make from `here`, µm.
+    fn of(here: f64, settings: &SmartStackSettings) -> Climbed {
+        let counts = Counts::new(settings.window, settings.planes);
+        let (window, side) = (counts.window, counts.each_side());
+        let middle = START_BELOW as f64 + (window - 1) as f64 / 2.0;
+        let taken = window + MAX_EXTRA;
+        Climbed {
+            from: here - middle * settings.step_um,
+            step: settings.step_um,
+            held: (taken - window - side)..taken,
+            side,
+        }
+    }
+
+    /// The number of the plane at `z`, µm, in the climb, from 0: the stage ends each move
+    /// within its own step of the plane, far less than half the climb's.
+    fn number(&self, z: f64) -> usize {
+        let k = ((z - self.from) / self.step).round();
+        assert!(k >= 0.0, "{z} µm is below the climb, from {} µm", self.from);
+        k as usize
+    }
+
+    /// The planes kept about the sharpest, numbered `sharpest`: it and those within `side`
+    /// of it, of those held.
+    fn about(&self, sharpest: usize) -> Vec<usize> {
+        assert!(
+            self.held.contains(&sharpest),
+            "the sharpest, plane {sharpest}, isn't among those held, {:?}",
+            self.held
+        );
+        let lowest = sharpest.saturating_sub(self.side).max(self.held.start);
+        let highest = (sharpest + self.side).min(self.held.end - 1);
+        (lowest..=highest).collect()
+    }
 }
 
 #[test]
