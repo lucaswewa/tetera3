@@ -45,7 +45,9 @@ const DEVICES = devicesOf('simulated.toml')
 
 /**
  * The stylesheet applied while the status dialog's screenshot is taken: the live image hidden, as the
- * dialog's rounded corners are drawn over its frames, which change (P2.19's notes, "Under load").
+ * dialog's rounded corners are drawn over its frames, which change (P2.19's notes, "Under load"),
+ * and the time the status last changed as wide whatever the date, as its mask is as wide as it
+ * (P4.11's notes).
  */
 const NO_LIVE_IMAGE = fileURLToPath(new URL('no-live-image.css', import.meta.url))
 
