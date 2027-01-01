@@ -51,7 +51,7 @@ const showing = (page: Page) =>
 const field = (of: Locator, label: string) => of.locator(`dt:text-is("${label}") + dd`)
 const tool = (within: Page | Locator, name: string) =>
   within.getByRole('button', { name, exact: true })
-const TITLES = ['Capture', 'Burst', 'Z-stack', 'Scan', 'Sequence', 'Result']
+const TITLES = ['Capture', 'Burst', 'Z-stack', 'Scan', 'Sequence', 'Result', 'Stitched image']
 
 /** The pointer moved off the page's tools, and their tooltips gone. */
 async function away(page: Page) {
