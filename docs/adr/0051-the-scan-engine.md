@@ -52,12 +52,12 @@
 ### The end
 
 18. **However it ends,** the stage goes back where the scan began, z too, from below, on a cancel of its own, halting first whatever moves: not after a stop short. The log and the record are attached; the dataset is finished, complete, or, for a cancel or a failure, abandoned, incomplete, saying why. The job's error says how many images were kept.
-19. **Stitching,** once a scan that took images has finished and `stitch_automatically` is on: `stitch` runs by its ID within the same job, given `{"dataset": <id>}`. Where none is registered, it is skipped and said; where it fails, that is said, and the scan is kept, the job succeeding; a cancel cancels the job, the scan kept complete.
+19. **Stitching,** once a scan that took images has finished and `stitch_automatically` is on: `stitch` runs by its ID within the same job, `Context::run` given the settings `{"dataset": <id>}`: what its Thing's `run` takes as `{"settings": {"dataset": <id>}}`, as the card's **Stitch** will send it. Where none is registered, it is skipped and said; where it fails, that is said, and the scan is kept, the job succeeding; a cancel cancels the job, the scan kept complete.
 20. **The output** says the dataset, the images, the sites visited, the glass passed by, the failures, the time, why the plan ended, the stitching, and the downloads.
 
 ### The cards
 
-21. **A card type for each workflow's scans,** `tetera.snake_scan`, `tetera.raster_scan`, `tetera.positions_scan` and `tetera.histo_scan`, alike but for their titles and icons, as a card type names one workflow: the scan kind's fields, the frames' viewer, downloads of the whole as a ZIP, the log, the record and the metadata, and **Stitch**, the `stitch` Thing's `run`.
+21. **A card type for each workflow's scans,** `tetera.snake_scan`, `tetera.raster_scan`, `tetera.positions_scan` and `tetera.histo_scan`, as a card type names one workflow, alike but for their icons. Each is the kind's standard card for its workflow, titled `Scan` as that is, so that the Gallery's filter, a choice for each title (P1.27), offers every scan as one choice, as it does the capture workflow's own `Capture`. Each has the scan kind's fields, the frames' viewer, downloads of the whole as a ZIP, the log, the record and the metadata, and **Stitch**, the `stitch` Thing's `run`, given the scan as its settings' `dataset`. The app gives a card's dataset where its action's input takes it, a workflow's `run` in `settings.dataset`, once P4.09 changes the Gallery's card actions.
 
 ## Consequences
 
