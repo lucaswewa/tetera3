@@ -3014,9 +3014,18 @@ dependencies = [
  "schemars",
  "serde",
  "serde_json",
+ "tetera-calibration",
+ "tetera-client",
  "tetera-ext-api",
+ "tetera-imaging",
+ "tetera-sim-camera",
  "tetera-sim-sample",
+ "tetera-sim-stage",
  "tetera-store",
+ "tetera-testkit",
+ "tetera-wf-autofocus",
+ "tetera-wf-capture",
+ "tokio",
 ]
 
 [[package]]

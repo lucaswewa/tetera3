@@ -14,17 +14,35 @@ publish.workspace = true
 tetera-ext-api.workspace = true
 # The calibration sets, which name the set each scan's frames are taken under (ADR-0039).
 tetera-store.workspace = true
-# The planners' settings, sites and visits (P4.01).
+# The camera–stage mapping, whose view plans the sites (P3.02), and the background, which
+# tells glass from sample (P3.04).
+tetera-calibration.workspace = true
+# The smart stack at each site, and the instrument as it takes one (P3.03).
+tetera-wf-autofocus.workspace = true
+# Each frame's preview, and the scan's thumbnail, as a capture's are made (P1.24).
+tetera-wf-capture.workspace = true
+# The sharpness measure's type, as P3.03's settings name it. Not in the spec's Uses row: see
+# P4.02's notes' Deviations.
+tetera-imaging.workspace = true
+# The planners' settings, sites and visits (P4.01); the scans' settings, output and record.
 serde.workspace = true
+serde_json.workspace = true
 schemars.workspace = true
 
 [dev-dependencies]
-# The planners' settings as JSON, and their schemas checked as the settings' are (P4.01).
-serde_json.workspace = true
 # Property tests: grids through any turned camera, the spiral over any sample (P4.01).
 proptest.workspace = true
-# The simulator's tissue, whose truth says where it is, for the spiral around it (P4.01).
+# The simulator's tissue, whose truth says where it is, for the spiral around it (P4.01),
+# and for the histo scan over it (P4.02).
 tetera-sim-sample.workspace = true
+# The simulator in the tests' own process, on a ManualClock: the stage's true position as
+# each frame was exposed, and the camera's frames of a slide (P4.02).
+tetera-sim-camera.workspace = true
+tetera-sim-stage.workspace = true
+# The server, through P1.16's kit, for the four workflows as the app runs them (P4.02).
+tetera-testkit.workspace = true
+tetera-client.workspace = true
+tokio.workspace = true
 
 [lints]
 workspace = true
