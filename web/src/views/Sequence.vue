@@ -1,12 +1,11 @@
 <script setup lang="ts">
-// The Sequence tab's view: a placeholder until P4.08 replaces it (P1.11).
-import TabPlaceholder from '../app/TabPlaceholder.vue'
+// The Sequence tab's view (P1.11): P4.08's timelapse, set up, run, watched and found in the
+// Gallery.
+import { SequencePage } from '../features/sequence'
 
 defineOptions({ name: 'SequenceTab' })
 </script>
 
 <template>
-  <TabPlaceholder title="Sequence"
-    >Timelapse sequences: a capture at each interval, autofocused first.</TabPlaceholder
-  >
+  <SequencePage />
 </template>
