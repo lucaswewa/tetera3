@@ -1,10 +1,11 @@
 <script setup lang="ts">
 // A sequence's log as it comes (P4.08), after microscope's SequencePage.vue: its run's lines, each
 // at its time by the reader's clock, the newest last, the box following them unless the reader
-// has scrolled up to read; a long run's earliest lines left out, saying how many. It is no live
-// region: the part says what the run does now, once, as it changes.
+// has scrolled up to read; the workflow's own without the names the server's log gives them; a
+// long run's earliest lines left out, saying how many. It is no live region: the part says what
+// the run does now, once, as it changes.
 import { computed, nextTick, ref, watch } from 'vue'
-import { LOG_SHOWN, counted, linesOf, type LogLine } from './sequence'
+import { LOG_SHOWN, counted, lineOf, linesOf, type LogLine } from './sequence'
 
 const props = defineProps<{
   log: readonly LogLine[]
@@ -61,7 +62,7 @@ watch(
     <ol v-if="shown.lines.length > 0">
       <li v-for="(line, n) in shown.lines" :key="shown.before + n">
         <time :datetime="line.created">{{ timeOf(line.created) }}</time>
-        <span class="message">{{ line.message }}</span>
+        <span class="message">{{ lineOf(line.message) }}</span>
       </li>
     </ol>
     <p v-else class="before">Nothing yet.</p>

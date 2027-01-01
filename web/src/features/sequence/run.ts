@@ -7,13 +7,14 @@
  *   as the Control tab's autofocus does, the instrument's status asked whether another job holds
  *   it, which is said rather than queued behind.
  * - **Followed** by its invocation (ADR-0022), whose log tells its job, its progress and its
- *   dataset; the dataset, once it is made, read from the Gallery (P1.19) as the Gallery tells its
- *   changes: its card, its metadata and its newest frame that has a preview.
+ *   dataset, kept as it is read, as the log's first lines go from a long run's record; the dataset,
+ *   once it is made, read from the Gallery (P1.19) as the Gallery tells its changes: its card, its
+ *   metadata and its newest frame that has a preview.
  * - **Timed** from the service's own times, in UTC: its job's start as its log says it, then its
  *   sequence's as its dataset's metadata does; by the browser's clock, which on the instrument's
  *   own laptop is the service's.
  * - **Picked up**, a run started in another tab or through the API: one going as the tab opens,
- *   and one the status lists later, while the tab follows none.
+ *   and one the status lists later, while the tab shows its form.
  * - **Ended**: how it came out, until the tab is set up for another. A run that made no dataset,
  *   refused or cancelled before its first frame, is said beside the form instead.
  *
@@ -44,6 +45,7 @@ import {
   type EndFacts,
   type EndSaid,
   type SequenceJob,
+  type Told,
 } from './sequence'
 
 /** How often the times shown are said again while a run goes, ms. */
@@ -110,7 +112,20 @@ export function useSequenceRun() {
   /** Why Cancel didn't, if it didn't. */
   const uncancelled = ref<string>()
 
-  const told = computed(() => readLog(record.value?.log ?? []))
+  /**
+   * What its log told, read as each record comes, with what the same run's record before told:
+   * teta-wot keeps an invocation's last 1,000 lines, so a long run's first, which say its job, its
+   * start and its dataset, go from it. In step with the record, before anything reads it.
+   */
+  const told = shallowRef<Told>(readLog([]))
+  watch(
+    record,
+    (next, before) => {
+      const same = next !== undefined && next.id === before?.id
+      told.value = readLog(next?.log ?? [], same ? told.value : undefined)
+    },
+    { flush: 'sync' },
+  )
   const output = computed(() => outputOf(ended.value?.job))
   const dataset = computed(() => told.value.dataset ?? output.value?.dataset)
   const metadata = computed(() => readMetadata(details.value?.spec.metadata))
@@ -142,7 +157,7 @@ export function useSequenceRun() {
 
   /**
    * Where the run stands: its points, those taken and skipped, and its times; once it has ended,
-   * its points as its job counted them, as its log says nothing of the last points it skips.
+   * its points as its job counted them, as its progress doesn't count the last points it skips.
    */
   const standing = computed(() => {
     const live = standingOf(told.value, metadata.value, now.value, began.value)

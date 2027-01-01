@@ -86,9 +86,13 @@ export function progressOf(message: string): Progress | undefined {
  * What `log`, a run's so far, tells: its job, its dataset and its points from its first lines,
  * its progress and its autofocus from its last. A long run's log is long, so each is read from
  * the end it is nearer.
+ *
+ * teta-wot keeps an invocation's last 1,000 lines (`LOG_CAPACITY`), so a long run's first lines
+ * go from its record: what they told is `before`'s, the same run's log as it was read last.
  */
 export function readLog(
   log: readonly (Pick<LogLine, 'message'> & Partial<Pick<LogLine, 'created'>>)[],
+  before?: Told,
 ): Told {
   let job: string | undefined
   let started = false
@@ -118,12 +122,13 @@ export function readLog(
   const focusing = progress?.phase === 'focusing' ? detail : undefined
   // Its progress says it has started, even where the line that said so isn't read.
   return {
-    job,
-    started: started || progress !== undefined,
-    startedAt,
-    dataset,
+    job: before?.job ?? job,
+    started: before?.started === true || started || progress !== undefined,
+    startedAt: before?.startedAt ?? startedAt,
+    dataset: before?.dataset ?? dataset,
     progress,
-    points,
+    // Its first progress's, which a later one isn't once a point is skipped.
+    points: before?.points ?? points,
     focusing,
   }
 }
@@ -350,6 +355,17 @@ export function endOf({ job, failure, dataset }: EndFacts): EndSaid {
 /** `n` of `what`, in words: `1 frame`, `9 frames`. */
 export function counted(n: number, what: string): string {
   return `${n.toLocaleString('en-GB')} ${what}${n === 1 ? '' : 's'}`
+}
+
+/** The names the server's log gives a workflow's own lines (`TracingLog`), at their end. */
+const NAMED = new RegExp(` job=${UUID} workflow=[^\\s=]+$`)
+
+/**
+ * A line of a run's log as the tab shows it: the workflow's own, logged on its job's thread, less
+ * the job and the workflow the server's log names it by, which are the run's and its autofocus's.
+ */
+export function lineOf(message: string): string {
+  return message.replace(NAMED, '')
 }
 
 /** The most lines of a run's log the tab shows: a week's sequence says tens of thousands. */

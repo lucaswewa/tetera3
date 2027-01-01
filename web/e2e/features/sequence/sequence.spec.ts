@@ -3,13 +3,14 @@
 // `web/tests/e2e/sequence.spec.ts`.
 //
 // A short sequence with autofocus, set up and started by pointer: each autofocus outlasts its
-// interval, so its second point is skipped, as it says; its first frame shown as it is taken, the
-// autofocus's words in its log, and its end, in the Gallery and as a ZIP. One set up and started
-// by keyboard, cancelled after its first frame: it says what it kept, and that is in the Gallery,
-// the focus on the headings as the parts change. And one started through the API, as a script
-// would: picked up as the tab opens, and another as the service's status lists it, while the tab
-// shows its form. Each wait is for what the page shows, or for what the service says, never for a
-// time: a bound is where a test fails rather than hangs.
+// interval, so its second point is skipped, as its end says and its log, where the workflow's own
+// lines come from its job's thread; its first frame shown as it is taken, the autofocus's words in
+// its log, and its end, in the Gallery and as a ZIP. One set up and started by keyboard, cancelled
+// after its first frame: it says what it kept, and that is in the Gallery, the focus on the
+// headings as the parts change. And one started through the API, as a script would: picked up as
+// the tab opens, and another as the service's status lists it, while the tab shows its form. Each
+// wait is for what the page shows, or for what the service says, never for a time: a bound is where
+// a test fails rather than hangs.
 import { expect, test } from '../../api/service.js'
 import {
   DEVICES,
@@ -89,6 +90,11 @@ test('a short sequence with autofocus runs from the tab by pointer, and ends in 
   // The autofocus's own words in its log, with the rest.
   await expect(log(page)).toContainText('Sweeping')
   await expect(log(page)).toContainText('0%, focusing, 0 of 2: Point 0: focusing')
+  // The workflow's own lines, which its job logs on a thread of its own: the skip, as it said it,
+  // without the names the server's log gives it.
+  const skipped = 'Skipped point 1: its interval passed while the work before it ran'
+  await expect(log(page).getByText(skipped, { exact: true })).toHaveCount(1)
+  await expect(log(page)).not.toContainText('workflow=')
   // Its ZIP.
   const downloading = page.waitForEvent('download')
   await link(ended, 'Download its ZIP').click()

@@ -1,9 +1,9 @@
 <script setup lang="ts">
 // A sequence as it runs (P4.08), after microscope's SequencePage.vue: its name, once its dataset
 // is made; the points taken of its points, and those skipped; the time it has run and the time
-// until its last point, by the service's clock; what it does now, with its autofocus's words while
-// it focuses; how far it has got; its log as it comes; and Cancel, which keeps the focus as it
-// says it is cancelling.
+// until its last point, from the service's times; what it does now, with its autofocus's words
+// while it focuses; how far it has got; its log as it comes; and Cancel, which keeps the focus as
+// it says it is cancelling.
 import { computed } from 'vue'
 import Button from '../../ui/Button.vue'
 import Notice from '../../ui/Notice.vue'

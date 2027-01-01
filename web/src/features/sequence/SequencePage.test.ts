@@ -1,13 +1,14 @@
 // The Sequence tab (P4.08), after microscope's `web/tests/unit/sequence/SequencePage.spec.ts`: the
 // form as the workflow serves its panel, without the panel's own button, the duration in hours,
 // minutes and seconds, how many frames it takes said; a run started once its settings are kept,
-// and said as its log tells it: the points taken of its points, those skipped, the times by the
-// service's clock, what it does, its log, and its newest frame; Cancel, which keeps the focus; its
+// and said as its log tells it: the points taken of its points, those skipped, the times from its
+// own start, what it does, its log, and its newest frame; Cancel, which keeps the focus; its
 // end, in the workflow's words, with the Gallery's link and its ZIP, until the tab is set up again;
 // one started elsewhere picked up, as the tab opens and as the status lists it; one that didn't
 // start, or stopped before its first frame, said beside the form; the focus following the part
-// shown; and a run left going as the tab is left, picked up as it is shown again. The lines and
-// datasets are those of two runs on the simulators (testing.ts).
+// shown; a run left going as the tab is left, picked up as it is shown again; and a long run's
+// first lines gone from its log. The lines and datasets are those of three runs on the simulators
+// (testing.ts).
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { LONGEST_POLL } from '../../api'
 import { json } from '../../api/testing'
@@ -21,6 +22,7 @@ import { TICK } from './run'
 import {
   CANCELLED,
   CANCELLED_DATASET,
+  FOCUSED,
   DONE,
   DONE_DATASET,
   SequenceService,
@@ -35,7 +37,7 @@ beforeEach(() => {
   vi.useFakeTimers({
     toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'performance', 'Date'],
   })
-  // The browser's clock is a long way off the service's: the tab's times are the service's.
+  // The browser's clock is months off the runs' own day: a test that times a run puts it there.
   vi.setSystemTime(new Date('2026-06-01T12:00:00Z'))
   localStorage.clear()
   new Decoder()
@@ -279,6 +281,43 @@ describe('a run', () => {
     expect(service.server.requests('POST /api/v1/gallery/details')).toHaveLength(reads)
   })
 
+  it('shows its workflow’s own lines in its log, without the names the server’s log gives them', async () => {
+    const { service, m, start } = await ready()
+    const run = await started(service, m, start)
+    await say(service, run, FOCUSED.log.slice(0, 11))
+    const lines = await until(() => {
+      const shown = m.all('.log li .message').map((one) => words(one))
+      expect(shown).toHaveLength(11)
+      return shown
+    })
+    expect(lines).toContain('Skipped point 1: its interval passed while the work before it ran')
+    expect(lines.filter((line) => line.includes('workflow='))).toEqual([])
+    expect(fact(m, 'taken')).toBe('0 of 2')
+  })
+
+  it('keeps to its dataset once its first lines have gone from its log, as teta-wot keeps its last', async () => {
+    const { service, m, start } = await ready()
+    const run = await started(service, m, start)
+    const writing = { ...CANCELLED_DATASET, state: 'writing', reason: null } as const
+    service.holds(writing, 2)
+    await say(service, run, [...CANCELLED.log, ...CANCELLED.end.slice(0, 2)])
+    await until(() => expect(words(m.find('.latest figcaption'))).toBe('Point 1, at 0:00:30'))
+    // Its first nine lines gone: the job queued and started, its first progress, its dataset made.
+    run.record = { ...run.record, log: run.record.log.slice(9) }
+    await polled()
+    expect(fact(m, 'taken')).toBe('9 of 21')
+    // Its dataset's changes are still its own.
+    service.holds(writing, 3)
+    service.framesOf.get(CANCELLED.dataset)![2] = frameOf(CANCELLED.dataset, 2, { elapsed: 60_000 })
+    service.changed(CANCELLED.dataset)
+    await until(() => expect(words(m.find('.latest figcaption'))).toBe('Point 2, at 0:01:00'))
+    // Failed now, it ends in its dataset, which has its frames.
+    run.end('error', null, 'internal: the camera stopped')
+    await polled()
+    const ended = await until(() => part(m, 'Sequence ended')!)
+    expect(ended.querySelector(`a[href="#/gallery/${CANCELLED.dataset}"]`)).not.toBeNull()
+  })
+
   it('cancels, the button keeping the focus, and ends saying what it kept, in the Gallery', async () => {
     const { service, m, start } = await ready()
     const run = await started(service, m, start)
@@ -358,7 +397,7 @@ describe('a run', () => {
     expect(m.all('[role="log"] li')).toHaveLength(DONE.log.length)
   })
 
-  it('ends saying the points its job skipped, its last among them, which its log doesn’t', async () => {
+  it('ends saying the points its job skipped, its last among them, which its progress doesn’t count', async () => {
     const { service, m, start } = await ready()
     const run = await started(service, m, start)
     service.holds({ ...DONE_DATASET, frames: 2 })
