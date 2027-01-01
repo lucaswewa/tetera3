@@ -1,9 +1,24 @@
 /*
- * Applied while the status dialog's screenshot is taken (P2.19's notes, "Under load"): the dialog's
- * rounded corners are drawn over the View tab's live image, whose frames change from one moment to
- * the next, so the image is hidden behind it, as P1.26's tests hide it behind the Control tab's
- * confirmation.
+ * Applied while the status dialog's screenshots are taken, in power.spec.ts and extensions.spec.ts.
+ *
+ * The dialog's rounded corners are drawn over the View tab's live image, whose frames change from
+ * one moment to the next, so the image is hidden behind it, as P1.26's tests hide it behind the
+ * Control tab's confirmation (P2.19's notes, "Under load").
  */
 .live-image {
   visibility: hidden !important;
+}
+
+/*
+ * When the status last changed, after its level's word, is the service's time, and masked. A mask
+ * is as wide as its element, and the time's text is as wide as its day's digits and its month's
+ * name: from 212.8 px, "8 Jul 2027", to 231.7 px, "11 Sept 2027", in the app's font at 14 px on
+ * Windows, where every digit is as wide as the next. So it is given 17 em, 238 px, a little wider
+ * than the widest, whatever the date, and kept on its line with its space before it (P4.11's
+ * notes).
+ */
+.overall .when {
+  display: inline-block;
+  inline-size: 17em;
+  white-space: pre;
 }
