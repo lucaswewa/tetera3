@@ -1,12 +1,17 @@
 //! The `extensions` Thing: the extensions installed, who each is and the versions of the
 //! extension API it works with; what each registry holds, the devices, nodes, workflows,
-//! panels and card types, each with the extension that registered it; and the packages
-//! installed in the data root (P2.09), what came of each at this start, and the changes that
-//! wait for the next.
+//! panels and card types, each with the extension that registered it; the workflows, each
+//! with what it is for; and the packages installed in the data root (P2.09), what came of
+//! each at this start, and the changes that wait for the next.
 //!
 //! - **M1's two properties,** `extensions` and `registered`, which P1.18 wrote in
 //!   `tetera-api-system` when every extension was built into the server; M2's kickoff moved
 //!   them here, as they were.
+//! - **`workflows`** (P4.07): each workflow registered, by its ID, with its name, its blurb,
+//!   its category and the extension that registered it, from its descriptor. A workflow's
+//!   Thing has its name and blurb but not its category (ADR-0014), and `registered`'s items
+//!   are the extension API's `Listed`, which is frozen: so the app learns here which
+//!   workflows are scans, as the Slide Scan tab lists those in `scan`.
 //! - **The packages, from Tetera's Thing** (P2.14): `installed`, each package as the next
 //!   start will find it, its state, its manifest and what the next start will do with it;
 //!   `plan`, what came of each at this start, loaded, disabled, removed, refused or failed,
@@ -32,8 +37,41 @@ use teta_wot::prelude::{
 use tetera_api_core::{API_PREFIX, Host, error};
 use tetera_ext_api::core::{Error, Result};
 use tetera_ext_api::registrar::Listed;
+use tetera_ext_api::workflow::Category;
 use tetera_ext_api::{About, Registrar};
 use tetera_ext_host::{Extensions, State};
+
+/// A workflow registered, as the `extensions` Thing's `workflows` lists it: what the app
+/// chooses among by category, and reaches by its Thing, which its ID names.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct RegisteredWorkflow {
+    /// Its ID, which names its Thing: `snake_workflow`.
+    pub id: String,
+    /// Its name, for people: "Snake scan".
+    pub name: String,
+    /// What it does, in a sentence or two.
+    pub blurb: String,
+    /// What it is for: a 1.x of the extension API may add a category (ADR-0035).
+    pub category: Category,
+    /// The ID of the extension that registered it.
+    pub by: String,
+}
+
+/// Each workflow `registrar` holds, in the order of their IDs, as `workflows` lists them.
+fn workflows(registrar: &Registrar) -> Vec<RegisteredWorkflow> {
+    (registrar.workflows().iter())
+        .map(|(id, registered)| {
+            let descriptor = registered.item.descriptor();
+            RegisteredWorkflow {
+                id: id.to_owned(),
+                name: descriptor.name.clone(),
+                blurb: descriptor.blurb.clone(),
+                category: descriptor.category,
+                by: registered.by.clone(),
+            }
+        })
+        .collect()
+}
 
 /// Where a package is uploaded, and the most bytes it may hold.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -128,6 +166,19 @@ impl Thing for ExtensionsThing {
              types, in that order, each kind in the order of its IDs: what each is, its ID, its \
              version if it is a node, and `by`, the ID of the extension that registered it.",
         );
+        let workflows =
+            FunctionalProperty::<ExtensionsThing, Vec<RegisteredWorkflow>>::blocking_getter(|t| {
+                Ok(workflows(&t.registrar))
+            })
+            .read_only()
+            .doc(
+                "The workflows registered, with what each is for.\n\nIn the order of their \
+                 IDs: each one's ID, which names its Thing; its name and its blurb, for \
+                 people; its category, `capture`, `scan`, `calibration`, `focus` or `process`, \
+                 to which the extension API may add; and `by`, the ID of the extension that \
+                 registered it. The app chooses among them by category: the Slide Scan tab \
+                 lists those in `scan`.",
+            );
         let installed =
             FunctionalProperty::<ExtensionsThing, Vec<Installed>>::blocking_getter(|t| {
                 t.read(Vec::new(), packages::installed)
@@ -215,11 +266,12 @@ impl Thing for ExtensionsThing {
         ThingDefinition::new("Extensions")
             .description(
                 "The extensions installed, what each registry holds, with the extension that \
-                 registered it, and the packages installed: what came of each at this start, \
-                 and what the next start will do.",
+                 registered it, the workflows with what each is for, and the packages \
+                 installed: what came of each at this start, and what the next start will do.",
             )
             .property("extensions", extensions)
             .property("registered", registered)
+            .property("workflows", workflows)
             .property("installed", installed)
             .property("plan", plan)
             .property("pending", pending)

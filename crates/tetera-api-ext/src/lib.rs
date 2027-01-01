@@ -4,7 +4,8 @@
 //! to. The server calls one entry point, [`things`].
 //!
 //! - **The Thing** ([`names::EXTENSIONS`]): M1's `extensions` and `registered`, moved here
-//!   from `tetera-api-system` by M2's kickoff; and beside them the packages, from the
+//!   from `tetera-api-system` by M2's kickoff; `workflows`, each workflow with its category
+//!   ([`RegisteredWorkflow`], P4.07); and beside them the packages, from the
 //!   [`Extensions`] among the host's services, P2.09's: `installed`, `plan`, `pending`,
 //!   `restart_needed` and `upload`, and the actions `enable`, `disable` and `remove`. Each
 //!   change is for the next start ([`packages`] has the values it serves).
@@ -25,7 +26,7 @@ mod extensions;
 pub mod packages;
 pub mod upload;
 
-pub use extensions::{Upload, Which};
+pub use extensions::{RegisteredWorkflow, Upload, Which};
 pub use upload::{PACKAGES, UPLOAD_LIMIT, Uploaded};
 
 use std::sync::Arc;
