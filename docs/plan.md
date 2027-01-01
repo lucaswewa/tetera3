@@ -93,7 +93,7 @@ A crate may depend only on crates in lower layers, plus the edges within a layer
 - **The server builds a `Registrar`,** calls each first-party crate's `register`, then loads installed packages into the same registries.
 - **The API crates expose what the registries hold** as Things. A workflow registered by anyone becomes a Thing with its settings and its panel, and appears in the app's Slide Scan choices without a change to the app. This is how OpenFlexure's workflow Things (`snake_workflow`, `histo_scan_workflow`) and its server-described settings appear, and how microscope did it (ADR-0024).
 - **A first-party provider may use implementation crates** (compute, imaging) for its own work, but plugs into the host only through `tetera-ext-api`.
-- **The API is versioned** (semver: `1.0.0-alpha` until M2's close, then `1.0.0`, frozen for every 1.x by P2.23, [ADR-0035](adr/0035-the-extension-api-1-0.md): a 1.x adds, and a change that would break an extension waits for 2.0), and extension authors depend on `tetera-ext-api` alone, which re-exports the other contracts.
+- **The API is versioned** (semver: `1.0.0-alpha` until M2's close, then `1.0.0`, frozen for every 1.x by P2.23, [ADR-0035](adr/0035-the-extension-api-1-0.md): a 1.x adds, as `1.1.0` did in M4 ([ADR-0047](adr/0047-artifacts-in-parts-and-the-extension-api-at-1-1.md)), and a change that would break an extension waits for 2.0), and extension authors depend on `tetera-ext-api` alone, which re-exports the other contracts.
 
 ### 4.3 The HAL and its devices
 

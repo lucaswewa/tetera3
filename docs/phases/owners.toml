@@ -1072,6 +1072,10 @@ paths = [
     "crates/tetera-testkit/tests/seed.rs",
     "crates/tetera-testkit/Cargo.toml",
     "docs/adr/0052-*",
+    # Its seventh card type, Stitched image, in P1.27's Gallery spec and its looks: the
+    # orchestrator's word, 2027-01-01.
+    "web/e2e/features/gallery/gallery.spec.ts",
+    "web/e2e/features/gallery/gallery.spec.ts-snapshots/",
 ]
 
 [phases."P4.05"]
@@ -1089,6 +1093,11 @@ paths = [
     "web/src/features/sequence/",
     "web/src/views/Sequence.vue",
     "web/e2e/features/sequence/",
+    # A job's thread within the span it was submitted in, so that a run's lines reach its
+    # invocation's log; and its sequence spec in the `simulator` project, P1.10's file: the
+    # orchestrator's word, 2027-01-01.
+    "crates/tetera-jobs/",
+    "web/playwright.config.ts",
 ]
 
 [phases."P4.07"]
