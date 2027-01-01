@@ -137,6 +137,54 @@ export const CANCELLED = {
     "cancelled by its run's invocation 71ab6478-4ad1-484e-93c2-b3b1dfcdacc1: the sequence kept 9 frames of its 21 points, skipping none, and ran 4 min 24 s",
 }
 
+/**
+ * A run of two points a second apart, each autofocused over 20 µm first, named `check-span`, as
+ * the server said it once a job's thread logged in its invocation's span (P4.08's notes): its
+ * lines have the workflow's own, its plan, its point taken, its skip and its tally, and its
+ * autofocus's, each with the names the server's log gives them; its plan came before its start.
+ */
+export const FOCUSED = {
+  invocation: '7ab36634-770d-4838-a1a3-dffc75751938',
+  job: '01a2d0cf-7fcc-7044-b1cd-56eb4c68ca85',
+  dataset: '01a2d0cf-b1c6-7068-9b46-ad3a9cb98a6c',
+  log: [
+    [
+      '`sequence` is queued as job 01a2d0cf-7fcc-7044-b1cd-56eb4c68ca85: Sequence',
+      '10:33:09.325284',
+    ],
+    [
+      'A sequence of 2 points, every 1 s for 1 s, autofocused before each over 20 µm job=01a2d0cf-7fcc-7044-b1cd-56eb4c68ca85 workflow=sequence',
+      '10:33:09.411367',
+    ],
+    ['job 01a2d0cf-7fcc-7044-b1cd-56eb4c68ca85 started', '10:33:09.411446'],
+    ['0%, focusing, 0 of 2: Point 0: focusing', '10:33:09.411684'],
+    ['0%: Sweeping up through the range', '10:33:11.146804'],
+    ['55%: Sweeping finely about 0.2 µm', '10:33:13.785488'],
+    ['95%: To the focus, -0.00 µm', '10:33:21.001204'],
+    [
+      'autofocus sweeping from 0.00 µm by the normalised variance: 3 coarse and 12 fine frames, rising 25.5 %; in focus at -0.00 µm job=01a2d0cf-7fcc-7044-b1cd-56eb4c68ca85 workflow=autofocus',
+      '10:33:21.125541',
+    ],
+    ['0%, capturing, 0 of 2: Point 0: taking its frame', '10:33:21.125805'],
+    [
+      'Point 0 taken 12.1 s after its time, focused at z = -0.00 µm job=01a2d0cf-7fcc-7044-b1cd-56eb4c68ca85 workflow=sequence',
+      '10:33:22.134235',
+    ],
+    [
+      'Skipped point 1: its interval passed while the work before it ran job=01a2d0cf-7fcc-7044-b1cd-56eb4c68ca85 workflow=sequence',
+      '10:33:22.134285',
+    ],
+    ['it made dataset 01a2d0cf-b1c6-7068-9b46-ad3a9cb98a6c', '10:33:22.144860'],
+    ['it attached artifact 01a2d0cf-b359-712c-9dc8-a378cc196fd8', '10:33:22.578694'],
+    ['it attached artifact 01a2d0cf-b392-73b4-9379-31ad4d1dc04c', '10:33:22.583395'],
+    ['it attached artifact 01a2d0cf-b398-76f7-968d-060019b0d1d7', '10:33:22.587960'],
+    [
+      'Took 1 frame of its 2 points in 13.2 s, skipping point 1 job=01a2d0cf-7fcc-7044-b1cd-56eb4c68ca85 workflow=sequence',
+      '10:33:22.599892',
+    ],
+  ] as const,
+}
+
 /** `lines`, each a message and its time on 1 January 2027 in UTC, as a log's entries. */
 export function logOf(lines: readonly (readonly [string, string])[]): LogLine[] {
   return lines.map(([message, time]) => ({

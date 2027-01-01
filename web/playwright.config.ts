@@ -23,16 +23,17 @@ process.env.TETERA_WEB_PORT ??= String(await freePort())
 const url = `http://127.0.0.1:${process.env.TETERA_WEB_PORT}`
 
 /**
- * The specs that calibrate, focus and map through the service on the simulator. Each of their
- * tests renders the simulated camera's frames on the CPU for a minute or more, and two at once
- * starved each other of frames: an autofocus sweep lost the frames by its focus, and the wizard's
- * range ran past its bound (P1.10's notes, "The simulator's specs, one at a time"). They run one
- * at a time, beside the rest.
+ * The specs that calibrate, focus, map and take sequences through the service on the simulator.
+ * Each of their tests renders the simulated camera's frames on the CPU for a minute or more, and
+ * two at once starved each other of frames: an autofocus sweep lost the frames by its focus, and
+ * the wizard's range ran past its bound (P1.10's notes, "The simulator's specs, one at a time").
+ * They run one at a time, beside the rest.
  */
 const SIMULATOR = [
   /[\\/]e2e[\\/]features[\\/]calibration-wizard[\\/]wizard\.spec\.ts$/,
   /[\\/]e2e[\\/]features[\\/]calibrations[\\/][^\\/]+\.spec\.ts$/,
   /[\\/]e2e[\\/]features[\\/]control[\\/](autofocus|double-click)\.spec\.ts$/,
+  /[\\/]e2e[\\/]features[\\/]sequence[\\/]sequence\.spec\.ts$/,
   /[\\/]e2e[\\/]checkpoint-c[\\/][^\\/]+\.spec\.ts$/,
 ]
 

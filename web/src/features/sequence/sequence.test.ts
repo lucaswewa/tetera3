@@ -9,6 +9,7 @@ import {
   endOf,
   holderOf,
   keptOf,
+  lineOf,
   linesOf,
   outputOf,
   planOf,
@@ -21,7 +22,16 @@ import {
   standingOf,
   type SequenceJob,
 } from './sequence'
-import { CANCELLED, DONE, detailsOf, doneJob, logOf, statusAt, CANCELLED_DATASET } from './testing'
+import {
+  CANCELLED,
+  DONE,
+  FOCUSED,
+  detailsOf,
+  doneJob,
+  logOf,
+  statusAt,
+  CANCELLED_DATASET,
+} from './testing'
 import { readStatus } from '../status'
 
 describe('a run’s log', () => {
@@ -79,6 +89,70 @@ describe('a run’s log', () => {
     const stopped = readLog(logOf([...CANCELLED.log, ...CANCELLED.end]))
     expect(stopped.progress).toMatchObject({ phase: 'waiting', taken: 9, expected: 21 })
     expect(stopped.focusing).toBeUndefined()
+  })
+
+  it('keeps what its first lines told once they have gone from its log, as teta-wot keeps its last', () => {
+    const early = readLog(logOf(CANCELLED.log))
+    // Its first nine lines gone, the job queued and started, its first progress and its dataset,
+    // and point 9 skipped since.
+    const late = logOf([
+      ...CANCELLED.log.slice(9),
+      ['43%, waiting, 9 of 20: Waiting for point 10, at 5 min 00 s', '08:46:03.000000'],
+    ])
+    expect(readLog(late)).toMatchObject({
+      job: undefined,
+      startedAt: undefined,
+      dataset: undefined,
+    })
+    expect(readLog(late).points).toBe(20)
+    expect(readLog(late, early)).toEqual({
+      job: CANCELLED.job,
+      started: true,
+      startedAt: early.startedAt,
+      dataset: CANCELLED.dataset,
+      points: 21,
+      progress: {
+        fraction: 9 / 20,
+        phase: 'waiting',
+        taken: 9,
+        expected: 20,
+        message: 'Waiting for point 10, at 5 min 00 s',
+      },
+      focusing: undefined,
+    })
+    expect(early.startedAt).toBe(`2027-01-01T${CANCELLED.log[1][1]}Z`)
+  })
+
+  it('reads a run whose workflow’s own lines are in its log, its plan before its start', () => {
+    const told = readLog(logOf(FOCUSED.log))
+    expect(told).toMatchObject({
+      job: FOCUSED.job,
+      started: true,
+      startedAt: `2027-01-01T${FOCUSED.log[2][1]}Z`,
+      dataset: FOCUSED.dataset,
+      points: 2,
+      focusing: undefined,
+    })
+    expect(told.progress?.message).toBe('Point 0: taking its frame')
+  })
+
+  it('shows the workflow’s own lines without the names the server’s log gives them', () => {
+    const shown = FOCUSED.log.map(([message]) => lineOf(message))
+    expect(shown).toContain(
+      'A sequence of 2 points, every 1 s for 1 s, autofocused before each over 20 µm',
+    )
+    expect(shown).toContain('Skipped point 1: its interval passed while the work before it ran')
+    expect(shown).toContain('Took 1 frame of its 2 points in 13.2 s, skipping point 1')
+    expect(shown).toContain(
+      'autofocus sweeping from 0.00 µm by the normalised variance: 3 coarse and 12 fine frames, rising 25.5 %; in focus at -0.00 µm',
+    )
+    expect(shown.filter((line) => line.includes(' workflow='))).toEqual([])
+    // The service's own lines are as it said them, a job's name in them or not.
+    expect(lineOf(FOCUSED.log[0][0])).toBe(FOCUSED.log[0][0])
+    expect(lineOf(`job ${FOCUSED.job} started`)).toBe(`job ${FOCUSED.job} started`)
+    expect(lineOf(`job=${FOCUSED.job} workflow=sequence was said`)).toBe(
+      `job=${FOCUSED.job} workflow=sequence was said`,
+    )
   })
 
   it('takes the points from its first progress, as none is skipped before its first frame', () => {
