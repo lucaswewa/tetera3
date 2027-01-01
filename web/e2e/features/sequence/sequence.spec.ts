@@ -62,9 +62,18 @@ test('a short sequence with autofocus runs from the tab by pointer, and ends in 
 }) => {
   test.setTimeout(RUN)
   await open(page, service)
-  // Two points a second apart, each focused over 20 µm first: the first's autofocus takes longer
-  // than two seconds, so the second's interval has passed by the time it is done.
-  await set(page, { interval: '1', minutes: '0', seconds: '1', range: '20', name: 'e2e-focused' })
+  // Two points a second apart, each focused first over the range as it is at first, the
+  // workflow's: the first's autofocus takes longer than two seconds, so the second's interval has
+  // passed by the time it is done. On its defaults, as a narrower range has too few frames for an
+  // autofocus that sweeps while frames come slowly, as they do on a machine that builds.
+  await set(page, {
+    interval: '1',
+    minutes: '0',
+    seconds: '1',
+    autofocus: true,
+    name: 'e2e-focused',
+  })
+  await expect(field(page, 'Autofocus range')).toHaveValue('120')
   await expect(plan(page)).toHaveText('2 frames, one every 1 s for 1 s.')
   await start(page).click()
   await expect(part(page, 'Running')).toBeVisible()
