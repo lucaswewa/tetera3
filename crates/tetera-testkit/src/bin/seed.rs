@@ -1,5 +1,6 @@
 //! `tetera-testkit-seed`: datasets written into a data root before its server starts, for the
-//! tests that need a gallery to show, such as the Gallery tab's end-to-end tests (P1.27);
+//! tests that need a gallery to show, such as the Gallery tab's end-to-end tests (P1.27), and
+//! stitched images among them, with their deep-zoom pyramids, for the viewer's (P4.04);
 //! packages made, to be uploaded or installed there, for the tests of the extensions (P2.17);
 //! and settings kept there, for the tests of a server calibrated in part or whole (P3.00).
 //!
@@ -33,10 +34,19 @@
 //!   set by its number for its dataset's kind;
 //! - `exposure_ms`: each frame's exposure;
 //! - `thumbnail`: whether it has a thumbnail, a BMP of its first frame at most 160 × 120: it
-//!   does if it has frames, unless told not to;
+//!   does if it has frames, unless told not to; without frames, with a `pyramid`, the
+//!   pyramid's, as `stitch` makes it;
 //! - `previews`: whether each frame has its preview, a BMP of it: none unless told;
 //! - `artifacts`: other artifacts, each `{"artifact": ..., "text": ...}`, its record as
 //!   `tetera_data_api::NewArtifact` reads it, and its bytes as text;
+//! - `pyramid`: a stitched image's picture, `{"width": ..., "height": ...}`, each from 1 to
+//!   16,384 pixels: a slide of cells, drawn as a frame's picture is, written as `stitch`
+//!   writes a stitched image's (P4.04, ADR-0052) with `tetera_stitch`'s own writer, a band of
+//!   rows at a time: the artifact `mosaic.dzi`, a deep-zoom pyramid in parts, its descriptor
+//!   its bytes and each tile a part beside it; its overview, `overview.jpg`; and its
+//!   thumbnail, as `thumbnail` says. A stitched image is a result made by `stitch`, from its
+//!   scan: `"spec": {"kind": "result", "workflow": "stitch", ...}` and `from`, so that the
+//!   Gallery shows it with its card, in deep zoom. It has no tables, having stitched nothing;
 //! - `incomplete`: why it was stopped, if it was: it is abandoned once its frames are
 //!   written, and kept incomplete.
 //!
@@ -79,10 +89,11 @@ use tetera_core::frame::{BayerPattern, Channel, FrameMut, FramePool, HostAllocat
 use tetera_core::{FrameLayout, Id, ManualClock, MonoTime, PixelFormat, UtcTime};
 use tetera_data_api::record::{Plane, Site, TimePoint};
 use tetera_data_api::{
-    ArtifactKind, Dataset, DatasetKind, DatasetSpec, FrameRecord, FrameShape, NewArtifact, Place,
-    Store,
+    ArtifactKind, Dataset, DatasetKind, DatasetSpec, DatasetWriter, FrameRecord, FrameShape,
+    NewArtifact, Place, Store,
 };
 use tetera_ext_host::{Extensions, Package, Writer};
+use tetera_stitch::{dzi, stitched};
 use tetera_testkit::DataRoot;
 use tetera_ui_api::{OwnerId, Stored};
 
@@ -94,6 +105,9 @@ const THUMBNAIL: (u32, u32) = (160, 120);
 
 /// How many cells each picture has.
 const CELLS: u64 = 7;
+
+/// The largest stitched image's picture, pixels each way: a seed's to write in a moment.
+const MOST_PYRAMID: u32 = 16_384;
 
 /// A seed: the datasets to write, the oldest first, the packages to make, and the settings to
 /// keep.
@@ -173,6 +187,16 @@ struct Seeded {
     artifacts: Vec<Attached>,
     #[serde(default)]
     incomplete: Option<String>,
+    #[serde(default)]
+    pyramid: Option<Pyramided>,
+}
+
+/// A stitched image's picture: its size, pixels.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Pyramided {
+    width: u32,
+    height: u32,
 }
 
 /// Another artifact, with its bytes as text.
@@ -481,6 +505,14 @@ fn plan(seed: &Seed) -> Result<Vec<Planned<'_>>, String> {
         for attached in &seeded.artifacts {
             attached.artifact.check().map_err(|e| bad(e.to_string()))?;
         }
+        if let Some(pyramid) = &seeded.pyramid {
+            let (width, height) = (pyramid.width, pyramid.height);
+            if !(1..=MOST_PYRAMID).contains(&width) || !(1..=MOST_PYRAMID).contains(&height) {
+                return Err(bad(format!(
+                    "its pyramid is 1 to {MOST_PYRAMID} pixels each way, not {width} × {height}"
+                )));
+            }
+        }
         planned.push(Planned {
             seeded,
             frames,
@@ -561,6 +593,13 @@ fn write(
         (writer.attach(attached.artifact.clone(), attached.text.as_bytes()))
             .map_err(|e| format!("artifact {:?}: {e}", attached.artifact.name))?;
     }
+    if let Some(pyramid) = &seeded.pyramid {
+        // Its own thumbnail, unless its frames gave it one.
+        let framed = spec.shape.is_some() && dataset.frames > 0;
+        let thumbnail = seeded.thumbnail.unwrap_or(true) && !framed;
+        (stitch(writer.as_mut(), n, pyramid, thumbnail))
+            .map_err(|e| format!("its pyramid: {e}"))?;
+    }
     to(dataset.end());
     let ended = match &seeded.incomplete {
         Some(why) => writer.abandon(why),
@@ -628,13 +667,28 @@ fn unit(seed: u64) -> f64 {
 /// little uneven, and a few cells, each a pink body about a purple nucleus, that move a
 /// little from frame to frame.
 fn colour(n: u64, index: u64, aspect: f64, x: f64, y: f64) -> [f64; 3] {
+    shade(&cells(n, index, aspect), aspect, x, y)
+}
+
+/// The cells of dataset `n`'s frame `index`, of `aspect`: each one's middle and radius, in
+/// the frame's heights.
+fn cells(n: u64, index: u64, aspect: f64) -> Vec<(f64, f64, f64)> {
+    (0..CELLS)
+        .map(|cell| {
+            let seed = (n << 16) ^ (cell << 4);
+            let drift = 0.02 * index as f64;
+            let cx = aspect * unit(seed) + drift * (unit(seed + 3) - 0.5);
+            let cy = unit(seed + 1) + drift * (unit(seed + 4) - 0.5);
+            let radius = 0.07 + 0.08 * unit(seed + 2);
+            (cx, cy, radius)
+        })
+        .collect()
+}
+
+/// The colour at (`x`, `y`), in heights, of a picture of `aspect` with `cells` on it.
+fn shade(cells: &[(f64, f64, f64)], aspect: f64, x: f64, y: f64) -> [f64; 3] {
     let mut colour = [0.94 - 0.06 * y, 0.91 - 0.04 * x / aspect, 0.95];
-    for cell in 0..CELLS {
-        let seed = (n << 16) ^ (cell << 4);
-        let drift = 0.02 * index as f64;
-        let cx = aspect * unit(seed) + drift * (unit(seed + 3) - 0.5);
-        let cy = unit(seed + 1) + drift * (unit(seed + 4) - 0.5);
-        let radius = 0.07 + 0.08 * unit(seed + 2);
+    for &(cx, cy, radius) in cells {
         let d = ((x - cx).powi(2) + (y - cy).powi(2)).sqrt() / radius;
         if d < 0.35 {
             colour = [0.42, 0.24, 0.58];
@@ -644,6 +698,46 @@ fn colour(n: u64, index: u64, aspect: f64, x: f64, y: f64) -> [f64; 3] {
         }
     }
     colour
+}
+
+/// Dataset `n`'s stitched image written into `writer`, as `stitch` writes one (P4.04): its
+/// picture, of `pyramid`'s size, a slide of cells as a frame's is, drawn a band of rows at a
+/// time into its deep-zoom pyramid, the artifact `mosaic.dzi` in parts; its overview; and its
+/// thumbnail, if `thumbnail`.
+fn stitch(
+    writer: &mut dyn DatasetWriter,
+    n: u64,
+    pyramid: &Pyramided,
+    thumbnail: bool,
+) -> Result<(), String> {
+    let (width, height) = (pyramid.width, pyramid.height);
+    let geometry = dzi::Geometry::of((width, height)).map_err(|e| e.to_string())?;
+    let mut parts =
+        (writer.attach_parts(stitched::pyramid_artifact())).map_err(|e| e.to_string())?;
+    let folder = dzi::folder(dzi::ARTIFACT);
+    let sink = |name: &str, jpeg: &[u8]| parts.part(name, jpeg);
+    let mut levels =
+        dzi::Writer::new(geometry, &folder, dzi::QUALITY, sink).map_err(|e| e.to_string())?;
+    let h = f64::from(height);
+    let aspect = f64::from(width) / h;
+    let cells = cells(n, 0, aspect);
+    let mut from = 0;
+    while from < height {
+        let to = (from + dzi::BAND_ROWS).min(height);
+        let mut band = Vec::with_capacity(width as usize * (to - from) as usize * 3);
+        for y in from..to {
+            let y = (f64::from(y) + 0.5) / h;
+            for x in 0..width {
+                let rgb = shade(&cells, aspect, (f64::from(x) + 0.5) / h, y);
+                band.extend(rgb.map(byte));
+            }
+        }
+        levels.rows(&band).map_err(|e| e.to_string())?;
+        from = to;
+    }
+    let made = levels.finish().map_err(|e| e.to_string())?;
+    (parts.finish(made.descriptor.as_bytes())).map_err(|e| e.to_string())?;
+    stitched::attach_pictures(writer, &made, thumbnail).map_err(|e| e.to_string())
 }
 
 /// The colour at the frame's pixel (`px`, `py`), of a frame of `shape`.

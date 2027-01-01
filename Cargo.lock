@@ -2907,6 +2907,8 @@ dependencies = [
  "tetera-core",
  "tetera-data-api",
  "tetera-ext-host",
+ "tetera-jpeg",
+ "tetera-stitch",
  "tetera-store",
  "tetera-ui-api",
  "tokio",

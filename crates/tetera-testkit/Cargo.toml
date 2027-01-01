@@ -22,6 +22,13 @@ tetera-data-api.workspace = true
 tetera-ext-host.workspace = true
 tetera-store.workspace = true
 tetera-ui-api.workspace = true
+# For the seed's stitched images, each with its pyramid written as `stitch` writes one, in
+# parts, with its overview and thumbnail (P4.04).
+tetera-stitch.workspace = true
+
+[dev-dependencies]
+# The seed's stitched images' tiles and pictures, decoded in its tests (P4.04).
+tetera-jpeg.workspace = true
 
 # A stand-in for the server, for the kit's own tests of how a start fails.
 [[bin]]
@@ -31,7 +38,8 @@ test = false
 doc = false
 
 # Datasets written into a data root before its server starts, for the Gallery's end-to-end
-# tests (P1.27); and packages made, uploaded or installed there, for the extensions' (P2.17).
+# tests (P1.27), stitched images with their pyramids among them (P4.04); and packages made,
+# uploaded or installed there, for the extensions' (P2.17).
 [[bin]]
 name = "tetera-testkit-seed"
 path = "src/bin/seed.rs"
