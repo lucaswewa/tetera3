@@ -14,8 +14,9 @@
 //! `nosniff`, and errors are problem details (`tetera_api_core::error`).
 //!
 //! The live preview adds no stream: the app fetches a scan's mosaic again when the `gallery`
-//! Thing's `changed` names the scan. What the preview says goes to the log: a frame passed by,
-//! or a drawing that failed, as a warning, and the scan goes on.
+//! Thing's `changed` names the scan. What the preview says goes to the log, with its scan as
+//! the field `dataset`: a frame passed by, or a drawing that failed, as a warning, and the
+//! scan goes on.
 
 use std::sync::Arc;
 use teta_wot::http::axum::extract::rejection::PathRejection;
@@ -65,12 +66,19 @@ fn router(live: Arc<Live>) -> Router {
         .with_state(live)
 }
 
-/// `said`, to the log: trouble as a warning.
+/// `said`, to the log: trouble as a warning, else as `info`; with the scan it is of, if it is
+/// of one, as the field `dataset`, as what P4.03's development says doesn't name it.
 fn log(said: Said) {
-    if said.trouble {
-        tracing::warn!("{}", said.text);
-    } else {
-        tracing::info!("{}", said.text);
+    let Said {
+        dataset,
+        trouble,
+        text,
+    } = said;
+    match (dataset, trouble) {
+        (Some(dataset), true) => tracing::warn!(%dataset, "{text}"),
+        (Some(dataset), false) => tracing::info!(%dataset, "{text}"),
+        (None, true) => tracing::warn!("{text}"),
+        (None, false) => tracing::info!("{text}"),
     }
 }
 
