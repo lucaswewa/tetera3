@@ -5,7 +5,11 @@
 //! an upload is; one it can't make or install refused, with nothing written; and a server
 //! started with a package installed loading it. Its settings (P3.00): kept in the settings
 //! store as the server keeps them, and read back through the server's `settings` Thing; one
-//! it can't keep refused, with nothing written.
+//! it can't keep refused, with nothing written. Its stitched images (P4.04): each one's
+//! pyramid written in parts as `stitch` writes one, every tile by its name, with its overview
+//! and thumbnail; a pyramid it can't write refused, with nothing written; and a server started
+//! on scans, sequences and stitched images, as m4.md's server of that name is seeded, showing
+//! the stitched image in deep zoom, its tiles beside its viewer's link.
 //!
 //! The servers' tests run the workspace's server, which must have been built: `cargo test
 //! --workspace` builds it, as the gates run it. The packages hold the numbers fixture's
@@ -22,6 +26,7 @@ use std::time::Duration;
 use tetera_core::{ManualClock, StagePos, Um, UtcTime};
 use tetera_data_api::{ArtifactKind, DatasetKind, DatasetState, Query, Store};
 use tetera_ext_host::{Extensions, Outcome, Package, State, Writer};
+use tetera_stitch::dzi::{self, Geometry};
 use tetera_testkit::{DataRoot, Server};
 
 /// The seeding bin, which the kit's own build makes.
@@ -659,6 +664,230 @@ async fn a_server_started_with_a_package_installed_loads_it() {
         .collect();
     nodes.dedup();
     assert_eq!(nodes, NODES, "{registered}");
+    drop(server);
+    std::fs::remove_dir_all(&seeds).ok();
+}
+
+/// A seed of m4.md's server "With scans, sequences and stitched images": a scan's frames at
+/// their sites, a sequence's at their points, and the scan's stitched image, its pyramid in
+/// parts, as `stitch` writes one.
+fn stitched() -> Value {
+    json!({"datasets": [
+        {
+            "at": "2026-12-22T11:00:00Z",
+            "spec": {"name": "Kidney scan", "kind": "scan", "planned": 6,
+                     "shape": {"format": {"kind": "rgb8"}, "width": 160, "height": 120}},
+            "seconds": 30
+        },
+        {
+            "at": "2026-12-22T11:05:00Z",
+            "spec": {"name": "Dividing cells", "kind": "sequence", "planned": 4,
+                     "shape": {"format": {"kind": "mono8"}, "width": 96, "height": 72}},
+            "seconds": 12
+        },
+        {
+            "at": "2026-12-22T11:10:00Z",
+            "spec": {"name": "Kidney scan, stitched", "kind": "result", "workflow": "stitch"},
+            "from": 0,
+            "pyramid": {"width": 700, "height": 500},
+            "seconds": 4
+        }
+    ]})
+}
+
+#[test]
+fn writes_a_stitched_images_pyramid_in_parts_as_stitch_writes_one() {
+    let root = folder("stitched");
+    let output = seed(&root, &stitched());
+    let said = String::from_utf8_lossy(&output.stdout);
+    assert!(
+        output.status.success(),
+        "{said}{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let store = store(&root);
+    let page = store.list(&Query::default()).unwrap();
+    let [image, sequence, scan] = &page.datasets[..] else {
+        panic!("three, not {:?}", page.datasets)
+    };
+
+    // The scan's frames at their sites, the sequence's at their points.
+    let frames = |id| store.read(id).unwrap().frames(0, 10).unwrap();
+    let sites: Vec<u32> = (frames(scan.id).iter())
+        .map(|f| f.record.place.site.as_ref().expect("a site").index)
+        .collect();
+    assert_eq!(sites, [0, 1, 2, 3, 4, 5]);
+    let points: Vec<u32> = (frames(sequence.id).iter())
+        .map(|f| f.record.place.point.as_ref().expect("a point").index)
+        .collect();
+    assert_eq!(points, [0, 1, 2, 3]);
+
+    // The stitched image: a result of the scan, made by `stitch`, its pyramid in parts.
+    assert_eq!(
+        (image.kind, image.state, image.frames),
+        (DatasetKind::Result, DatasetState::Complete, 0)
+    );
+    assert_eq!(
+        (image.source, image.workflow.as_deref()),
+        (Some(scan.id), Some("stitch"))
+    );
+    let reader = store.read(image.id).unwrap();
+    let geometry = Geometry::of((700, 500)).unwrap();
+    let parts = reader.parts().unwrap();
+    let [pyramid] = &parts[..] else {
+        panic!("one artifact in parts, not {parts:?}")
+    };
+    let artifact = &pyramid.artifact;
+    assert_eq!(
+        (artifact.name.as_str(), artifact.kind),
+        (dzi::ARTIFACT, ArtifactKind::Pyramid)
+    );
+    assert_eq!(artifact.media_type, dzi::MEDIA_TYPE);
+    assert_eq!(
+        (pyramid.folder.as_str(), pyramid.count),
+        ("mosaic_files", geometry.count())
+    );
+    let descriptor = reader.artifact_bytes(artifact.id).unwrap();
+    assert_eq!(descriptor, geometry.descriptor().into_bytes());
+    // Every tile of every level, by its name, of its size, and no other: each named and
+    // reckoned as a deep-zoom viewer names and reckons it from the descriptor, its own pixels
+    // and as many more of its neighbours' as the overlap, on each side it has one.
+    let span = |n: u32, side: u32| {
+        let start = (n * dzi::TILE_SIZE).saturating_sub(dzi::OVERLAP);
+        ((n + 1) * dzi::TILE_SIZE + dzi::OVERLAP).min(side) - start
+    };
+    let mut names = Vec::new();
+    for level in 0..geometry.levels() {
+        let (columns, rows) = geometry.tiles_at(level);
+        let (w, h) = geometry.size_at(level);
+        assert_eq!(
+            (columns, rows),
+            (w.div_ceil(dzi::TILE_SIZE), h.div_ceil(dzi::TILE_SIZE))
+        );
+        for row in 0..rows {
+            for column in 0..columns {
+                let name = format!("mosaic_files/{level}/{column}_{row}.jpeg");
+                let jpeg = reader.artifact_part(artifact.id, &name).unwrap();
+                let tile = tetera_jpeg::decode(&jpeg, 1 << 24).unwrap();
+                let size = (span(column, w), span(row, h));
+                assert_eq!((tile.width(), tile.height()), size, "{name}");
+                names.push(name);
+            }
+        }
+    }
+    let listed = reader.artifact_parts(artifact.id, 0, usize::MAX).unwrap();
+    let mut listed: Vec<String> = listed.into_iter().map(|p| p.name).collect();
+    listed.sort_unstable();
+    names.sort_unstable();
+    assert_eq!(listed, names);
+
+    // Its overview, the whole picture, as no side passes 2,048 pixels; its thumbnail.
+    let artifacts = reader.artifacts().unwrap();
+    let find = |name: &str| {
+        let found = artifacts.iter().find(|a| a.name == name);
+        found.unwrap_or_else(|| panic!("{name} in {artifacts:?}"))
+    };
+    let overview = reader.artifact_bytes(find("overview.jpg").id).unwrap();
+    let overview = tetera_jpeg::decode(&overview, 1 << 24).unwrap();
+    assert_eq!((overview.width(), overview.height()), (700, 500));
+    let thumbnail = find("thumbnail.jpg");
+    assert_eq!(thumbnail.kind, ArtifactKind::Thumbnail);
+    assert_eq!(image.thumbnail, Some(thumbnail.id));
+    let small = reader.artifact_bytes(thumbnail.id).unwrap();
+    let small = tetera_jpeg::decode(&small, 1 << 24).unwrap();
+    assert_eq!((small.width(), small.height()), (320, 229));
+    // A slide of cells, as a frame's picture: pale glass, and the purple of nuclei.
+    let pixels: &[[u8; 3]] = overview.samples().as_chunks::<3>().0;
+    let pale = pixels.iter().filter(|p| p.iter().all(|&v| v > 200)).count();
+    let purple = (pixels.iter())
+        .filter(|p| p[1] < 100 && p[2] > p[1] + 40)
+        .count();
+    assert!(
+        pale > pixels.len() / 3 && purple > 100,
+        "{pale} pale and {purple} purple of {} pixels",
+        pixels.len()
+    );
+    std::fs::remove_dir_all(&root).ok();
+}
+
+#[test]
+fn refuses_a_pyramid_it_cant_write_and_writes_nothing() {
+    let capture = json!({"at": "2026-12-22T10:00:00Z", "spec": {"name": "A", "kind": "capture",
+                         "shape": {"format": {"kind": "mono8"}, "width": 8, "height": 8}}});
+    for (name, pyramid, why) in [
+        (
+            "flat",
+            json!({"width": 0, "height": 500}),
+            "1 to 16384 pixels each way, not 0 × 500",
+        ),
+        (
+            "huge",
+            json!({"width": 700, "height": 20_000}),
+            "not 700 × 20000",
+        ),
+        (
+            "unknown",
+            json!({"width": 7, "height": 5, "levels": 3}),
+            "levels",
+        ),
+    ] {
+        let image = json!({"at": "2026-12-22T10:05:00Z", "from": 0, "pyramid": pyramid,
+                           "spec": {"name": "B", "kind": "result", "workflow": "stitch"}});
+        let root = folder(&format!("pyramid-{name}"));
+        let output = seed(&root, &json!({"datasets": [capture, image]}));
+        let said = String::from_utf8_lossy(&output.stderr);
+        assert_eq!(output.status.code(), Some(1), "{name}: {said}");
+        assert!(said.contains(why), "{name}: {said}");
+        assert!(
+            !DataRoot::new(&root).datasets().exists(),
+            "{name}: nothing written"
+        );
+        std::fs::remove_dir_all(&root).ok();
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_server_started_on_a_seeded_stitched_image_shows_it_in_deep_zoom() {
+    let (server, seeds) = seeded("stitched", &stitched()).await;
+    let client = server.client();
+    let gallery = client.thing("gallery").await.unwrap();
+    let listed: Value = gallery
+        .run("list_data", json!({"card_types": ["tetera.stitched"]}))
+        .await
+        .unwrap();
+    let entries = listed["entries"].as_array().unwrap();
+    assert_eq!(entries.len(), 1, "{listed}");
+    let entry = &entries[0];
+    assert_eq!(entry["card"]["name"], "Kidney scan, stitched");
+    assert_eq!(
+        entry["card"]["viewer"],
+        json!({"type": "deep_zoom", "artifact": "mosaic.dzi"})
+    );
+    let link = entry["links"]["viewer"].as_str().unwrap();
+    let descriptor = client.get(link).await.unwrap();
+    assert_eq!(descriptor.header("content-type"), Some("application/xml"));
+    let size = r#"<Size Width="700" Height="500"/>"#;
+    assert!(descriptor.text().contains(size), "{}", descriptor.text());
+    // Beside it, its tiles, as a deep-zoom viewer finds them: the last level's one pixel; the
+    // top's first tile, 700 × 500 cut in 254s, its overlap right and below; and its last,
+    // columns 507 to 700 and rows 253 to 500, its overlap left and above.
+    let files = link.replace(".dzi", "_files");
+    for (level, column, row, size) in [
+        (0, 0, 0, (1, 1)),
+        (10, 0, 0, (255, 255)),
+        (10, 2, 1, (193, 247)),
+    ] {
+        let name = format!("{files}/{level}/{column}_{row}.jpeg");
+        let tile = client.get(&name).await.unwrap();
+        assert_eq!(tile.header("content-type"), Some("image/jpeg"), "{name}");
+        let decoded = tetera_jpeg::decode(tile.bytes(), 1 << 24).unwrap();
+        assert_eq!((decoded.width(), decoded.height()), size, "{name}");
+    }
+    let everything: Value = gallery
+        .run("list_data", json!({"card_types": []}))
+        .await
+        .unwrap();
+    assert_eq!(everything["total"], 3, "{everything}");
     drop(server);
     std::fs::remove_dir_all(&seeds).ok();
 }
