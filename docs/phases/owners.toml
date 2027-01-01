@@ -1106,6 +1106,10 @@ paths = [
     "web/src/features/slide-scan/",
     "web/src/views/SlideScan.vue",
     "web/e2e/features/slide-scan/",
+    # What each workflow is for, served by the `extensions` Thing; and its scan spec in the
+    # `simulator` project, P1.10's file: the orchestrator's word, 2027-01-01.
+    "crates/tetera-api-ext/",
+    "web/playwright.config.ts",
 ]
 
 # The deep-zoom viewer is the Gallery's own, so P1.27's page, viewer and end-to-end folder are
