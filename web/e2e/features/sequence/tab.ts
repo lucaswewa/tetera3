@@ -63,17 +63,17 @@ export async function set(
     interval?: string
     seconds?: string
     minutes?: string
-    range?: string
+    /** Autofocus before each frame, over its range as the form has it. */
+    autofocus?: true
     name?: string
   },
 ) {
   if (settings.interval !== undefined) await enter(field(page, 'Interval'), settings.interval)
   if (settings.minutes !== undefined) await enter(duration(page, 'Minutes'), settings.minutes)
   if (settings.seconds !== undefined) await enter(duration(page, 'Seconds'), settings.seconds)
-  if (settings.range !== undefined) {
+  if (settings.autofocus === true) {
     await autofocus(page).click()
     await expect(autofocus(page)).toBeChecked()
-    await enter(field(page, 'Autofocus range'), settings.range)
   }
   if (settings.name !== undefined) await field(page, 'Name').fill(settings.name)
 }
