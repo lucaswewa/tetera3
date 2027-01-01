@@ -111,7 +111,7 @@ mod tests {
         let cards: Vec<&str> = (registrar.card_types().iter())
             .map(|(name, _)| name)
             .collect();
-        for (_, name, _, _) in cards::CARDS {
+        for (_, name, _) in cards::CARDS {
             assert!(cards.contains(&name), "{name}: {cards:?}");
         }
         assert!(registrar.nodes().is_empty());
