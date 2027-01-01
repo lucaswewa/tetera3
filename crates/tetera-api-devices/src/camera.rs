@@ -220,10 +220,7 @@ impl CameraThing {
         if let Some(provider) = &self.provider
             && !provider.panel.elements.is_empty()
         {
-            let said = format!(
-                "{} (`{}`): its settings are read when the server starts.",
-                provider.name, provider.kind
-            );
+            let said = provided(&provider.name, &provider.kind);
             elements.push(Help::new(said.as_str()).into());
             elements.extend(provider.panel.elements.iter().cloned());
         }
@@ -438,5 +435,26 @@ impl Thing for CameraThing {
 
     async fn stop(self: Arc<Self>, _ctx: ThingCtx) {
         self.forwarder.stop().await;
+    }
+}
+
+/// What the panel says above the provider's settings: the provider by `name`, and by `kind`,
+/// as the configuration names it, in words, as a help text is shown as typed.
+fn provided(name: &str, kind: &str) -> String {
+    format!("{name}, {kind} in the configuration: its settings are read when the server starts.")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_provider_is_named_in_words_above_its_settings() {
+        assert_eq!(
+            provided("Simulated camera", "sim-camera"),
+            "Simulated camera, sim-camera in the configuration: its settings are read when the \
+             server starts."
+        );
+        assert!(!provided("Basler", "pylon").contains('`'));
     }
 }

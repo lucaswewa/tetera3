@@ -2,7 +2,8 @@
 // The stage's range (P3.09): `range_of_motion` finds each end of x and y by following the image,
 // `recentre` brings the stage to the middle of them, and the zero is set there through the
 // `stage` Thing's `set_zero_position`, one run of the three. Each end is said as found; one found
-// at the stage's travel or the search's bound is said to be a limit, not the stage's end.
+// at the stage's travel or the search's bound is said to be a limit, not the stage's end. What it
+// did is said in sentences: the range's summary, then that the zero is set (P4.12).
 import { computed, watch } from 'vue'
 import { useThing } from '../../api'
 import Button from '../../ui/Button.vue'
@@ -10,6 +11,7 @@ import RunStatus from './RunStatus.vue'
 import { useCalibrationStore } from './instrument'
 import { findings, needed } from './needs'
 import { summaryOf, useRunner } from './runs'
+import { sentences } from './wizard'
 
 const emit = defineEmits<{ busy: [busy: boolean] }>()
 const stage = useThing('stage')
@@ -32,10 +34,7 @@ async function measure(): Promise<void> {
       recentre.value?.invoke('run', { settings: {} }, f),
     )
     await step('Setting the zero there', (f) => stage.value?.invoke('set_zero_position', null, f))
-    const said = summaryOf(found)
-    return said === undefined
-      ? 'The zero is set at the middle.'
-      : `${said} The zero is set at the middle.`
+    return sentences([summaryOf(found), 'The zero is set at the middle.'])
   })
   await store.refresh()
 }

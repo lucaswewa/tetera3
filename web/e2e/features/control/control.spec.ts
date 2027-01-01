@@ -3,9 +3,10 @@
 //
 // The stage moves by the D-pad, a step a tap and on while held; by the arrow keys and Page Up and
 // Page Down, the same; by the wheel over the live image; to a position typed, Move to's fields
-// following the stage however it moves; and home, once asked. Home is set where it is. The
-// camera's exposure and gain are written as they are typed, the exposure shown to the camera's
-// step; the light switched and dimmed. A capture is kept, and its picture offered; `c` captures
+// following the stage however it moves, Enter handing the focus on to Move (P4.12), so that the
+// tab's keys act again; and home, once asked. Home is set where it is. The camera's exposure and
+// gain are written as they are typed, the exposure shown to the camera's step; the light
+// switched and dimmed. A capture is kept, and its picture offered; `c` captures
 // too, and Capture keeps the focus by keyboard. The tab's keys are listed in the `?` dialog, and
 // move nothing while it is open. Then its look in both themes, the live image masked, and its
 // confirmation, with axe finding nothing in either; and so for the alarm of a stage that can't
@@ -175,6 +176,23 @@ test.describe('the stage', () => {
     await expect(axis(page, 'x')).toHaveText('x 0.0')
     await stopped(page, service)
     await expect(page.locator('.control-tab .notice')).toHaveCount(0)
+  })
+
+  test('hands the focus on to Move once Enter moves, so that the tab’s keys act again', async ({
+    page,
+    service,
+  }) => {
+    await open(page, service)
+    await moveTo(page, 'x').fill('300')
+    await moveTo(page, 'x').press('Enter')
+    await expect(axis(page, 'x')).toHaveText('x 300.0')
+    await stopped(page, service)
+    await expect(button(page, 'Move')).toBeFocused()
+    // A key the tab takes, not typed into the field: a step right.
+    await page.keyboard.press('ArrowRight')
+    await expect(axis(page, 'x')).toHaveText('x 400.0')
+    await stopped(page, service)
+    await expect(moveTo(page, 'x')).toHaveValue('400')
   })
 
   test('keeps Move to’s fields where the stage is, however it moves, but for one being typed in', async ({

@@ -106,19 +106,29 @@ impl Workflow for ZDirectionWorkflow {
         let mut record = StageCalibration::load_or_new(store, &id)?;
         record.z_direction = Some(z);
         record.save(store)?;
-        let summary = match z.seen {
-            Seen::Up => format!(
-                "z went up for a move up: `axis_inverted.z` stays {}",
-                z.inverted
-            ),
-            Seen::Down => format!(
-                "z went down for a move up: `axis_inverted.z` must be {}",
-                z.inverted
-            ),
-        };
         let output = serde_json::to_value(z)
             .map_err(|e| Error::internal(format!("the z direction as JSON: {e}")))?;
-        Ok(JobResult::summary(summary).with_output(output))
+        Ok(JobResult::summary(summary(&z)).with_output(output))
+    }
+}
+
+/// What a run says it kept, in words, as the wizard's first answer says it: which way z went
+/// for a move up, and whether the stage's z is inverted for a move up to go up, or must be.
+fn summary(z: &ZDirection) -> &'static str {
+    match (z.seen, z.inverted) {
+        (Seen::Up, true) => {
+            "z went up for a move up, so the stage's z is still inverted: a move up goes up"
+        }
+        (Seen::Up, false) => {
+            "z went up for a move up, so the stage's z still isn't inverted: a move up goes up"
+        }
+        (Seen::Down, true) => {
+            "z went down for a move up, so the stage's z must be inverted for a move up to go up"
+        }
+        (Seen::Down, false) => {
+            "z went down for a move up, so the stage's z must not be inverted for a move up to \
+             go up"
+        }
     }
 }
 
@@ -135,6 +145,7 @@ fn seen(settings: &ZDirectionSettings) -> Result<Seen> {
 mod tests {
     use super::*;
     use serde_json::json;
+    use tetera_ext_api::core::UtcTime;
 
     #[test]
     fn a_run_without_the_users_word_is_refused() {
@@ -143,5 +154,27 @@ mod tests {
         let said: ZDirectionSettings = serde_json::from_value(json!({"seen": "down"})).unwrap();
         assert_eq!(seen(&said).unwrap(), Seen::Down);
         assert!(serde_json::from_value::<ZDirectionSettings>(json!({"seen": "sideways"})).is_err());
+    }
+
+    #[test]
+    fn what_it_kept_is_said_in_words_each_way_naming_no_setting() {
+        let said = |seen, was| summary(&ZDirection::new(UtcTime::UNIX_EPOCH, seen, was));
+        let up = "a move up goes up";
+        assert!(said(Seen::Up, true).ends_with(&format!("is still inverted: {up}")));
+        assert!(said(Seen::Up, false).ends_with(&format!("still isn't inverted: {up}")));
+        let must = "for a move up to go up";
+        assert!(said(Seen::Down, false).ends_with(&format!("must be inverted {must}")));
+        assert!(said(Seen::Down, true).ends_with(&format!("must not be inverted {must}")));
+        for (seen, was) in [(Seen::Up, true), (Seen::Up, false), (Seen::Down, true)] {
+            let words = said(seen, was);
+            assert!(
+                !words.contains('`') && !words.contains("axis_inverted"),
+                "{words}"
+            );
+            assert!(
+                !words.ends_with('.'),
+                "a summary ends without a stop: {words}"
+            );
+        }
     }
 }

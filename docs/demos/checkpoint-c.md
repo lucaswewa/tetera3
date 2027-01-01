@@ -205,17 +205,13 @@ cargo run -p tetera-server -- --config configs/grblhal-simulated.toml
 
 Open `http://localhost:5000/#/control`. The wizard opens by itself, as nothing is calibrated in this configuration's folder: press **Escape**, and **Close the wizard** in **Close the calibration wizard?**. The simulator as built starts at x, y and z 0, at the end of its travel, which runs from there towards minus: first move a millimetre into it, x and y `-1000` in **Move to**.
 
-The backlash's first probe move is 2 µm, half of one of the simulator's steps of 4 µm, so the probe would see the stage not move, either way, and the backlash would be refused, `Couldn’t measure the backlash`. The app has no field for it: set it to two steps, 8 µm, by a request, in a second window, before measuring:
-
-```powershell
-Invoke-RestMethod -Method Put -Uri http://localhost:5000/api/v1/backlash/probe_um -ContentType 'application/json' -Body '8'
-```
+The backlash is measured at its settings' defaults. Its first probe move, 2 µm, is half of one of the simulator's steps of 4 µm, and the probe moves a step at least, where at half a step the stage read as not moving, either way (P4.12).
 
 **By pointer:** **Settings › Camera–stage mapping**, **Calibrate**, and **Calibrate** in its dialog. Then **Settings › Stage**, **Measure the backlash**, and **Measure the backlash** in its dialog. Then **Control**, and double-click on a blob a fifth of the way across and a quarter of the way down.
 
 **By keyboard:** as by pointer, by **Tab** and **Enter**, and the point brought to the middle by **Move to**, as in step 2.
 
-**Shows:** `The camera–stage mapping is calibrated`, its pixel within 2 % of the simulated camera's, 0.24 µm, as this configuration sets none of Checkpoint C's conditions; `The backlash is measured`, 0 steps in x and in y, as grblHAL's simulator has no play, though it says `-0.0 µm` for each; and the blob double-clicked comes to the image's middle, within 2 % of the image's width. Then **Ctrl+C** in the server's window, and in the simulator's.
+**Shows:** `The camera–stage mapping is calibrated`, its pixel within 2 % of the simulated camera's, 0.24 µm, as this configuration sets none of Checkpoint C's conditions; `The backlash is measured`, and `Turning back, x loses 0.0 µm, 0 steps; y loses 0.0 µm, 0 steps`, as grblHAL's simulator has no play; and the blob double-clicked comes to the image's middle, within 2 % of the image's width. Then **Ctrl+C** in the server's window, and in the simulator's.
 
 ## 6. The camera's own calibration on the Alvium
 

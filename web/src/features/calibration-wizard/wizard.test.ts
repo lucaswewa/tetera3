@@ -1,6 +1,7 @@
 // The calibration wizard's model (P3.09, placed by P3.00): asked to open with every task or some,
 // always in its order, and by whom; closed; kept from opening by itself while this browser says
-// `off`; and the tasks put off, kept until the service starts again.
+// `off`; the tasks put off, kept until the service starts again; and what a step says it did, in
+// sentences (P4.12).
 import { afterEach, describe, expect, it } from 'vitest'
 import {
   OFF,
@@ -13,6 +14,7 @@ import {
   putOff,
   putOffNow,
   readPutOff,
+  sentences,
   useAsked,
   useOpener,
 } from './wizard'
@@ -86,5 +88,24 @@ describe('what is put off', () => {
     }
     localStorage.setItem(PUT_OFF, JSON.stringify({ started: START, tasks: ['camera', 'focus'] }))
     expect(putOffNow(localStorage, START)).toEqual(['camera'])
+  })
+})
+
+describe('what a step says it did', () => {
+  it('is its texts as sentences, one after another, each ended with a full stop once', () => {
+    // Workflows' summaries end without one, as the range's and the camera's do.
+    expect(sentences(['x from -600.0 µm to 599.0 µm', 'The zero is set at the middle.'])).toBe(
+      'x from -600.0 µm to 599.0 µm. The zero is set at the middle.',
+    )
+    expect(sentences(['Ran the flat field ', undefined, 'Took 1 master dark'])).toBe(
+      'Ran the flat field. Took 1 master dark.',
+    )
+    expect(sentences(['Done?', 'Done!', 'And so on…'])).toBe('Done? Done! And so on…')
+    expect(sentences(['z went up'])).toBe('z went up.')
+  })
+
+  it('is nothing where nothing is said', () => {
+    expect(sentences([])).toBeUndefined()
+    expect(sentences([undefined, ' '])).toBeUndefined()
   })
 })

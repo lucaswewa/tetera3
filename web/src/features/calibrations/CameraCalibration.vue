@@ -7,10 +7,12 @@
 // the white balance and the colour matrix, each with its state in the current calibration set,
 // run again, or taken out of the set, which turns its correction off; the background, from
 // `calibration.background`; and the live view's denoising. Each run asks first, saying what must
-// be under the objective, and on the simulator where to choose it; the darks switch the light off
-// for their run, and on again after, saying so first. Each record is read again once a run ends.
-// A record measured with another setup is stale, and said so.
-import { computed, ref } from 'vue'
+// be under the objective, and on the simulator where to choose it, and where the colour chart's
+// middle is in the stage's positions now, as a zero set since moves it (P4.12); the darks switch
+// the light off for their run, and on again after, saying so first, and the camera's settings are
+// shown as they were while the darks' check sets the camera otherwise. Each record is read again
+// once a run ends. A record measured with another setup is stale, and said so.
+import { computed, ref, shallowRef, useTemplateRef, watch } from 'vue'
 import { consume, messageOf, useConnectionStore, useThingsStore } from '../../api'
 import Button from '../../ui/Button.vue'
 import Dialog from '../../ui/Dialog.vue'
@@ -47,6 +49,8 @@ import { formatNumber, formatTime, why } from './words'
 
 /** The simulated instrument's Thing: where it is served, Settings › Simulation chooses its slide. */
 const SIMULATION = 'simulation'
+/** The stage's Thing, whose positions the colour chart's middle is said in. */
+const STAGE = 'stage'
 
 /** What each step of the camera's calibration is called. */
 const STEP_NAMES: Readonly<Record<string, string>> = {
@@ -117,13 +121,40 @@ function stepWords(step: Step): string {
     : `${name}: ${SKIPPED[step.reason] ?? `skipped, ${step.reason}`}.`
 }
 
-const exposureNow = computed(() =>
+/** `value` as the camera's gain: null where it has none, undefined until it is known. */
+function gainOf(value: unknown): number | null | undefined {
+  return isNumber(value) ? value : value === null ? null : undefined
+}
+
+/** The camera's exposure and gain as the service says them now. */
+const exposureRead = computed(() =>
   isNumber(exposure.value.value) ? exposure.value.value : undefined,
 )
-const gainNow = computed(() => {
-  const value = gain.value.value
-  return isNumber(value) ? value : value === null ? null : undefined
+const gainRead = computed(() => gainOf(gain.value.value))
+
+/** What the camera is set to, as it was before a run that sets it otherwise meanwhile. */
+interface Held {
+  readonly exposure: number | undefined
+  readonly gain: number | null | undefined
+  /** Whether the run has ended: held then until the service's values are read again. */
+  readonly ended: boolean
+}
+
+/**
+ * The camera's settings while the darks run, as they were when they started: their check that the
+ * light is off sets the camera to its shortest exposure meanwhile, which is the check's, not the
+ * camera's own. After them, what the camera was read to be, until the followed values are read.
+ */
+const held = shallowRef<Held>()
+watch([exposureRead, gainRead], () => {
+  if (held.value?.ended === true) held.value = undefined
 })
+
+/** The camera's exposure and gain now: its own settings, as {@link held} keeps them. */
+const exposureNow = computed(() =>
+  held.value === undefined ? exposureRead.value : held.value.exposure,
+)
+const gainNow = computed(() => (held.value === undefined ? gainRead.value : held.value.gain))
 
 /** Whether the camera is set otherwise than its calibration settled on, as after a restart. */
 const unsettled = computed(() => {
@@ -262,6 +293,45 @@ async function lightBack(): Promise<void> {
   }
 }
 
+/** Before the darks: the camera's settings held as they are, and the light switched off. */
+async function darksBefore(): Promise<void> {
+  held.value = { exposure: exposureRead.value, gain: gainRead.value, ended: false }
+  await lightOff()
+}
+
+/** After the darks, however they ended: the light on again, and the camera's settings read. */
+async function darksAfter(): Promise<void> {
+  try {
+    await lightBack()
+  } finally {
+    await letGo()
+  }
+}
+
+/**
+ * Lets the camera's settings go, as the service says them now: at once if what it follows says
+ * so already, or else once what it follows is read again, as what it says until then may be the
+ * darks' check's.
+ */
+async function letGo(): Promise<void> {
+  const td = connection.descriptions?.[CAMERA]
+  let now: Held | undefined
+  try {
+    if (td !== undefined) {
+      const camera = consume(connection.client, CAMERA, td)
+      const [exposed, gained] = await Promise.all([
+        camera.readProperty('exposure'),
+        gainRead.value === undefined ? undefined : camera.readProperty('gain'),
+      ])
+      if (isNumber(exposed)) now = { exposure: exposed, gain: gainOf(gained), ended: true }
+    }
+  } catch {
+    now = undefined
+  }
+  const same = now?.exposure === exposureRead.value && now?.gain === gainRead.value
+  held.value = now === undefined || same ? undefined : now
+}
+
 const backgroundRecord = computed(() =>
   background.kept.value.state === 'kept' ? background.kept.value.record : undefined,
 )
@@ -270,6 +340,99 @@ const backgroundStale = computed(() =>
     ? undefined
     : staleWords(backgroundRecord.value.setup, now.value),
 )
+
+// Where the colour chart's middle is, on the simulator.
+
+/** A point across the stage, µm. */
+interface Point {
+  readonly x: number
+  readonly y: number
+}
+
+/** Which of x and y run the other way: the stage's `axis_inverted`, or an axis's truth. */
+interface Turned {
+  readonly x: boolean
+  readonly y: boolean
+}
+
+/**
+ * Where the point `on` of the slide is, in the stage's positions: the stage at `at` as it counts
+ * now, its x and y turned as `inverted` says, while the view's middle is truly on `seen`, along
+ * axes that run as `reversed` says. A move of the stage's count moves its carriage the other way
+ * for an axis inverted, and again for one reversed; the play in its drive aside.
+ */
+function placeOf(on: Point, at: Point, seen: Point, inverted: Turned, reversed: Turned): Point {
+  const way = (turned: boolean) => (turned ? -1 : 1)
+  return {
+    x: at.x + way(inverted.x) * way(reversed.x) * (on.x - seen.x),
+    y: at.y + way(inverted.y) * way(reversed.y) * (on.y - seen.y),
+  }
+}
+
+/** What the truths tell of the chart and the stage's axes, as far as this reads them. */
+interface ChartTruths {
+  readonly target: { readonly kind: string; readonly centre: Point } | null
+  readonly stage: readonly { readonly axis: string; readonly reversed: boolean }[] | null
+}
+
+/** `value` as an axis's turn: false unless it is true. */
+const turned = (value: unknown, axis: 'x' | 'y') =>
+  typeof value === 'object' && value !== null && (value as Record<string, unknown>)[axis] === true
+
+/** `value` as a point, if it is one. */
+function pointOf(value: unknown): Point | undefined {
+  if (typeof value !== 'object' || value === null) return undefined
+  const { x, y } = value as Record<string, unknown>
+  return isNumber(x) && isNumber(y) ? { x, y } : undefined
+}
+
+/** Where the chart's middle is, as its dialog says it: read each time the dialog opens. */
+const chartAt = ref<string>()
+const chartSaid = useTemplateRef<HTMLElement>('chartSaid')
+let chartAsked = 0
+watch(chartSaid, (shown) => {
+  chartAt.value = undefined
+  chartAsked += 1
+  if (shown !== null) void placeChart(chartAsked)
+})
+
+/**
+ * Finds where the chart's middle is, from the simulator's truths: the slide's middle where the
+ * chart doesn't lie on it yet, as Settings › Simulation lays it there. Said nothing of if the
+ * truths or the stage can't be read.
+ */
+async function placeChart(asked: number): Promise<void> {
+  const all = connection.descriptions
+  const simulation = all?.[SIMULATION]
+  const stage = all?.[STAGE]
+  if (simulation === undefined || stage === undefined) return
+  try {
+    const truths = consume(connection.client, SIMULATION, simulation)
+    const stageThing = consume(connection.client, STAGE, stage)
+    const [said, camera, position, inverted] = await Promise.all([
+      truths.readProperty<ChartTruths>('truths'),
+      truths.readProperty<{ stage?: unknown }>('camera_truth'),
+      stageThing.readProperty('position'),
+      stageThing.readProperty('axis_inverted'),
+    ])
+    const seen = pointOf(camera.stage)
+    const at = pointOf(position)
+    if (asked !== chartAsked || seen === undefined || at === undefined) return
+    const chart = said.target?.kind === 'colour_chart' ? pointOf(said.target.centre) : undefined
+    const reversed = (axis: 'x' | 'y') =>
+      (said.stage ?? []).some((one) => one.axis.toLowerCase() === axis && one.reversed)
+    const place = placeOf(
+      chart ?? { x: 0, y: 0 },
+      at,
+      seen,
+      { x: turned(inverted, 'x'), y: turned(inverted, 'y') },
+      { x: reversed('x'), y: reversed('y') },
+    )
+    chartAt.value = `(${formatNumber(place.x)}, ${formatNumber(place.y)})`
+  } catch {
+    // Said without it: choose the chart, and find it.
+  }
+}
 
 const ABOUT = {
   calibration:
@@ -419,8 +582,8 @@ function takeOutAbout(part: string, correction: string): string {
               label="Take darks"
               done="The darks are taken"
               :about="ABOUT.dark"
-              :before="lightOff"
-              :after="lightBack"
+              :before="darksBefore"
+              :after="darksAfter"
               @ended="readAll"
             >
               <p v-if="lightOn === true">
@@ -501,6 +664,10 @@ function takeOutAbout(part: string, correction: string): string {
               <p>
                 Put a clear part of the slide under the objective, or none, lit as it will be used.
               </p>
+              <p v-if="simulated === true">
+                On the simulator, choose clear glass in
+                <a href="#/settings/simulation">Settings › Simulation</a>.
+              </p>
             </WorkflowRun>
             <WorkflowRun
               v-if="version?.white_balance"
@@ -538,10 +705,12 @@ function takeOutAbout(part: string, correction: string): string {
                 Put the colour chart under the objective, its middle in the view’s middle, its first
                 patch toward the stage’s least x and y, in focus.
               </p>
-              <p v-if="simulated === true">
+              <p v-if="simulated === true" ref="chartSaid">
                 On the simulator, choose the colour chart in
-                <a href="#/settings/simulation">Settings › Simulation</a>: its middle is at the
-                stage’s (0, 0).
+                <a href="#/settings/simulation">Settings › Simulation</a
+                ><template v-if="chartAt !== undefined"
+                  >: its middle is at the stage’s {{ chartAt }}</template
+                >.
               </p>
             </WorkflowRun>
             <WorkflowRun
@@ -590,6 +759,10 @@ function takeOutAbout(part: string, correction: string): string {
             >
               <p>
                 Put a clear part of the slide under the objective, or none, lit as it will be used.
+              </p>
+              <p v-if="simulated === true">
+                On the simulator, choose clear glass in
+                <a href="#/settings/simulation">Settings › Simulation</a>.
               </p>
             </WorkflowRun>
           </template>

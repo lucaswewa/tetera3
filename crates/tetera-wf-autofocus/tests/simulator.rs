@@ -752,6 +752,45 @@ fn a_smart_stack_keeps_the_plane_in_focus_and_ends_there() {
 }
 
 #[test]
+fn a_smart_stack_of_one_plane_says_where_it_is_and_where_the_focus_is_as_its_card_does() {
+    // As Checkpoint C's step 3 keeps it: one plane, the one nearest the focus, within half a
+    // step of it. Its card's position is its frame's, where the stage stood for it, and the
+    // summary says that place and the focus apart (P4.12).
+    let bench = Bench::at(6.25);
+    let job = bench.run(SMART_STACK, json!({"planes": 1}));
+    assert_eq!(job.state, JobState::Succeeded, "{:?}", job.error);
+    let result = job.result.unwrap();
+    let out: SmartTaken = serde_json::from_value(result.output).unwrap();
+    let (focus, plane) = (out.focus_um.unwrap(), out.planes[0]);
+    assert_eq!(out.planes.len(), 1);
+    assert!(
+        (plane.z_um - focus).abs() <= 1.0,
+        "{plane:?}, the focus at {focus}"
+    );
+    // Its frame's record holds the plane's place.
+    let id = out.dataset.unwrap();
+    let (dataset, planes) = bench.planes(id);
+    assert_eq!(planes, [(plane.z_um, 0, 0.0)]);
+    // The card shows it, as the Gallery's does.
+    let card = tetera_ext_api::data::card_for(&[], &dataset);
+    let position = card.fields.iter().find(|f| f.label == "Position").unwrap();
+    let place = format!("(0.0, 0.0, {:.1}) µm", plane.z_um);
+    assert_eq!(
+        position.value,
+        tetera_ext_api::data::card::Shown::Text(place)
+    );
+    assert_eq!(
+        result.summary,
+        format!(
+            "Took a smart stack of 1 plane at {:.2} µm, about the focus at {focus:.2} µm",
+            plane.z_um
+        )
+    );
+    // The stage ends at the focus.
+    in_focus(&bench, "after a smart stack of one plane");
+}
+
+#[test]
 fn a_smart_stack_far_below_focus_refocuses_and_tries_again() {
     let bench = Bench::new(-35.0, &small());
     let out: SmartTaken = serde_json::from_value(bench.output(SMART_STACK, json!({}))).unwrap();

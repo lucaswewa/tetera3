@@ -4,7 +4,7 @@
 // field takes what is typed; Move as Stop while a move runs, its cancel no failure; Set home; Move
 // home and homing only once confirmed; the busy instrument and a failed move said; and a stage in
 // alarm, homed, or, if it can't home, unlocked where it stands, each once confirmed, the focus
-// kept on the way.
+// kept on the way. Enter that moves hands the focus on to Move, as a click on it leaves it (P4.12).
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { nextTick } from 'vue'
 import { LONGEST_POLL } from '../../api'
@@ -143,6 +143,36 @@ describe('the stage', () => {
     await until(() => expect(service.runsOf('stage', 'move_absolute')).toHaveLength(2))
     expect(service.runsOf('stage', 'move_absolute')[1]?.input).toEqual({ x: 1400, y: 2, z: -20.5 })
     expect(m.all('.notice')).toEqual([])
+  })
+
+  it('hands the focus on to Move once Enter moves, as a click leaves it, but not from a field that refuses what is typed', async () => {
+    const service = new ControlService()
+    await ready(service)
+    const x = field('Move to', 'x')
+    x.focus()
+    type(x, '1,5')
+    key('keydown', 'Enter', x)
+    await nextTick()
+    await nextTick()
+    expect(x.getAttribute('aria-invalid')).toBe('true')
+    await vi.advanceTimersByTimeAsync(0)
+    expect(document.activeElement, 'kept, to be typed in again').toBe(x)
+    expect(service.runsOf('stage', 'move_absolute')).toEqual([])
+
+    type(x, '1500')
+    // The field's alone: the browser presses no button with it, where the focus goes.
+    const enter = new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })
+    x.dispatchEvent(enter)
+    expect(enter.defaultPrevented).toBe(true)
+    await until(() => expect(service.runsOf('stage', 'move_absolute')).toHaveLength(1))
+    expect(service.runsOf('stage', 'move_absolute')[0]?.input).toEqual({ x: 1500, y: 0, z: 0 })
+    await until(() => expect(document.activeElement).toBe(button('Stop')))
+    // Kept as Stop becomes Move again, as the move ends.
+    service.at({ x: 1500, y: 0, z: 0 })
+    service.runsOf('stage', 'move_absolute')[0]?.end('completed', { x: 1500, y: 0, z: 0 })
+    await polled()
+    await until(() => expect(button('Move').classList.contains('primary')).toBe(true))
+    expect(document.activeElement).toBe(button('Move'))
   })
 
   it('keeps a field as typed as the stage moves, the others following it, until asked to fill them in', async () => {

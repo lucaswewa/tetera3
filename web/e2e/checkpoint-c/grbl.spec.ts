@@ -33,7 +33,6 @@ import {
   section,
   still,
   truths,
-  write,
   type Hands,
 } from './harness.js'
 import { AT, MISS, asked, doubleClick, liveImage, measured, movedTo } from './steps.js'
@@ -62,9 +61,6 @@ test.afterEach(async () => {
 
 /** grblHAL's simulator's step, µm: 250 a millimetre, as built (P2.19's notes). */
 const STEP = 4
-
-/** The backlash's first probe move, µm: two of the simulator's steps. */
-const PROBE = 2 * STEP
 
 /** Where the stage starts each test: a millimetre into the simulator's travel along x and y. */
 const INTO = { x: -1_000, y: -1_000 }
@@ -111,19 +107,24 @@ for (const hands of [POINTER, KEYBOARD] as Hands[]) {
     expect(Math.abs(pixel / truth.camera.pixel - 1), `a pixel ${pixel} µm`).toBeLessThan(0.02)
     await axe(page)
 
-    // The backlash, from Settings › Stage: grblHAL's simulator has no play. Its first probe move
-    // is set first to two of the simulator's steps, by a request, as the app has no field for it:
-    // at its 2 µm, half a step, the stage reads as not moving, either way, and the run is refused.
-    await write(service, 'backlash', 'probe_um', PROBE)
+    // The backlash, from Settings › Stage, at its settings' defaults: grblHAL's simulator has no
+    // play. Its first probe move, 2 µm, is half the simulator's step, and the probe moves a step
+    // at least, where at half a step the stage read as not moving, either way (P4.12).
     await inSection(page, hands, 'Stage')
     const backlash = labelled(page, 'settings-stage-backlash')
     await asked(page, hands, backlash, 'Measure the backlash')
     await ranWell(backlash, 'Measure the backlash', 'The backlash is measured')
+    // What it lost is said without a sign where it rounds to nothing (P4.12).
+    await expect(backlash).toContainText('Turning back, x loses ')
+    await expect(backlash).not.toContainText('-0.0 µm')
     const kept = (await record(service, 'calibration.stage'))?.values.backlash as
       Record<'x' | 'y', { um: number }> | undefined
+    // Without a sign where it rounds to nothing, as the summary says it (P4.12).
+    const lost = (um: number | undefined) =>
+      um === undefined ? um : (Math.round(um * 100) / 100 || 0).toFixed(2)
     noted(
       'the backlash on grblHAL’s simulator',
-      `x ${kept?.x.um.toFixed(2)} µm, y ${kept?.y.um.toFixed(2)} µm`,
+      `x ${lost(kept?.x.um)} µm, y ${lost(kept?.y.um)} µm`,
     )
     for (const axis of ['x', 'y'] as const) {
       expect(Math.abs(kept?.[axis].um ?? Number.NaN), `${axis} loses`).toBeLessThan(1)

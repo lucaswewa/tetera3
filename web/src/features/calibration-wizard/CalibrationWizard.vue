@@ -4,13 +4,14 @@
 // what was found. Back and Next move between them, but not while a step runs; Next says Skip
 // while its task is still to calibrate, and Skip puts the task off until the service next
 // starts. Escape, or a press beside it, asks before it closes; closed, the tasks still to
-// calibrate are put off too.
+// calibrate are put off too, and the focus goes back to what had it as the wizard opened, as a
+// dialog of Settings gives it back to its button (P4.12).
 //
 // It opens by itself on each contact with the service, unless this browser says `off`: where
 // the service serves what the tasks run, with those whose calibration is missing or stale and
 // not put off in this start. Settings › Calibration opens it with every task, and another tab
 // with those it needs, by `openWizard`.
-import { computed, ref, watch } from 'vue'
+import { computed, nextTick, ref, watch } from 'vue'
 import { useConnectionStore, type Descriptions } from '../../api'
 import Button from '../../ui/Button.vue'
 import Dialog from '../../ui/Dialog.vue'
@@ -138,7 +139,7 @@ const nextLabel = computed(() => {
 function next(): void {
   if (busy.value) return
   if (shown.value === 'done') {
-    finish()
+    void finish()
     return
   }
   if (task.value !== undefined && toCalibrate.value) putAway([task.value])
@@ -149,9 +150,17 @@ function back(): void {
   if (!busy.value && at.value > 0) at.value -= 1
 }
 
-/** Closes it: the tasks asked for that are still to calibrate put off. */
-function finish(): void {
-  asking.value = false
+/**
+ * Closes it: the tasks asked for that are still to calibrate put off. Its question goes first, a
+ * render before the wizard, so that each gives the focus back to what had it as it opened: the
+ * question to the wizard, then the wizard to its opener. Both in one render, the question's
+ * focus scope, still there as the wizard's went, held the focus, and took it away with it.
+ */
+async function finish(): Promise<void> {
+  if (asking.value) {
+    asking.value = false
+    await nextTick()
+  }
   putAway(tasks.value.filter((one) => needed(store.states[one])))
   closeWizard()
 }

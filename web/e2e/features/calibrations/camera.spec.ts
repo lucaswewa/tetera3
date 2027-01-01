@@ -4,14 +4,17 @@
 // seeded one's shape; the flat, the white balance and the background, each from its own part;
 // the darks taken with the light switched off and on again after; a colour
 // matrix with no white balance refused, said with why; one fitted on the colour chart, after the
-// exposure the seeded calibration settled on is set again with the user's word; a part taken out
-// of the set; denoising chosen for the live view, and none; from the keyboard; and its looks,
-// seeded, in both themes, with axe finding nothing, on each part and its dialogs.
+// exposure the seeded calibration settled on is set again with the user's word; where the chart's
+// middle is, said on the simulator in the stage's positions, where the stage then brings it to
+// the image's middle (P4.12); a part taken out of the set; denoising chosen for the live view, and
+// none; from the keyboard; and its looks, seeded, in both themes, with axe finding nothing, on
+// each part and its dialogs, those that say what to choose on the simulator among them (P4.12).
 import type { Page } from '@playwright/test'
 import { expect, test, type Service } from '../../api/service.js'
 import {
   RUN_LIMIT,
   WITH_A_RUN,
+  act,
   axe,
   button,
   kept,
@@ -142,6 +145,38 @@ test('fits a colour matrix on the chart, the camera set first as its seeded cali
   await expect(parts(page)).toContainText('The current set is set 1, version 5')
 })
 
+test('says where the colour chart’s middle is, where the stage moved brings it to the image’s middle', async ({
+  page,
+  service,
+}) => {
+  // Checkpoint C found it named no place: the stage moved, and its zero set there (P4.12).
+  await slide(service, 'colour_chart')
+  await act(service, 'stage', 'move_absolute', { x: 300, y: -200, z: null })
+  await act(service, 'stage', 'set_zero_position', null)
+  await open(page, service, 'camera')
+  await button(piece(page, 'colour'), 'Fit a colour matrix').click()
+  const asked = page.getByRole('dialog', { name: 'Fit a colour matrix' })
+  const place = /its middle is at the stage’s \(([−\d.,]+), ([−\d.,]+)\)\./
+  await expect(asked).toContainText(place)
+  const [, x = '', y = ''] = place.exec((await asked.textContent()) ?? '') ?? []
+  const number = (text: string) => Number(text.replace('−', '-').replaceAll(',', ''))
+  expect([number(x), number(y)], 'the stage’s own zero is elsewhere').not.toEqual([0, 0])
+  await button(asked, 'Cancel').click()
+  await expect(asked).toBeHidden()
+
+  await act(service, 'stage', 'move_absolute', { x: number(x), y: number(y), z: null })
+  const { target } = (await read(service, 'simulation', 'truths')) as {
+    target: { kind: string; centre: { x: number; y: number } }
+  }
+  const { stage } = (await read(service, 'simulation', 'camera_truth')) as {
+    stage: { x: number; y: number }
+  }
+  expect(target.kind).toBe('colour_chart')
+  // Within the tenth of a µm the dialog says it to, and a step of the stage's.
+  expect(Math.abs(stage.x - target.centre.x), `x ${stage.x}`).toBeLessThan(1)
+  expect(Math.abs(stage.y - target.centre.y), `y ${stage.y}`).toBeLessThan(1)
+})
+
 test('takes the colour matrix out of the set, and the live view’s colours are the camera’s', async ({
   page,
   service,
@@ -196,6 +231,10 @@ test('from the keyboard: a part’s question is asked, shut by Escape, and runs 
   await page.keyboard.press('Enter')
   const asked = page.getByRole('dialog', { name: 'Take a white balance' })
   await expect(asked).toBeVisible()
+  // Its first control has the focus: on the simulator, the way to Settings › Simulation, where
+  // clear glass is chosen, as in the calibration's and the flat's questions (P4.12); then Cancel.
+  await expect(asked.getByRole('link', { name: 'Settings › Simulation' })).toBeFocused()
+  await page.keyboard.press('Tab')
   await expect(button(asked, 'Cancel')).toBeFocused()
   await page.keyboard.press('Escape')
   await expect(asked).toBeHidden()
@@ -220,14 +259,19 @@ for (const theme of ['light', 'dark'] as const) {
     await expect(parts(page)).toHaveScreenshot(`camera-parts-${theme}.png`)
     await expect(denoising(page)).toHaveScreenshot(`camera-denoising-${theme}.png`)
     await axe(page)
-    for (const [within, label, title] of [
-      [piece(page, 'dark'), 'Take darks', 'Take darks'],
-      [calibration(page), 'Set them as calibrated', 'Set the camera as calibrated?'],
-      [piece(page, 'colour'), 'Take it out', 'Take it out'],
+    for (const [within, label, title, shows] of [
+      [piece(page, 'dark'), 'Take darks', 'Take darks', undefined],
+      [calibration(page), 'Set them as calibrated', 'Set the camera as calibrated?', undefined],
+      [piece(page, 'colour'), 'Take it out', 'Take it out', undefined],
+      // Each says what to choose on the simulator, and the chart where its middle is (P4.12).
+      [piece(page, 'white-balance'), 'Take a white balance', 'Take a white balance', 'glass'],
+      [piece(page, 'background'), 'Measure the background', 'Measure the background', 'glass'],
+      [piece(page, 'colour'), 'Fit a colour matrix', 'Fit a colour matrix', 'its middle is at'],
     ] as const) {
       await button(within, label).click()
       const asked = page.getByRole('dialog', { name: title })
       await expect(asked).toBeVisible()
+      if (shows !== undefined) await expect(asked).toContainText(shows)
       await page.mouse.move(0, 0)
       const name = label.toLowerCase().replace(/[^a-z]+/g, '-')
       await expect(asked).toHaveScreenshot(`camera-${name}-${theme}.png`)

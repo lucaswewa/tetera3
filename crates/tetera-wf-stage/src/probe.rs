@@ -65,13 +65,17 @@ struct Seen {
 }
 
 /// How the image moves for a move along `axis`, from `start`. Up the axis first: a move of
-/// `first_um`, unmeasured, to take up the slack the way the probe goes; then moves measured,
-/// from `first_um`, doubled until the image moves by [`PROBE_SHARE`] of its shorter side and
-/// registration is sure of it; then moves of that size, until two in a row agree
-/// ([`AGREE`]), the scale the last's, each halved where registration isn't sure of it. Down
-/// the axis, if nothing up it shows, as the stage may start at an end. Each way starts from
-/// `start`. Refused, saying what it saw, if neither way shows.
+/// `first_um`, or of a step of the stage's where that is longer, unmeasured, to take up the
+/// slack the way the probe goes; then moves measured, from that, doubled until the image moves
+/// by [`PROBE_SHARE`] of its shorter side and registration is sure of it; then moves of that
+/// size, until two in a row agree ([`AGREE`]), the scale the last's, each halved where
+/// registration isn't sure of it. Down the axis, if nothing up it shows, as the stage may
+/// start at an end. Each way starts from `start`. Refused, saying what it saw, if neither way
+/// shows.
 pub(crate) fn probe(rig: &Rig, axis: Axis, start: StagePos, first_um: f64) -> Result<Probe> {
+    // A move shorter than a step may not move the stage at all: grblHAL's simulator steps
+    // 4 µm, and the probe's 2 µm moves left it where it was, so that neither way showed.
+    let first_um = first_um.max(rig.step_um());
     let mut seen = Vec::new();
     for way in [1.0, -1.0] {
         match probe_way(rig, axis, start, first_um, way)? {

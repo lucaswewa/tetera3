@@ -4,7 +4,8 @@
  * as Control's double-click does without a mapping. Placed by M3's kickoff, so that the phases
  * that open it don't wait for it. And what the wizard was told to put off: the tasks it was
  * closed on, or skipped, while it opened by itself, which it doesn't open for again until the
- * service's next start, kept as the app's preference in this browser. Pure, so it is tested
+ * service's next start, kept as the app's preference in this browser. And what a step says it
+ * did, its workflows' summaries and its own words each a sentence (P4.12). Pure, so it is tested
  * without a page.
  */
 import { readonly, ref, type DeepReadonly, type Ref } from 'vue'
@@ -127,4 +128,17 @@ export function putOff(
   const all = [...putOffNow(storage, started), ...tasks]
   const kept: PutOff = { started, tasks: TASKS.filter((task) => all.includes(task)) }
   storage.setItem(PUT_OFF, JSON.stringify(kept))
+}
+
+/**
+ * `texts` as sentences, one after another: each that is given, trimmed, ended with a full stop
+ * unless it ends as a sentence already, as workflows' summaries end without one. Its first letter
+ * is kept as it is, as a summary may begin with an axis's name, `x`. Undefined if none is given.
+ */
+export function sentences(texts: readonly (string | undefined)[]): string | undefined {
+  const said = texts
+    .map((text) => text?.trim())
+    .filter((text): text is string => text !== undefined && text !== '')
+    .map((text) => (/[.!?…]$/.test(text) ? text : `${text}.`))
+  return said.length === 0 ? undefined : said.join(' ')
 }
