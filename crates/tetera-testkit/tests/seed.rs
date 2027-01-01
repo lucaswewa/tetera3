@@ -46,6 +46,10 @@ const NODES: [&str; 6] = [
 ];
 
 /// A folder of the test's own, `name`, empty, in the temporary folder.
+///
+/// Each test gives a name of its own. The tests run at once in one process, and this empties
+/// the folder first, so two tests given one name could empty it under each other. `seeded`
+/// gives its server's name, so those are named `seeded-…`.
 fn folder(name: &str) -> PathBuf {
     let folder = std::env::temp_dir().join(format!("tetera-seed-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&folder);
@@ -848,7 +852,7 @@ fn refuses_a_pyramid_it_cant_write_and_writes_nothing() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_server_started_on_a_seeded_stitched_image_shows_it_in_deep_zoom() {
-    let (server, seeds) = seeded("stitched", &stitched()).await;
+    let (server, seeds) = seeded("seeded-stitched", &stitched()).await;
     let client = server.client();
     let gallery = client.thing("gallery").await.unwrap();
     let listed: Value = gallery

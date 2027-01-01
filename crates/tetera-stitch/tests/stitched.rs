@@ -239,6 +239,9 @@ impl DatasetReader for Refusing {
 }
 
 /// No calibration sets, in a folder of `name`'s.
+///
+/// `name` is its test's own, and not one given to the bench's `calibrated`, which names its
+/// folders alike: each empties its folder first, and the tests run at once in one process.
 fn no_sets(bench: &Bench, name: &str) -> Arc<Calibrations> {
     let folder = std::env::temp_dir().join(format!("tetera-stitch-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&folder);
