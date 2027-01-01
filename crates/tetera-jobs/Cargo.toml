@@ -16,6 +16,8 @@ tetera-job-api.workspace = true
 tracing.workspace = true
 
 [dev-dependencies]
+# A subscriber of the test's own, to see in which span a job's thread logs.
+tracing-subscriber.workspace = true
 uuid.workspace = true
 
 [lints]
