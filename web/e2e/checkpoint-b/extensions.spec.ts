@@ -13,6 +13,7 @@
 // dialog the step opens. Each wait is for what the page shows, or for what the service says,
 // never for a time.
 import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import type { Locator, Page } from '@playwright/test'
 import {
   FIRST_LOAD,
@@ -46,6 +47,13 @@ import {
   type Service,
 } from './harness.js'
 import { DEVICES, EXTENSIONS, THRESHOLD, installed, packed, type Extension } from './kit.js'
+
+/**
+ * The stylesheet applied while the status dialog's screenshot is taken, as power.spec.ts applies it:
+ * the live image hidden behind the dialog, and the time the status last changed as wide whatever
+ * the date, as its mask is as wide as it (P4.11's notes).
+ */
+const STATUS_LOOK = fileURLToPath(new URL('no-live-image.css', import.meta.url))
 
 /** The step's configuration, and its devices. */
 const CONFIG = 'checkpoint-b.toml'
@@ -376,6 +384,7 @@ for (const theme of THEMES) {
     await away(page)
     await expect(details).toHaveScreenshot(`status-camera-empty-${theme}.png`, {
       mask: [details.locator('.when')],
+      stylePath: STATUS_LOOK,
     })
   })
 
