@@ -5,7 +5,7 @@
 //! a band of 256 rows at a time. It says the share registration takes. Run it by hand:
 //!
 //! ```text
-//! cargo run -p tetera-stitch --example measure
+//! cargo run -p tetera-stitch --example stitch-times
 //! ```
 //!
 //! The workspace builds the stitching, the imaging and every dependency optimised, at level 2,

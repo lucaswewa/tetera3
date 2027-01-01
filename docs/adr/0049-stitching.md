@@ -57,7 +57,7 @@
 
 ### Measured
 
-18. **On the laptop's CPU,** the simulator's 4 × 4 scan on the defaults, by `examples/measure.rs`: **1.4 s in all as a preview, registration 30 % of it,** 17 ms a pair; developing 22 ms a tile, through a set or as a preview alike; blending its 4,729 × 3,550 pixels 0.6 s, 44 ms a band of 256 rows; the solve under a tenth of a millisecond. The times are in P4.03's notes. Registration on the CPU is fast enough for M4: the GPU needs no part of it.
+18. **On the laptop's CPU,** the simulator's 4 × 4 scan on the defaults, by `examples/stitch-times.rs`: **1.4 s in all as a preview, registration 30 % of it,** 17 ms a pair; developing 22 ms a tile, through a set or as a preview alike; blending its 4,729 × 3,550 pixels 0.6 s, 44 ms a band of 256 rows; the solve under a tenth of a millisecond. The times are in P4.03's notes. Registration on the CPU is fast enough for M4: the GPU needs no part of it.
 
 ## Consequences
 
