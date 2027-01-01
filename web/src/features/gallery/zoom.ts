@@ -1,7 +1,7 @@
 /**
- * Zooming and panning a picture in its box (P1.27), in place of microscope's OpenSeadragon: deep
- * zoom comes in M4. A view is where the picture is drawn: its scale, and where its top left corner
- * is in the box, in CSS pixels.
+ * Zooming and panning a picture in its box (P1.27), in place of microscope's OpenSeadragon, which
+ * draws a deep-zoom picture alone (P4.09, `../viewer`). A view is where the picture is drawn: its
+ * scale, and where its top left corner is in the box, in CSS pixels.
  *
  * - **Shown all,** the picture is as large as fits, centred.
  * - **Zoomed,** the point zoomed about stays over the same place in the picture, between all of it

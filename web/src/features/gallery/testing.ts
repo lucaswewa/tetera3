@@ -1,11 +1,13 @@
 // The Gallery in a unit test (P1.27): the fake service of P1.10 (src/api/testing.ts) with the
 // `gallery` Thing as P1.19 serves it, over datasets a test lists: its card types and bulk action,
 // its actions answered at once from them, its stream of events, which a test writes to, and the
-// captures' routes; and a component mounted as the app has it, with Pinia, the fake service's
-// client and the shell's shortcuts.
+// captures' routes; the other Things a card's action names, such as a workflow (P4.09); and a
+// component mounted as the app has it, with Pinia, the fake service's client, the shell's
+// shortcuts and a router at the tab's path.
 import { createPinia, setActivePinia } from 'pinia'
 import { createApp, defineComponent, h, reactive, type Component } from 'vue'
-import { Client, provideClient, useConnectionStore } from '../../api'
+import { createMemoryHistory, createRouter, type Router } from 'vue-router'
+import { Client, provideClient, useConnectionStore, type DataSchema } from '../../api'
 import {
   ROOT,
   describeThing,
@@ -17,6 +19,7 @@ import {
   type FakeServer,
   type Received,
 } from '../../api/testing'
+import type { ThingDescription } from '../../api'
 import { provideShortcuts } from '../../app/shortcuts'
 import type {
   BulkAction,
@@ -134,6 +137,27 @@ export function entry(n: number, parts: EntryParts = {}): Entry {
 /** A small frame's shape. */
 export const SHAPE: FrameShape = { format: { kind: 'mono8' }, width: 4, height: 2 }
 
+/** A workflow's `run`'s input, as the service describes it (`RunInput`): its settings and three more. */
+export const RUN_INPUT: DataSchema = {
+  type: 'object',
+  properties: {
+    project: { type: 'string' },
+    settings: { type: 'object' },
+    title: { type: 'string' },
+    owner: { type: 'string' },
+  },
+  additionalProperties: false,
+}
+
+/** An object, as a schema says it with nothing more. */
+const ANY_OBJECT: DataSchema = { type: 'object' }
+
+/** An action of another Thing: its input's schema, and its answer to an input, or a problem. */
+export interface OtherAction {
+  readonly input?: DataSchema
+  readonly answer: (input: Record<string, unknown>) => unknown
+}
+
 /** The fake service, with the gallery's datasets, as a Gallery's test drives it. */
 export class GalleryService {
   readonly server: FakeServer
@@ -154,8 +178,12 @@ export class GalleryService {
   readonly failing = new Map<string, string>()
   /** The next invocation of an action, by name, answered only once the test lets it go. */
   readonly #held = new Map<string, Promise<void>>()
+  /** Each dataset's frames' records, by frame: none unless told. */
+  readonly records = new Map<string, (index: number) => Record<string, unknown>>()
   /** Each stream of the gallery's events that the page opened, in order. */
   readonly streams: FakeEventStream[] = []
+  /** The Things' descriptions, by name: the gallery's, and any other a test adds. */
+  readonly #descriptions: Record<string, ThingDescription> = {}
   #invocations = 0
 
   constructor(datasets: Entry[] = []) {
@@ -173,9 +201,15 @@ export class GalleryService {
       ),
       events: { changed: { data: { type: 'object' } } },
     })
+    this.#descriptions.gallery = description
     this.server = fakeServer({
-      'GET /api/v1/things/': () => json({ gallery: `${ROOT}gallery/` }),
-      'GET /api/v1/thing_descriptions/': () => json({ gallery: description }),
+      'GET /api/v1/things/': () =>
+        json(
+          Object.fromEntries(
+            Object.keys(this.#descriptions).map((name) => [name, `${ROOT}${name}/`]),
+          ),
+        ),
+      'GET /api/v1/thing_descriptions/': () => json(this.#descriptions),
       'GET /api/v1/gallery/card_types': () => json(this.cardTypes),
       'GET /api/v1/gallery/bulk_actions': () => json(this.bulkActions),
       'GET /api/v1/gallery/events': (request) => {
@@ -214,8 +248,47 @@ export class GalleryService {
   }
 
   /**
-   * Holds the answer to the next invocation of action `name`, or to the next frame's raw pixels
-   * asked for, as `raw`: it comes when the function returned is called.
+   * Thing `name`, with `actions`, as a card's action names it: described, and each action answered
+   * at once with a completed invocation of its answer, or its answer itself if that is a problem.
+   * Added before the page is mounted, as the connection reads the descriptions as it starts.
+   */
+  addThing(name: string, actions: Readonly<Record<string, OtherAction>>): void {
+    this.#descriptions[name] = describeThing(name, {
+      actions: Object.fromEntries(
+        Object.entries(actions).map(([action, { input }]) => [
+          action,
+          { input: input ?? ANY_OBJECT, output: ANY_OBJECT },
+        ]),
+      ),
+    })
+    for (const [action, { answer }] of Object.entries(actions)) {
+      this.server.routes.set(`POST /api/v1/${name}/${action}`, async (request) => {
+        const input = JSON.parse(request.body ?? '{}') as Record<string, unknown>
+        const output = answer(input)
+        if (output instanceof Response) return output
+        const held = this.#held.get(action)
+        this.#held.delete(action)
+        await held
+        this.#invocations += 1
+        const id = `00000000-0000-4000-8000-${String(this.#invocations).padStart(12, '0')}`
+        return json(
+          invocationRecord(id, 'completed', { thing: name, actionName: action, input, output }),
+          201,
+        )
+      })
+    }
+  }
+
+  /** The inputs action `action` of Thing `thing` was invoked with, in order. */
+  inputsOf(thing: string, action: string): Record<string, unknown>[] {
+    return this.server
+      .requests(`POST /api/v1/${thing}/${action}`)
+      .map((request) => JSON.parse(request.body ?? '{}') as Record<string, unknown>)
+  }
+
+  /**
+   * Holds the answer to the next invocation of action `name`; or to the next frame's raw pixels
+   * asked for, as `raw`, or frame `n`'s, as `raw/n`: it comes when the function returned is called.
    */
   hold(name: string): () => void {
     let release = () => {}
@@ -286,7 +359,7 @@ export class GalleryService {
     return Array.from({ length: Math.max(0, Math.min(count, frames - from)) }, (_, i) => {
       const index = from + i
       return {
-        frame: { index, meta: {}, record: {} },
+        frame: { index, meta: {}, record: this.records.get(id)?.(index) ?? {} },
         raw: `${at}/${index}`,
         preview: preview(index) ? `${at}/${index}/preview` : null,
       } as unknown as FrameItem
@@ -324,8 +397,10 @@ export class GalleryService {
       this.server.received.push(received(url, init))
       const shape = this.shapes.get(raw[1] ?? '') ?? SHAPE
       const bytes = rawFrame(shape, Number(raw[2]))
-      const held = this.#held.get('raw')
-      this.#held.delete('raw')
+      // Held as that frame's, or as any frame's.
+      const name = this.#held.has(`raw/${raw[2]}`) ? `raw/${raw[2]}` : 'raw'
+      const held = this.#held.get(name)
+      this.#held.delete(name)
       await held
       return new Response(bytes, { headers: { 'Content-Type': 'application/octet-stream' } })
     }
@@ -354,6 +429,8 @@ export interface MountedGallery {
   readonly props: Record<string, unknown>
   /** What it emitted, by event: each time, its arguments. */
   readonly emitted: Record<string, unknown[][]>
+  /** The router, at the tab's path unless told. */
+  readonly router: Router
   /** The first element matching `selector`, in the document; throws if none. */
   find<E extends Element = HTMLElement>(selector: string): E
   /** The elements matching `selector`, in the document. */
@@ -362,30 +439,60 @@ export interface MountedGallery {
   unmount(): void
 }
 
+/** The tab's route as P1.11's router has it, `#/gallery/<section>`, and a stub for every other. */
+function galleryRouter(): Router {
+  const Stub = defineComponent(() => () => h('h1', 'Another tab'))
+  return createRouter({
+    history: createMemoryHistory(),
+    routes: [
+      { path: '/gallery/:section?', name: 'gallery', component: Stub },
+      { path: '/:unknown(.*)*', name: 'other', component: Stub },
+    ],
+  })
+}
+
 /**
- * `component` with `props`, mounted in an app with Pinia, `service`'s client and the shell's
- * shortcuts provided.
+ * `component` with `props`, mounted in an app with Pinia, `service`'s client, the shell's
+ * shortcuts and a router at `path` provided. A `dataset` among the props is bound as `v-model`
+ * binds it, to what the component emits.
  */
 export function mountGallery(
   service: GalleryService,
   component: Component,
   props: Record<string, unknown> = {},
+  path = '/gallery',
 ): MountedGallery {
   const root = document.createElement('div')
   document.body.append(root)
   const state = reactive({ ...props })
   const emitted: Record<string, unknown[][]> = {}
+  const heard =
+    (name: string) =>
+    (...args: unknown[]) =>
+      (emitted[name] ??= []).push(args)
+  const bound = 'dataset' in props
   const Host = defineComponent(() => {
     provideShortcuts()
     return () =>
       h(component, {
         ...state,
-        onClose: (...args: unknown[]) => (emitted.close ??= []).push(args),
+        onClose: heard('close'),
+        ...(bound
+          ? {
+              'onUpdate:dataset': (id: unknown) => {
+                heard('update:dataset')(id)
+                state.dataset = id
+              },
+            }
+          : {}),
       })
   })
+  const router = galleryRouter()
+  void router.push(path)
   const app = createApp(Host)
   const pinia = createPinia()
   app.use(pinia)
+  app.use(router)
   provideClient(app, service.client)
   setActivePinia(pinia)
   app.mount(root)
@@ -396,6 +503,7 @@ export function mountGallery(
     root,
     props: state,
     emitted,
+    router,
     find<E extends Element = HTMLElement>(selector: string): E {
       const found = all<E>(selector)[0]
       if (found === undefined) throw new Error(`nothing matches \`${selector}\``)

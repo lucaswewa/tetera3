@@ -3,10 +3,13 @@
 // details; the filter by card type, a title offered once, and the cards a page holds, kept for the
 // next visit; the page read again as the store changes; the selection, and deleting what it holds,
 // one dataset, or all of the types shown, each asked first; a card's actions; the keys; what can't
-// be done, said; and the viewer opened from a card.
+// be done, said; and the viewer opened from a card. Since P4.09, a card's action given its dataset
+// where the action's input takes it, a workflow's run in its settings, said as it runs, what its
+// job did once done, and a busy microscope said as Control says it.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { nextTick } from 'vue'
 import { FIRST_RETRY } from '../../api'
+import { problem } from '../../api/testing'
 import { press, until } from '../../ui/testing'
 import Gallery from '../../views/Gallery.vue'
 import { PREFERENCES_KEY } from './preferences'
@@ -14,6 +17,7 @@ import { REREAD_EVERY } from './reread'
 import {
   CARD_TYPES,
   GalleryService,
+  RUN_INPUT,
   datasetId,
   entry,
   mountGallery,
@@ -458,6 +462,73 @@ describe('the Gallery tab', () => {
     button(m, 'Stitch', dialog() as HTMLElement).click()
     await until(() => expect(m.find('.notices').textContent).toContain('Stitch isn’t offered'))
     expect(m.find('.notices').textContent).toContain('The service has no stitcher.')
+  })
+
+  it('gives a workflow’s run its dataset in its settings, says it runs, and what it did', async () => {
+    const stitchAgain = { label: 'Stitch again', thing: 'stitch', action: 'run', secondary: false }
+    const service = new GalleryService([
+      entry(1, { kind: 'scan', name: 'Scan 1', actions: [stitchAgain] }),
+    ])
+    // P4.04's stitch, as a workflow: its run's input is RunInput, and its output the job.
+    service.addThing('stitch', {
+      run: {
+        input: RUN_INPUT,
+        answer: () => ({
+          id: '0193f000-0000-7000-8000-00000000abcd',
+          state: 'completed',
+          result: {
+            datasets: [datasetId(2)],
+            artifacts: [],
+            summary: 'stitched 6 images into 700 × 500 px',
+            output: null,
+          },
+        }),
+      },
+    })
+    const release = service.hold('run')
+    const m = open(service)
+    await until(() => expect(names(m)).toEqual(['Scan 1']))
+    button(m, 'Stitch again').click()
+    await until(() => expect(m.find('.notices').textContent).toContain('Stitch again: running'))
+    expect(m.find('.notices .notice').classList.contains('info')).toBe(true)
+    expect(m.find('.notices').textContent).toContain('For Scan 1.')
+    expect(service.inputsOf('stitch', 'run')).toEqual([{ settings: { dataset: datasetId(1) } }])
+    release()
+    await until(() => expect(m.find('.notices').textContent).toContain('Stitch again: done'))
+    // Running no more: the notice that said so is gone.
+    const notices = m.all('.notices .notice')
+    expect(notices).toHaveLength(1)
+    expect(notices[0]?.classList.contains('success')).toBe(true)
+    expect([...(notices[0]?.querySelectorAll('.text p') ?? [])].map((p) => p.textContent)).toEqual([
+      'For Scan 1.',
+      'Stitched 6 images into 700 × 500 px.',
+    ])
+  })
+
+  it('says the microscope is busy as Control does, and any other refusal as a failure', async () => {
+    const stitchAgain = { label: 'Stitch again', thing: 'stitch', action: 'run', secondary: false }
+    const service = new GalleryService([
+      entry(1, { kind: 'scan', name: 'Scan 1', actions: [stitchAgain] }),
+    ])
+    let refusal = problem(409, 'GlobalLockBusyError', 'a scan has the stage')
+    service.addThing('stitch', { run: { input: RUN_INPUT, answer: () => refusal } })
+    const m = open(service)
+    await until(() => expect(names(m)).toEqual(['Scan 1']))
+    button(m, 'Stitch again').click()
+    await until(() => expect(m.find('.notices').textContent).toContain('The microscope is busy'))
+    const busy = m.find('.notices .notice')
+    expect(busy.classList.contains('warning')).toBe(true)
+    expect(busy.querySelector('.text')?.textContent).toBe('For Scan 1: a scan has the stage')
+    expect(m.all('.notices .notice')).toHaveLength(1)
+    button(m, 'Dismiss: The microscope is busy', busy).click()
+    await until(() => expect(m.all('.notices .notice')).toHaveLength(0))
+
+    refusal = problem(400, 'Bad Request', 'the scan has no images')
+    button(m, 'Stitch again').click()
+    await until(() => expect(m.find('.notices').textContent).toContain('Stitch again failed'))
+    const failed = m.find('.notices .notice')
+    expect(failed.classList.contains('danger')).toBe(true)
+    expect(failed.querySelector('.text')?.textContent).toBe('For Scan 1: the scan has no images')
   })
 
   it('says when the page can’t be read, and reads it again when asked', async () => {

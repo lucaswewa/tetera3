@@ -1,7 +1,8 @@
-// Datasets for the Gallery's end-to-end tests (P1.27). The test kit's `tetera-testkit-seed`
-// writes a seed's datasets into a test's data root with the server's own store, at the seed's
-// times. A store's folder is opened by one store at a time, so the test's service, P1.10's,
-// is stopped while it runs, then started again on the same data root.
+// Datasets for the Gallery's end-to-end tests (P1.27), and the viewer's (P4.09). The test kit's
+// `tetera-testkit-seed` writes a seed's datasets into a test's data root with the server's own
+// store, at the seed's times, and says each one's ID. A store's folder is opened by one store at
+// a time, so the test's service, P1.10's, is stopped while it runs, then started again on the
+// same data root.
 import { execFile } from 'node:child_process'
 import { existsSync } from 'node:fs'
 import { writeFile } from 'node:fs/promises'
@@ -50,11 +51,22 @@ export interface Seeded {
   thumbnail?: boolean
   previews?: boolean
   artifacts?: { artifact: { name: string; kind: string; media_type: string }; text: string }[]
+  /** A stitched image's picture, its deep-zoom pyramid written as `stitch` writes one (P4.04). */
+  pyramid?: { width: number; height: number }
   incomplete?: string
 }
 
-/** `datasets` written into `service`'s data root, the oldest first, the service started again. */
-export async function seed(service: Service, datasets: readonly Seeded[]): Promise<void> {
+/** What the bin says of each dataset it wrote (`crates/tetera-testkit/src/bin/seed.rs`). */
+const WROTE = /^tetera-testkit-seed: wrote (\S+) (\S+) "(.*)"$/
+
+/**
+ * `datasets` written into `service`'s data root, the oldest first, the service started again:
+ * each one's ID, by its name.
+ */
+export async function seed(
+  service: Service,
+  datasets: readonly Seeded[],
+): Promise<Map<string, string>> {
   if (!existsSync(SEED)) {
     throw new Error(
       `there is no ${SEED}: build it with \`cargo build -p tetera-testkit --bin tetera-testkit-seed\` (\`cargo test --workspace\` does), or name another in TETERA_SEED`,
@@ -64,6 +76,12 @@ export async function seed(service: Service, datasets: readonly Seeded[]): Promi
   await writeFile(file, JSON.stringify({ datasets }))
   await service.stop()
   // A seed it can't write fails the test, with the bin's own words.
-  await promisify(execFile)(SEED, [service.folder, file], { windowsHide: true })
+  const { stdout } = await promisify(execFile)(SEED, [service.folder, file], { windowsHide: true })
   await service.restart()
+  const ids = new Map<string, string>()
+  for (const line of stdout.split(/\r?\n/)) {
+    const [, id, , name] = WROTE.exec(line) ?? []
+    if (id !== undefined && name !== undefined) ids.set(JSON.parse(`"${name}"`) as string, id)
+  }
+  return ids
 }

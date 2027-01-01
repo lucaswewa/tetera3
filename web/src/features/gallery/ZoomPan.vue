@@ -1,9 +1,9 @@
 <script setup lang="ts">
-// A picture to zoom and pan (P1.27), in place of microscope's OpenSeadragon, which deep zoom
-// brings back in M4: what the slot draws, `picture` CSS pixels at a scale of 1, is drawn at the
-// view's scale and place in the box (zoom.ts). The wheel zooms about the pointer, a drag pans, a
-// double-click zooms in there, or out with Shift. The viewer's buttons and keys call what it
-// exposes. Zoomed in to twice the picture's pixels or more, each is drawn as a square.
+// A picture to zoom and pan (P1.27), in place of microscope's OpenSeadragon, which draws a
+// deep-zoom picture alone (P4.09): what the slot draws, `picture` CSS pixels at a scale of 1, is
+// drawn at the view's scale and place in the box (zoom.ts). The wheel zooms about the pointer, a
+// drag pans, a double-click zooms in there, or out with Shift. The viewer's buttons and keys call
+// what it exposes. Zoomed in to twice the picture's pixels or more, each is drawn as a square.
 import { computed, onBeforeUnmount, onMounted, ref, useTemplateRef, watch } from 'vue'
 import {
   fitted,

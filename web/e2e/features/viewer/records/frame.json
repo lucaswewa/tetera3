@@ -1,0 +1,37 @@
+{
+  "camera": {
+    "device": "01a2d2d0-5a0c-7756-bfc0-756afb36edd0",
+    "name": "camera",
+    "model": "Tetera simulated camera",
+    "settings": {
+      "binning_mode": "sum",
+      "exposure_auto": "off",
+      "format": {
+        "kind": "bayer16",
+        "pattern": "RGGB",
+        "significant_bits": 12
+      },
+      "frame_rate": null,
+      "mode": 0,
+      "trigger": "free_run",
+      "white_balance": null,
+      "white_balance_auto": "off"
+    }
+  },
+  "stage": {
+    "x": 0.0,
+    "y": 0.0,
+    "z": 0.0
+  },
+  "objective": null,
+  "illumination": [],
+  "place": {
+    "burst": null,
+    "plane": null,
+    "site": null,
+    "point": null
+  },
+  "name": null,
+  "estimated_times": false,
+  "simulation": null
+}

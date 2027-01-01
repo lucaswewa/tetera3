@@ -6,9 +6,13 @@
 // page holds, and deletes every dataset of the types shown. A card's picture opens the viewer
 // over the tab. Before anything that can't be undone, it asks.
 //
+// The dataset viewed is its `dataset` (P4.09), which the tab's view binds to its path,
+// `#/gallery/<dataset>`: a card's picture names its dataset, and so does a link from another tab,
+// such as the Sequence tab's; closing the viewer names none, and Back does too.
+//
 // Its keys, while it is shown: r reads it again, t shows thumbnails only or the details, and
 // [ and ] go to the page before and the next.
-import { computed, nextTick, shallowRef, useId, useTemplateRef, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, shallowRef, useId, useTemplateRef, watch } from 'vue'
 import { useConnectionStore } from '../../api'
 import { useShortcut } from '../../app/shortcuts'
 import Button from '../../ui/Button.vue'
@@ -140,15 +144,47 @@ function deleteAll() {
   })
 }
 
+/** The dataset viewed, by its ID: the page's own, unless its view binds it to the path. */
+const dataset = defineModel<string>('dataset')
 const viewing = shallowRef<Entry>()
 let viewOpener: HTMLElement | null = null
+/** Finding the dataset the path names, until another is named. */
+let finding: AbortController | undefined
 
 function view(entry: Entry) {
   viewOpener = document.activeElement instanceof HTMLElement ? document.activeElement : null
   viewing.value = entry
+  dataset.value = entry.card.dataset
 }
 
-async function closeViewer() {
+function closeViewer() {
+  dataset.value = undefined
+}
+
+/** The viewer shows dataset `id`, or closes for none. */
+async function follow(id: string | undefined): Promise<void> {
+  finding?.abort()
+  finding = undefined
+  if (id === undefined) return closed()
+  if (viewing.value?.card.dataset === id) return
+  const mine = (finding = new AbortController())
+  const found = await gallery.toView(id, mine.signal)
+  if (mine.signal.aborted) return
+  finding = undefined
+  if (found === undefined) {
+    // What kept it was told: the path names none again.
+    dataset.value = undefined
+    return
+  }
+  // Opened by its path, it gives the focus to the tab's heading as it closes.
+  if (viewing.value === undefined) viewOpener = null
+  viewing.value = found
+}
+watch(dataset, (id) => void follow(id), { immediate: true })
+onBeforeUnmount(() => finding?.abort())
+
+async function closed() {
+  if (viewing.value === undefined) return
   viewing.value = undefined
   await nextTick()
   if (viewOpener?.isConnected === true) viewOpener.focus()
@@ -338,7 +374,13 @@ useShortcut(
         </section>
       </div>
     </div>
-    <ImageViewer v-if="viewing !== undefined" :entry="viewing" :root="root" @close="closeViewer" />
+    <ImageViewer
+      v-if="viewing !== undefined"
+      :key="viewing.card.dataset"
+      :entry="viewing"
+      :root="root"
+      @close="closeViewer"
+    />
     <ConfirmDialog
       v-model:open="asking"
       :title="asked?.title ?? ''"
