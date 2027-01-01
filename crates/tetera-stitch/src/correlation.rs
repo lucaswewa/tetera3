@@ -2,9 +2,8 @@
 //! gives, then once more on the overlap that found (microscope's), and how sure that is.
 //!
 //! 1. **Where the stage puts them:** each tile cut to the part the other shows, at the whole
-//!    pixels nearest the expected shift. P3.01's registration,
-//!    [`register_images`](tetera_imaging::register::register_images), takes the middle
-//!    square of what it is given, binned to its size at its defaults, a quarter of it its
+//!    pixels nearest the expected shift. P3.01's registration, [`register_images`], takes the
+//!    middle square of what it is given, binned to its size at its defaults, a quarter of it its
 //!    range: of a long strip, its middle alone. So the overlap is cut along its long side into
 //!    **pieces as long as it is wide** ([`pieces`]), together covering it, and registered a
 //!    piece at a time, the middle first and the others outward only while none is sure: the

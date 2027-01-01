@@ -28,9 +28,9 @@
 //!
 //! [`placement::place`] does 3 to 5 for any tiles. [`synthetic`] makes tiles to try it on.
 //!
-//! A skeleton until P4.04: [`register_with`] registers nothing yet. The server installs it as
-//! the extension [`EXTENSION`], given the calibration sets (ADR-0015), so `stitch` is there
-//! once P4.04 fills it in, with no change to the server.
+//! [`register_with`] registers what [`stitched`] registers: P4.04's workflow `stitch` and its
+//! card type. The server installs it as the extension [`EXTENSION`], given the calibration sets
+//! (ADR-0015), so they are there with no change to the server.
 
 pub mod correlation;
 pub mod develop;
@@ -55,8 +55,9 @@ use tetera_store::calibration::Calibrations;
 pub const EXTENSION: &str = "tetera.stitch";
 
 /// What registers this crate's workflow and card type, as the extension [`EXTENSION`], for
-/// [`extension::from_fn`](tetera_ext_api::extension::from_fn): `stitch` develops each tile
-/// through the set of `calibrations` its scan names. Nothing until P4.04.
+/// [`extension::from_fn`](tetera_ext_api::extension::from_fn): what [`stitched`] registers,
+/// P4.04's workflow `stitch`, which develops each tile through the set of `calibrations` its
+/// scan names, and its card type.
 pub fn register_with(
     calibrations: Arc<Calibrations>,
 ) -> impl Fn(&mut Registrar) -> Result<()> + Send + Sync {
