@@ -3,7 +3,7 @@
  * entry, its card as its card type fills it in (ADR-0010), and where its files are. Each link is
  * a path under the API, so the app builds none: it only resolves them against the client's root.
  */
-import type { DataOf, OutputOf, ValueOf } from '../../api'
+import type { DataOf, DataSchema, OutputOf, ValueOf } from '../../api'
 
 /** A card type, as `card_types` lists it. */
 export type CardType = ValueOf<'gallery', 'card_types'>[number]
@@ -74,6 +74,53 @@ export function resolve(link: string, root: URL): string {
 /** A frames viewer's link for frame `index`: its template with the frame's number put in. */
 export function frameLink(template: string, index: number): string {
   return template.replaceAll('{index}', String(index))
+}
+
+/** When a sequence's frame was taken, as its record says: ms since the sequence began. */
+export function elapsedOf(item: FrameItem): number | undefined {
+  const elapsed = item.frame.record.place?.point?.elapsed
+  return typeof elapsed === 'number' && Number.isFinite(elapsed) ? elapsed : undefined
+}
+
+/**
+ * `ms` since a sequence began, as the viewer says a frame's time: `h:mm:ss.s`, to the tenth of a
+ * second, as a sequence's frames may be half a second apart (ADR-0050); never below 0.
+ */
+export function sinceStart(ms: number): string {
+  const tenths = Number.isFinite(ms) ? Math.max(0, Math.round(ms / 100)) : 0
+  const h = Math.floor(tenths / 36_000)
+  const m = Math.floor(tenths / 600) % 60
+  const s = Math.floor(tenths / 10) % 60
+  return `${h}:${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}.${tenths % 10}`
+}
+
+/**
+ * What one of a card's actions is given for `dataset`, by its input's schema in its Thing's
+ * description: a workflow's `run`, whose input has settings and no dataset of its own, takes the
+ * dataset in its settings, `{"settings": {"dataset": …}}` (P4.04's Stitch again); any other,
+ * `{ dataset }`, as P1.27 gave it.
+ */
+export function actionInput(
+  input: DataSchema | undefined,
+  dataset: string,
+): Record<string, unknown> {
+  const properties = input?.properties
+  if (properties?.dataset === undefined && properties?.settings !== undefined) {
+    return { settings: { dataset } }
+  }
+  return { dataset }
+}
+
+/** What an action's output says it did, in a sentence of its own: a workflow's job's summary. */
+export function summaryOf(output: unknown): string | undefined {
+  if (typeof output !== 'object' || output === null) return undefined
+  const { result } = output as { result?: unknown }
+  if (typeof result !== 'object' || result === null) return undefined
+  const { summary } = result as { summary?: unknown }
+  if (typeof summary !== 'string' || summary.trim() === '') return undefined
+  const said = summary.trim()
+  const capital = said.charAt(0).toUpperCase() + said.slice(1)
+  return /[.!?]$/.test(capital) ? capital : `${capital}.`
 }
 
 /**

@@ -10,9 +10,12 @@ import burstMode from '@material-symbols/svg-300/outlined/burst_mode.svg?raw'
 import deleteIcon from '@material-symbols/svg-300/outlined/delete.svg?raw'
 import download from '@material-symbols/svg-300/outlined/download.svg?raw'
 import fitScreen from '@material-symbols/svg-300/outlined/fit_screen.svg?raw'
+import fullscreen from '@material-symbols/svg-300/outlined/fullscreen.svg?raw'
+import fullscreenExit from '@material-symbols/svg-300/outlined/fullscreen_exit.svg?raw'
 import gridOn from '@material-symbols/svg-300/outlined/grid_on.svg?raw'
 import gridView from '@material-symbols/svg-300/outlined/grid_view.svg?raw'
 import image from '@material-symbols/svg-300/outlined/image.svg?raw'
+import panorama from '@material-symbols/svg-300/outlined/panorama.svg?raw'
 import pause from '@material-symbols/svg-300/outlined/pause.svg?raw'
 import photoCamera from '@material-symbols/svg-300/outlined/photo_camera.svg?raw'
 import playArrow from '@material-symbols/svg-300/outlined/play_arrow.svg?raw'
@@ -43,6 +46,9 @@ export const GALLERY_ICONS = {
   zoomOut: readSvg(zoomOut),
   /** Show all of the picture. */
   fit: readSvg(fitScreen),
+  /** Fill the screen with the viewer, or stop. */
+  fullScreen: readSvg(fullscreen),
+  leaveFullScreen: readSvg(fullscreenExit),
   play: readSvg(playArrow),
   pause: readSvg(pause),
   /** A dataset with no thumbnail, of a card type whose symbol isn't drawn here. */
@@ -50,8 +56,9 @@ export const GALLERY_ICONS = {
 } as const satisfies Readonly<Record<string, Drawing>>
 
 /**
- * The symbols drawn as named: the standard card types' (ADR-0010) and the bulk actions'.
- * `auto_awesome` is drawn as its successor in this release of the symbols, `wand_stars`.
+ * The symbols drawn as named: the standard card types' (ADR-0010), the stitched image's
+ * (P4.04's `tetera.stitched`) and the bulk actions'. `auto_awesome` is drawn as its successor in
+ * this release of the symbols, `wand_stars`.
  */
 const SYMBOLS: Readonly<Record<string, Drawing>> = {
   photo_camera: readSvg(photoCamera),
@@ -60,6 +67,7 @@ const SYMBOLS: Readonly<Record<string, Drawing>> = {
   grid_on: readSvg(gridOn),
   timelapse: readSvg(timelapse),
   auto_awesome: readSvg(wandStars),
+  panorama: readSvg(panorama),
   delete: GALLERY_ICONS.delete,
   image: GALLERY_ICONS.picture,
 }

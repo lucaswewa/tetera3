@@ -4,6 +4,10 @@
  * through the filter, read again as the store changes; the datasets selected; and deleting them,
  * one, the selected or all those shown, and the cards' own actions. What it couldn't do it says
  * in notices, which the reader dismisses.
+ *
+ * Since P4.09, a card's action is given the dataset where its input takes it, by its Thing's
+ * description: a workflow's `run` in its settings (`cards.ts`, `actionInput`), and the Gallery
+ * finds a dataset a path names, `#/gallery/<dataset>`, to view it.
  */
 import {
   computed,
@@ -25,8 +29,11 @@ import {
 } from '../../api'
 import type { Tone } from '../../ui/Notice.vue'
 import {
+  actionInput,
   keptLines,
   kindsOf,
+  summaryOf,
+  viewable,
   type BulkAction,
   type CardAction,
   type CardType,
@@ -92,8 +99,16 @@ export interface Gallery {
   runBulk(action: BulkAction): Promise<void>
   /** Deletes every dataset of the card types shown. */
   deleteAll(): Promise<void>
-  /** Runs one of `entry`'s card's actions. */
+  /**
+   * Runs one of `entry`'s card's actions, the dataset where the action's input takes it, and
+   * says so as it runs and once it has.
+   */
   runAction(entry: Entry, action: CardAction): Promise<void>
+  /**
+   * Dataset `id`'s entry, to view, from the page shown or its details: undefined, and told, if it
+   * can't be had or has nothing to view; undefined too if `signal` gives up first.
+   */
+  toView(id: string, signal?: AbortSignal): Promise<Entry | undefined>
   /** Sends notice `id` away. */
   dismiss(id: number): void
 }
@@ -142,9 +157,11 @@ export function useGallery(): Gallery {
   const pages = computed(() => pageCount(listed.value?.total ?? 0, preferences.perPage))
 
   let told = 0
-  function notify(tone: Tone, title: string, lines: readonly string[] = []): void {
+  /** Tells `title` and `lines`: the notice's ID, to send it away by. */
+  function notify(tone: Tone, title: string, lines: readonly string[] = []): number {
     told += 1
     notices.value = [...notices.value, { id: told, tone, title, lines }]
+    return told
   }
 
   function dismiss(id: number): void {
@@ -339,12 +356,79 @@ export function useGallery(): Gallery {
         notify('danger', `${action.label} isn’t offered`, [`The service has no ${action.thing}.`])
         return
       }
+      // The dataset goes where the action's input takes it (P4.09).
+      const input = actionInput(thing.td.actions?.[action.action]?.input, dataset)
+      // A workflow's run lasts as long as its job, which leaving the tab doesn't cancel: the
+      // reader is told it runs meanwhile.
+      const running = notify('info', `${action.label}: running`, [`For ${name}.`])
       try {
-        await thing.run(action.action, { dataset })
-        notify('success', `${action.label}: done`, [`For ${name}.`])
+        const summary = summaryOf(await thing.run(action.action, input))
+        notify('success', `${action.label}: done`, [`For ${name}.`, ...(summary ? [summary] : [])])
       } catch (error) {
-        notify('danger', `${action.label} failed`, [`For ${name}: ${messageOf(error)}`])
+        const line = `For ${name}: ${messageOf(error)}`
+        if (error instanceof ApiError && error.kind === 'busy') {
+          notify('warning', 'The microscope is busy', [line])
+        } else notify('danger', `${action.label} failed`, [line])
+      } finally {
+        dismiss(running)
       }
+    })
+  }
+
+  /**
+   * Dataset `id`'s entry, to view, as a path names it (`#/gallery/<dataset>`): from the page
+   * shown, or by its details. Undefined if the service has no gallery, or `signal` gives up
+   * first; what else kept it is told.
+   */
+  async function toView(id: string, signal?: AbortSignal): Promise<Entry | undefined> {
+    const found = await find(id, signal)
+    if (found === undefined || viewable(found)) return found
+    const { name, viewer } = found.card
+    notify('info', `${name} has nothing to view`, [
+      viewer.type === 'none' ? 'Its card type has no viewer.' : 'It has no frame yet.',
+    ])
+    return undefined
+  }
+
+  /** Dataset `id`'s entry, from the page shown or its details, as `toView` says. */
+  async function find(id: string, signal?: AbortSignal): Promise<Entry | undefined> {
+    const shown = listed.value?.entries.find((one) => one.card.dataset === id)
+    if (shown !== undefined) return shown
+    const gone = () => signal?.aborted === true || stopped.signal.aborted
+    const thing = await known(signal)
+    if (thing === undefined || gone()) return undefined
+    try {
+      const { entry } = await thing.run('details', { dataset: id }, { signal })
+      return entry
+    } catch (error) {
+      if (!gone()) notify('danger', 'The dataset can’t be viewed', [messageOf(error)])
+      return undefined
+    }
+  }
+
+  /** The gallery's Thing, once the service's Things are known: undefined if it has none. */
+  function known(signal?: AbortSignal): Promise<TypedThing<'gallery'> | undefined> {
+    return new Promise((resolve) => {
+      const watching: { stop?: () => void } = {}
+      let ended = false
+      const end = (thing: TypedThing<'gallery'> | undefined) => {
+        if (ended) return
+        ended = true
+        signal?.removeEventListener('abort', given)
+        // Called as the watch starts, it has no stop yet: it stops just after.
+        queueMicrotask(() => watching.stop?.())
+        resolve(thing)
+      }
+      const given = () => end(undefined)
+      signal?.addEventListener('abort', given, { once: true })
+      if (signal?.aborted === true) return end(undefined)
+      watching.stop = watch(
+        [gallery, () => connection.descriptions],
+        ([thing, descriptions]) => {
+          if (thing !== undefined || descriptions !== undefined) end(thing)
+        },
+        { immediate: true },
+      )
     })
   }
 
@@ -371,6 +455,7 @@ export function useGallery(): Gallery {
     runBulk,
     deleteAll,
     runAction,
+    toView,
     dismiss,
   }
 }

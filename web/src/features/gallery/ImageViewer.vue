@@ -1,25 +1,48 @@
 <script setup lang="ts">
-// The Gallery's viewer (P1.27), after microscope's `web/src/gallery/ImageViewer.vue`, over the
-// tab, which it hides from the keyboard and a screen reader while it is open. It shows what the
-// dataset's card type says: a picture, or its frames, one at a time, each its preview or, with
-// none, its raw pixels drawn here (raw.ts), to zoom and pan (ZoomPan). A dataset of frames plays
-// them (playback.ts). Deep zoom comes in M4.
+// The Gallery's viewer (P1.27, P4.09), after microscope's `web/src/gallery/ImageViewer.vue`, over
+// the tab, which it hides from the keyboard and a screen reader while it is open. It shows what
+// the dataset's card type says: a picture; its frames, one at a time, each its preview or, with
+// none, its raw pixels drawn here (raw.ts), to zoom and pan (ZoomPan); or a deep-zoom picture,
+// its tiles fetched as its view wants them (P4.09, `../viewer`). A dataset of frames plays them
+// (playback.ts), says each sequence frame's time from its record, and fetches the next two frames
+// ahead once one is shown (ahead.ts).
+//
+// Every picture has its looks, brightness, contrast and saturation from 0 to 200 %, on the screen
+// alone, with a reset (looks.ts); and the viewer can fill the screen (fullscreen.ts).
 //
 // Its keys: + and − zoom, 0 shows all of it, the arrows pan, comma and full stop go to the
-// frame before and the next, and Escape closes it.
+// frame before and the next, f fills the screen or stops, and Escape leaves full screen, or
+// closes the viewer.
 //
 // On a microscope that asks for its token, a picture is fetched with it (P2.22, ADR-0033), and
 // shown from an object URL; one that can't be fetched is said as one that couldn't be loaded.
-import { computed, nextTick, onMounted, ref, shallowRef, useId, useTemplateRef, watch } from 'vue'
+import {
+  computed,
+  defineAsyncComponent,
+  nextTick,
+  onBeforeUnmount,
+  onMounted,
+  reactive,
+  ref,
+  shallowRef,
+  useId,
+  useTemplateRef,
+  watch,
+} from 'vue'
 import { messageOf, useConnectionStore, useImageSource, useThing, type TypedThing } from '../../api'
+import Button from '../../ui/Button.vue'
 import Field from '../../ui/Field.vue'
 import IconButton from '../../ui/IconButton.vue'
 import NumberField from '../../ui/NumberField.vue'
 import Slider from '../../ui/Slider.vue'
 import Switch from '../../ui/Switch.vue'
-import { resolve, type Details, type Entry } from './cards'
+import type { Size as DeepSize } from '../viewer'
+import { FramesAhead } from './ahead'
+import { elapsedOf, resolve, sinceStart, type Details, type Entry } from './cards'
 import { FrameIndex } from './frames'
+import { useFullScreen } from './fullscreen'
 import { GALLERY_ICONS } from './icons'
+import { AS_IT_IS, LEAST_LOOK, LOOKS, MOST_LOOK, asItIs, filterOf } from './looks'
 import { usePlayback } from './playback'
 import { toRgba, type FrameShape } from './raw'
 import ToolButton from './ToolButton.vue'
@@ -36,15 +59,40 @@ const emit = defineEmits<{ close: [] }>()
 /** How far an arrow pans, CSS pixels. */
 const PAN = 48
 
+/** The deep-zoom picture: its code, OpenSeadragon's with it, fetched once one is viewed. */
+const DeepZoom = defineAsyncComponent(() => import('../viewer/DeepZoom.vue'))
+
+/** What the viewer's buttons and keys call: ZoomPan's, or the deep-zoom picture's. */
+interface Zooming {
+  fit(): void
+  zoomIn(): void
+  zoomOut(): void
+  pan(dx: number, dy: number): void
+  readonly view: { readonly scale: number }
+}
+
 const connection = useConnectionStore()
 const gallery = useThing('gallery')
 const titleId = useId()
+const looksId = useId()
 const dialog = useTemplateRef<HTMLElement>('dialog')
-const zoom = useTemplateRef<InstanceType<typeof ZoomPan>>('zoom')
+const zoom = useTemplateRef<Zooming>('zoom')
 const canvas = useTemplateRef<HTMLCanvasElement>('canvas')
+const {
+  offered,
+  full,
+  filling,
+  toggle: toggleFullScreen,
+  leave: leaveFullScreen,
+} = useFullScreen(() => dialog.value)
 
 const card = computed(() => props.entry.card)
 const viewer = computed(() => card.value.viewer.type)
+/** A deep-zoom picture's descriptor, where the card's viewer links it. */
+const descriptor = computed(() => {
+  const link = props.entry.links.viewer
+  return viewer.value === 'deep_zoom' && link != null ? resolve(link, props.root) : undefined
+})
 
 /** What is drawn: a picture from its URL, or a frame's pixels on the canvas. */
 type Source = { kind: 'image'; src: string; index: number } | { kind: 'pixels'; index: number }
@@ -58,16 +106,43 @@ const picture = ref<Size>()
 const waiting = ref(true)
 const failure = ref<string>()
 
+/** The picture's looks, as it is when the viewer opens. */
+const looks = reactive({ ...AS_IT_IS })
+const filter = computed(() => filterOf(looks))
+
 const details = shallowRef<Details>()
 const index = ref(0)
 const count = computed(() => Math.max(props.entry.frames, details.value?.dataset.frames ?? 0))
 const frames = computed(() => viewer.value === 'frames')
 const { playing, seconds, loop, play, pause, shown } = usePlayback(index, () => count.value)
 let frameIndex: FrameIndex | undefined
+/** The frame whose record was read last, and when it was taken, if its record says. */
+const taken = shallowRef<{ index: number; elapsed: number | undefined }>()
 
-const said = computed(() =>
-  frames.value ? `Frame ${index.value + 1} of ${count.value}` : card.value.name,
-)
+/** The next two frames, fetched once a frame is shown: its preview, or its raw pixels. */
+const ahead = new FramesAhead(async (at, signal) => {
+  const item = await frameIndex?.item(at)
+  if (item === undefined || signal.aborted) return
+  const preview = item.preview != null
+  await connection.client.call(
+    new URL(item.preview ?? item.raw, props.root),
+    { accept: preview ? 'image/*' : 'application/octet-stream', signal },
+    (response) => response.arrayBuffer(),
+  )
+})
+onBeforeUnmount(() => ahead.close())
+
+const time = computed(() => {
+  const known = taken.value
+  return known?.index === index.value && known.elapsed !== undefined
+    ? sinceStart(known.elapsed)
+    : undefined
+})
+const said = computed(() => {
+  if (!frames.value) return card.value.name
+  const at = `Frame ${index.value + 1} of ${count.value}`
+  return time.value === undefined ? at : `${at}, at ${time.value}`
+})
 const alt = computed(() =>
   frames.value ? `${card.value.name}, frame ${index.value + 1} of ${count.value}` : card.value.name,
 )
@@ -85,6 +160,7 @@ async function draw(at: number): Promise<void> {
     const item = await frameIndex?.item(at)
     if (mine !== draws) return
     if (item === undefined) throw new Error('the dataset has no such frame yet')
+    taken.value = { index: at, elapsed: elapsedOf(item) }
     if (item.preview != null) {
       // Its picture's `load` finishes the draw.
       source.value = { kind: 'image', src: resolve(item.preview, props.root), index: at }
@@ -123,10 +199,12 @@ function paint(rgba: Uint8ClampedArray, { width, height }: FrameShape): void {
   context.putImageData(image, 0, 0)
 }
 
-/** What is drawn has been: the next frame follows, if it plays. */
+/** What is drawn has been: the next frame follows, if it plays, and the next two are fetched. */
 function finished(at: number): void {
   waiting.value = false
-  if (frames.value) shown(at)
+  if (!frames.value) return
+  shown(at)
+  ahead.shown(at, count.value)
 }
 
 function loaded(event: Event): void {
@@ -146,14 +224,28 @@ function broke(): void {
   waiting.value = false
 }
 
+/** The deep-zoom picture is shown, at its size; or it can't be, as it has said. */
+function deepShown(size: DeepSize | undefined): void {
+  if (size !== undefined) waiting.value = false
+}
+
+/** What the deep-zoom picture couldn't have: the picture, or a tile of it. */
+function deepFailed(why: string): void {
+  failure.value = why
+  waiting.value = false
+}
+
 /** Opens what the viewer shows: at once for a picture, once the gallery is known for frames. */
 function open(): void {
   const link = props.entry.links.viewer
-  if (viewer.value === 'image') {
+  if (viewer.value === 'image' || viewer.value === 'deep_zoom') {
     if (link == null) {
       failure.value = 'The picture can’t be shown: the dataset has none'
       waiting.value = false
-    } else source.value = { kind: 'image', src: resolve(link, props.root), index: 0 }
+    } else if (viewer.value === 'image') {
+      source.value = { kind: 'image', src: resolve(link, props.root), index: 0 }
+    }
+    // A deep-zoom picture opens itself, and says when it is shown.
     return
   }
   if (viewer.value !== 'frames') {
@@ -203,6 +295,11 @@ function step(by: number): void {
   index.value = Math.min(Math.max(index.value + by, 0), Math.max(count.value - 1, 0))
 }
 
+/** The picture as it is again. */
+function reset(): void {
+  Object.assign(looks, AS_IT_IS)
+}
+
 /** A field typed in, whose keys are its own: the arrows and Escape among them. */
 const TYPED = 'input:not([type="range"]):not([type="checkbox"]), textarea'
 /** A control whose arrows are its own. */
@@ -216,7 +313,14 @@ function key(event: KeyboardEvent): void {
   const view = zoom.value
   switch (event.key) {
     case 'Escape':
-      emit('close')
+      // A browser that leaves full screen on Escape itself doesn't tell the page so.
+      if (filling()) void leaveFullScreen()
+      else emit('close')
+      break
+    case 'f':
+    case 'F':
+      if (!offered) return
+      void toggleFullScreen()
       break
     case '+':
     case '=':
@@ -268,41 +372,83 @@ function key(event: KeyboardEvent): void {
       <ToolButton :drawing="GALLERY_ICONS.zoomOut" label="Zoom out" @click="zoom?.zoomOut()" />
       <ToolButton :drawing="GALLERY_ICONS.zoomIn" label="Zoom in" @click="zoom?.zoomIn()" />
       <ToolButton :drawing="GALLERY_ICONS.fit" label="Show all of it" @click="zoom?.fit()" />
+      <ToolButton
+        v-if="offered"
+        :drawing="full ? GALLERY_ICONS.leaveFullScreen : GALLERY_ICONS.fullScreen"
+        :label="full ? 'Leave full screen' : 'Full screen'"
+        @click="toggleFullScreen()"
+      />
       <IconButton icon="close" label="Close the viewer" @click="emit('close')" />
     </header>
-    <ZoomPan ref="zoom" class="surface" :picture="picture">
+    <DeepZoom
+      v-if="descriptor !== undefined"
+      ref="zoom"
+      class="surface"
+      :src="descriptor"
+      :label="`${card.name}, in deep zoom`"
+      :filter="filter"
+      @shown="deepShown"
+      @failed="deepFailed"
+    />
+    <ZoomPan v-else ref="zoom" class="surface" :picture="picture">
       <img
         v-if="source?.kind === 'image'"
         :src="imageSource"
         :alt="alt"
+        :style="{ filter }"
         draggable="false"
         @load="loaded"
         @error="broke"
       />
-      <canvas v-else-if="source?.kind === 'pixels'" ref="canvas" role="img" :aria-label="alt" />
+      <canvas
+        v-else-if="source?.kind === 'pixels'"
+        ref="canvas"
+        role="img"
+        :aria-label="alt"
+        :style="{ filter }"
+      />
     </ZoomPan>
-    <div v-if="viewer === 'deep_zoom'" class="message">
-      <p>Deep zoom isn’t here yet: it comes with a later release.</p>
-    </div>
-    <div v-else-if="failure !== undefined" class="message" role="alert">
+    <div v-if="failure !== undefined" class="message" role="alert">
       <p>{{ failure }}</p>
     </div>
     <div v-else-if="waiting" class="message" role="status">
       <p>Loading…</p>
     </div>
-    <footer v-if="frames && count > 1" class="foot">
-      <ToolButton
-        :drawing="playing ? GALLERY_ICONS.pause : GALLERY_ICONS.play"
-        :label="playing ? 'Pause' : 'Play the frames'"
-        @click="playing ? pause() : play()"
-      />
-      <Slider v-model="index" class="frame" label="Frame" :min="0" :max="count - 1" :text="said" />
-      <Field label="Each for" class="inline">
-        <NumberField v-model="seconds" :min="0.05" :max="60" :step="0.1" unit="s" />
-      </Field>
-      <Field label="Loop" class="inline">
-        <Switch v-model="loop" />
-      </Field>
+    <footer class="foot">
+      <div v-if="frames && count > 1" class="row">
+        <ToolButton
+          :drawing="playing ? GALLERY_ICONS.pause : GALLERY_ICONS.play"
+          :label="playing ? 'Pause' : 'Play the frames'"
+          @click="playing ? pause() : play()"
+        />
+        <Slider
+          v-model="index"
+          class="frame"
+          label="Frame"
+          :min="0"
+          :max="count - 1"
+          :text="said"
+        />
+        <Field label="Each for" class="inline">
+          <NumberField v-model="seconds" :min="0.05" :max="60" :step="0.1" unit="s" />
+        </Field>
+        <Field label="Loop" class="inline">
+          <Switch v-model="loop" />
+        </Field>
+      </div>
+      <div class="row" role="group" :aria-labelledby="looksId">
+        <span :id="looksId" class="looks">Looks</span>
+        <Field v-for="look in LOOKS" :key="look.key" :label="look.label" class="inline look">
+          <Slider
+            v-model="looks[look.key]"
+            :min="LEAST_LOOK"
+            :max="MOST_LOOK"
+            :text="`${looks[look.key]}%`"
+          />
+          <span class="percent" aria-hidden="true">{{ looks[look.key] }}%</span>
+        </Field>
+        <Button label="Reset the looks" kind="bare" :disabled="asItIs(looks)" @click="reset" />
+      </div>
     </footer>
   </div>
 </template>
@@ -321,8 +467,7 @@ function key(event: KeyboardEvent): void {
   outline: none;
 }
 
-.bar,
-.foot {
+.bar {
   display: flex;
   align-items: center;
   gap: var(--space-2);
@@ -332,9 +477,19 @@ function key(event: KeyboardEvent): void {
 }
 
 .foot {
+  display: grid;
   grid-row: 3;
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-4);
   border-block-start: var(--hairline) solid var(--line-hairline);
-  border-block-end: none;
+  background: var(--surface-raised);
+}
+
+.row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2) var(--space-4);
 }
 
 .title {
@@ -399,5 +554,30 @@ function key(event: KeyboardEvent): void {
 
 .inline :deep(.number) {
   inline-size: 6rem;
+}
+
+.looks {
+  font-weight: var(--weight-semibold);
+}
+
+.look {
+  flex: 1 1 12rem;
+  min-inline-size: 0;
+}
+
+.look :deep(.slider) {
+  flex: 1;
+  min-inline-size: 5rem;
+}
+
+.look :deep(.label) {
+  font-weight: normal;
+}
+
+.percent {
+  min-inline-size: 3rem;
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+  text-align: end;
 }
 </style>
