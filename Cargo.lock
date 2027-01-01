@@ -2647,6 +2647,7 @@ dependencies = [
  "tetera-core",
  "tetera-job-api",
  "tracing",
+ "tracing-subscriber",
  "uuid",
 ]
 

@@ -45,6 +45,9 @@ impl Default for Options {
 /// it holds the instrument lock, and every job is kept in the history in its folder, across
 /// restarts. Dropping it stops it.
 ///
+/// A job's thread runs in the `tracing` span it was submitted in, so that what it logs goes
+/// where its submitter's would: one an action submits logs into the action's invocation.
+///
 /// ```
 /// use std::sync::Arc;
 /// use std::time::Duration;
@@ -456,12 +459,15 @@ impl JobService for Jobs {
             job: Box::new(job.clone()),
         });
         state.threads.retain(|t| !t.is_finished());
+        // The span it is submitted in, which its thread enters: what the job logs goes where
+        // its submitter's would, as an action's invocation has what its job logs (ADR-0015).
+        let span = tracing::Span::current();
         let spawn = || {
             std::thread::Builder::new()
                 .name(format!("job {}", job.id))
                 .spawn({
                     let (shared, job) = (Arc::clone(shared), job.clone());
-                    move || shared.run(&job, cancel, work)
+                    move || span.in_scope(|| shared.run(&job, cancel, work))
                 })
         };
         #[cfg(test)]
