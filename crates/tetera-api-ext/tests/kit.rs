@@ -2,7 +2,8 @@
 //! a port of its own: a package uploaded is listed as pending, and as loaded after a restart;
 //! a refused one says why; a removal happens at the next start (P2.14's spec). The packages
 //! hold the fixtures' real libraries, which the server loads: it is a process of its own, so
-//! a library it loaded goes with it, and the kit removes its folder.
+//! a library it loaded goes with it, and the kit removes its folder. And the server's
+//! workflows, each with its category, as the Slide Scan tab chooses among them (P4.07).
 //!
 //! Ported from Tetera's `crates/tetera-api/src/extensions/tests.rs`, whose server ran in the
 //! test; its status's subsystem, panels and acts are other phases'.
@@ -291,6 +292,60 @@ async fn a_refused_package_says_why_and_the_server_goes_on() {
         read(&client, "restart_needed").await[0]["why"],
         "org.example.abi is disabled at the next start."
     );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_servers_workflows_say_what_each_is_for_and_each_is_its_thing() {
+    let server = Server::builder()
+        .named("ext-workflows")
+        .start_async()
+        .await
+        .unwrap();
+    let client = server.client();
+    let workflows = read(&client, "workflows").await;
+    let listed = workflows.as_array().unwrap();
+    let category = |id: &str| {
+        let found = listed.iter().find(|w| w["id"] == id);
+        found.map_or(Value::Null, |w| w["category"].clone())
+    };
+    // The scans the Slide Scan tab lists, P3.03's two stacks among them (P4.07); the stitch a
+    // process, which it doesn't; the sequence a capture, and autofocus a focus.
+    let scans = [
+        "histo_scan_workflow",
+        "positions_workflow",
+        "raster_workflow",
+        "smart_stack",
+        "snake_workflow",
+        "z_stack",
+    ];
+    for id in scans {
+        assert_eq!(category(id), "scan", "{id} in {workflows}");
+    }
+    assert_eq!(category("stitch"), "process", "{workflows}");
+    assert_eq!(category("sequence"), "capture", "{workflows}");
+    assert_eq!(category("autofocus"), "focus", "{workflows}");
+    // In the order of their IDs, as `registered` lists them, each by its extension.
+    let ids: Vec<&str> = listed.iter().map(|w| w["id"].as_str().unwrap()).collect();
+    let mut sorted = ids.clone();
+    sorted.sort_unstable();
+    assert_eq!(ids, sorted);
+    let registered = read(&client, "registered").await;
+    let named: Vec<(&Value, &Value)> = (registered.as_array().unwrap().iter())
+        .filter(|r| r["what"] == "workflow")
+        .map(|r| (&r["id"], &r["by"]))
+        .collect();
+    let by: Vec<(&Value, &Value)> = listed.iter().map(|w| (&w["id"], &w["by"])).collect();
+    assert_eq!(by, named);
+    // Each is a Thing of the server's by its ID, titled with its name and described by its blurb.
+    let described = client.descriptions().await.unwrap();
+    for workflow in listed {
+        let id = workflow["id"].as_str().unwrap();
+        let td = described.get(id).unwrap_or_else(|| panic!("no Thing {id}"));
+        assert_eq!(td.title, workflow["name"].as_str().unwrap(), "{id}");
+        let blurb = workflow["blurb"].as_str().unwrap();
+        assert!(!blurb.is_empty(), "{id}'s blurb");
+        assert_eq!(td.description.as_deref(), Some(blurb), "{id}");
+    }
 }
 
 /// The data root's packages: the numbers fixture's, installed before the server starts, as
