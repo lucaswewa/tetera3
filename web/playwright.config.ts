@@ -34,6 +34,7 @@ const SIMULATOR = [
   /[\\/]e2e[\\/]features[\\/]calibrations[\\/][^\\/]+\.spec\.ts$/,
   /[\\/]e2e[\\/]features[\\/]control[\\/](autofocus|double-click)\.spec\.ts$/,
   /[\\/]e2e[\\/]features[\\/]sequence[\\/]sequence\.spec\.ts$/,
+  /[\\/]e2e[\\/]features[\\/]slide-scan[\\/]scan\.spec\.ts$/,
   /[\\/]e2e[\\/]checkpoint-c[\\/][^\\/]+\.spec\.ts$/,
 ]
 
