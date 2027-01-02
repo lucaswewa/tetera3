@@ -1,8 +1,9 @@
 # Checkpoint D's instrument (P4.10, docs/demos/checkpoint-d.md): Checkpoint C's simulated stage,
 # camera and light, with the conditions a real instrument has turned on (P3.08), calibrated as
 # Checkpoint C left them, with tissue to scan. Two conditions differ from Checkpoint C's: the
-# focus drifts 6 µm a minute, not 0.2, so that the timelapse's autofocus has a drift to follow
-# over its minute, more than half the depth of field; and the stage travels further, x from
+# focus drifts 10 µm a minute, not 0.2, so that the timelapse's autofocus has a drift to follow,
+# more than the depth of field over the minute from the timelapse's start to its last frame, as
+# its test needs whatever the load (P4.10's notes); and the stage travels further, x from
 # -2500 to 1500 µm and y from -1000 to 2000, still off its middle, so that a scan has room on
 # tissue. It keeps its data, settings, log and jobs in a folder of its own, target\checkpoint-d,
 # and leaves C:\ProgramData\Tetera alone.

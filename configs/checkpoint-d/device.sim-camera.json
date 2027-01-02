@@ -16,6 +16,6 @@
     ],
     "optics_dust": 6,
     "slide_dust_per_mm2": 20,
-    "focus_drift_um_min": 6
+    "focus_drift_um_min": 10
   }
 }
