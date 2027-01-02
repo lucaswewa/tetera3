@@ -1,0 +1,15 @@
+{
+  "version": 1,
+  "values": {
+    "axis_inverted": {
+      "x": false,
+      "y": false,
+      "z": true
+    },
+    "backlash_steps": {
+      "x": 13,
+      "y": 6,
+      "z": 0
+    }
+  }
+}

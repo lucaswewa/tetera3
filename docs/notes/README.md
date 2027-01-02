@@ -98,3 +98,16 @@ One file per phase, `<id>.md`, in the shape [CLAUDE.md](../../CLAUDE.md) gives: 
 | P3.13 | [The simulator's light](P3.13.md). Added after M3's first wave, as P3.09 and P3.12 needed a light to switch off for the darks |
 | P3.14 | [The flat at three places](P3.14.md). Added after Checkpoint C, whose run by hand found a flat that kept a speck where two of the slide's overlapped |
 | P3.15 | [The app's streams over each Thing's socket](P3.15.md). Added after Checkpoint C, whose run found two tabs on Control losing their connection |
+| P4.00 | [Kickoff: M4's specs, skeletons and entry points](P4.00.md) |
+| P4.01 | [Scan planners: snake, raster, positions, histo](P4.01.md) |
+| P4.02 | [The scan engine, smart stacks and the scan log](P4.02.md) |
+| P4.03 | [Stitching: placement, correlation, blending](P4.03.md) |
+| P4.04 | [Deep-zoom pyramids and the `stitch` workflow](P4.04.md) |
+| P4.05 | [The live stitching preview](P4.05.md) |
+| P4.06 | [Sequences: timelapse](P4.06.md) |
+| P4.07 | [The Slide Scan tab](P4.07.md) |
+| P4.08 | [The Sequence tab](P4.08.md) |
+| P4.09 | [The deep-zoom viewer](P4.09.md) |
+| P4.10 | [Checkpoint D](P4.10.md) |
+| P4.11 | [The data and workflow APIs at 1.1: artifacts in parts, and a category for processing](P4.11.md). Added at M4's kickoff, for the pyramid's parts, before P4.04 writes them |
+| P4.12 | [What Checkpoint C left](P4.12.md). Added at M4's kickoff, for the paths no M4 phase owns |

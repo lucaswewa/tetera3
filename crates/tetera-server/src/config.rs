@@ -466,6 +466,7 @@ mod tests {
             "checkpoint-a.toml",
             "checkpoint-b.toml",
             "checkpoint-c.toml",
+            "checkpoint-d.toml",
             "basler-emulated.toml",
             "allied-vision-simulated.toml",
             "allied-vision-alvium.toml",

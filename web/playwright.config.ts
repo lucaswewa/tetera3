@@ -36,6 +36,7 @@ const SIMULATOR = [
   /[\\/]e2e[\\/]features[\\/]sequence[\\/]sequence\.spec\.ts$/,
   /[\\/]e2e[\\/]features[\\/]slide-scan[\\/]scan\.spec\.ts$/,
   /[\\/]e2e[\\/]checkpoint-c[\\/][^\\/]+\.spec\.ts$/,
+  /[\\/]e2e[\\/]checkpoint-d[\\/][^\\/]+\.spec\.ts$/,
 ]
 
 export default defineConfig({
