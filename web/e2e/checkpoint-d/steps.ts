@@ -34,18 +34,25 @@ import {
   focusZ,
   focusOf,
   jpegSize,
+  judgedSequence,
+  lastRun,
   lightOf,
   lightSaid,
+  namedPoints,
   noted,
   offTruth,
+  outputOf,
   overviewOf,
   pct,
+  sequenceRecord,
+  sinceStart,
   sizeOf,
   stitchedName,
   tilesOf,
   truths,
   zipEntries,
   type Calibrated,
+  type SequenceOutput,
 } from './harness.js'
 
 /**
@@ -103,7 +110,7 @@ async function downloadedBy(page: Page, hands: Hands, link: Locator): Promise<Do
  * The stage focused where it is, from Control, by **Autofocus** or `a`: its run begun, the last
  * run's words taken away as it begins, then in focus, within `within` of where the truth puts the
  * focus, µm, half the depth of field by default; or, where `within` is null, how far from it said
- * but not judged. The focus drifts, 6 µm a minute, so each scan and the timelapse begin with it,
+ * but not judged. The focus drifts, 10 µm a minute, so each scan and the timelapse begin with it,
  * as a person would begin them, well within the autofocus's range.
  */
 export async function focused(
@@ -534,19 +541,28 @@ export async function downloads(page: Page, service: Service, hands: Hands, scan
 
 // Step 5.
 
-/** What a sequence that ended says of itself, in its end's notice. */
-const SEQUENCE_SAID = /Took (\d+) frames? of its (\d+) points in [^,]+, skipping ([^.]+)\./
-
 /**
  * Step 5: a timelapse, P4.08's Sequence tab running P4.06's `sequence`: a minute, a frame every
  * 10 s, autofocus before each over the workflow's own range, 120 µm, against the simulator's
- * drift, 6 µm a minute. Each frame in focus, as the truth puts the focus when the frame was
- * taken; the focus moved by more than half the depth of field over the minute, so one focus
- * kept would have lost it. Then the frames in the Gallery's viewer: stepped, by its slider and
- * its keys, and played.
+ * drift. Judged by what the service wrote of it, its result, its record and its log, as
+ * `judgedSequence` judges them: every point taken or skipped as ADR-0050's rule allows, none
+ * taken early, no autofocus failed, the run ended by itself. On a quiet machine all seven are
+ * taken; a point whose interval passed while the work before it ran is skipped, as under a
+ * gate's load (P4.10's notes). At least two frames, to step and play: the failure's bound, as a
+ * timeout is. The Gallery holds the frames the record lists, no more and no fewer, each in focus
+ * as the truth puts the focus when it was taken; and the focus at the last frame is more than
+ * half the depth of field from where the stage stood as the timelapse began, where a stage that
+ * autofocus never moved would have stayed, so that each frame in focus shows the autofocus
+ * followed the drift. The last frame is exposed a minute or more after the start, however the
+ * points' work runs, by the rule: the last point is due then, and the sequence ends without it
+ * only once its interval has passed too, during the work before, which had only its frame's
+ * capture left. Then the frames in the Gallery's viewer: each stepped to in turn, by its slider
+ * or its keys, said with its time as the record has it, then all played, to the last.
  */
 export async function timelapse(page: Page, service: Service, hands: Hands) {
   await focused(page, service, hands, 'before the timelapse')
+  // Where a stage that autofocus never moved would stay for every frame.
+  const before = (await position(service)).z
   await goTo(page, hands, 'Sequence')
   await expect(sequence.start(page)).toBeEnabled(FIRST_LOAD)
   await hands.type(page, sequence.field(page, 'Interval'), '10')
@@ -566,24 +582,59 @@ export async function timelapse(page: Page, service: Service, hands: Hands) {
   await expect(ended).toBeVisible(TIMELAPSE)
   await expect(ended.getByRole('heading', { name: 'Sequence ended' })).toBeFocused()
   await expect(sequence.said(page)).toContainText('The sequence is done')
-  await expect(sequence.said(page)).toContainText(SEQUENCE_SAID)
-  const said = SEQUENCE_SAID.exec(await sequence.said(page).innerText())
-  const taken = Number(said?.[1])
-  const points = Number(said?.[2])
-  noted('the timelapse', `${taken} frames of its ${points} points, skipping ${said?.[3] ?? '?'}`)
-  expect(points).toBe(7)
-  // Every point is taken or skipped, as its interval passed while the one before it focused. A
-  // point whose autofocus failed, as some do on the processor with no page watching, is said in
-  // the note above and judged below as the others are: its frame was taken where the search put
-  // the stage back, where it began (P4.10's notes, Left).
-  // Enough to step through and play.
-  expect(taken, 'frames taken').toBeGreaterThanOrEqual(3)
-  await expect(sequence.fact(page, 'taken')).toHaveText(`${taken} of 7`)
   const dataset = await sequence.datasetOf(page)
 
-  // Each frame in focus, as the truth puts the focus when it was taken.
+  // What the service wrote of it: its result, its record and its log.
+  const run = await lastRun(service, 'sequence', 'run')
+  const output = outputOf(run) as SequenceOutput
+  expect(output.dataset, 'the dataset its result names').toBe(dataset)
+  const record = await sequenceRecord(service, dataset)
+  const taken = record.taken.length
+  const skipping = record.skipped.length === 0 ? 'none' : namedPoints(record.skipped)
+  // Noted before it is judged, so that a run that fails says what it did.
+  noted('the timelapse', `${taken} frames of its ${record.points} points, skipping ${skipping}`)
+  const seconds = (ms: number) => `${(ms / 1_000).toFixed(1)} s`
+  noted(
+    'each point taken',
+    record.taken
+      .map(
+        (one) =>
+          `${one.point} at ${seconds(one.exposed_ms)}, due ${seconds(one.due_ms)}` +
+          (one.autofocus_error === null ? '' : `, its autofocus failed: ${one.autofocus_error}`),
+      )
+      .join('; '),
+  )
+  // Each autofocus's frames, as its line in the log says them, and any pass swept again.
+  noted(
+    'each autofocus',
+    run.log
+      .map((line) =>
+        /: (\d+) coarse and (\d+) fine frames.*?(; swept again.*)?$/.exec(line.message),
+      )
+      .filter((said) => said !== null)
+      .map((said) => `${said[1]} coarse and ${said[2]} fine${said[3] ?? ''}`)
+      .join('; '),
+  )
+  const skips = judgedSequence(output, record, run.log)
+  for (const skip of skips) {
+    noted('a skip', `${namedPoints(skip.points)}, said at ${seconds(skip.at_ms)}`)
+  }
+  expect(taken, 'frames taken, at least two to step and play').toBeGreaterThanOrEqual(2)
+  // The tab says the same.
+  await expect(sequence.said(page)).toContainText(
+    `Took ${taken} frames of its ${record.points} points in `,
+  )
+  await expect(sequence.said(page)).toContainText(`, skipping ${skipping}.`)
+  await expect(sequence.fact(page, 'taken')).toHaveText(`${taken} of ${record.points}`)
+  await expect(sequence.fact(page, 'skipped')).toHaveText(String(record.skipped.length))
+
+  // The Gallery's frames, the record's, each in focus, as the truth puts the focus when it was
+  // taken.
   const seen = await focusOf(service, dataset)
-  expect(seen.length, 'the frames the Gallery gives').toBe(taken)
+  expect(
+    seen.map((one) => [one.frame, one.point]),
+    'the frames the Gallery gives, the record’s',
+  ).toEqual(record.taken.map((one) => [one.frame, one.point]))
   noted(
     'each frame from the focus then',
     seen.map((one) => `point ${one.point} ${(one.z - one.focus).toFixed(2)} µm`).join(', '),
@@ -594,53 +645,62 @@ export async function timelapse(page: Page, service: Service, hands: Hands) {
       `point ${one.point}'s frame ${(one.z - one.focus).toFixed(2)} µm from the focus then`,
     ).toBeLessThanOrEqual(DEPTH_OF_FIELD / 2)
   }
-  const [first, last] = [seen[0], seen.at(-1)]
-  const moved = (last?.focus ?? 0) - (first?.z ?? 0)
-  noted('the focus moved', `${moved.toFixed(2)} µm from the first frame's z, over the run`)
-  expect(Math.abs(moved), 'the focus moved over half the depth of field').toBeGreaterThan(
+  const last = seen.at(-1)!
+  const away = last.focus - before
+  noted(
+    'the focus at the last frame',
+    `${away.toFixed(2)} µm from where the stage stood as the timelapse began`,
+  )
+  expect(Math.abs(away), 'a stage autofocus never moved, out of focus by then').toBeGreaterThan(
     DEPTH_OF_FIELD / 2,
   )
   await axe(page)
 
-  // In the Gallery's viewer: stepped, and played.
+  // In the Gallery's viewer: each frame stepped to, then all played.
   await hands.press(page, sequence.link(ended, 'Open it in the Gallery'))
   await expect(page).toHaveURL(new RegExp(`#/gallery/${dataset}$`))
   const shown = viewer(page, NAMES.timelapse)
   const frameSaid = (n: number) =>
-    new RegExp(`^Frame ${n} of ${taken}, at \\d:\\d\\d:\\d\\d\\.\\d$`)
+    `Frame ${n} of ${taken}, at ${sinceStart(record.taken[n - 1]!.exposed_ms)}`
   const picture = (n: number) =>
     shown.getByRole('img', { name: `${NAMES.timelapse}, frame ${n} of ${taken}` })
   await expect(picture(1)).toBeVisible(FIRST_LOAD)
   const slider = shown.getByRole('slider', { name: 'Frame' })
   await expect(slider).toHaveAttribute('aria-valuetext', frameSaid(1))
-  if (hands.by === 'pointer') {
-    // Its track clicked at its end, then at its start.
-    const track = await slider.boundingBox()
-    if (track === null) throw new Error('the frame slider isn’t shown')
-    await page.mouse.click(track.x + track.width - 2, track.y + track.height / 2)
-    await expect(slider).toHaveAttribute('aria-valuetext', frameSaid(taken))
-    await expect(picture(taken)).toBeVisible()
-    await page.mouse.click(track.x + 2, track.y + track.height / 2)
-  } else {
-    // The next by its key, then the slider by its own, to the last and the first.
-    await page.keyboard.press('.')
-    await expect(slider).toHaveAttribute('aria-valuetext', frameSaid(2))
+  const track = await slider.boundingBox()
+  if (track === null) throw new Error('the frame slider isn’t shown')
+  // Its track clicked where frame `n` lies along it, from 2 px in at either end.
+  const along = (n: number) => ({
+    x: track.x + 2 + ((track.width - 4) * (n - 1)) / (taken - 1),
+    y: track.y + track.height / 2,
+  })
+  for (let n = 2; n <= taken; n++) {
+    // The next, by its step along the slider's track, or by the viewer's key.
+    if (hands.by === 'pointer') await page.mouse.click(along(n).x, along(n).y)
+    else await page.keyboard.press('.')
+    await expect(slider).toHaveAttribute('aria-valuetext', frameSaid(n))
+    await expect(picture(n)).toBeVisible()
+  }
+  // Back to the first: the track's start, or the slider's own key.
+  if (hands.by === 'pointer') await page.mouse.click(along(1).x, along(1).y)
+  else {
     await tabTo(page, slider)
-    await page.keyboard.press('End')
-    await expect(slider).toHaveAttribute('aria-valuetext', frameSaid(taken))
-    await expect(picture(taken)).toBeVisible()
     await page.keyboard.press('Home')
   }
   await expect(slider).toHaveAttribute('aria-valuetext', frameSaid(1))
   // Played, each frame for 2 s: under load, the default half second could go past the frame
-  // looked for before it is seen (P1.27's notes).
+  // looked for before it is seen (P1.27's notes). Each frame shows for that long once drawn, so
+  // each is seen in turn, to the last, where the playing stops by itself.
   const each = shown.getByRole('spinbutton', { name: 'Each for' })
   await hands.type(page, each, '2')
   await expect(each).toHaveAttribute('aria-valuenow', '2')
   await hands.press(page, tool(shown, 'Play the frames'))
-  await expect(shown.getByText(frameSaid(3))).toBeVisible({ timeout: 30_000 })
-  await hands.press(page, tool(shown, 'Pause'))
-  await expect(tool(shown, 'Play the frames')).toBeVisible()
+  await expect(tool(shown, 'Pause')).toBeVisible()
+  for (let n = 2; n <= taken; n++) {
+    await expect(slider).toHaveAttribute('aria-valuetext', frameSaid(n), { timeout: 30_000 })
+  }
+  await expect(tool(shown, 'Play the frames')).toBeVisible({ timeout: 30_000 })
+  await expect(slider).toHaveAttribute('aria-valuetext', frameSaid(taken))
   await axe(page)
   if (hands.by === 'pointer') await tool(shown, 'Close the viewer').click()
   else {
@@ -649,5 +709,5 @@ export async function timelapse(page: Page, service: Service, hands: Hands) {
   }
   await expect(shown).toHaveCount(0)
   // Its card, with its frames.
-  await expect(card(page, NAMES.timelapse)).toContainText(`${taken} of 7`)
+  await expect(card(page, NAMES.timelapse)).toContainText(`${taken} of ${record.points}`)
 }

@@ -252,6 +252,8 @@ export async function focusNow(service: Service): Promise<{ z: number; mono: num
 /** A frame of a dataset, as the gallery's `frames` gives it, as far as the checkpoint reads it. */
 interface Framed {
   readonly frame: {
+    /** Its number in the dataset. */
+    readonly index: number
     readonly meta: { readonly exposure_start: { readonly mono: number } }
     readonly record: {
       readonly stage: { readonly z: number }
@@ -268,6 +270,8 @@ export async function zsOf(service: Service, dataset: string): Promise<number[]>
 
 /** Where a frame was taken, and where the focus was as it was taken, µm. */
 export interface Focused {
+  /** Its number in the dataset. */
+  readonly frame: number
   /** The sequence's point it was taken at. */
   readonly point: number
   readonly z: number
@@ -286,11 +290,218 @@ export async function focusOf(service: Service, dataset: string): Promise<Focuse
   return frames.map(({ frame }) => {
     const minutes = (now.mono - frame.meta.exposure_start.mono) / 60e9
     return {
+      frame: frame.index,
       point: frame.record.place.point.index,
       z: frame.record.stage.z,
       focus: now.z - drift * minutes,
     }
   })
+}
+
+// A timelapse's run, as the service wrote it: its result, its record and its log (ADR-0050).
+
+/** A point a sequence took, as its record says it. */
+export interface PointTaken {
+  /** Its number, from 0. */
+  readonly point: number
+  /** When it was due, from the sequence's start, ms. */
+  readonly due_ms: number
+  /** When its frame's exposure began, from the start, ms. */
+  readonly exposed_ms: number
+  /** Its frame's number in the dataset, once written. */
+  readonly frame: number | null
+  /** Where autofocus put the stage before its frame, z µm, if it focused. */
+  readonly focus_um: number | null
+  /** Why autofocus failed before its frame, if it did. */
+  readonly autofocus_error: string | null
+}
+
+/** A sequence's record, `sequence.json`, attached to its dataset as it ends. */
+export interface SequenceRecord {
+  readonly settings: { readonly interval_s: number; readonly duration_s: number }
+  readonly points: number
+  /** When it started, in UTC, as RFC 3339: the start its times count from. */
+  readonly started: string
+  readonly taken: readonly PointTaken[]
+  readonly skipped: readonly number[]
+  /** `complete` when it ended by itself. */
+  readonly ended: string
+  readonly reason: string | null
+}
+
+/** What a run of `sequence` gives back, as far as the checkpoint reads it. */
+export interface SequenceOutput {
+  readonly dataset: string
+  readonly frames: number
+  readonly points: number
+  readonly skipped: readonly number[]
+  readonly autofocus_failed: readonly number[]
+}
+
+/** A line of a run's log, as its invocation keeps it. */
+export interface LogLine {
+  readonly message: string
+  readonly levelname: string
+  /** When it was said, in UTC, as RFC 3339. */
+  readonly created: string
+}
+
+/** `dataset`'s sequence record, as the Gallery serves it among the dataset's artifacts. */
+export async function sequenceRecord(service: Service, dataset: string): Promise<SequenceRecord> {
+  const answer = await fetch(
+    `${service.url}${API_PREFIX}/captures/${dataset}/artifacts/sequence.json`,
+  )
+  expect(answer.status, `${dataset}'s sequence.json`).toBe(200)
+  return (await answer.json()) as SequenceRecord
+}
+
+/** The latest run of `thing`'s `action`, whole, with its log: one the page began, say. */
+export async function lastRun(
+  service: Service,
+  thing: string,
+  action: string,
+): Promise<Invocation & { readonly log: readonly LogLine[] }> {
+  const listed = await fetch(`${service.url}${API_PREFIX}/action_invocations`)
+  expect(listed.status, 'the service’s invocations').toBe(200)
+  const runs = (
+    (await listed.json()) as { id: string; action: string; timeRequested: string | null }[]
+  )
+    .filter((one) => one.action === `${API_PREFIX}/${thing}/${action}`)
+    .sort((a, b) => (a.timeRequested ?? '').localeCompare(b.timeRequested ?? ''))
+  const last = runs.at(-1)
+  expect(last, `a run of ${thing}/${action}`).toBeDefined()
+  const answer = await fetch(`${service.url}${API_PREFIX}/action_invocations/${last!.id}`)
+  return (await answer.json()) as Invocation & { log: LogLine[] }
+}
+
+/** Points as the sequence names them (its `named`): `point 2`, `points 2 and 3`, `points 2 to 4`. */
+export function namedPoints(points: readonly number[]): string {
+  const [first, second] = points
+  if (first === undefined) return 'no point'
+  if (second === undefined) return `point ${first}`
+  const last = points.at(-1)!
+  if (points.length === 2) return `points ${first} and ${second}`
+  if (last - first === points.length - 1) return `points ${first} to ${last}`
+  return `points ${points.slice(0, -1).join(', ')} and ${last}`
+}
+
+/** A skip as the sequence said it: the points it names, and when, ms from the sequence's start. */
+export interface SkipSaid {
+  readonly points: readonly number[]
+  readonly at_ms: number
+  readonly level: string
+}
+
+/** The warning the sequence says as it finds points to skip (ADR-0050, rule 4). */
+const SKIPPED =
+  /^Skipped (?:point (\d+)|points (\d+) and (\d+)|points (\d+) to (\d+)): (?:its interval|their intervals) passed while the work before (?:it|them) ran/
+
+/** Each skip `log` says, timed from `started`, the sequence's start in UTC. */
+export function skipsSaid(log: readonly LogLine[], started: string): SkipSaid[] {
+  const start = Date.parse(started)
+  return log.flatMap((line) => {
+    const said = SKIPPED.exec(line.message)
+    if (said === null) return []
+    const [, one, pairFirst, pairSecond, from, to] = said.map(Number)
+    const points =
+      said[1] !== undefined
+        ? [one!]
+        : said[2] !== undefined
+          ? [pairFirst!, pairSecond!]
+          : Array.from({ length: to! - from! + 1 }, (_, k) => from! + k)
+    return [{ points, at_ms: Date.parse(line.created) - start, level: line.levelname }]
+  })
+}
+
+/**
+ * How far a skip's time may read early, ms: the log and the record give their times to the
+ * microsecond, read here to the millisecond, each.
+ */
+const READ_TO_MS = 2
+
+/**
+ * A timelapse's run judged by what the service wrote of it, its result `output`, its `record` and
+ * its `log`, by ADR-0050's rules: every point taken or skipped, once; none taken before its time;
+ * the run ended by itself; no autofocus failed; and each skip said in the log as it was found,
+ * which is as the work before it ended, once its interval had passed, the point run next being the
+ * latest then due, or none once the last point's interval had passed too. A sequence that skips
+ * without cause fails here: too early, unsaid, or with a point neither taken nor skipped. Gives
+ * back the skips as said.
+ */
+export function judgedSequence(
+  output: SequenceOutput,
+  record: SequenceRecord,
+  log: readonly LogLine[],
+): SkipSaid[] {
+  const interval = record.settings.interval_s * 1_000
+  const points = Math.floor(record.settings.duration_s / record.settings.interval_s) + 1
+  expect(record.points, 'its points, as its record has them').toBe(points)
+  expect(output.points, 'its points, as its result has them').toBe(points)
+  expect(record.ended, `how it ended: ${record.reason}`).toBe('complete')
+  expect(record.reason, 'why it ended early').toBeNull()
+  const taken = record.taken.map((one) => one.point)
+  expect(
+    [...taken, ...record.skipped].sort((a, b) => a - b),
+    'every point taken or skipped, once',
+  ).toEqual(Array.from({ length: points }, (_, k) => k))
+  expect(output.skipped, 'its result’s skips, its record’s').toEqual(record.skipped)
+  expect(output.frames, 'its result’s frames, its record’s points taken').toBe(taken.length)
+  expect(output.autofocus_failed, 'the points whose autofocus failed').toEqual([])
+  for (const one of record.taken) {
+    expect(one.autofocus_error, `point ${one.point}'s autofocus`).toBeNull()
+    expect(one.focus_um, `point ${one.point}'s focus`).toEqual(expect.any(Number))
+    expect(one.due_ms, `point ${one.point}'s time`).toBeCloseTo(one.point * interval, 3)
+    expect(one.exposed_ms, `point ${one.point} exposed before its time`).toBeGreaterThanOrEqual(
+      one.due_ms,
+    )
+  }
+  const said = skipsSaid(log, record.started)
+  expect(
+    said.flatMap((skip) => skip.points),
+    'the skips its log says, its record’s',
+  ).toEqual(record.skipped)
+  for (const skip of said) {
+    const first = skip.points[0]!
+    const last = skip.points.at(-1)!
+    const what = `${namedPoints(skip.points)}, skipped at ${skip.at_ms} ms`
+    expect(skip.level, `${what}: said as a warning`).toMatch(/^WARN/)
+    // Its interval had passed, and every one's before it: the last one named ends latest.
+    expect(skip.at_ms, `${what}: before its interval had passed`).toBeGreaterThanOrEqual(
+      (last + 1) * interval - READ_TO_MS,
+    )
+    // Found as the work before it ended: after that work's frame.
+    const before = record.taken.findLast((one) => one.point < first)
+    expect(before?.point ?? -1, `${what}: the point before it`).toBe(first - 1)
+    if (before !== undefined) {
+      expect(skip.at_ms, `${what}: before point ${before.point}'s frame`).toBeGreaterThan(
+        before.exposed_ms - READ_TO_MS,
+      )
+    }
+    // The point run next, the latest then due; or none, once the last point's had passed too.
+    const next = record.taken.find((one) => one.point > last)
+    const due = [skip.at_ms - READ_TO_MS, skip.at_ms + READ_TO_MS].map((at) =>
+      Math.floor(at / interval),
+    )
+    if (next === undefined) {
+      expect(last, `${what}: the sequence's last point`).toBe(points - 1)
+      expect(due[1], `${what}: before the last point's interval had passed`).toBeGreaterThanOrEqual(
+        points,
+      )
+    } else {
+      expect(next.point, `${what}: the point run after it`).toBe(last + 1)
+      expect(due, `${what}: point ${next.point} not the latest due`).toContain(next.point)
+    }
+  }
+  return said
+}
+
+/** `ms` since a sequence began, as the viewer says a frame's time (P4.09's `sinceStart`). */
+export function sinceStart(ms: number): string {
+  const tenths = Math.max(0, Math.round(ms / 100))
+  const h = Math.floor(tenths / 36_000)
+  const m = Math.floor(tenths / 600) % 60
+  const s = Math.floor(tenths / 10) % 60
+  return `${h}:${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}.${tenths % 10}`
 }
 
 // A stitched image's tiles, against the truths.
