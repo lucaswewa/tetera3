@@ -524,6 +524,42 @@ fn a_pass_that_keeps_seeing_too_few_frames_finds_no_focus_and_says_why() {
 }
 
 #[test]
+fn a_cancel_as_a_pass_sweeps_again_ends_the_search_without_another_sweep() {
+    // Too few frames seen, and cancelled as the pass says it sweeps again.
+    let mut probe = Synthetic::new(1_000.0, 1_006.0, 2);
+    probe.width = 3.0;
+    probe.slowed = vec![frame() * 5];
+    probe.fail_at = Some(2);
+    let e = search(&mut probe, &tetera(3.0, Mode::Fast), TRAVEL).unwrap_err();
+    assert_eq!(e.kind(), ErrorKind::Cancelled);
+    assert!(
+        probe.steps[1].1.contains("sweeping again"),
+        "{:?}",
+        probe.steps
+    );
+    assert_eq!(probe.speeds.len(), 1, "one sweep, and not another");
+}
+
+#[test]
+fn a_focus_written_before_its_sweeps_were_still_reads() {
+    // As a search wrote it before P4.10, without its sweeps: read with none.
+    let before = serde_json::json!({
+        "z_um": 1_006.0, "why_not": null, "start_um": 1_000.0, "mode": "fast", "rise": 3.1,
+        "curve": [{"z_um": 1_004.0, "sharpness": 2.0, "pass": "coarse"}],
+    });
+    let focus: Focus = serde_json::from_value(before).unwrap();
+    assert!(focus.sweeps.is_empty(), "{focus:?}");
+    assert_eq!((focus.z_um, focus.curve.len()), (Some(1_006.0), 1));
+    // One written with them reads as it was.
+    let mut probe = Synthetic::new(1_000.0, 1_006.0, 2);
+    probe.width = 3.0;
+    let found = search(&mut probe, &tetera(3.0, Mode::Fast), TRAVEL).unwrap();
+    assert_eq!(found.sweeps.len(), 2, "{:?}", found.sweeps);
+    let read: Focus = serde_json::from_value(serde_json::to_value(&found).unwrap()).unwrap();
+    assert_eq!(read, found);
+}
+
+#[test]
 fn too_few_is_under_half_the_frames_planned_or_under_three() {
     assert!(too_few(14, 30) && !too_few(15, 30));
     assert!(too_few(11, 24) && !too_few(12, 24));
