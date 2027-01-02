@@ -433,10 +433,11 @@ fn a_sweep_that_sees_too_few_frames_is_swept_again_paced_by_what_it_saw() {
     assert!((slower - expected).abs() < 1e-9, "{slower} {sweeps:?}");
     assert_eq!(sweeps[1].0, Pass::Coarse);
     assert!(!too_few(sweeps[1].2, 16), "{sweeps:?}");
-    // The pass's samples are its last sweep's, and the fine pass goes at its pace.
+    // The pass's samples are its last sweep's. The fine pass begins at the pace timed before
+    // the search, and sees its frames as they come at it again.
     assert_eq!(focus.of(Pass::Coarse).len(), sweeps[1].2);
-    assert_eq!(sweeps[2].0, Pass::Fine);
-    assert!((focus.sweeps[2].pace_s - focus.sweeps[1].pace_s).abs() < 1e-12);
+    assert_eq!(sweeps[2], (Pass::Fine, 8, 8), "{sweeps:?}");
+    assert!((focus.sweeps[2].pace_s - focus.sweeps[0].pace_s).abs() < 1e-12);
     // Each sweep from below, and the sweep again said.
     let again: Vec<&str> = (probe.steps.iter())
         .map(|(_, said)| said.as_str())
@@ -451,6 +452,31 @@ fn a_sweep_that_sees_too_few_frames_is_swept_again_paced_by_what_it_saw() {
     let down = probe.moves.iter().filter(|(from, to)| to < from).count();
     // Down by the take-up and up before each of the three sweeps, and the focus.
     assert_eq!((up, down), (7, 4), "{:?}", probe.moves);
+}
+
+#[test]
+fn a_slowing_that_lasts_sweeps_the_fine_pass_again_too() {
+    // Each frame measured for five frame times from after the pace is timed to the end: the
+    // fine pass, begun at the pace timed before the search, is swept again as the coarse was.
+    let d = 3.0;
+    let mut probe = Synthetic::new(1_000.0, 1_006.0, 2);
+    probe.width = d;
+    probe.slowed = vec![frame() * 5; 4];
+    let focus = search(&mut probe, &tetera(d, Mode::Fast), TRAVEL).unwrap();
+    assert!((focus.z_um.unwrap() - 1_006.0).abs() < d / 4.0, "{focus:?}");
+    let sweeps = seen(&focus);
+    let passes: Vec<Pass> = sweeps.iter().map(|s| s.0).collect();
+    assert_eq!(
+        passes,
+        [Pass::Coarse, Pass::Coarse, Pass::Fine, Pass::Fine],
+        "{sweeps:?}"
+    );
+    assert!(too_few(sweeps[2].2, sweeps[2].1), "{sweeps:?}");
+    assert!(!too_few(sweeps[3].2, sweeps[3].1), "{sweeps:?}");
+    let paces: Vec<f64> = focus.sweeps.iter().map(|s| s.pace_s).collect();
+    assert!((paces[2] - paces[0]).abs() < 1e-12, "{paces:?}");
+    assert!(paces[3] / paces[2] >= 2.0, "{paces:?}");
+    assert_eq!(focus.of(Pass::Fine).len(), sweeps[3].2);
 }
 
 #[test]

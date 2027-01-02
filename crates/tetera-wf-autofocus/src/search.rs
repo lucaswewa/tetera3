@@ -208,7 +208,9 @@ pub fn search<P: Probe>(
         )));
     }
     // A sweep's pace, a step for each frame as a sweep takes them now, timed before any move.
-    let mut frame_time = match (mode, frame_time) {
+    // Each pass begins at it: frames that came more slowly through one pass's sweeps may not
+    // through the next's, which is swept again if they do.
+    let frame_time = match (mode, frame_time) {
         (Mode::Fast, Some(nominal)) => Some(probe.pace(nominal)?),
         (_, frame_time) => frame_time,
     };
@@ -225,9 +227,7 @@ pub fn search<P: Probe>(
     match (mode, frame_time) {
         (Mode::Fast, Some(pace)) => {
             run.probe.step(0.0, "Sweeping up through the range")?;
-            let swept = run.swept(Pass::Coarse, (lo, hi), settings.step_um, pace, 0.0)?;
-            frame_time = Some(swept.pace);
-            too_few_came = swept.too_few;
+            too_few_came = run.swept(Pass::Coarse, (lo, hi), settings.step_um, pace, 0.0)?;
         }
         _ => run.steps(&coarse, Pass::Coarse, 0.0, total)?,
     }
@@ -279,8 +279,7 @@ pub fn search<P: Probe>(
             let said = format!("Sweeping finely about {coarse_focus:.1} µm");
             run.probe.step(COARSE_SHARE, &said)?;
             let (reach, step) = ((fine_lo, fine_hi), settings.fine_step_um);
-            let swept = run.swept(Pass::Fine, reach, step, pace, COARSE_SHARE)?;
-            if let Some(why) = swept.too_few {
+            if let Some(why) = run.swept(Pass::Fine, reach, step, pace, COARSE_SHARE)? {
                 return run.unfocused(focus, why);
             }
         }
@@ -306,13 +305,6 @@ pub fn search<P: Probe>(
     run.approach(z)?;
     focus.z_um = Some(z);
     Ok(run.ended(focus))
-}
-
-/// A fast pass's sweeps ([`Run::swept`]): the pace it ended at, and why its last sweep's frames
-/// were too few to judge, if they were.
-struct Swept {
-    pace: Duration,
-    too_few: Option<String>,
 }
 
 /// A search under way.
@@ -359,8 +351,9 @@ impl<P: Probe> Run<'_, P> {
     /// for each frame at `pace` ([`Run::sweep`]), and swept again while a sweep sees too few
     /// frames to judge ([`too_few`]), up to [`SWEEPS`] sweeps: each again paced by what the last
     /// saw, its frames having come as many times more slowly than paced as it planned more
-    /// than it saw, from twice to [`SLOWER`] times. The pass's samples are its last sweep's;
-    /// progress stays at `done` meanwhile.
+    /// than it saw, from twice to [`SLOWER`] times. The pass's samples are its last sweep's,
+    /// and its result why they were too few to judge, if they were; progress stays at `done`
+    /// meanwhile.
     fn swept(
         &mut self,
         pass: Pass,
@@ -368,7 +361,7 @@ impl<P: Probe> Run<'_, P> {
         step: f64,
         pace: Duration,
         done: f64,
-    ) -> Result<Swept> {
+    ) -> Result<Option<String>> {
         let planned = ((to - from) / step).round().max(1.0) as usize;
         let mut pace = pace;
         let (samples, too_few_came) = loop {
@@ -409,10 +402,7 @@ impl<P: Probe> Run<'_, P> {
                 sharpness,
                 pass,
             }));
-        Ok(Swept {
-            pace,
-            too_few: too_few_came,
-        })
+        Ok(too_few_came)
     }
 
     /// A sweep from `from`, reached from below, through `to` at `speed`: on past it by
