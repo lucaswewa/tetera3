@@ -45,7 +45,7 @@ Only for decisions that are hard to undo (ADR-0001). Each number is assigned to 
 | [0039](0039-calibration-what-is-measured-where-it-is-kept-and-who-reads-it.md) | Calibration: what is measured, where it is kept, and who reads it | P3.00 | Accepted |
 | [0040](0040-image-registration-and-sharpness.md) | Image registration and sharpness | P3.01 | Accepted |
 | [0041](0041-the-camera-stage-mapping.md) | The camera–stage mapping | P3.02 | Accepted |
-| [0042](0042-autofocus-and-z-stacks.md) | Autofocus and z-stacks | P3.03 | Accepted |
+| [0042](0042-autofocus-and-z-stacks.md) | Autofocus and z-stacks | P3.03 | Accepted; amended by P4.10, after Checkpoint D, for the sweep's pace |
 | [0043](0043-camera-calibration-and-background-detection.md) | Camera calibration and background detection | P3.04 | Accepted |
 | [0044](0044-the-stage-measured.md) | The stage measured | P3.05 | Accepted |
 | [0045](0045-darks-flats-and-calibration-sets.md) | Darks, flats and calibration sets | P3.06 | Accepted; amended by P3.14, for the flat's third place, decisions 21 and 22 |
