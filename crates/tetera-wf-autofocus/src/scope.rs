@@ -7,7 +7,8 @@
 //! - **A sweep's frames** are put against z by their own time and the stage's readings
 //!   ([`crate::track`]): the stage is read as each frame comes, on the same clock as the
 //!   frames' stamps. A frame seen after the last reading while the stage still moved is left
-//!   out, as the stage stopped somewhere between that reading and the next.
+//!   out, as the stage stopped somewhere between that reading and the next. Its time runs from
+//!   the reading before the stage was sent to the one that sees it still at the top.
 //! - **A sweep's pace** is timed taking frames as the sweep takes them, each read, the stage
 //!   read and the frame measured before the next is looked for: where measuring a frame takes
 //!   longer than the camera's frame time, the frames passed over meanwhile slow the stage to
@@ -18,7 +19,7 @@
 //! - **A stack's frames** are copied out of the preview's pool as they are taken, each with
 //!   its record, so that the stage's position recorded is the plane's ([`Taken`]).
 
-use crate::search::Probe;
+use crate::search::{Probe, Swept};
 use crate::track::{Track, seen_at};
 use std::sync::Arc;
 use std::time::Duration;
@@ -286,7 +287,7 @@ impl Probe for Scope<'_, '_> {
         self.sharpness(&frame)
     }
 
-    fn sweep(&mut self, to: f64, speed: f64) -> Result<Vec<(f64, f64)>> {
+    fn sweep(&mut self, to: f64, speed: f64) -> Result<Swept> {
         self.ctx.check()?;
         let wait = self.frame_wait();
         let first = self.stage.reading()?;
@@ -315,10 +316,14 @@ impl Probe for Scope<'_, '_> {
         let timeout = self.patience(first.position.z.um(), to, Some(speed));
         let end = self.still(timeout, self.ctx.cancel())?;
         self.arrived(&end, to)?;
-        Ok((seen.into_iter())
+        let samples = (seen.into_iter())
             .filter(|&(t, _)| t <= moving)
             .filter_map(|(t, s)| track.z_at(t).map(|z| (z, s)))
-            .collect())
+            .collect();
+        Ok(Swept {
+            samples,
+            took: end.at.mono.saturating_since(first.at.mono),
+        })
     }
 
     fn frame_time(&self) -> Option<Duration> {

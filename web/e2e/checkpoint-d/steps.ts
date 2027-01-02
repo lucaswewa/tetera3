@@ -108,10 +108,12 @@ async function downloadedBy(page: Page, hands: Hands, link: Locator): Promise<Do
 
 /**
  * The stage focused where it is, from Control, by **Autofocus** or `a`: its run begun, the last
- * run's words taken away as it begins, then in focus, within `within` of where the truth puts the
+ * run's words taken away as it begins, then its end's words, which say it is in focus, so that a
+ * run that finds none fails the test as it ends; and within `within` of where the truth puts the
  * focus, µm, half the depth of field by default; or, where `within` is null, how far from it said
- * but not judged. The focus drifts, 10 µm a minute, so each scan and the timelapse begin with it,
- * as a person would begin them, well within the autofocus's range.
+ * but not judged. Its line in the run's log is noted too, saying how each pass swept or stepped.
+ * The focus drifts, 10 µm a minute, so each scan and the timelapse begin with it, as a person
+ * would begin them, well within the autofocus's range.
  */
 export async function focused(
   page: Page,
@@ -129,12 +131,17 @@ export async function focused(
     await page.keyboard.press('a')
   }
   await expect(button(part, 'Stop')).toBeVisible(CHANGE)
-  await expect(part.locator('.notice')).toContainText('In focus', A_RUN)
+  const ended = part.locator('.notice')
+  await expect(ended).toBeVisible(A_RUN)
+  await expect(ended).toContainText('In focus')
   await expect(button(part, 'Autofocus')).toBeVisible()
   const z = (await position(service)).z
   const off = z - (await focusZ(service))
   const of = within === null ? '' : `, of ±${within.toFixed(2)}`
   noted(`autofocus ${why}`, `${off.toFixed(2)} µm from the focus${of}`)
+  const { log } = await lastRun(service, 'autofocus', 'run')
+  const line = log.map((one) => one.message).find((message) => message.startsWith('autofocus '))
+  noted(`autofocus ${why}, as its log says`, line ?? 'nothing')
   if (within === null) return
   expect(Math.abs(off), `the stage ${off.toFixed(2)} µm from the focus`).toBeLessThanOrEqual(within)
 }
