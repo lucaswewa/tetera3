@@ -574,6 +574,15 @@ describe('a run that doesn’t start', () => {
     await until(() => expect(notices(m)).toEqual([]))
   })
 
+  it('isn’t refused while a move holds the instrument for a moment: its run waits its turn', async () => {
+    // As Start pressed as a move ends, whose action holds the lock a moment longer (P4.10).
+    const { service, m, start } = await ready()
+    service.statusAt('2027-01-01T08:40:00Z', { moving: true })
+    const run = await started(service, m, start)
+    expect(run.record.status).toBe('running')
+    expect(notices(m)).toEqual([])
+  })
+
   it('says why the service refused it', async () => {
     const { service, m, start } = await ready()
     service.answer('sequence', 'run', () =>

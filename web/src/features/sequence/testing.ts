@@ -372,25 +372,42 @@ export function frameOf(
 /** The instrument's status at `at`, by the service's clock: its jobs, and its lock's holder, if any. */
 export function statusAt(
   at: string,
-  { jobs = [], holder }: { jobs?: readonly unknown[]; holder?: string } = {},
+  {
+    jobs = [],
+    holder,
+    moving = false,
+  }: {
+    jobs?: readonly unknown[]
+    /** The title of the job that holds the lock. */
+    holder?: string
+    /** A move holds the lock, as the stage's `move_absolute` claims it, outside any job. */
+    moving?: boolean
+  } = {},
 ): unknown {
-  const work = { type: 'job', id: '01940000-0000-7000-8000-000000000009' }
+  const claim = moving
+    ? {
+        work: { type: 'action', id: '5f0c1a9e-1d2b-4c3d-8e4f-000000000001' },
+        kind: 'stage.move_absolute',
+        title: 'Moving the stage',
+        owner: 'app',
+      }
+    : holder === undefined
+      ? undefined
+      : {
+          work: { type: 'job', id: '01940000-0000-7000-8000-000000000009' },
+          kind: 'z_stack',
+          title: holder,
+          owner: 'app',
+        }
   return {
     level: 'healthy',
     at,
     devices: [],
     jobs,
     lock:
-      holder === undefined
+      claim === undefined
         ? { holder: null, waiting: [] }
-        : {
-            holder: {
-              claim: { work, kind: 'z_stack', title: holder, owner: 'app' },
-              since: { mono: 1, utc: at },
-              depth: 1,
-            },
-            waiting: [],
-          },
+        : { holder: { claim, since: { mono: 1, utc: at }, depth: 1 }, waiting: [] },
   }
 }
 
