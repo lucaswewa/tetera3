@@ -110,11 +110,12 @@ fn said(focus: &Focus, settings: &AutofocusSettings) -> String {
     };
     format!(
         "autofocus {how}{fallen} from {:.2} µm by the {}: {coarse} coarse and {fine} fine \
-         frames, rising {:.1} %; {found}{}",
+         frames, rising {:.1} %; {found}{}{}",
         focus.start_um,
         settings.measure.name().replace('_', " "),
         focus.rise * 100.0,
-        swept_again(focus)
+        swept_again(focus),
+        stepped(focus)
     )
 }
 
@@ -140,6 +141,35 @@ fn swept_again(focus: &Focus) -> String {
     match said.is_empty() {
         true => String::new(),
         false => format!("; swept again as too few frames came: {}", said.join("; ")),
+    }
+}
+
+/// What the last sweep of each pass of a fast search's that stepped saw of its frames, and how
+/// long it took, such as `; stepped as the stage swept faster than asked: the fine pass's sweep
+/// saw 2 of its 24 in 0.31 s, planned for 1.69 s`; else nothing.
+fn stepped(focus: &Focus) -> String {
+    let said: Vec<String> = [(Pass::Coarse, "coarse"), (Pass::Fine, "fine")]
+        .into_iter()
+        .filter(|(pass, _)| focus.stepped.contains(pass))
+        .filter_map(|(pass, name)| {
+            let sweeps: Vec<_> = focus.sweeps.iter().filter(|s| s.pass == pass).collect();
+            let last = sweeps.last()?;
+            let which = match sweeps.len() {
+                1 => "sweep",
+                _ => "last sweep",
+            };
+            Some(format!(
+                "the {name} pass's {which} saw {} of its {} in {:.2} s, planned for {:.2} s",
+                last.seen, last.planned, last.took_s, last.planned_s
+            ))
+        })
+        .collect();
+    match said.is_empty() {
+        true => String::new(),
+        false => format!(
+            "; stepped as the stage swept faster than asked: {}",
+            said.join("; ")
+        ),
     }
 }
 
@@ -205,7 +235,8 @@ mod tests {
     use super::*;
     use crate::search::Sweep;
 
-    /// A fast search's output, in focus at 1 µm, its passes swept as `sweeps` say.
+    /// A fast search's output, in focus at 1 µm, its passes swept as `sweeps` say, each sweep
+    /// taking the 3 s it planned.
     fn found(sweeps: &[(Pass, usize, usize)]) -> Focus {
         Focus {
             z_um: Some(1.0),
@@ -220,13 +251,16 @@ mod tests {
                     planned,
                     seen,
                     pace_s: 0.1,
+                    planned_s: 3.0,
+                    took_s: 3.0,
                 })
                 .collect(),
+            stepped: Vec::new(),
         }
     }
 
     #[test]
-    fn the_log_says_what_each_sweep_saw_where_a_pass_was_swept_again() {
+    fn the_log_says_what_each_sweep_saw_where_a_pass_was_swept_again_or_stepped() {
         let settings = AutofocusSettings::default();
         let line = "autofocus sweeping from 0.00 µm by the normalised variance: 0 coarse and 0 fine \
                     frames, rising 25.0 %; in focus at 1.00 µm";
@@ -243,6 +277,35 @@ mod tests {
             format!(
                 "{line}; swept again as too few frames came: the coarse pass's sweeps saw 3, \
                  then 29 of its 30; the fine pass's sweeps saw 11, then 23 of its 24"
+            )
+        );
+        // The fine pass stepped, its sweep over in a tenth of the time it planned; and the
+        // coarse too, after a second sweep.
+        let mut fine = found(&[(Pass::Coarse, 30, 15), (Pass::Fine, 24, 2)]);
+        fine.sweeps[1].took_s = 0.3;
+        fine.stepped = vec![Pass::Fine];
+        assert_eq!(
+            said(&fine, &settings),
+            format!(
+                "{line}; stepped as the stage swept faster than asked: the fine pass's sweep saw \
+                 2 of its 24 in 0.30 s, planned for 3.00 s"
+            )
+        );
+        let mut both = found(&[
+            (Pass::Coarse, 30, 9),
+            (Pass::Coarse, 30, 4),
+            (Pass::Fine, 24, 2),
+        ]);
+        both.sweeps[1].took_s = 1.0;
+        both.sweeps[2].took_s = 0.3;
+        both.stepped = vec![Pass::Coarse, Pass::Fine];
+        assert_eq!(
+            said(&both, &settings),
+            format!(
+                "{line}; swept again as too few frames came: the coarse pass's sweeps saw 9, \
+                 then 4 of its 30; stepped as the stage swept faster than asked: the coarse \
+                 pass's last sweep saw 4 of its 30 in 1.00 s, planned for 3.00 s; the fine \
+                 pass's sweep saw 2 of its 24 in 0.30 s, planned for 3.00 s"
             )
         );
     }

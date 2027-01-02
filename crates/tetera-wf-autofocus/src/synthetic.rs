@@ -2,10 +2,11 @@
 //! stage whose carriage lags its screw by its backlash and moves in whole steps, over a focus
 //! curve of a known shape, peak and width, with noise; and here also its sweeps, a frame every
 //! frame time as the screw rises at a steady speed, each frame taken as a sweep takes them, the
-//! newest once the last has been measured.
+//! newest once the last has been measured, and the stage going no slower than its slowest, if
+//! it has one.
 
 use crate::scope::PACED;
-use crate::search::Probe;
+use crate::search::{Probe, Swept};
 use std::time::Duration;
 use tetera_ext_api::core::{Error, Result};
 
@@ -57,11 +58,14 @@ pub struct Synthetic {
     /// How long each sweep in turn takes over each frame instead, as when other work takes the
     /// processor once the pace was timed: `measure` again once they run out.
     pub slowed: Vec<Duration>,
+    /// The slowest the stage sweeps, µm/s: a sweep asked to go more slowly goes at this, as
+    /// grblHAL's simulator's does; 0 for none.
+    pub slowest: f64,
     rng: u64,
     rose: bool,
     /// Each move, from and to, as the screw went; a sweep's as one.
     pub moves: Vec<(f64, f64)>,
-    /// Each sweep's speed, µm/s.
+    /// Each sweep's speed, µm/s, as asked.
     pub speeds: Vec<f64>,
     /// For each still measure, whether the move before it rose.
     pub measured_rising: Vec<bool>,
@@ -91,6 +95,7 @@ impl Synthetic {
             pace: None,
             measure: Duration::ZERO,
             slowed: Vec::new(),
+            slowest: 0.0,
             rng: seed,
             rose: false,
             moves: Vec::new(),
@@ -179,7 +184,7 @@ impl Probe for Synthetic {
         Ok((self.sharpness(), ()))
     }
 
-    fn sweep(&mut self, to: f64, speed: f64) -> Result<Vec<(f64, f64)>> {
+    fn sweep(&mut self, to: f64, speed: f64) -> Result<Swept> {
         let Some(frame_time) = self.frame_time else {
             return Err(Error::not_found("the camera isn't streaming"));
         };
@@ -190,6 +195,8 @@ impl Probe for Synthetic {
         let measure = (self.slowed.get(self.speeds.len()).copied()).unwrap_or(self.measure);
         self.moves.push((from, to));
         self.speeds.push(speed);
+        // At the speed asked, or at its slowest where asked to go more slowly.
+        let speed = speed.max(self.slowest);
         // Each frame taken until the screw reaches the top, where it was as the frame was seen.
         let until = (to - from) / speed;
         let mut samples = Vec::new();
@@ -199,7 +206,10 @@ impl Probe for Synthetic {
             samples.push((z, self.sharpness()));
         }
         self.screw_to(to);
-        Ok(samples)
+        Ok(Swept {
+            samples,
+            took: Duration::from_secs_f64(until),
+        })
     }
 
     fn frame_time(&self) -> Option<Duration> {

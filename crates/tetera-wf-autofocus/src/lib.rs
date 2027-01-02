@@ -30,7 +30,7 @@ pub mod track;
 mod synthetic;
 
 pub use autofocus::ID as AUTOFOCUS;
-pub use search::{Focus, Pass, Point, Probe, Sweep};
+pub use search::{Focus, Pass, Point, Probe, Sweep, Swept};
 pub use settings::{AutofocusSettings, Mode, Origin, SmartStackSettings, ZStackSettings};
 pub use stacks::{SMART_STACK, Z_STACK};
 

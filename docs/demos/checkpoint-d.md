@@ -168,7 +168,7 @@ Open `http://localhost:5000/#/control`. The calibration wizard opens by itself, 
 2. **Sequence:** type `10` in **Interval**; in **Duration**, `1` in **Minutes** and `0` in **Seconds**; switch **Autofocus before each frame** on, and leave **Autofocus range** at `120`; type `Checkpoint D timelapse` in **Name**. Click **Start the sequence**, and watch it to its end.
 3. Click **Open it in the Gallery**. In the viewer, click along **Frame**'s track at each frame in turn, from the second to the right end, then at its left end. Type `2` in **Each for**, click **Play the frames**, and watch it to the last frame, where it stops.
 
-**By keyboard:** `a` on Control; on Sequence, each field by **Tab**, typed, **Enter**; the switch by **Tab** and **Enter**; the name without **Enter**; **Start the sequence** by **Tab** and **Enter**. At its end, **Tab** to **Open it in the Gallery**, **Enter**; in the viewer, `.` for each next frame, to the last; **Tab** to **Frame**, **Home**; **Tab** to **Each for**, type `2`, **Enter**; **Tab** to **Play the frames**, **Enter**, and watch it to the last.
+**By keyboard:** `a` on Control; on Sequence, each field by **Tab**, typed, **Enter**; the switch by **Tab** and **Enter**; the name without **Enter**; **Start the sequence** by **Tab** and **Enter**. At its end, **Tab** to **Open it in the Gallery**, **Enter**; in the viewer, `.` for each next frame, to the last; **Tab** to **Frame**, **Home**; **Tab** to **Each for**, type `2`, **Enter**; then **Shift+Tab** twice, back to **Play the frames**, which comes before it, **Enter**, and watch it to the last.
 
 **Shows:**
 
@@ -223,7 +223,7 @@ Open `http://localhost:5000/#/control`. The wizard opens by itself, as nothing i
 
 **By keyboard:** as by pointer, by **Tab** and **Enter**, `a` for autofocus, and `+` in the viewer.
 
-**Shows:** `In focus`; `The camera–stage mapping is calibrated`, its pixel within 2 % of the simulated camera's, 0.24 µm, as this configuration sets none of Checkpoint C's conditions; the scan's end, `Scanned 4 sites, taking 4 images in` its time, `every site was visited; stitched.`, and `Stitched 4 tiles into` its size; the stitched image in the viewer, the blobs running across where the tiles meet, sharpening as it zooms. Then **Ctrl+C** in the server's window, and in the simulator's.
+**Shows:** `In focus`, after the progress beside **Autofocus** says that too few frames came and it is `stepping instead`, as the simulator moves no slower than about 120 µm/s, and counts the fine pass's steps, `Fine steps: 1 of 25` to `25 of 25`, each with its z, and the coarse pass's 31 before them where its sweep saw too few as well; `The camera–stage mapping is calibrated`, its pixel within 2 % of the simulated camera's, 0.24 µm, as this configuration sets none of Checkpoint C's conditions; the scan's end, `Scanned 4 sites, taking 4 images in` its time, `every site was visited; stitched.`, and `Stitched 4 tiles into` its size; the stitched image in the viewer, the blobs running across where the tiles meet, sharpening as it zooms. Then **Ctrl+C** in the server's window, and in the simulator's.
 
 ## 7. On the instrument
 
@@ -249,7 +249,7 @@ Step 6 on grblHAL's simulator, which the test starts as built on a port the syst
 $env:TETERA_GRBL_SIM = '1'; npx playwright test e2e/checkpoint-d/grbl.spec.ts --project simulator --reporter=list; Remove-Item Env:TETERA_GRBL_SIM
 ```
 
-**Shows** `2 passed`, by pointer and by keyboard, in about 3½ minutes, and in each test's annotations how far from the focus the autofocus stopped and each of the scan's fields was, and each tile's distance from where the truth puts it.
+**Shows** `2 passed`, by pointer and by keyboard, in about 5 minutes, and in each test's annotations how far from the focus the autofocus stopped, its line in the log, which says the fine pass stepped, as the simulator moves no slower than about 120 µm/s, how far each of the scan's fields was, and each tile's distance from where the truth puts it.
 
 ## The baseline
 

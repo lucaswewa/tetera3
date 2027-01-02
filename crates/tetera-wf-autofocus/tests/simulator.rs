@@ -2,19 +2,23 @@
 //! camera streaming its slide on the simulated stage, as the preview's frames, on a
 //! `ManualClock` that the test steps a millisecond at a time once every thread that waits on
 //! it waits. Autofocus from 50 µm away either way, sweeping and by steps, on a flat slide, a
-//! tilted one, and with the focus drifting; each frame of a sweep put where the stage truly
-//! was as it was exposed; the stacks' datasets and planes; and each way a run fails putting
-//! the stage back, or leaving it where a halt stopped it. No time taken is asserted.
+//! tilted one, and with the focus drifting, and on a stage that sweeps no slower than some
+//! speed; each frame of a sweep put where the stage truly was as it was exposed; the stacks'
+//! datasets and planes; and each way a run fails putting the stage back, or leaving it where a
+//! halt stopped it. No time taken is asserted.
 
 use serde_json::{Value as Json, json};
+use std::sync::mpsc::Receiver;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tetera_ext_api::core::{
-    Clock, ErrorKind, Frame, Id, ManualClock, MonoTime, StagePos, SystemClock, Um,
+    Cancel, Clock, ErrorKind, Frame, Id, ManualClock, MonoTime, StagePos, SystemClock, Um,
 };
 use tetera_ext_api::data::{Dataset, DatasetKind, DatasetState, MemoryStore, Project, Store};
 use tetera_ext_api::hal::camera::{Camera, FrameSink};
-use tetera_ext_api::hal::stage::Stage;
+use tetera_ext_api::hal::stage::{
+    Backlash, Stage, StageCapabilities, StageEvent, StageReading, Velocity,
+};
 use tetera_ext_api::job::fake::FakeJobService;
 use tetera_ext_api::job::{CancelReason, Job, JobId, JobService, JobState};
 use tetera_ext_api::ui::{MemorySettings, Settings, Values};
@@ -25,7 +29,7 @@ use tetera_imaging::focus::{Measure, sharpness};
 use tetera_sim_camera::{CameraFault, Rig, SimCameraSettings, VirtualCamera};
 use tetera_sim_sample::{BlobConfig, SpecimenConfig, Surface};
 use tetera_sim_stage::{GrblState, VirtualStage, VirtualStageConfig};
-use tetera_wf_autofocus::search::Pass;
+use tetera_wf_autofocus::search::{Pass, faster, too_few};
 use tetera_wf_autofocus::settings::{AutofocusSettings, VERSION};
 use tetera_wf_autofocus::stacks::{SmartTaken, ZStackTaken};
 use tetera_wf_autofocus::{AUTOFOCUS, Focus, Mode, SMART_STACK, Z_STACK};
@@ -80,6 +84,18 @@ impl Bench {
     /// The stage made as `config` says, the camera of `camera`'s settings streaming the
     /// slide.
     fn rigged(config: VirtualStageConfig, camera: &SimCameraSettings) -> Bench {
+        Bench::made(config, camera, None)
+    }
+
+    /// The stage at `z`, µm, sweeping no slower than `slowest` µm/s as the workflows drive it
+    /// ([`Unslowed`]), the camera of `camera`'s settings streaming the slide.
+    fn unslowed(z: f64, camera: &SimCameraSettings, slowest: f64) -> Bench {
+        Bench::made(starting(z), camera, Some(slowest))
+    }
+
+    /// The stage made as `config` says, driven as [`Unslowed`] where `slowest` is given, the
+    /// camera of `camera`'s settings streaming the slide.
+    fn made(config: VirtualStageConfig, camera: &SimCameraSettings, slowest: Option<f64>) -> Bench {
         let clock = ManualClock::default();
         let time: Arc<dyn Clock> = Arc::new(clock.clone());
         let stage = Arc::new(VirtualStage::new(time.clone(), config).unwrap());
@@ -99,8 +115,15 @@ impl Bench {
             .unwrap();
         let store = Arc::new(MemoryStore::new(time.clone()));
         let project = store.ensure_project("Bench").unwrap().id;
+        let driven: Arc<dyn Stage> = match slowest {
+            Some(slowest) => Arc::new(Unslowed {
+                stage: stage.clone(),
+                slowest,
+            }),
+            None => stage.clone(),
+        };
         let devices = Devices::new()
-            .with(Device::Stage(stage.clone()))
+            .with(Device::Stage(driven))
             .with(Device::Camera(camera.clone()));
         let settings = Arc::new(MemorySettings::new());
         let log = Arc::new(MemoryLog::new());
@@ -323,6 +346,65 @@ impl Drop for Bench {
     }
 }
 
+/// The simulator's stage as a stage that goes no slower than `slowest` µm/s drives it: a move
+/// asked to go more slowly goes at that, as grblHAL's simulator's moves go no slower than
+/// about 120 µm/s; all else the simulator's own.
+struct Unslowed {
+    stage: Arc<VirtualStage>,
+    slowest: f64,
+}
+
+impl Stage for Unslowed {
+    fn capabilities(&self) -> StageCapabilities {
+        self.stage.capabilities()
+    }
+
+    fn reading(&self) -> tetera_ext_api::core::Result<StageReading> {
+        self.stage.reading()
+    }
+
+    fn move_to(&self, target: StagePos, speed: Option<f64>) -> tetera_ext_api::core::Result<()> {
+        self.stage
+            .move_to(target, speed.map(|s| s.max(self.slowest)))
+    }
+
+    fn jog(&self, velocity: Velocity) -> tetera_ext_api::core::Result<()> {
+        self.stage.jog(velocity)
+    }
+
+    fn stop_jog(&self) -> tetera_ext_api::core::Result<()> {
+        self.stage.stop_jog()
+    }
+
+    fn halt(&self) -> tetera_ext_api::core::Result<()> {
+        self.stage.halt()
+    }
+
+    fn home(&self) -> tetera_ext_api::core::Result<()> {
+        self.stage.home()
+    }
+
+    fn wait(
+        &self,
+        timeout: Duration,
+        cancel: &Cancel,
+    ) -> tetera_ext_api::core::Result<StageReading> {
+        self.stage.wait(timeout, cancel)
+    }
+
+    fn backlash(&self) -> Backlash {
+        self.stage.backlash()
+    }
+
+    fn set_backlash(&self, backlash: Backlash) -> tetera_ext_api::core::Result<()> {
+        self.stage.set_backlash(backlash)
+    }
+
+    fn subscribe(&self) -> Receiver<StageEvent> {
+        self.stage.subscribe()
+    }
+}
+
 /// The camera's sink: each frame's sharpness and where the stage truly was as it was
 /// exposed, reckoned from the frame's own timing and the stage's plan, then the frame on to
 /// the preview's frames.
@@ -408,6 +490,13 @@ fn autofocus_on_its_defaults_finds_focus_from_50_um_either_side() {
         );
         assert!(coarse.windows(2).all(|w| w[1].0 > w[0].0), "rising");
         assert!(focus.rise > 0.1, "{}", focus.rise);
+        // The stage kept to the speed each sweep asked, so none went faster: no pass stepped.
+        let sweeps = &focus.sweeps;
+        assert!(
+            (sweeps.iter()).all(|s| !faster(s.took_s, s.planned_s)),
+            "{sweeps:?}"
+        );
+        assert!(focus.stepped.is_empty(), "{sweeps:?}");
         let summary = bench.said();
         assert!(summary.contains("in focus at"), "{summary}");
     }
@@ -457,6 +546,49 @@ fn autofocus_finds_focus_on_a_tilted_slide_and_while_the_focus_drifts() {
 }
 
 #[test]
+fn autofocus_steps_a_pass_whose_stage_sweeps_faster_than_asked_and_finds_focus() {
+    // The stage going no slower than 90 µm/s, where grblHAL's simulator goes no slower than
+    // about 120. Asked for 60 µm/s through the range, as the camera's 15 frames a second ask
+    // for on the defaults, the coarse sweep sees about 20 of its 30 frames, enough. Asked for
+    // 15 about its focus, the fine one sees a few of its 24, in a fraction of the time it
+    // planned, and the fine pass steps instead. No slower than 240, the coarse pass steps too.
+    // From 30 µm out, so that the fine pass lies wholly within the range.
+    for (slowest, stepped) in [
+        (90.0, vec![Pass::Fine]),
+        (240.0, vec![Pass::Coarse, Pass::Fine]),
+    ] {
+        let bench = Bench::unslowed(30.0, &small(), slowest);
+        let focus = bench.focus(json!({}));
+        let said = format!("no slower than {slowest} µm/s");
+        assert_eq!(focus.mode, Mode::Fast, "{said}");
+        in_focus(&bench, &said);
+        let sweeps = &focus.sweeps;
+        assert_eq!(focus.stepped, stepped, "{said}: {sweeps:?}");
+        assert_eq!(
+            sweeps.len(),
+            2,
+            "{said}: a sweep a pass, none again: {sweeps:?}"
+        );
+        for s in sweeps.iter().filter(|s| focus.stepped.contains(&s.pass)) {
+            assert!(too_few(s.seen, s.planned), "{said}: {s:?}");
+            assert!(faster(s.took_s, s.planned_s), "{said}: {s:?}");
+        }
+        // The fine pass's samples are its steps': ±12 µm a micrometre apart, each still.
+        assert_eq!(focus.of(Pass::Fine).len(), 25, "{said}");
+        let coarse = focus.of(Pass::Coarse).len();
+        match focus.stepped.contains(&Pass::Coarse) {
+            true => assert_eq!(coarse, 31, "{said}"),
+            false => assert!(!too_few(coarse, 30), "{said}: {coarse} coarse frames"),
+        }
+        let log = bench.said();
+        assert!(
+            log.contains("stepped as the stage swept faster than asked"),
+            "{said}: {log}"
+        );
+    }
+}
+
+#[test]
 fn autofocus_sweeps_a_step_for_each_frame_as_frames_come_when_most_are_lost() {
     // Two of every three frames lost, as a camera that can't make them as fast loses them:
     // a frame every 200 ms of the clock, not every 67.
@@ -493,6 +625,7 @@ fn autofocus_sweeps_a_step_for_each_frame_as_frames_come_when_most_are_lost() {
         coarse.windows(2).all(|w| w[1].0 - w[0].0 < 6.0),
         "{coarse:?}"
     );
+    assert!(focus.stepped.is_empty(), "{:?}", focus.sweeps);
 }
 
 #[test]

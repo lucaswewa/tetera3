@@ -1,7 +1,8 @@
 //! The search through synthetic probes (Tetera's, P1.16a): known curves with noise, a stage
 //! with backlash and steps, flat curves and peaks beyond the range, refusals, progress and
 //! its error, each by steps and by sweeps; and sweeps whose frames are lost at the camera,
-//! or measured more slowly than they come, before their pace is timed or after (P4.10).
+//! or measured more slowly than they come, before their pace is timed or after, and on a stage
+//! that sweeps no slower than some speed (P4.10).
 
 use super::*;
 use crate::synthetic::{Shape, Synthetic};
@@ -438,6 +439,14 @@ fn a_sweep_that_sees_too_few_frames_is_swept_again_paced_by_what_it_saw() {
     assert_eq!(focus.of(Pass::Coarse).len(), sweeps[1].2);
     assert_eq!(sweeps[2], (Pass::Fine, 8, 8), "{sweeps:?}");
     assert!((focus.sweeps[2].pace_s - focus.sweeps[0].pace_s).abs() < 1e-12);
+    // The stage kept to each speed asked, each sweep taking as long as it planned: none
+    // stepped.
+    assert!(
+        (focus.sweeps.iter()).all(|s| (s.took_s - s.planned_s).abs() < 1e-9),
+        "{:?}",
+        focus.sweeps
+    );
+    assert!(focus.stepped.is_empty());
     // Each sweep from below, and the sweep again said.
     let again: Vec<&str> = (probe.steps.iter())
         .map(|(_, said)| said.as_str())
@@ -513,6 +522,7 @@ fn a_pass_that_keeps_seeing_too_few_frames_finds_no_focus_and_says_why() {
         "from below"
     );
     assert!(focus.of(Pass::Fine).is_empty());
+    assert!(focus.stepped.is_empty(), "the stage kept to each speed");
     // Each slower than the last, at most four times.
     let paces: Vec<f64> = focus.sweeps.iter().map(|s| s.pace_s).collect();
     assert!(
@@ -541,20 +551,145 @@ fn a_cancel_as_a_pass_sweeps_again_ends_the_search_without_another_sweep() {
 }
 
 #[test]
+fn faster_is_in_under_two_thirds_of_the_time_planned() {
+    assert!(faster(1.0, 1.51) && !faster(1.0, 1.5));
+    // A stage that keeps to the speed asked takes the time planned, or longer.
+    assert!(!faster(2.0, 2.0) && !faster(3.0, 2.0));
+}
+
+/// The search on its defaults, at the synthetic camera's 15 frames a second, on a stage that
+/// sweeps no slower than `slowest` µm/s, about a focus 5 µm wide at 1,006 µm, from 1,000 µm.
+fn unslowed(slowest: f64) -> (Focus, Synthetic) {
+    let mut probe = Synthetic::new(1_000.0, 1_006.0, 2);
+    probe.width = 5.0;
+    probe.slowest = slowest;
+    let focus = search(&mut probe, &AutofocusSettings::default(), TRAVEL).unwrap();
+    (focus, probe)
+}
+
+/// What `probe`'s steps said, and how far each said the search had got, from the one that
+/// says it steps instead on.
+fn stepping_from(probe: &Synthetic, n: usize) -> Vec<(f64, &str)> {
+    let said: Vec<(f64, &str)> = (probe.steps.iter())
+        .map(|(done, s)| (*done, s.as_str()))
+        .collect();
+    let instead: Vec<usize> = (said.iter().enumerate())
+        .filter(|(_, (_, s))| s.ends_with(": stepping instead"))
+        .map(|(i, _)| i)
+        .collect();
+    said[instead[n]..].to_vec()
+}
+
+#[test]
+fn a_fine_pass_whose_stage_sweeps_faster_than_asked_steps_instead() {
+    // A stage that sweeps no slower than 100 µm/s, as grblHAL's simulator goes no slower than
+    // about 120. Asked for 60 µm/s through the range, as 15 frames a second ask for on the
+    // defaults, it sees 18 of its 30 frames, enough. Asked for 15 about the coarse focus, it
+    // sees 4 of its 24, in 0.25 s of the 1.67 s planned: the fine pass steps instead, as no
+    // slower sweep would be slower.
+    let (focus, probe) = unslowed(100.0);
+    assert!((focus.z_um.unwrap() - 1_006.0).abs() < 0.25, "{focus:?}");
+    assert_eq!(seen(&focus), [(Pass::Coarse, 30, 18), (Pass::Fine, 24, 4)]);
+    assert_eq!(probe.speeds.len(), 2, "no sweep again: {:?}", probe.speeds);
+    let fine = focus.sweeps[1];
+    assert!(faster(fine.took_s, fine.planned_s), "{fine:?}");
+    let (took, planned) = (fine.took_s, fine.planned_s);
+    assert!(
+        (took - 0.25).abs() < 1e-6 && (planned - 25.0 / 15.0).abs() < 1e-6,
+        "{fine:?}"
+    );
+    assert_eq!(focus.stepped, [Pass::Fine]);
+    // Its samples are its steps', 25 a micrometre apart about the coarse focus, each still.
+    let steps = focus.of(Pass::Fine);
+    assert_eq!(steps.len(), 25, "{steps:?}");
+    assert!(
+        steps
+            .windows(2)
+            .all(|w| (w[1].0 - w[0].0 - 1.0).abs() < 1e-9),
+        "{steps:?}"
+    );
+    assert_eq!(focus.of(Pass::Coarse).len(), 18, "the coarse sweep's");
+    // Said, then each step, the progress rising through the fine pass's share.
+    let said = stepping_from(&probe, 0);
+    assert_eq!(
+        said[0],
+        (
+            COARSE_SHARE,
+            "4 of 24 frames came, the stage taking 0.25 s where asked to take 1.67 s: stepping \
+             instead"
+        )
+    );
+    assert!(said[1].1.starts_with("Fine steps: 1 of 25 at"), "{said:?}");
+    assert!(
+        said[25].1.starts_with("Fine steps: 25 of 25 at"),
+        "{said:?}"
+    );
+    let progress: Vec<f64> = said[1..=25].iter().map(|s| s.0).collect();
+    let expected = |i: usize| COARSE_SHARE + FINE_SHARE * i as f64 / 25.0;
+    assert!(
+        (progress.iter().enumerate()).all(|(i, &p)| (p - expected(i)).abs() < 1e-12),
+        "{progress:?}"
+    );
+}
+
+#[test]
+fn both_passes_step_where_the_stage_sweeps_too_fast_for_either() {
+    // No slower than 240 µm/s: the coarse sweep sees 8 of its 30 frames in a quarter of the
+    // time it planned, and steps, a still frame every 4 µm through the range; the fine pass
+    // then steps too.
+    let (focus, probe) = unslowed(240.0);
+    assert!((focus.z_um.unwrap() - 1_006.0).abs() < 0.25, "{focus:?}");
+    assert_eq!(seen(&focus), [(Pass::Coarse, 30, 8), (Pass::Fine, 24, 2)]);
+    assert_eq!(focus.stepped, [Pass::Coarse, Pass::Fine]);
+    assert!(
+        (focus.sweeps.iter()).all(|s| faster(s.took_s, s.planned_s)),
+        "{:?}",
+        focus.sweeps
+    );
+    let coarse = focus.of(Pass::Coarse);
+    assert_eq!(coarse.len(), 31, "{coarse:?}");
+    assert_eq!((coarse[0].0, coarse[30].0), (940.0, 1_060.0));
+    assert_eq!(focus.of(Pass::Fine).len(), 25);
+    // The coarse steps' progress, through the coarse pass's share.
+    let said = stepping_from(&probe, 0);
+    assert!(said[0].1.starts_with("8 of 30 frames came"), "{said:?}");
+    assert_eq!(said[0].0, 0.0);
+    assert!(
+        said[31].1.starts_with("Coarse steps: 31 of 31 at"),
+        "{said:?}"
+    );
+    assert!(
+        (said[31].0 - COARSE_SHARE * 30.0 / 31.0).abs() < 1e-12,
+        "{said:?}"
+    );
+    assert!(
+        stepping_from(&probe, 1)[0]
+            .1
+            .starts_with("2 of 24 frames came")
+    );
+}
+
+#[test]
 fn a_focus_written_before_its_sweeps_were_still_reads() {
-    // As a search wrote it before P4.10, without its sweeps: read with none.
+    // As a search wrote it before P4.10, without its sweeps and the passes it stepped: read
+    // with none.
     let before = serde_json::json!({
         "z_um": 1_006.0, "why_not": null, "start_um": 1_000.0, "mode": "fast", "rise": 3.1,
         "curve": [{"z_um": 1_004.0, "sharpness": 2.0, "pass": "coarse"}],
     });
     let focus: Focus = serde_json::from_value(before).unwrap();
-    assert!(focus.sweeps.is_empty(), "{focus:?}");
+    assert!(
+        focus.sweeps.is_empty() && focus.stepped.is_empty(),
+        "{focus:?}"
+    );
     assert_eq!((focus.z_um, focus.curve.len()), (Some(1_006.0), 1));
     // One written with them reads as it was.
     let mut probe = Synthetic::new(1_000.0, 1_006.0, 2);
     probe.width = 3.0;
+    probe.slowest = 60.0;
     let found = search(&mut probe, &tetera(3.0, Mode::Fast), TRAVEL).unwrap();
     assert_eq!(found.sweeps.len(), 2, "{:?}", found.sweeps);
+    assert_eq!(found.stepped, [Pass::Fine]);
     let read: Focus = serde_json::from_value(serde_json::to_value(&found).unwrap()).unwrap();
     assert_eq!(read, found);
 }
@@ -615,12 +750,22 @@ fn the_synthetic_stage_has_backlash_and_steps_and_its_noise_is_normal() {
         "nowhere keeps the last direction"
     );
     assert_eq!(p.carriage(), 10.0, "within the play");
-    // A sweep: a frame each frame time, half a frame time in, the carriage behind the screw.
-    let samples = p.sweep(13.0, 15.0).unwrap();
+    // A sweep: a frame each frame time, half a frame time in, the carriage behind the screw,
+    // taking its travel at its speed.
+    let Swept { samples, took } = p.sweep(13.0, 15.0).unwrap();
     assert_eq!(samples.len(), 2, "{samples:?}");
     assert!((samples[0].0 - 11.5).abs() < 1e-6 && (samples[1].0 - 12.5).abs() < 1e-6);
+    assert!((took.as_secs_f64() - 2.0 / 15.0).abs() < 1e-9, "{took:?}");
     assert_eq!((p.z().unwrap(), p.carriage()), (13.0, 11.0));
     assert!(p.sweep(12.0, 15.0).is_err(), "a sweep goes up");
+    // No slower than its slowest, where it has one: asked for 15 µm/s, at 30, in half the
+    // time, and one frame where there would have been two.
+    p.slowest = 30.0;
+    let Swept { samples, took } = p.sweep(15.0, 15.0).unwrap();
+    assert_eq!(samples.len(), 1, "{samples:?}");
+    assert!((samples[0].0 - 14.0).abs() < 1e-6, "{samples:?}");
+    assert!((took.as_secs_f64() - 2.0 / 30.0).abs() < 1e-9, "{took:?}");
+    assert_eq!(p.speeds.last(), Some(&15.0), "the speed as asked");
     // The sharpness: (1 + 3 · shape) at the carriage, 2 µm wide.
     let mut p = Synthetic::new(1.0, 0.0, 9);
     assert!((p.measure().unwrap() - (1.0 + 3.0 * (-0.125f64).exp())).abs() < 1e-12);
