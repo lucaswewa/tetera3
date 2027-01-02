@@ -1140,4 +1140,8 @@ paths = [
     "web/src/features/control/",
     "web/src/features/sequence/",
     "web/playwright.config.ts",
+    # P3.03's sweep, paced by what its loop sees, as Checkpoint D's timelapse found it passing
+    # over frames: P3.03's crate and its ADR, the orchestrator's word, 2027-01-02.
+    "crates/tetera-wf-autofocus/",
+    "docs/adr/0042-*",
 ]
