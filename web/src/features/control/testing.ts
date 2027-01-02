@@ -142,6 +142,33 @@ export function statusHeldBy(holder?: string): unknown {
   }
 }
 
+/**
+ * The instrument's status while a move holds its lock for a moment, as the stage's
+ * `move_absolute` claims it, outside any job: no job runs.
+ */
+export function statusMoving(): unknown {
+  const at = '2026-12-29T10:00:00Z'
+  return {
+    level: 'healthy',
+    at,
+    devices: [],
+    jobs: [],
+    lock: {
+      holder: {
+        claim: {
+          work: { type: 'action', id: '5f0c1a9e-1d2b-4c3d-8e4f-000000000001' },
+          kind: 'stage.move_absolute',
+          title: 'Moving the stage',
+          owner: 'app',
+        },
+        since: { mono: 1, utc: at },
+        depth: 1,
+      },
+      waiting: [],
+    },
+  }
+}
+
 /** The light's capabilities: one channel, which dims unless told. */
 export function lightCapabilities(dimmable = true): unknown {
   return { model: 'A light', channels: [{ name: 'transmitted', dimmable }] }
@@ -440,6 +467,11 @@ export class ControlService extends Service {
   /** The instrument's lock held for a job called `holder`, or free again. */
   holds(holder?: string): void {
     this.tell('status', 'status', statusHeldBy(holder))
+  }
+
+  /** The instrument's lock held by a move, for a moment, outside any job. */
+  moves(): void {
+    this.tell('status', 'status', statusMoving())
   }
 
   /** The stage doing `state`, as it tells it. */

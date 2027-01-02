@@ -18,13 +18,18 @@ export type AutofocusJob = OutputOf<'autofocus', 'run'>
 export const AUTOFOCUS_LABEL = 'Autofocus'
 
 /**
- * What holds the instrument, for people: the lock's holder, else a job that runs. Undefined
- * while it is free.
+ * The job that holds the instrument, for people: the lock's holder where a job holds it, else a
+ * job that runs; undefined while it is free. An action outside any job, such as a move, holds it
+ * for a moment: an autofocus asked then waits its turn, rather than be refused for a lock that
+ * goes a moment later, as a key pressed as a move ends was in Checkpoint C (P4.10). The Slide
+ * Scan tab's start counts the holder so (P4.07).
  */
 export function heldBy(status: Status | undefined): string | undefined {
   if (status === undefined) return undefined
   const holder = status.lock.holder
-  if (holder !== null && holder !== undefined) return holder.claim.title
+  if (holder !== null && holder !== undefined && holder.claim.work.type === 'job') {
+    return holder.claim.title
+  }
   return status.jobs.find((job) => job.state === 'running')?.title
 }
 

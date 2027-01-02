@@ -1,8 +1,9 @@
 // Autofocus from the Control tab: a run of the `autofocus` workflow as it is set, by its button or
 // `a`, its progress said as its job tells it, the button stopping it and keeping the focus, and
 // where it focused said; a stop asked for no failure; nothing to focus on said, plainly; refused,
-// saying which, while another job holds the instrument; and a microscope that can't autofocus,
-// said. The service's own lines in its log, passed by.
+// saying which, while another job holds the instrument, and not while a move holds it for a
+// moment; and a microscope that can't autofocus, said. The service's own lines in its log, passed
+// by.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { nextTick } from 'vue'
 import { LONGEST_POLL } from '../../api'
@@ -12,7 +13,7 @@ import { until } from '../../ui/testing'
 import Control from '../../views/Control.vue'
 import { Decoder, Observers } from '../live-image/testing'
 import { heldBy, plainly, progressOf, type AutofocusJob } from './autofocus'
-import { ControlService, button, key, mountControl, statusHeldBy } from './testing'
+import { ControlService, button, key, mountControl, statusHeldBy, statusMoving } from './testing'
 import type { MountedControl } from './testing'
 import { readStatus } from '../status'
 
@@ -210,6 +211,18 @@ describe('autofocus', () => {
     expect(part(m).querySelector('.notice')).toBeNull()
   })
 
+  it('isn’t refused while a move holds the instrument for a moment: its run waits its turn', async () => {
+    // As `a` pressed as a move ends, whose action holds the lock a moment longer (P4.10).
+    const service = new ControlService()
+    service.moves()
+    const m = open(service)
+    await ready(m)
+    key('keydown', 'a')
+    await run(service)
+    expect(part(m).querySelector('.notice')).toBeNull()
+    expect(button('Stop', part(m)).disabled).toBe(false)
+  })
+
   it('says when the microscope can’t autofocus', async () => {
     const service = new ControlService({ autofocus: false })
     const m = open(service)
@@ -226,12 +239,14 @@ describe('autofocus', () => {
 })
 
 describe('autofocus’s words', () => {
-  it('names what holds the instrument: the lock’s holder, else a job running', () => {
+  it('names what holds the instrument: the job that holds the lock, else a job running', () => {
     expect(heldBy(readStatus(statusHeldBy()))).toBeUndefined()
     expect(heldBy(readStatus(statusHeldBy('Smart stack')))).toBe('Smart stack')
     const status = readStatus(statusHeldBy('Scan'))!
     expect(heldBy({ ...status, lock: { holder: null, waiting: [] } })).toBe('Scan')
     expect(heldBy(undefined)).toBeUndefined()
+    // A move holds the lock for a moment, outside any job: nothing the run must wait out.
+    expect(heldBy(readStatus(statusMoving()))).toBeUndefined()
   })
 
   it('takes progress from the run’s latest line of it, passing the service’s own by', () => {

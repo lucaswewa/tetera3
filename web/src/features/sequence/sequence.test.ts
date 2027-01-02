@@ -378,9 +378,11 @@ describe('its end', () => {
 })
 
 describe('what holds the instrument', () => {
-  it('is the lock’s holder, else a job that runs, else nothing', () => {
+  it('is the job that holds the lock, else a job that runs, else nothing', () => {
     const at = '2027-01-01T08:40:00Z'
     expect(holderOf(readStatus(statusAt(at, { holder: 'Z-stack' })))).toBe('Z-stack')
+    // A move holds the lock for a moment, outside any job: nothing the run must wait out.
+    expect(holderOf(readStatus(statusAt(at, { moving: true })))).toBeUndefined()
     const running = {
       id: DONE.job,
       kind: 'scan',

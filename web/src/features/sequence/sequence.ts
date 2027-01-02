@@ -381,13 +381,18 @@ export function linesOf(
 }
 
 /**
- * What holds the instrument, for people: the lock's holder, else a job that runs; undefined while
- * it is free. As the Control tab's autofocus asks it (P3.10): jobs wait their turn for the
- * instrument, so the tab says which holds it rather than queue behind it.
+ * The job that holds the instrument, for people: the lock's holder where a job holds it, else a
+ * job that runs; undefined while it is free. As the Control tab's autofocus asks it (P3.10): jobs
+ * wait their turn for the instrument, so the tab says which holds it rather than queue behind it.
+ * An action outside any job, such as a move, holds it for a moment: a sequence started then waits
+ * its turn, rather than be refused for a lock that goes a moment later (P4.10), as the Slide Scan
+ * tab's start has it (P4.07).
  */
 export function holderOf(status: Status | undefined): string | undefined {
   if (status === undefined) return undefined
   const holder = status.lock.holder
-  if (holder !== null && holder !== undefined) return holder.claim.title
+  if (holder !== null && holder !== undefined && holder.claim.work.type === 'job') {
+    return holder.claim.title
+  }
   return status.jobs.find((job) => job.state === 'running')?.title
 }

@@ -3,7 +3,8 @@
 // it is set (P3.03), from its button or from `a` while the tab is shown. It sweeps fast while the
 // camera streams, as it does here, and steps otherwise (ADR-0042). While it runs, its progress is
 // said as its job tells it, and the button stops it: one button, which keeps the focus as it
-// changes. Asked while another job holds the instrument, it says which, and doesn't run. Where it
+// changes. Asked while another job holds the instrument, it says which, and doesn't run; asked
+// while a move holds it for a moment, outside any job, its run waits its turn (P4.10). Where it
 // found the focus is said once it has; a sweep that found nothing to focus on says so, the stage
 // back where it started, and a stop asked for isn't a failure.
 import { computed, ref, shallowRef } from 'vue'
