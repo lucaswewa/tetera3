@@ -1134,4 +1134,10 @@ paths = [
     "docs/adr/README.md",
     "docs/demos/checkpoint-d.md",
     "crates/tetera-server/src/config.rs",
+    # Checkpoint C's race, in the app: the Autofocus control's refusal and the Sequence tab's,
+    # P3.10's and P4.08's folders; and its specs in the `simulator` project, P1.10's file: the
+    # orchestrator's word, 2027-01-01.
+    "web/src/features/control/",
+    "web/src/features/sequence/",
+    "web/playwright.config.ts",
 ]

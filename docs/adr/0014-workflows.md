@@ -112,6 +112,7 @@ These are Tetera's rules, adapted to a context in process, beside what a job's r
   - its `run` is an action that calls `submit`.
 
   P1.09 maps the job's events to the invocation, and a refusal of the settings to the action's error. It must keep Thing names apart: a workflow's ID such as `stage` would take a device's Thing's name, so it reserves those names, or refuses such a workflow.
+- **A job's thread runs in the span it was submitted in** (P4.08, in `tetera-jobs`' `Jobs::submit`), so what a workflow logs reaches its run's invocation's log, which teta-wot fills with what is logged in the invocation's span.
 - **P1.24**'s capture and burst use `snap`, `record` and `begin`. A burst cancelled half-way is kept, as incomplete, and named in its job's result.
 - **The server** gives the `Instrument` its devices, made from the configuration (ADR-0013), the preview as its `FrameSource`, and a `Log` that writes to its log. P1.15's preview, on its frame bus, implements `FrameSource`, and passes `contract::all`.
 - **A workflow that never looks for its cancel** runs to its end. Its job is cancelled only when it returns. That is the cost of running in process, as Tetera found for Rust.
