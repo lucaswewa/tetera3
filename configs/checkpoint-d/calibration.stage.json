@@ -1,0 +1,136 @@
+{
+  "version": 1,
+  "values": {
+    "stage": {
+      "model": "Tetera simulated stage (grblHAL-like)",
+      "step_um": 0.3125,
+      "travel_um": {
+        "x": 100000.0,
+        "y": 75000.0,
+        "z": 10000.0
+      }
+    },
+    "range": {
+      "setup": {
+        "camera": "Tetera simulated camera",
+        "serial": null,
+        "mode": 0,
+        "format": {
+          "kind": "bayer16",
+          "pattern": "RGGB",
+          "significant_bits": 12
+        },
+        "binning": {
+          "x": 1,
+          "y": 1
+        },
+        "roi": null,
+        "width": 1600,
+        "height": 1200,
+        "objective": null
+      },
+      "made": "2027-01-02T08:02:09.5713432Z",
+      "framing": {
+        "x": {
+          "travel": {
+            "min": -50000.0,
+            "max": 50000.0
+          },
+          "inverted": false
+        },
+        "y": {
+          "travel": {
+            "min": -37500.0,
+            "max": 37500.0
+          },
+          "inverted": false
+        },
+        "z": {
+          "travel": {
+            "min": -5000.0,
+            "max": 5000.0
+          },
+          "inverted": true
+        }
+      },
+      "x": {
+        "min": {
+          "at_um": -2493.767475592925,
+          "found": "image"
+        },
+        "max": {
+          "at_um": 1497.990728441852,
+          "found": "image"
+        },
+        "travel_um": 3991.758204034777,
+        "travel_steps": 12774,
+        "middle_um": -497.88837357553655,
+        "check_um": 43.74163963389583,
+        "um_per_px": 0.24300910907719905,
+        "focus": {
+          "at_min_um": 2.5,
+          "at_max_um": 1.25
+        }
+      },
+      "y": {
+        "min": {
+          "at_um": -999.0229829543555,
+          "found": "image"
+        },
+        "max": {
+          "at_um": 1999.014570051871,
+          "found": "image"
+        },
+        "travel_um": 2998.0375530062265,
+        "travel_steps": 9594,
+        "middle_um": 499.9957935487578,
+        "check_um": 43.742505849503274,
+        "um_per_px": 0.2430139213861293,
+        "focus": {
+          "at_min_um": 4.6875,
+          "at_max_um": 3.75
+        }
+      },
+      "recentred": "2027-01-02T08:02:09.9343875Z"
+    },
+    "backlash": {
+      "setup": {
+        "camera": "Tetera simulated camera",
+        "serial": null,
+        "mode": 0,
+        "format": {
+          "kind": "bayer16",
+          "pattern": "RGGB",
+          "significant_bits": 12
+        },
+        "binning": {
+          "x": 1,
+          "y": 1
+        },
+        "roi": null,
+        "width": 1600,
+        "height": 1200,
+        "objective": null
+      },
+      "made": "2027-01-02T08:03:02.9933329Z",
+      "x": {
+        "um": 3.9805903398023013,
+        "steps": 13,
+        "turns_um": [3.979798290364286, 3.9809106363130695, 3.980270043291533, 3.9828461962685253],
+        "move_um": 29.162666896135658
+      },
+      "y": {
+        "um": 1.9925428013503517,
+        "steps": 6,
+        "turns_um": [1.991551413237815, 1.9920153957943576, 1.99345247950016, 1.9930702069063457],
+        "move_um": 29.161458231100628
+      }
+    },
+    "z_direction": {
+      "made": "2027-01-02T08:01:16.3879794Z",
+      "seen": "down",
+      "was_inverted": false,
+      "inverted": true
+    }
+  }
+}

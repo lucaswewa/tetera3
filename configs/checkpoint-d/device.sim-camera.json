@@ -1,0 +1,21 @@
+{
+  "version": 1,
+  "values": {
+    "mount_rotation_deg": 30,
+    "mount_flipped": true,
+    "magnification_factor": 0.988,
+    "vignetting": 0.25,
+    "light_unevenness": 0.08,
+    "fixed_offset_e": 3,
+    "fixed_response": 0.01,
+    "hot_fraction": 0.0002,
+    "crosstalk": [
+      [0.82, 0.15, 0.03],
+      [0.08, 0.84, 0.08],
+      [0.03, 0.17, 0.8]
+    ],
+    "optics_dust": 6,
+    "slide_dust_per_mm2": 20,
+    "focus_drift_um_min": 6
+  }
+}

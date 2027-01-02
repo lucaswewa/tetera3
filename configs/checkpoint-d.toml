@@ -1,0 +1,48 @@
+# Checkpoint D's instrument (P4.10, docs/demos/checkpoint-d.md): Checkpoint C's simulated stage,
+# camera and light, with the conditions a real instrument has turned on (P3.08), calibrated as
+# Checkpoint C left them, with tissue to scan. Two conditions differ from Checkpoint C's: the
+# focus drifts 6 µm a minute, not 0.2, so that the timelapse's autofocus has a drift to follow
+# over its minute, more than half the depth of field; and the stage travels further, x from
+# -2500 to 1500 µm and y from -1000 to 2000, still off its middle, so that a scan has room on
+# tissue. It keeps its data, settings, log and jobs in a folder of its own, target\checkpoint-d,
+# and leaves C:\ProgramData\Tetera alone.
+#
+# The conditions and the calibrations are records the settings store keeps, not this file:
+# configs\checkpoint-d\, each file as the store keeps it, the calibrations as a run of them on
+# this instrument wrote them (P4.10's notes say how). Copy them into the data root's settings\
+# before the server's first start:
+#
+#   New-Item -ItemType Directory -Force target\checkpoint-d\settings
+#   Copy-Item configs\checkpoint-d\*.json target\checkpoint-d\settings\
+#   cargo run -p tetera-server -- --config configs/checkpoint-d.toml
+#
+# and open http://127.0.0.1:5000/ once `npm run build` in web/ has built the app. The camera's
+# flat and darks aren't among the records, as their frames are kept in the data root: the
+# wizard, opening by itself, takes them at its camera step. Every key the server reads is in
+# crates/tetera-server/src/config.rs, with its default.
+
+[server]
+# On 127.0.0.1 alone: configs/lab.toml is the one on the lab's network.
+port = 5000
+
+[data]
+# From this file's folder, as every relative path here is.
+root = '..\target\checkpoint-d'
+
+[log]
+# Info, so that Logging and each scan's log show what it did; and to logs\ in the data root.
+filter = "info"
+file = true
+
+[devices]
+stage = "sim-stage"
+camera = "sim-camera"
+# The simulator's light (P3.13), which the darks are taken with off.
+illumination = "sim-light"
+
+[web]
+root = '..\web\dist'
+
+[power]
+# Every power action a dry run, as checkpoint-c.toml has it: nothing here restarts the laptop.
+dry_run = true

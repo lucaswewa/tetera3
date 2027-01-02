@@ -1,0 +1,14 @@
+{
+  "version": 1,
+  "values": {
+    "x_end": true,
+    "x_end_min_um": -2500,
+    "x_end_max_um": 1500,
+    "y_end": true,
+    "y_end_min_um": -1000,
+    "y_end_max_um": 2000,
+    "z_reversed": true,
+    "x_play_um": 4,
+    "y_play_um": 2
+  }
+}
