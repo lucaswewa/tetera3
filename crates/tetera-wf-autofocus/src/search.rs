@@ -5,10 +5,14 @@
 //! - **Fast,** the default: each pass is a sweep, the stage moving up at a steady speed while
 //!   frames stream, each frame put against where the stage was as it was exposed
 //!   ([`Probe::sweep`]). The coarse sweep's frames come `step_um` apart, the fine one's
-//!   `fine_step_um`, the stage moving a step for each frame as they come ([`Probe::pace`]),
-//!   which is slower than the camera's frame time where frames are lost. A sweep goes a frame's step past its pass's top, as the frame exposed
-//!   at the top comes only after, and a frame that comes once the stage has stopped is left
-//!   out; it keeps the frames up to the top.
+//!   `fine_step_um`, the stage moving a step for each frame as the sweep takes them
+//!   ([`Probe::pace`]), which is slower than the camera's frame time where frames are lost at
+//!   the camera or passed over while one is measured. A sweep goes a frame's step past its
+//!   pass's top, as the frame exposed at the top comes only after, and a frame that comes once
+//!   the stage has stopped is left out; it keeps the frames up to the top. A sweep that sees
+//!   too few of its frames to judge ([`too_few`]), as when frames slow after the pace was
+//!   timed, is swept again, more slowly, paced by what it saw, up to [`SWEEPS`] sweeps a pass:
+//!   a pass whose last sweep still sees too few finds no focus.
 //! - **Looping:** each pass is steps, a still frame at each: Tetera's search (P1.16a).
 //!
 //! The coarse pass's focus is its curve's centroid ([`centroid`]); the fine pass's, the vertex
@@ -54,9 +58,10 @@ pub trait Probe {
     /// sweep can be made.
     fn frame_time(&self) -> Option<Duration>;
 
-    /// How long a frame takes to come now while the camera streams: `nominal`, its own frame
-    /// time, or longer where frames are lost, as when they can't be made as fast. A sweep
-    /// moves a step for each frame as they come.
+    /// How long a frame takes to come now while the camera streams, as a sweep takes them,
+    /// each measured before the next is looked for, the newest since: `nominal`, its own frame
+    /// time, or longer where frames are lost, as when they can't be made as fast, or are
+    /// passed over while one is measured. A sweep moves a step for each frame as it takes them.
     fn pace(&mut self, nominal: Duration) -> Result<Duration>;
 
     /// Says how far the work has got, `done` from 0 to 1, and what it is doing: an error, as
@@ -100,8 +105,25 @@ pub struct Focus {
     /// How much sharper the coarse pass's sharpest sample was than its least sharp, as a
     /// share.
     pub rise: f64,
-    /// Each sample, in the order taken.
+    /// Each sample, in the order taken: of a pass swept more than once, its last sweep's.
     pub curve: Vec<Point>,
+    /// Each sweep a fast search made, in the order made: one a pass, or more where a pass
+    /// was swept again as too few frames came; none for a search by steps.
+    #[serde(default)]
+    pub sweeps: Vec<Sweep>,
+}
+
+/// A sweep of a fast search's: its pass, the frames it planned and those it saw, and its pace.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct Sweep {
+    /// Its pass.
+    pub pass: Pass,
+    /// The frames it planned, one a step: its pass's steps.
+    pub planned: usize,
+    /// The frames it saw within its pass.
+    pub seen: usize,
+    /// How long it planned each frame to take to come, s, the stage moving a step meanwhile.
+    pub pace_s: f64,
 }
 
 impl Focus {
@@ -128,6 +150,28 @@ impl Focus {
 /// The share of a fast search's progress its coarse sweep makes, and the fine one's.
 const COARSE_SHARE: f64 = 0.55;
 const FINE_SHARE: f64 = 0.4;
+
+/// The sweeps a fast pass makes at most: the first, and two more, each while the last saw too
+/// few frames. The first again is paced by what the first saw, so it sees its frames unless
+/// they slow again; the second allows for their pace changing once more, as when the work
+/// that slowed the first ends during the next. Frames that keep coming more slowly than the
+/// last sweep saw come at no pace a sweep can plan for, and each sweep again is slower than
+/// the last: the pass says so instead.
+pub const SWEEPS: usize = 3;
+
+/// How many times more slowly a sweep again goes than the last did, at most: as the last's
+/// frames came, planned over seen, but no more than four times, so that a sweep that saw one
+/// frame or none, as when the stream stalled a moment, isn't followed by one thirty times as
+/// long. Three sweeps then take at most 21 times the first's time.
+pub const SLOWER: f64 = 4.0;
+
+/// Whether `seen` frames are too few to judge a pass that planned `planned`, one a step: fewer
+/// than half of them, so that they lie more than two steps apart on the whole, or than three,
+/// the fewest whose sharpest can have a frame either side; of a pass that planned fewer than
+/// three, fewer than all.
+pub fn too_few(seen: usize, planned: usize) -> bool {
+    seen < planned.div_ceil(2).max(3).min(planned)
+}
 
 /// Searches through z for the focus, from where `probe`'s stage is, as `settings` say, within
 /// `travel`, the stage's z travel, µm: refused before any move if the search would reach
@@ -163,8 +207,8 @@ pub fn search<P: Probe>(
             travel.0, travel.1
         )));
     }
-    // A sweep's pace, a step for each frame as frames come now, timed before any move.
-    let frame_time = match (mode, frame_time) {
+    // A sweep's pace, a step for each frame as a sweep takes them now, timed before any move.
+    let mut frame_time = match (mode, frame_time) {
         (Mode::Fast, Some(nominal)) => Some(probe.pace(nominal)?),
         (_, frame_time) => frame_time,
     };
@@ -172,15 +216,18 @@ pub fn search<P: Probe>(
         probe,
         take_up: settings.take_up_um,
         curve: Vec::new(),
+        sweeps: Vec::new(),
     };
     let fine_reach = settings.fine_range_um / 2.0;
     let fine_count = positions(0.0, fine_reach, settings.fine_step_um).len();
     let total = (coarse.len() + fine_count) as f64;
+    let mut too_few_came = None;
     match (mode, frame_time) {
-        (Mode::Fast, Some(frame_time)) => {
-            let speed = settings.step_um / secs(frame_time);
+        (Mode::Fast, Some(pace)) => {
             run.probe.step(0.0, "Sweeping up through the range")?;
-            run.sweep(lo, hi, speed, settings.step_um, Pass::Coarse)?;
+            let swept = run.swept(Pass::Coarse, (lo, hi), settings.step_um, pace, 0.0)?;
+            frame_time = Some(swept.pace);
+            too_few_came = swept.too_few;
         }
         _ => run.steps(&coarse, Pass::Coarse, 0.0, total)?,
     }
@@ -193,7 +240,9 @@ pub fn search<P: Probe>(
     let risen = rise(&samples);
     let values: Vec<f64> = samples.iter().map(|s| s.1).collect();
     let (peak, _) = highest_of(&values);
-    let why_not = if risen < MIN_RISE {
+    let why_not = if let Some(why) = too_few_came {
+        Some(why)
+    } else if risen < MIN_RISE {
         Some(format!(
             "nothing to focus on: the sharpness rose by {:.1} % through the range, under {:.0} %",
             risen * 100.0,
@@ -215,13 +264,10 @@ pub fn search<P: Probe>(
         mode,
         rise: risen,
         curve: Vec::new(),
+        sweeps: Vec::new(),
     };
     if let Some(why) = why_not {
-        run.probe.step(1.0, "No focus: back to the start")?;
-        run.approach(start)?;
-        focus.why_not = Some(why);
-        focus.curve = run.curve;
-        return Ok(focus);
+        return run.unfocused(focus, why);
     }
     let coarse_focus = centroid(&samples).unwrap_or(samples[peak].0);
     let (fine_lo, fine_hi) = (
@@ -229,11 +275,14 @@ pub fn search<P: Probe>(
         (coarse_focus + fine_reach).min(hi),
     );
     match (mode, frame_time) {
-        (Mode::Fast, Some(frame_time)) => {
-            let speed = settings.fine_step_um / secs(frame_time);
+        (Mode::Fast, Some(pace)) => {
             let said = format!("Sweeping finely about {coarse_focus:.1} µm");
             run.probe.step(COARSE_SHARE, &said)?;
-            run.sweep(fine_lo, fine_hi, speed, settings.fine_step_um, Pass::Fine)?;
+            let (reach, step) = ((fine_lo, fine_hi), settings.fine_step_um);
+            let swept = run.swept(Pass::Fine, reach, step, pace, COARSE_SHARE)?;
+            if let Some(why) = swept.too_few {
+                return run.unfocused(focus, why);
+            }
         }
         _ => {
             let fine: Vec<f64> = positions(coarse_focus, fine_reach, settings.fine_step_um)
@@ -256,8 +305,14 @@ pub fn search<P: Probe>(
     run.probe.step(done, &format!("To the focus, {z:.2} µm"))?;
     run.approach(z)?;
     focus.z_um = Some(z);
-    focus.curve = run.curve;
-    Ok(focus)
+    Ok(run.ended(focus))
+}
+
+/// A fast pass's sweeps ([`Run::swept`]): the pace it ended at, and why its last sweep's frames
+/// were too few to judge, if they were.
+struct Swept {
+    pace: Duration,
+    too_few: Option<String>,
 }
 
 /// A search under way.
@@ -265,6 +320,7 @@ struct Run<'p, P: Probe> {
     probe: &'p mut P,
     take_up: f64,
     curve: Vec<Point>,
+    sweeps: Vec<Sweep>,
 }
 
 impl<P: Probe> Run<'_, P> {
@@ -299,23 +355,91 @@ impl<P: Probe> Run<'_, P> {
         Ok(())
     }
 
+    /// A fast pass from `from`, reached from below, up through `to`, the stage moving `step`
+    /// for each frame at `pace` ([`Run::sweep`]), and swept again while a sweep sees too few
+    /// frames to judge ([`too_few`]), up to [`SWEEPS`] sweeps: each again paced by what the last
+    /// saw, its frames having come as many times more slowly than paced as it planned more
+    /// than it saw, from twice to [`SLOWER`] times. The pass's samples are its last sweep's;
+    /// progress stays at `done` meanwhile.
+    fn swept(
+        &mut self,
+        pass: Pass,
+        (from, to): (f64, f64),
+        step: f64,
+        pace: Duration,
+        done: f64,
+    ) -> Result<Swept> {
+        let planned = ((to - from) / step).round().max(1.0) as usize;
+        let mut pace = pace;
+        let (samples, too_few_came) = loop {
+            let samples = self.sweep(from, to, step / secs(pace), step)?;
+            let seen = samples.len();
+            self.sweeps.push(Sweep {
+                pass,
+                planned,
+                seen,
+                pace_s: secs(pace),
+            });
+            if !too_few(seen, planned) {
+                break (samples, None);
+            }
+            let swept = self.sweeps.iter().filter(|s| s.pass == pass).count();
+            if swept == SWEEPS {
+                let how = match pass {
+                    Pass::Coarse => "through the range",
+                    Pass::Fine => "finely",
+                };
+                let why = format!(
+                    "too few frames came as the stage swept {how}: {seen} of the {planned} it \
+                     planned, in the last of {SWEEPS} sweeps, each slower than the one before"
+                );
+                break (samples, Some(why));
+            }
+            let slower = (planned as f64 / seen.max(1) as f64).clamp(2.0, SLOWER);
+            pace = pace.mul_f64(slower);
+            let said = format!(
+                "{seen} of {planned} frames came: sweeping again, a frame every {:.2} s",
+                secs(pace)
+            );
+            self.probe.step(done, &said)?;
+        };
+        self.curve
+            .extend(samples.into_iter().map(|(z, sharpness)| Point {
+                z_um: z,
+                sharpness,
+                pass,
+            }));
+        Ok(Swept {
+            pace,
+            too_few: too_few_came,
+        })
+    }
+
     /// A sweep from `from`, reached from below, through `to` at `speed`: on past it by
-    /// `step`, the stage's travel from one frame to the next, as a frame comes only after it was exposed
-    /// and one that comes once the stage has stopped is left out ([`Probe::sweep`]), so that
-    /// the frame exposed at `to` is kept. The samples are those up to `to`.
-    fn sweep(&mut self, from: f64, to: f64, speed: f64, step: f64, pass: Pass) -> Result<()> {
+    /// `step`, the stage's travel from one frame to the next, as a frame comes only after it
+    /// was exposed and one that comes once the stage has stopped is left out
+    /// ([`Probe::sweep`]), so that the frame exposed at `to` is kept. Its samples are those up
+    /// to `to`.
+    fn sweep(&mut self, from: f64, to: f64, speed: f64, step: f64) -> Result<Vec<(f64, f64)>> {
         self.approach(from)?;
         let samples = self.probe.sweep(to + step, speed)?;
-        self.curve.extend(
-            (samples.into_iter())
-                .filter(|&(z, _)| z <= to)
-                .map(|(z, sharpness)| Point {
-                    z_um: z,
-                    sharpness,
-                    pass,
-                }),
-        );
-        Ok(())
+        Ok(samples.into_iter().filter(|&(z, _)| z <= to).collect())
+    }
+
+    /// No focus, for `why`: the stage back where the search started, from below, and `focus`
+    /// saying why, with the run's samples and sweeps.
+    fn unfocused(mut self, mut focus: Focus, why: String) -> Result<Focus> {
+        self.probe.step(1.0, "No focus: back to the start")?;
+        self.approach(focus.start_um)?;
+        focus.why_not = Some(why);
+        Ok(self.ended(focus))
+    }
+
+    /// `focus`, with the run's samples and sweeps.
+    fn ended(self, mut focus: Focus) -> Focus {
+        focus.curve = self.curve;
+        focus.sweeps = self.sweeps;
+        focus
     }
 
     /// The samples of `pass` so far.

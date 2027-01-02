@@ -1,6 +1,7 @@
 //! The search through synthetic probes (Tetera's, P1.16a): known curves with noise, a stage
 //! with backlash and steps, flat curves and peaks beyond the range, refusals, progress and
-//! its error, each by steps and by sweeps.
+//! its error, each by steps and by sweeps; and sweeps whose frames are lost at the camera,
+//! or measured more slowly than they come, before their pace is timed or after (P4.10).
 
 use super::*;
 use crate::synthetic::{Shape, Synthetic};
@@ -364,6 +365,148 @@ fn a_sweep_moves_a_step_for_each_frame_as_frames_come() {
         "{coarse:?}"
     );
     assert_eq!(coarse.len(), 16, "{coarse:?}");
+}
+
+/// The synthetic camera's frame time, 1/15 s.
+fn frame() -> Duration {
+    Duration::from_secs(1) / 15
+}
+
+/// Each sweep's pass, the frames it planned and those it saw.
+fn seen(focus: &Focus) -> Vec<(Pass, usize, usize)> {
+    (focus.sweeps.iter())
+        .map(|s| (s.pass, s.planned, s.seen))
+        .collect()
+}
+
+#[test]
+fn a_sweep_sees_its_frames_a_step_apart_where_measuring_each_outlasts_a_frame() {
+    // Each frame measured for three frame times before the next is looked for, the newest by
+    // then: the sweep takes every third frame, and its pace, timed taking them so, slows the
+    // stage to match, as frames lost at the camera do.
+    let d = 3.0;
+    let mut probe = Synthetic::new(1_000.0, 1_006.0, 2);
+    probe.width = d;
+    probe.measure = frame() * 3;
+    let focus = search(&mut probe, &tetera(d, Mode::Fast), TRAVEL).unwrap();
+    assert!((focus.z_um.unwrap() - 1_006.0).abs() < 0.75, "{focus:?}");
+    // One sweep a pass, a third as fast as at the camera's frame time, seeing every frame it
+    // planned: 16 through the range's 16 steps, 8 through the fine pass's.
+    assert_eq!(seen(&focus), [(Pass::Coarse, 16, 16), (Pass::Fine, 8, 8)]);
+    let speeds = &probe.speeds;
+    assert!((speeds[0] / (d * 5.0) - 1.0).abs() < 1e-7, "{speeds:?}");
+    let coarse: Vec<f64> = focus.of(Pass::Coarse).iter().map(|s| s.0).collect();
+    assert!(
+        coarse.windows(2).all(|w| (w[1] - w[0] - d).abs() < 1e-6),
+        "{coarse:?}"
+    );
+    // Measured for two and a half frame times, the frames taken come two and three apart by
+    // turns, and the pace, the middle of three, is two: most of the frames planned still.
+    let mut probe = Synthetic::new(1_000.0, 1_006.0, 2);
+    probe.width = d;
+    probe.measure = frame() * 5 / 2;
+    let focus = search(&mut probe, &tetera(d, Mode::Fast), TRAVEL).unwrap();
+    assert!((focus.z_um.unwrap() - 1_006.0).abs() < 0.75, "{focus:?}");
+    let sweeps = seen(&focus);
+    assert_eq!(sweeps.len(), 2, "one sweep a pass: {sweeps:?}");
+    assert!(sweeps[0].2 >= 12, "{sweeps:?}");
+}
+
+#[test]
+fn a_sweep_that_sees_too_few_frames_is_swept_again_paced_by_what_it_saw() {
+    // After the pace is timed, each frame is measured for five frame times through two
+    // sweeps, as when other work takes the processor then: the first sweep takes a fifth of
+    // its frames, too few to judge, and the next, four times slower, as many as it needs.
+    let d = 3.0;
+    let mut probe = Synthetic::new(1_000.0, 1_006.0, 2);
+    probe.width = d;
+    probe.slowed = vec![frame() * 5, frame() * 5];
+    let focus = search(&mut probe, &tetera(d, Mode::Fast), TRAVEL).unwrap();
+    assert!((focus.z_um.unwrap() - 1_006.0).abs() < d / 4.0, "{focus:?}");
+    let sweeps = seen(&focus);
+    assert_eq!(sweeps.len(), 3, "{sweeps:?}");
+    assert_eq!(sweeps[0].0, Pass::Coarse);
+    assert!(too_few(sweeps[0].2, 16), "{sweeps:?}");
+    // Paced by what it saw: 16 planned over 3 or 4 seen, at most four times slower.
+    let slower = focus.sweeps[1].pace_s / focus.sweeps[0].pace_s;
+    let expected = (16.0 / sweeps[0].2 as f64).clamp(2.0, SLOWER);
+    assert!((slower - expected).abs() < 1e-9, "{slower} {sweeps:?}");
+    assert_eq!(sweeps[1].0, Pass::Coarse);
+    assert!(!too_few(sweeps[1].2, 16), "{sweeps:?}");
+    // The pass's samples are its last sweep's, and the fine pass goes at its pace.
+    assert_eq!(focus.of(Pass::Coarse).len(), sweeps[1].2);
+    assert_eq!(sweeps[2].0, Pass::Fine);
+    assert!((focus.sweeps[2].pace_s - focus.sweeps[1].pace_s).abs() < 1e-12);
+    // Each sweep from below, and the sweep again said.
+    let again: Vec<&str> = (probe.steps.iter())
+        .map(|(_, said)| said.as_str())
+        .filter(|said| said.contains("sweeping again"))
+        .collect();
+    assert_eq!(again.len(), 1, "{:?}", probe.steps);
+    assert!(
+        again[0].starts_with(&format!("{} of 16 frames came", sweeps[0].2)),
+        "{again:?}"
+    );
+    let up = probe.moves.iter().filter(|(from, to)| to > from).count();
+    let down = probe.moves.iter().filter(|(from, to)| to < from).count();
+    // Down by the take-up and up before each of the three sweeps, and the focus.
+    assert_eq!((up, down), (7, 4), "{:?}", probe.moves);
+}
+
+#[test]
+fn a_pass_that_keeps_seeing_too_few_frames_finds_no_focus_and_says_why() {
+    // Each sweep's frames measured four times as slowly as the last's, six frame times first:
+    // each sweep again, paced by what the last saw, still sees too few.
+    let d = 3.0;
+    let mut probe = Synthetic::new(1_000.0, 1_006.0, 2);
+    probe.width = d;
+    probe.slowed = vec![frame() * 6, frame() * 24, frame() * 96];
+    let focus = search(&mut probe, &tetera(d, Mode::Fast), TRAVEL).unwrap();
+    assert_eq!(focus.z_um, None, "{focus:?}");
+    let sweeps = seen(&focus);
+    assert_eq!(sweeps.len(), SWEEPS, "{sweeps:?}");
+    assert!(
+        sweeps
+            .iter()
+            .all(|&(pass, planned, seen)| pass == Pass::Coarse && too_few(seen, planned)),
+        "{sweeps:?}"
+    );
+    let why = focus.why_not.clone().unwrap();
+    let last = sweeps[SWEEPS - 1].2;
+    assert!(
+        why.starts_with(&format!(
+            "too few frames came as the stage swept through the range: {last} of the 16"
+        )) && why.contains("the last of 3 sweeps"),
+        "{why}"
+    );
+    assert_eq!(focus.found().unwrap_err().kind(), ErrorKind::NotFound);
+    // Back at the start, from below, and no fine pass.
+    assert_eq!(probe.z().unwrap(), 1_000.0);
+    assert!(
+        probe.moves.last().is_some_and(|(from, to)| to > from),
+        "from below"
+    );
+    assert!(focus.of(Pass::Fine).is_empty());
+    // Each slower than the last, at most four times.
+    let paces: Vec<f64> = focus.sweeps.iter().map(|s| s.pace_s).collect();
+    assert!(
+        paces
+            .windows(2)
+            .all(|w| w[1] / w[0] >= 2.0 && w[1] / w[0] <= SLOWER + 1e-9),
+        "{paces:?}"
+    );
+}
+
+#[test]
+fn too_few_is_under_half_the_frames_planned_or_under_three() {
+    assert!(too_few(14, 30) && !too_few(15, 30));
+    assert!(too_few(11, 24) && !too_few(12, 24));
+    // Three at least, of a pass that plans as many.
+    assert!(too_few(2, 4) && !too_few(3, 4));
+    assert!(too_few(2, 5) && !too_few(3, 5));
+    // All, of one that plans fewer.
+    assert!(too_few(1, 2) && !too_few(2, 2));
+    assert!(too_few(0, 1) && !too_few(1, 1));
 }
 
 #[test]

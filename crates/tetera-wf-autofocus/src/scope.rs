@@ -8,6 +8,10 @@
 //!   ([`crate::track`]): the stage is read as each frame comes, on the same clock as the
 //!   frames' stamps. A frame seen after the last reading while the stage still moved is left
 //!   out, as the stage stopped somewhere between that reading and the next.
+//! - **A sweep's pace** is timed taking frames as the sweep takes them, each read, the stage
+//!   read and the frame measured before the next is looked for: where measuring a frame takes
+//!   longer than the camera's frame time, the frames passed over meanwhile slow the stage to
+//!   match, as frames lost at the camera do.
 //! - **A stop short:** a move that ends away from its target, as a halt ends one, fails the
 //!   run with a hardware error, and the stage is left where it stopped. Any other failure, and
 //!   a cancel, put the stage back where the run found it, from below ([`Scope::put_back`]).
@@ -32,7 +36,8 @@ use tetera_imaging::focus::{Measure, sharpness};
 /// How long past what a frame or a move should take a wait lasts before it gives up.
 pub const SLACK: Duration = Duration::from_secs(10);
 
-/// How many intervals between frames a sweep's pace is timed over: four frames.
+/// How many intervals between frames a sweep's pace is timed over: four frames, each taken as
+/// a sweep takes it.
 pub const PACED: usize = 3;
 
 /// How long putting the stage back may take, once a run has failed or been cancelled.
@@ -219,6 +224,34 @@ impl<'c, 'a> Scope<'c, 'a> {
     fn sharpness(&self, frame: &Frame) -> Result<f64> {
         sharpness(frame, self.measure)
     }
+
+    /// A frame as a sweep takes it: the preview's newest exposed since `since`, waiting up to
+    /// `wait` for one, the stage read as it comes, and its sharpness measured. A sweep's pace
+    /// is timed taking frames so, so that where this takes longer than a frame, the frames
+    /// passed over meanwhile slow the stage, not thin its curve (ADR-0042, 2).
+    fn take(&self, since: MonoTime, wait: Duration) -> Result<Took> {
+        let frame = self.ctx.latest_frame(since, wait)?;
+        let reading = self.stage.reading()?;
+        let meta = frame.meta();
+        Ok(Took {
+            exposed: meta.exposure_start.mono,
+            seen: seen_at(meta, frame.layout().height),
+            sharpness: self.sharpness(&frame)?,
+            reading,
+        })
+    }
+}
+
+/// A frame a sweep took ([`Scope::take`]).
+struct Took {
+    /// When its exposure began.
+    exposed: MonoTime,
+    /// When the stage stood for it: the middle of its middle row's exposure.
+    seen: MonoTime,
+    /// Its sharpness.
+    sharpness: f64,
+    /// The stage, read as it came.
+    reading: StageReading,
 }
 
 impl Probe for Scope<'_, '_> {
@@ -269,19 +302,11 @@ impl Probe for Scope<'_, '_> {
         let (mut since, mut moving) = (first.at.mono, first.at.mono);
         let mut seen = Vec::new();
         loop {
-            let frame = self.ctx.latest_frame(since, wait)?;
-            let reading = self.stage.reading()?;
+            let took = self.take(since, wait)?;
+            let reading = took.reading;
             track.push(reading.at.mono, reading.position.z.um());
-            let meta = frame.meta();
-            since = meta
-                .exposure_start
-                .mono
-                .saturating_add(Duration::from_nanos(1));
-            seen.push((
-                seen_at(meta, frame.layout().height),
-                self.sharpness(&frame)?,
-            ));
-            drop(frame);
+            since = took.exposed.saturating_add(Duration::from_nanos(1));
+            seen.push((took.seen, took.sharpness));
             if reading.state.is_still() {
                 break;
             }
@@ -303,20 +328,15 @@ impl Probe for Scope<'_, '_> {
             .flatten()
     }
 
-    /// The middle of [`PACED`] intervals between the frames' exposures as they come, at
-    /// least `nominal`.
+    /// The middle of [`PACED`] intervals between the exposures of frames taken as a sweep
+    /// takes them, each measured before the next is looked for, at least `nominal`.
     fn pace(&mut self, nominal: Duration) -> Result<Duration> {
         self.ctx.check()?;
         let wait = self.frame_wait();
         let mut since = self.ctx.now();
         let mut starts = Vec::with_capacity(PACED + 1);
         for _ in 0..=PACED {
-            let start = self
-                .ctx
-                .latest_frame(since, wait)?
-                .meta()
-                .exposure_start
-                .mono;
+            let start = self.take(since, wait)?.exposed;
             since = start.saturating_add(Duration::from_nanos(1));
             starts.push(start);
         }

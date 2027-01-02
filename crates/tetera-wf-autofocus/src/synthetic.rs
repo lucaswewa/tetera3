@@ -1,8 +1,10 @@
 //! A synthetic [`Probe`], for the search's and the smart stack's tests: Tetera's (P1.16a), a
 //! stage whose carriage lags its screw by its backlash and moves in whole steps, over a focus
 //! curve of a known shape, peak and width, with noise; and here also its sweeps, a frame every
-//! frame time as the screw rises at a steady speed.
+//! frame time as the screw rises at a steady speed, each frame taken as a sweep takes them, the
+//! newest once the last has been measured.
 
+use crate::scope::PACED;
 use crate::search::Probe;
 use std::time::Duration;
 use tetera_ext_api::core::{Error, Result};
@@ -47,6 +49,14 @@ pub struct Synthetic {
     /// How often frames come while it streams, if more slowly than its frame time, as when
     /// frames are lost: None for a frame each frame time.
     pub pace: Option<Duration>,
+    /// How long a sweep takes over each frame it takes, reading the stage and measuring the
+    /// frame, before it looks for the next, the newest by then: where that is longer than
+    /// frames take to come, those that come meanwhile are passed over. Its pace is timed
+    /// taking frames so.
+    pub measure: Duration,
+    /// How long each sweep in turn takes over each frame instead, as when other work takes the
+    /// processor once the pace was timed: `measure` again once they run out.
+    pub slowed: Vec<Duration>,
     rng: u64,
     rose: bool,
     /// Each move, from and to, as the screw went; a sweep's as one.
@@ -79,6 +89,8 @@ impl Synthetic {
             noise: 0.0,
             frame_time: Some(Duration::from_secs(1) / 15),
             pace: None,
+            measure: Duration::ZERO,
+            slowed: Vec::new(),
             rng: seed,
             rose: false,
             moves: Vec::new(),
@@ -130,6 +142,11 @@ impl Synthetic {
         self.screw = target;
     }
 
+    /// How often frames come while it streams, at its frame time `nominal` or more slowly.
+    fn every(&self, nominal: Duration) -> Duration {
+        self.pace.map_or(nominal, |pace| pace.max(nominal))
+    }
+
     /// The sharpness where the carriage is.
     fn sharpness(&mut self) -> f64 {
         let t = (self.carriage - self.focus) / self.width;
@@ -170,21 +187,16 @@ impl Probe for Synthetic {
         if to < from {
             return Err(Error::invalid_argument("a sweep goes up"));
         }
+        let measure = (self.slowed.get(self.speeds.len()).copied()).unwrap_or(self.measure);
         self.moves.push((from, to));
         self.speeds.push(speed);
-        // A frame as they come, each seen half its interval after its start.
-        let per_frame = speed
-            * self
-                .pace
-                .unwrap_or(frame_time)
-                .max(frame_time)
-                .as_secs_f64();
+        // Each frame taken until the screw reaches the top, where it was as the frame was seen.
+        let until = (to - from) / speed;
         let mut samples = Vec::new();
-        let mut z = from + per_frame / 2.0;
-        while z < to {
+        for seen in taken(self.every(frame_time), measure, until, usize::MAX) {
+            let z = from + speed * seen;
             self.screw_to(z);
             samples.push((z, self.sharpness()));
-            z += per_frame;
         }
         self.screw_to(to);
         Ok(samples)
@@ -194,8 +206,13 @@ impl Probe for Synthetic {
         self.frame_time
     }
 
+    /// As the instrument's: the middle of [`PACED`] intervals between frames taken as a sweep
+    /// takes them, at least `nominal`.
     fn pace(&mut self, nominal: Duration) -> Result<Duration> {
-        Ok(self.pace.map_or(nominal, |pace| pace.max(nominal)))
+        let seen = taken(self.every(nominal), self.measure, f64::INFINITY, PACED + 1);
+        let mut gaps: Vec<f64> = seen.windows(2).map(|w| w[1] - w[0]).collect();
+        gaps.sort_by(f64::total_cmp);
+        Ok(Duration::from_secs_f64(gaps[gaps.len() / 2]).max(nominal))
     }
 
     fn step(&mut self, done: f64, message: &str) -> Result<()> {
@@ -205,4 +222,23 @@ impl Probe for Synthetic {
             false => Ok(()),
         }
     }
+}
+
+/// When each frame a sweep takes was seen, s from its start, before `until` and `most` of them:
+/// frames seen every `every`, the first half of it in; each taken as it comes, or once the
+/// last has been measured for `measure`, the newest seen by then.
+fn taken(every: Duration, measure: Duration, until: f64, most: usize) -> Vec<f64> {
+    let (every, measure) = (every.as_secs_f64(), measure.as_secs_f64());
+    let seen_at = |frame: u64| (frame as f64 + 0.5) * every;
+    let (mut frame, mut now, mut times) = (0u64, seen_at(0), Vec::new());
+    while seen_at(frame) < until && times.len() < most {
+        times.push(seen_at(frame));
+        now = now.max(seen_at(frame)) + measure;
+        // The newest seen by now, newer than the last, one seen just as it looks among them;
+        // else the next, waited for.
+        let newest = (now / every - 0.5 + 1e-9).floor().max(0.0) as u64;
+        frame = (frame + 1).max(newest);
+        now = now.max(seen_at(frame));
+    }
+    times
 }
