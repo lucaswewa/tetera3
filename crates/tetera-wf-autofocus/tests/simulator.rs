@@ -610,6 +610,64 @@ fn a_cancelled_autofocus_puts_the_stage_back_from_below() {
 }
 
 #[test]
+fn a_cancel_as_autofocus_sweeps_again_halts_the_sweep_at_once_and_puts_the_stage_back() {
+    // Five frames in six lost from the stage's first move, once the sweep's pace is timed:
+    // the coarse sweep sees too few, and sweeps again four times more slowly. Cancelled 10 µm
+    // into that sweep, the clock held still, its wait for a frame ends for the cancel alone
+    // and the stage is halted there (ADR-0050, 14); then it goes back where it started.
+    let bench = Bench::new(20.0, &small());
+    let id = bench.submit(AUTOFOCUS, json!({}));
+    let (mut moved, mut delivered, mut below) = (false, 0, false);
+    let (mut again, mut halted) = (None, None);
+    let job = bench.drive(id, |b| {
+        let (z, state) = (b.z(), b.stage.grbl_state());
+        moved |= state == GrblState::Run;
+        let seen = b.seen.lock().unwrap().len();
+        if moved && seen > delivered {
+            delivered = seen;
+            b.camera.inject(CameraFault::DropFrames(5));
+        }
+        let said = b.jobs().get(id).unwrap().progress.message;
+        if again.is_none() && said.contains("sweeping again") {
+            again = Some(said);
+        }
+        // Back below the range's bottom, at -40 µm, then up into the range again.
+        below |= again.is_some() && z < -40.0;
+        if !(below && state == GrblState::Run && z > -30.0) {
+            return false;
+        }
+        let now = b.clock.now();
+        b.jobs()
+            .cancel(id, CancelReason::requested("test"))
+            .unwrap();
+        let net = SystemClock::new();
+        let deadline = net.now().saturating_add(SAFETY);
+        while b.stage.grbl_state() != GrblState::Hold && net.now() < deadline {
+            std::thread::yield_now();
+        }
+        halted = Some((b.stage.grbl_state(), b.clock.now() == now));
+        true
+    });
+    let again = again.expect("it swept again");
+    assert!(
+        again.contains(" of 30 frames came: sweeping again"),
+        "{again}"
+    );
+    assert_eq!(
+        halted,
+        Some((GrblState::Hold, true)),
+        "halted at once, the clock held still"
+    );
+    assert_eq!(job.state, JobState::Cancelled, "{:?}", job.error);
+    assert_eq!(bench.z(), 20.0, "back where it started");
+    assert!(
+        bench.said().contains("back at 20.00 µm"),
+        "{}",
+        bench.said()
+    );
+}
+
+#[test]
 fn a_halt_stops_autofocus_and_leaves_the_stage_where_it_stopped() {
     let bench = Bench::new(20.0, &small());
     let id = bench.submit(AUTOFOCUS, json!({}));
