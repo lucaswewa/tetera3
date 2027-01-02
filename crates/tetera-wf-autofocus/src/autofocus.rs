@@ -110,11 +110,37 @@ fn said(focus: &Focus, settings: &AutofocusSettings) -> String {
     };
     format!(
         "autofocus {how}{fallen} from {:.2} µm by the {}: {coarse} coarse and {fine} fine \
-         frames, rising {:.1} %; {found}",
+         frames, rising {:.1} %; {found}{}",
         focus.start_um,
         settings.measure.name().replace('_', " "),
-        focus.rise * 100.0
+        focus.rise * 100.0,
+        swept_again(focus)
     )
+}
+
+/// What a fast search's passes saw of their frames, where one was swept again as too few
+/// came, such as `; swept again as too few frames came: the coarse pass's sweeps saw 3, then
+/// 29 of its 30`; else nothing.
+fn swept_again(focus: &Focus) -> String {
+    let said: Vec<String> = [(Pass::Coarse, "coarse"), (Pass::Fine, "fine")]
+        .into_iter()
+        .filter_map(|(pass, name)| {
+            let sweeps: Vec<_> = focus.sweeps.iter().filter(|s| s.pass == pass).collect();
+            let last = sweeps.last()?;
+            let seen: Vec<String> = sweeps.iter().map(|s| s.seen.to_string()).collect();
+            (sweeps.len() > 1).then(|| {
+                format!(
+                    "the {name} pass's sweeps saw {} of its {}",
+                    seen.join(", then "),
+                    last.planned
+                )
+            })
+        })
+        .collect();
+    match said.is_empty() {
+        true => String::new(),
+        false => format!("; swept again as too few frames came: {}", said.join("; ")),
+    }
 }
 
 /// The measures, as a panel offers them.
@@ -172,4 +198,52 @@ fn panel() -> Panel {
         .into(),
         Button::new("run", "Autofocus").into(),
     ])
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::search::Sweep;
+
+    /// A fast search's output, in focus at 1 µm, its passes swept as `sweeps` say.
+    fn found(sweeps: &[(Pass, usize, usize)]) -> Focus {
+        Focus {
+            z_um: Some(1.0),
+            why_not: None,
+            start_um: 0.0,
+            mode: Mode::Fast,
+            rise: 0.25,
+            curve: Vec::new(),
+            sweeps: (sweeps.iter())
+                .map(|&(pass, planned, seen)| Sweep {
+                    pass,
+                    planned,
+                    seen,
+                    pace_s: 0.1,
+                })
+                .collect(),
+        }
+    }
+
+    #[test]
+    fn the_log_says_what_each_sweep_saw_where_a_pass_was_swept_again() {
+        let settings = AutofocusSettings::default();
+        let line = "autofocus sweeping from 0.00 µm by the normalised variance: 0 coarse and 0 fine \
+                    frames, rising 25.0 %; in focus at 1.00 µm";
+        let once = found(&[(Pass::Coarse, 30, 29), (Pass::Fine, 24, 24)]);
+        assert_eq!(said(&once, &settings), line);
+        let again = found(&[
+            (Pass::Coarse, 30, 3),
+            (Pass::Coarse, 30, 29),
+            (Pass::Fine, 24, 11),
+            (Pass::Fine, 24, 23),
+        ]);
+        assert_eq!(
+            said(&again, &settings),
+            format!(
+                "{line}; swept again as too few frames came: the coarse pass's sweeps saw 3, \
+                 then 29 of its 30; the fine pass's sweeps saw 11, then 23 of its 24"
+            )
+        );
+    }
 }
